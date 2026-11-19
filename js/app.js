@@ -478,65 +478,212 @@ function initPaginationModule() {
         btnAddPage.replaceWith(btnAddPage.cloneNode(true));
         const newBtnAddPage = document.getElementById('btn-add-page');
         newBtnAddPage.addEventListener('click', () => {
-            state.addPage();
+            const newId = state.addPage();
             renderAll();
+            _scrollToPage(newId);
         });
     }
+    ensurePageNumberToggleButton();
+    bindPageDuplicateShortcut();
+}
+
+function ensurePageNumberToggleButton() {
+    const controls = document.querySelector('.page-manager-controls');
+    if (!controls) return;
+    let btn = document.getElementById('btn-toggle-page-numbers');
+    if (!btn) {
+        btn = document.createElement('button');
+        btn.id = 'btn-toggle-page-numbers';
+        btn.type = 'button';
+        btn.className = 'btn btn-full';
+        btn.style.cssText = 'margin-bottom:10px;font-size:11px;width:100%;';
+        btn.addEventListener('click', () => {
+            if (!window.state || typeof state.setAutoPageNumbers !== 'function') return;
+            const key = _currentPlanKey();
+            const on = !state.getAutoPageNumbers(key);
+            state.setAutoPageNumbers(on, key);
+            renderAll();
+            updatePageNumberToggleUI();
+            _pageToast(on ? '自动页码已开启' : '自动页码已关闭');
+        });
+        const addBtn = document.getElementById('btn-add-page');
+        if (addBtn && addBtn.parentNode === controls) {
+            addBtn.insertAdjacentElement('afterend', btn);
+        } else {
+            const list = document.getElementById('page-list');
+            controls.insertBefore(btn, list || null);
+        }
+    }
+    updatePageNumberToggleUI();
+}
+
+function bindPageDuplicateShortcut() {
+    if (window.__pageDuplicateShortcutBound) return;
+    window.__pageDuplicateShortcutBound = true;
+    document.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || !e.shiftKey) return;
+        if (String(e.key).toLowerCase() !== 'd') return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        e.preventDefault();
+        duplicatePageFromUI(state.currentPageId);
+    });
+}
+
+
+function _pageToast(msg) {
+    if (typeof showBgToast === 'function' && msg) showBgToast(msg);
+}
+
+function _currentPlanKey() {
+    try {
+        const page = state.getCurrentPage && state.getCurrentPage();
+        return page && page._planLabel ? String(page._planLabel) : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+function _scrollToPage(pageId) {
+    if (!pageId) return;
+    const wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
+    if (wrapper && wrapper.scrollIntoView) {
+        wrapper.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+function duplicatePageFromUI(pageId) {
+    if (!window.state || typeof state.duplicatePage !== 'function') {
+        _pageToast('页面复制模块未就绪');
+        return false;
+    }
+    const r = state.duplicatePage(pageId || state.currentPageId);
+    if (!r || !r.ok) {
+        _pageToast(r && r.reason ? r.reason : '复制页面失败');
+        return false;
+    }
+    renderAll();
+    _scrollToPage(r.newPageId);
+    updatePageNumberToggleUI();
+    _pageToast(r.enabled && r.total > 1 ? '已复制此页，页码已更新' : '已复制此页');
+    return true;
+}
+
+function deletePageFromUI(pageId) {
+    if (!window.state || typeof state.deletePage !== 'function') {
+        _pageToast('页面删除模块未就绪');
+        return false;
+    }
+    if (state.pages.length <= 1) {
+        _pageToast('至少保留一页');
+        return false;
+    }
+    const page = state.pages.find(p => p && p.id === pageId);
+    if (!page) return false;
+    if (!confirm(`确定删除「${page.title || '这一页'}」吗？`)) return false;
+
+    const r = state.deletePage(pageId);
+    if (!r || !r.ok) {
+        _pageToast(r && r.reason ? r.reason : '删除页面失败');
+        return false;
+    }
+    renderAll();
+    _scrollToPage(r.currentPageId);
+    updatePageNumberToggleUI();
+    _pageToast('已删除该页');
+    return true;
+}
+
+function updatePageNumberToggleUI() {
+    const btn = document.getElementById('btn-toggle-page-numbers');
+    if (!btn) return;
+    const on = (window.state && typeof state.getAutoPageNumbers === 'function')
+        ? state.getAutoPageNumbers(_currentPlanKey())
+        : true;
+    btn.innerHTML = `<i class="fa-solid fa-list-ol"></i> 自动页码：${on ? '开' : '关'}`;
+    btn.classList.toggle('btn-primary', on);
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on
+        ? '当前方案复制/新增/删除页面时自动更新页码'
+        : '当前方案不自动添加页码';
 }
 
 function renderPageList() {
     const listEl = document.getElementById('page-list');
     if (!listEl) return;
     listEl.innerHTML = '';
+
     state.pages.forEach((page, index) => {
-        const item = document.createElement('div');
         const isActive = page.id === state.currentPageId;
+        const planLabel = page._planLabel || '';
+        const planPages = state.pages.filter(p => (p._planLabel || '') === planLabel);
+        const pageNo = planPages.indexOf(page) + 1;
+        const pageCount = planPages.length;
+
+        const item = document.createElement('div');
         item.className = `page-item ${isActive ? 'active' : ''}`;
+        item.dataset.pageId = page.id;
+
+        const label = document.createElement('div');
+        label.className = 'page-item-label';
+
+        const meta = document.createElement('span');
+        meta.className = 'page-item-plan';
+        const pageNoText = pageCount > 1 ? `第 ${pageNo} / ${pageCount} 页` : `第 ${pageNo} 页`;
+        meta.textContent = planLabel ? `${planLabel} 方案 · ${pageNoText}` : pageNoText;
+
+        const title = document.createElement('span');
+        title.className = 'page-item-title';
+        const genericTitle = new RegExp('^第\\s*' + pageNo + '\\s*页$').test(String(page.title || ''));
+        title.textContent = (!genericTitle && page.title) ? page.title : '';
+        title.style.display = title.textContent ? '' : 'none';
+
+        label.appendChild(meta);
+        label.appendChild(title);
+        item.appendChild(label);
+
+        const actions = document.createElement('div');
+        actions.className = 'page-item-actions';
+
+        const dupBtn = document.createElement('button');
+        dupBtn.type = 'button';
+        dupBtn.dataset.pageAct = 'duplicate';
+        dupBtn.title = '复制此页（Ctrl+Shift+D）';
+        dupBtn.innerHTML = '<i class="fa-regular fa-clone"></i>';
+        actions.appendChild(dupBtn);
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.dataset.pageAct = 'delete';
+        delBtn.title = '删除此页';
+        delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>';
+        actions.appendChild(delBtn);
+
+        item.appendChild(actions);
 
         item.addEventListener('click', (e) => {
             const btn = e.target.closest('button[data-page-act]');
             if (btn) {
                 e.stopPropagation();
                 const act = btn.dataset.pageAct;
-                
-                if (act === 'delete') {
-                    if (state.pages.length <= 1) {
-                        if (typeof showBgToast === 'function') showBgToast('至少保留一页');
-                        return;
-                    }
-                    if (!confirm(`确定删除「${page.title}」吗？该操作不可撤销。`)) return;
-                    state.pages = state.pages.filter(p => p.id !== page.id);
-                    if (state.currentPageId === page.id) {
-                        state.currentPageId = state.pages[0].id;
-                    }
-                    state.saveState();
-                    renderAll();
-                    if (typeof showBgToast === 'function') showBgToast('已删除该页');
-                } 
-                else if (act === 'export') {
-                    const fn = (window.EXPORT && window.EXPORT.exportElementToPNG) || window.exportElementToPNG;
-                    const canvasEl = document.querySelector(`.canvas-page-wrapper[data-page-id="${page.id}"] .cover-canvas`);
-                    if (fn && canvasEl) {
-                        if (typeof showBgToast === 'function') showBgToast('正在导出此页…');
-                        fn(canvasEl, `第${index + 1}页.png`, 3).then(() => {
-                            if (typeof showBgToast === 'function') showBgToast('导出成功 ✓');
-                        });
-                    } else {
-                        if (typeof showBgToast === 'function') showBgToast('导出模块未就绪');
-                    }
-                }
+                if (act === 'duplicate') duplicatePageFromUI(page.id);
+                else if (act === 'delete') deletePageFromUI(page.id);
                 return;
             }
-            
-            // 没点按钮，就是正常切换页面
+
             state.switchPage(page.id);
             renderAll();
-            const targetWrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${page.id}"]`);
-            if (targetWrapper) targetWrapper.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            _scrollToPage(page.id);
         });
+
         listEl.appendChild(item);
     });
+
+    updatePageNumberToggleUI();
 }
+
+
 
 function enterTextEditMode(layerId) {
     // ✅ 关键：进入编辑前，先把「选中」切到这个图层
@@ -889,10 +1036,13 @@ function renderCanvas() {
         const badge = document.createElement('div');
         badge.className = 'page-badge';
         const _planLabel = page._planLabel || '';
-        const _planPageNo = (page._planPageNo != null) ? page._planPageNo : (index + 1);
+        const _planPages = state.pages.filter(p => (p._planLabel || '') === _planLabel);
+        const _planPageNo = _planPages.indexOf(page) + 1;
+        const _planPageCount = _planPages.length;
+        const _pageNoText = _planPageCount > 1 ? `第 ${_planPageNo} / ${_planPageCount} 页` : `第 ${_planPageNo} 页`;
         badge.innerHTML = _planLabel
-            ? `<i class="fa-solid fa-file-lines"></i> ${_planLabel}方案：第 ${_planPageNo} 页`
-            : `<i class="fa-solid fa-file-lines"></i> 第 ${index + 1} 页`;
+            ? `<i class="fa-solid fa-file-lines"></i> ${_planLabel}方案：${_pageNoText}`
+            : `<i class="fa-solid fa-file-lines"></i> ${_pageNoText}`;
         pageWrapper.appendChild(badge);
 
         const canvasEl = document.createElement('div');
@@ -1328,8 +1478,9 @@ if (bgBoxEffectId) {
         const pageActions = document.createElement('div');
         pageActions.className = 'page-actions-bar';
         pageActions.innerHTML = `
-            <button class="btn btn-mini-pad" data-act="export" style="background:#fff; border:1px solid #e5e7eb; border-radius:4px; padding:2px 6px; font-size:11px; box-shadow: 0 1px 2px rgba(0,0,0,0.05);" title="导出此页"><i class="fa-solid fa-download"></i> 导出</button>
-            <button class="btn btn-mini-pad" data-act="delete" style="background:#fff; border:1px solid #e5e7eb; border-radius:4px; padding:2px 6px; font-size:11px; color:#f85149; box-shadow: 0 1px 2px rgba(0,0,0,0.05);" title="删除此页"><i class="fa-solid fa-trash"></i></button>
+            <button class="btn btn-mini-pad" data-act="duplicate" style="background:#fff; border:1px solid #e5e7eb; border-radius:4px; padding:2px 6px; font-size:11px; box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="复制此页（Ctrl+Shift+D）"><i class="fa-regular fa-clone"></i> 复制</button>
+            <button class="btn btn-mini-pad" data-act="export" style="background:#fff; border:1px solid #e5e7eb; border-radius:4px; padding:2px 6px; font-size:11px; box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="导出此页"><i class="fa-solid fa-download"></i> 导出</button>
+            <button class="btn btn-mini-pad" data-act="delete" style="background:#fff; border:1px solid #e5e7eb; border-radius:4px; padding:2px 6px; font-size:11px; color:#f85149; box-shadow:0 1px 2px rgba(0,0,0,0.05);" title="删除此页"><i class="fa-solid fa-trash"></i></button>
         `;
         
         // 阻止冒泡，防止点击按钮时触发画布的选中/拖拽
@@ -1340,16 +1491,10 @@ if (bgBoxEffectId) {
             e.stopPropagation();
             const act = btn.dataset.act;
             
-            if (act === 'delete') {
-                if (state.pages.length <= 1) {
-                    if (typeof showBgToast === 'function') showBgToast('至少保留一页');
-                    return;
-                }
-                if (!confirm(`确定删除「${page.title}」吗？`)) return;
-                state.pages = state.pages.filter(p => p.id !== page.id);
-                if (state.currentPageId === page.id) state.currentPageId = state.pages[0].id;
-                state.saveState();
-                renderAll();
+            if (act === 'duplicate') {
+                duplicatePageFromUI(page.id);
+            } else if (act === 'delete') {
+                deletePageFromUI(page.id);
             } else if (act === 'export') {
                 const fn = (window.EXPORT && window.EXPORT.exportElementToPNG) || window.exportElementToPNG;
                 if (fn && canvasEl) {

@@ -760,6 +760,9 @@ const BrandManager = {
 
         newPage.layers = newLayers;
         newPage.title = tpl.name;
+        if (typeof state.refreshPageNumbers === 'function') {
+            state.refreshPageNumbers({ enabled: newPage._autoPageNumbers !== false });
+        }
 
         state.currentPageId = newPageId;
         state.selectedLayerId = newLayers[0] ? newLayers[0].id : null;

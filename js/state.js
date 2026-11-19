@@ -62,6 +62,15 @@ class HistoryManager {
     }
 }
 
+let __pageOpsSeq = 0;
+
+function _makeUniqueId(prefix) {
+    __pageOpsSeq = (__pageOpsSeq + 1) % 0xFFFFFF;
+    return prefix + '-' + Date.now().toString(36) + '-' +
+        __pageOpsSeq.toString(36) + '-' +
+        Math.random().toString(36).slice(2, 7);
+}
+
 class AppState {
     constructor() {
         this.background = (window.DEFAULT_BACKGROUND
@@ -385,10 +394,254 @@ class AppState {
                 }
             ]
         };
-        this.pages.push(newPage);
+        const _curPage = this.getCurrentPage();
+        if (_curPage && _curPage._planLabel) newPage._planLabel = _curPage._planLabel;
+        newPage._autoPageNumbers = _curPage ? (_curPage._autoPageNumbers !== false) : true;
+
+        // 多方案共存时，新页插到当前方案末尾，而不是所有方案的最后
+        const _newPlanKey = newPage._planLabel || '';
+        let _insertAt = this.pages.length;
+        for (let i = this.pages.length - 1; i >= 0; i--) {
+            if (this._planKeyOf(this.pages[i]) === _newPlanKey) {
+                _insertAt = i + 1;
+                break;
+            }
+        }
+        this.pages.splice(_insertAt, 0, newPage);
+        this._renumberPlanPages();
+        this.refreshPageNumbers({
+            enabled: newPage._autoPageNumbers,
+            planKey: newPage._planLabel || ''
+        });
         this.switchPage(newPageId);
         this.saveState();
+        return newPageId;
     }
+
+    // ============================================================
+    // Canva 式页面操作：复制 / 删除 / 自动页码
+    // ============================================================
+
+    _planKeyOf(page) {
+        return page && page._planLabel ? String(page._planLabel) : '';
+    }
+
+    _renumberPlanPages() {
+        const totals = Object.create(null);
+        const counts = Object.create(null);
+        this.pages.forEach(page => {
+            if (!page) return;
+            const key = this._planKeyOf(page);
+            totals[key] = (totals[key] || 0) + 1;
+        });
+        this.pages.forEach(page => {
+            if (!page) return;
+            const key = this._planKeyOf(page);
+            counts[key] = (counts[key] || 0) + 1;
+            page._planPageNo = counts[key];
+            page._planPageCount = totals[key];
+            // 通用“第 N 页 / 第 N 页 副本”标题跟随真实页序；自定义标题不动
+            const titleMatch = String(page.title || '').match(/^第\s*\d+\s*页(\s*副本)?$/);
+            if (titleMatch) {
+                page.title = '第 ' + page._planPageNo + ' 页' + (titleMatch[1] ? ' 副本' : '');
+            }
+        });
+    }
+
+    getAutoPageNumbers(planKey) {
+        const hasKey = planKey !== undefined;
+        const target = hasKey ? String(planKey) : null;
+        const pages = hasKey
+            ? this.pages.filter(page => this._planKeyOf(page) === target)
+            : this.pages;
+        const first = pages.find(page => !!page);
+        return !first || first._autoPageNumbers !== false;
+    }
+
+    refreshPageNumbers(options) {
+        const PN = (typeof PageNumbers !== 'undefined') ? PageNumbers
+            : (typeof window !== 'undefined' ? window.PageNumbers : null);
+        if (!PN || typeof PN.refresh !== 'function') {
+            return { ok: false, reason: 'PageNumbers 未就绪' };
+        }
+        const groups = Object.create(null);
+        this.pages.forEach(page => {
+            if (!page) return;
+            const key = this._planKeyOf(page);
+            if (!groups[key]) groups[key] = [];
+            groups[key].push(page);
+        });
+        const filterKey = (options && Object.prototype.hasOwnProperty.call(options, 'planKey'))
+            ? String(options.planKey)
+            : null;
+        const defaultOptions = { enabled: this.getAutoPageNumbers() };
+        const results = Object.keys(groups)
+            .filter(key => filterKey === null || key === filterKey)
+            .map(key => PN.refresh(groups[key], options || defaultOptions));
+        this._renumberPlanPages();
+        return { ok: true, results, enabled: this.getAutoPageNumbers() };
+    }
+
+    setAutoPageNumbers(enabled, planKey) {
+        const on = !!enabled;
+        const hasKey = planKey !== undefined;
+        const target = hasKey ? String(planKey) : null;
+        const targetPages = hasKey
+            ? this.pages.filter(page => this._planKeyOf(page) === target)
+            : this.pages;
+        targetPages.forEach(page => {
+            if (page) page._autoPageNumbers = on;
+        });
+        const PN = (typeof PageNumbers !== 'undefined') ? PageNumbers
+            : (typeof window !== 'undefined' ? window.PageNumbers : null);
+        // 关闭时选中的页码层会被移除，先清掉选中态
+        if (!on && PN && typeof PN.isPageNumberLayer === 'function') {
+            const selected = this.getSelectedLayer && this.getSelectedLayer();
+            if (selected && PN.isPageNumberLayer(selected)) {
+                this.selectedLayerId = null;
+                this.selectedLayerIds = [];
+            }
+        }
+        let results = [];
+        if (PN && typeof PN.refresh === 'function') {
+            const groups = Object.create(null);
+            targetPages.forEach(page => {
+                if (!page) return;
+                const key = this._planKeyOf(page);
+                if (!groups[key]) groups[key] = [];
+                groups[key].push(page);
+            });
+            results = Object.keys(groups).map(key =>
+                PN.refresh(groups[key], { enabled: on })
+            );
+        }
+        this._renumberPlanPages();
+        this.saveState();
+        return { ok: true, enabled: on, total: targetPages.length, planKey: hasKey ? target : null, results };
+    }
+
+    toggleAutoPageNumbers(planKey) {
+        return this.setAutoPageNumbers(!this.getAutoPageNumbers(planKey), planKey);
+    }
+
+    /**
+     * 深拷贝任意一页，插到源页后面并自动刷新页码。
+     */
+    duplicatePage(pageId, options) {
+        if (!Array.isArray(this.pages) || this.pages.length === 0) {
+            return { ok: false, reason: '没有可复制的页面' };
+        }
+        const source = this.pages.find(page => page && page.id === pageId) ||
+            (pageId ? null : this.getCurrentPage());
+        if (!source) return { ok: false, reason: '源页面不存在' };
+        const sourceIndex = this.pages.indexOf(source);
+        if (sourceIndex < 0) return { ok: false, reason: '源页面不存在' };
+
+        const clone = JSON.parse(JSON.stringify(source));
+        clone.id = _makeUniqueId('page');
+        const cleanTitle = String(source.title || ('第 ' + (sourceIndex + 1) + ' 页'))
+            .replace(/(\s*副本)+$/, '').trim();
+        clone.title = cleanTitle + ' 副本';
+
+        const PN = (typeof PageNumbers !== 'undefined') ? PageNumbers
+            : (typeof window !== 'undefined' ? window.PageNumbers : null);
+        const groupMap = Object.create(null);
+
+        // 保留源页的页码层：复制后由 PageNumbers.refresh 用它的样式更新内容，
+        // 这样“复制第 3 页”不会突然变成第 1 页的页码样式。
+        clone.layers = (clone.layers || [])
+            .map(layer => {
+                if (!layer) return layer;
+                layer.id = _makeUniqueId(layer.type || 'layer');
+                if (layer.groupId) {
+                    if (!groupMap[layer.groupId]) groupMap[layer.groupId] = _makeUniqueId('group');
+                    layer.groupId = groupMap[layer.groupId];
+                } else {
+                    layer.groupId = null;
+                }
+                // 复制品默认可编辑；需要保留锁定时可传 options.keepLocked
+                if (!options || !options.keepLocked) layer.locked = false;
+                return layer;
+            });
+
+        const auto = source._autoPageNumbers !== false;
+        clone._autoPageNumbers = auto;
+
+        this.pages.splice(sourceIndex + 1, 0, clone);
+        this._renumberPlanPages();
+        // 通用“第 N 页”标题在复制后改成新页序号，避免出现多个“第 1 页 副本”
+        if (/^第\s*\d+\s*页/.test(cleanTitle)) {
+            clone.title = '第 ' + clone._planPageNo + ' 页 副本';
+        }
+
+        this.currentPageId = clone.id;
+        this.selectedLayerId = null;
+        this.selectedLayerIds = [];
+        this.editingLayerId = null;
+
+        let pageNumbers = null;
+        if (PN && typeof PN.refresh === 'function') {
+            const planKey = this._planKeyOf(clone);
+            const planPages = this.pages.filter(page => this._planKeyOf(page) === planKey);
+            pageNumbers = PN.refresh(planPages, { enabled: auto });
+        }
+        this._renumberPlanPages();
+        this.saveState();
+
+        return {
+            ok: true,
+            newPageId: clone.id,
+            page: clone,
+            total: this.pages.length,
+            pageNo: clone._planPageNo,
+            pageCount: clone._planPageCount,
+            enabled: auto,
+            pageNumbers
+        };
+    }
+
+    deletePage(pageId) {
+        if (!Array.isArray(this.pages) || this.pages.length <= 1) {
+            return { ok: false, reason: '至少保留一页' };
+        }
+        const index = this.pages.findIndex(page => page && page.id === pageId);
+        if (index < 0) return { ok: false, reason: '页面不存在' };
+        const page = this.pages[index];
+        const key = this._planKeyOf(page);
+        const auto = page._autoPageNumbers !== false;
+        const wasCurrent = this.currentPageId === page.id;
+
+        this.pages.splice(index, 1);
+        this._renumberPlanPages();
+
+        if (wasCurrent) {
+            const next = this.pages[Math.min(index, this.pages.length - 1)];
+            this.currentPageId = next.id;
+            this.selectedLayerId = (next.layers && next.layers[0]) ? next.layers[0].id : null;
+            this.selectedLayerIds = this.selectedLayerId ? [this.selectedLayerId] : [];
+            this.editingLayerId = null;
+        }
+
+        const PN = (typeof PageNumbers !== 'undefined') ? PageNumbers
+            : (typeof window !== 'undefined' ? window.PageNumbers : null);
+        let pageNumbers = null;
+        if (PN && typeof PN.refresh === 'function') {
+            const planPages = this.pages.filter(page => this._planKeyOf(page) === key);
+            if (planPages.length) pageNumbers = PN.refresh(planPages, { enabled: auto });
+        }
+        this._renumberPlanPages();
+        this.saveState();
+
+        return {
+            ok: true,
+            currentPageId: this.currentPageId,
+            total: this.pages.length,
+            enabled: auto,
+            pageNumbers
+        };
+    }
+
+
 
     switchPage(pageId) {
         this.currentPageId = pageId;

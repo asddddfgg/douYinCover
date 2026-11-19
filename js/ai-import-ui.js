@@ -1363,6 +1363,18 @@ const AiImportUI = (function () {
             el.addEventListener('click', fn);
         };
 
+        // ★ 新增：每一轮新粘贴前，清空上一轮遗留的方案缓存
+        function resetAiSession() {
+            _lastChosenSpec = null;
+            _lastSpecInputSnapshot = '';
+            window.__aiChosen = false;
+            window.__aiApplied = false;
+            window.__aiPlansCache = {};
+            window.__currentActivePlanLabel = null;
+        }
+
+
+
         // ===== Stepper 状态机 =====
         const stepsEl = document.getElementById('ai-stepper');
         const nodes = {
@@ -1506,9 +1518,7 @@ const AiImportUI = (function () {
             // 粘贴即检测
             specTa.addEventListener('paste', () => {
                 setTimeout(() => {
-                    _lastChosenSpec = null;
-                    window.__aiChosen = false;
-                    window.__aiApplied = false;
+                    resetAiSession();
                     refreshStepper();
                 }, 50);
                 // ✅ 粘贴 ≥2 份即自动应用三方案（防抖 500ms，等 paste 数据写完）
@@ -1532,13 +1542,13 @@ const AiImportUI = (function () {
             if (ta) ta.value = '';
             if (typeof saveChunkDraft === 'function') saveChunkDraft('');
             window.__aiCopied = false;
-            window.__aiApplied = false;
+            resetAiSession();
             refreshStepper();
         });
         bind('ai-clear-3', () => {
             const ta = document.getElementById('ai-spec-input');
             if (ta) ta.value = '';
-            window.__aiApplied = false;
+            resetAiSession();
             refreshStepper();
         });
 
@@ -1565,10 +1575,7 @@ const AiImportUI = (function () {
             // ✅ 语义1：点②代表开始新一轮，清空上一轮的 JSON 与选择状态
             const specTaForReset = document.getElementById('ai-spec-input');
             if (specTaForReset) specTaForReset.value = '';
-            _lastChosenSpec = null;
-            _lastSpecInputSnapshot = '';
-            window.__aiChosen = false;
-            window.__aiApplied = false;
+            resetAiSession();
             const statusBar = document.getElementById('ai-status-bar');
             if (statusBar) {
                 statusBar.textContent = '✅ 提示词已复制（' + full.length + ' 字符）。已打开 DeepSeek，直接 Ctrl+V 粘贴，然后把它的回复粘到 ③';

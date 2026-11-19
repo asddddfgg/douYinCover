@@ -5917,35 +5917,12 @@ window.buildMinimalPrompt = buildMinimalPrompt;
    ============================================================ */
 function duplicateCurrentPage(options) {
     options = options || {};
-    if (!window.state) return { ok: false, reason: 'state 未就绪' };
-    const cur = state.getCurrentPage && state.getCurrentPage();
-    if (!cur) return { ok: false, reason: '当前页不存在' };
-
-    const newId = 'page-copy-' + Date.now();
-    const copy = JSON.parse(JSON.stringify(cur));
-    copy.id = newId;
-    copy.title = (copy.title || '页') + ' 副本';
-    // 图层 id 全部重新生成，groupId 全部清空（避免组关系跨页错乱）
-    copy.layers = (copy.layers || []).map(l => {
-        const clone = Object.assign({}, l);
-        clone.id = (l.type || 'layer') + '-' + Date.now() + '-' + Math.floor(Math.random() * 1000);
-        clone.groupId = null;
-        clone.locked = false;
-        return clone;
-    });
-
-    const insertAt = (options.insertAfterCurrent !== false)
-        ? (state.pages.indexOf(cur) + 1)
-        : state.pages.length;
-    state.pages.splice(insertAt, 0, copy);
-    state.currentPageId = newId;
-    state.selectedLayerId = null;
-    state.selectedLayerIds = [];
-    state.editingLayerId = null;
-
-    if (state.history && typeof state.history.record === 'function') state.history.record();
-    if (typeof renderAll === 'function') renderAll();
-    return { ok: true, newPageId: newId, pagesCount: state.pages.length };
+    if (!window.state || typeof state.duplicatePage !== 'function') {
+        return { ok: false, reason: '页面复制模块未就绪' };
+    }
+    const r = state.duplicatePage(options.pageId || state.currentPageId, options);
+    if (r && r.ok && typeof renderAll === 'function') renderAll();
+    return r;
 }
 window.duplicateCurrentPage = duplicateCurrentPage;
 
