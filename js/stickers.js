@@ -17,6 +17,16 @@ function svg(inner, viewBox = '0 0 24 24') {
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svgStr);
 }
 
+// 旧项目里可能保存了 Twemoji 远程地址；统一改成本地文件，离线时不再请求网络。
+const LOCAL_TWEMOJI_BASE = 'vendor/twemoji/72x72/';
+function localizeStickerSrc(src) {
+    if (!src || typeof src !== 'string') return src;
+    const match = src.match(/\/twemoji(?:@[^/]+)?\/[^?#]*\/72x72\/([^/?#]+\.png)/i);
+    if (!match) return src;
+    return LOCAL_TWEMOJI_BASE + match[1];
+}
+window.localizeStickerSrc = localizeStickerSrc;
+
 const STICKER_LIBRARY = {
     emoji: {
         name: '表情', icon: '😀', type: 'emoji',
@@ -101,55 +111,55 @@ const STICKER_LIBRARY = {
     pngStickers: {
         name: 'PNG', icon: '🖼', type: 'image',
         items: [
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f525.png', k: '火焰 热门' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a5.png', k: '爆炸' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2728.png', k: '闪光' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2b50.png', k: '星星' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f31f.png', k: '发光星星' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/26a1.png', k: '闪电' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f389.png', k: '派对礼花' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f38a.png', k: '彩带' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f381.png', k: '礼物' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f388.png', k: '气球' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f44d.png', k: '赞 点赞' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f44f.png', k: '鼓掌' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f3c6.png', k: '奖杯' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f947.png', k: '金牌' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4af.png', k: '100分' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f48e.png', k: '钻石' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f451.png', k: '皇冠' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2764.png', k: '红心' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f494.png', k: '心碎' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f495.png', k: '两颗心' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f496.png', k: '闪亮的心' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f600.png', k: '大笑' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f602.png', k: '笑哭' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f60d.png', k: '花痴' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f60e.png', k: '酷' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f62d.png', k: '大哭' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f621.png', k: '生气' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f631.png', k: '惊恐' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f914.png', k: '思考' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f44c.png', k: 'OK' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/27a1.png', k: '右箭头' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2b05.png', k: '左箭头' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2b06.png', k: '上箭头' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2b07.png', k: '下箭头' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f449.png', k: '右指' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f448.png', k: '左指' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f447.png', k: '下指' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f446.png', k: '上指' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2705.png', k: '对勾 完成' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/274c.png', k: '叉 错误' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2757.png', k: '感叹号' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/2753.png', k: '问号' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4a1.png', k: '灯泡 灵感' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4cc.png', k: '图钉' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f4cd.png', k: '圆形图钉' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f517.png', k: '链接' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/0031-20e3.png', k: '1️⃣ 数字一' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/0032-20e3.png', k: '2️⃣ 数字二' },
-            { c: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/0033-20e3.png', k: '3️⃣ 数字三' }
+            { c: 'vendor/twemoji/72x72/1f525.png', k: '火焰 热门' },
+            { c: 'vendor/twemoji/72x72/1f4a5.png', k: '爆炸' },
+            { c: 'vendor/twemoji/72x72/2728.png', k: '闪光' },
+            { c: 'vendor/twemoji/72x72/2b50.png', k: '星星' },
+            { c: 'vendor/twemoji/72x72/1f31f.png', k: '发光星星' },
+            { c: 'vendor/twemoji/72x72/26a1.png', k: '闪电' },
+            { c: 'vendor/twemoji/72x72/1f389.png', k: '派对礼花' },
+            { c: 'vendor/twemoji/72x72/1f38a.png', k: '彩带' },
+            { c: 'vendor/twemoji/72x72/1f381.png', k: '礼物' },
+            { c: 'vendor/twemoji/72x72/1f388.png', k: '气球' },
+            { c: 'vendor/twemoji/72x72/1f44d.png', k: '赞 点赞' },
+            { c: 'vendor/twemoji/72x72/1f44f.png', k: '鼓掌' },
+            { c: 'vendor/twemoji/72x72/1f3c6.png', k: '奖杯' },
+            { c: 'vendor/twemoji/72x72/1f947.png', k: '金牌' },
+            { c: 'vendor/twemoji/72x72/1f4af.png', k: '100分' },
+            { c: 'vendor/twemoji/72x72/1f48e.png', k: '钻石' },
+            { c: 'vendor/twemoji/72x72/1f451.png', k: '皇冠' },
+            { c: 'vendor/twemoji/72x72/2764.png', k: '红心' },
+            { c: 'vendor/twemoji/72x72/1f494.png', k: '心碎' },
+            { c: 'vendor/twemoji/72x72/1f495.png', k: '两颗心' },
+            { c: 'vendor/twemoji/72x72/1f496.png', k: '闪亮的心' },
+            { c: 'vendor/twemoji/72x72/1f600.png', k: '大笑' },
+            { c: 'vendor/twemoji/72x72/1f602.png', k: '笑哭' },
+            { c: 'vendor/twemoji/72x72/1f60d.png', k: '花痴' },
+            { c: 'vendor/twemoji/72x72/1f60e.png', k: '酷' },
+            { c: 'vendor/twemoji/72x72/1f62d.png', k: '大哭' },
+            { c: 'vendor/twemoji/72x72/1f621.png', k: '生气' },
+            { c: 'vendor/twemoji/72x72/1f631.png', k: '惊恐' },
+            { c: 'vendor/twemoji/72x72/1f914.png', k: '思考' },
+            { c: 'vendor/twemoji/72x72/1f44c.png', k: 'OK' },
+            { c: 'vendor/twemoji/72x72/27a1.png', k: '右箭头' },
+            { c: 'vendor/twemoji/72x72/2b05.png', k: '左箭头' },
+            { c: 'vendor/twemoji/72x72/2b06.png', k: '上箭头' },
+            { c: 'vendor/twemoji/72x72/2b07.png', k: '下箭头' },
+            { c: 'vendor/twemoji/72x72/1f449.png', k: '右指' },
+            { c: 'vendor/twemoji/72x72/1f448.png', k: '左指' },
+            { c: 'vendor/twemoji/72x72/1f447.png', k: '下指' },
+            { c: 'vendor/twemoji/72x72/1f446.png', k: '上指' },
+            { c: 'vendor/twemoji/72x72/2705.png', k: '对勾 完成' },
+            { c: 'vendor/twemoji/72x72/274c.png', k: '叉 错误' },
+            { c: 'vendor/twemoji/72x72/2757.png', k: '感叹号' },
+            { c: 'vendor/twemoji/72x72/2753.png', k: '问号' },
+            { c: 'vendor/twemoji/72x72/1f4a1.png', k: '灯泡 灵感' },
+            { c: 'vendor/twemoji/72x72/1f4cc.png', k: '图钉' },
+            { c: 'vendor/twemoji/72x72/1f4cd.png', k: '圆形图钉' },
+            { c: 'vendor/twemoji/72x72/1f517.png', k: '链接' },
+            { c: 'vendor/twemoji/72x72/0031-20e3.png', k: '1️⃣ 数字一' },
+            { c: 'vendor/twemoji/72x72/0032-20e3.png', k: '2️⃣ 数字二' },
+            { c: 'vendor/twemoji/72x72/0033-20e3.png', k: '3️⃣ 数字三' }
         ]
     },
     svg: {
@@ -453,7 +463,7 @@ const AssetRegistry = (function () {
 
       return raw;
     }
-    return asset.data || '';
+    return localizeStickerSrc(asset.data || '');
   }
 
   // ============================================================

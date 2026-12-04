@@ -38,8 +38,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 type: 'text',
                 content: '双击插入光标编辑文本',
                 fontSize: '20px',
-                fontFamily: 'sans-serif',
-                color: '#ffffff',
+                fontFamily: 'Xiaolai-Regular',
+                color: '#000000',
                 bgColor: 'transparent',
                 bold: false, italic: false, underline: false, strike: false,
                 align: 'left', vertical: false,
@@ -1379,6 +1379,7 @@ if (bgBoxEffectId) {
 
         if (_isImg) {
         let src = layer.content;
+        if (window.localizeStickerSrc) src = window.localizeStickerSrc(src);
         if (src && src.startsWith('<svg')) {
                 src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
             }
@@ -1499,8 +1500,10 @@ if (bgBoxEffectId) {
                 const fn = (window.EXPORT && window.EXPORT.exportElementToPNG) || window.exportElementToPNG;
                 if (fn && canvasEl) {
                     if (typeof showBgToast === 'function') showBgToast('正在导出…');
-                    fn(canvasEl, `${page.title}.png`, 3).then(() => {
-                        if (typeof showBgToast === 'function') showBgToast('导出成功 ✓');
+                    fn(canvasEl, `${page.title}.png`, 2).then((ok) => {
+                        if (typeof showBgToast === 'function') {
+                            showBgToast(ok ? '导出成功 ✓' : '导出失败，请重试');
+                        }
                     });
                 }
             }

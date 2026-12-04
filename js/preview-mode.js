@@ -6,6 +6,7 @@ const PreviewMode = (function () {
     let active = false;
     let currentIndex = 0;
     let inited = false;
+    let closeHook = null;
 
     function renderStage() {
         const stage = document.getElementById('preview-stage');
@@ -37,8 +38,9 @@ const PreviewMode = (function () {
         if (indicator) indicator.textContent = (currentIndex + 1) + ' / ' + pages.length;
     }
 
-    function open() {
+    function open(options) {
         if (!window.state || !state.pages) return;
+        closeHook = (options && typeof options.onClose === 'function') ? options.onClose : null;
         const idx = state.pages.findIndex(p => p.id === state.currentPageId);
         currentIndex = idx >= 0 ? idx : 0;
         const overlay = document.getElementById('preview-overlay');
@@ -51,6 +53,15 @@ const PreviewMode = (function () {
         const overlay = document.getElementById('preview-overlay');
         if (overlay) overlay.style.display = 'none';
         active = false;
+        const hook = closeHook;
+        closeHook = null;
+        if (hook) {
+            try { hook(); } catch (e) { console.warn('[PreviewMode] close hook 失败', e); }
+        }
+    }
+
+    function setCloseHook(fn) {
+        closeHook = typeof fn === 'function' ? fn : null;
     }
 
     function next() {
@@ -89,7 +100,7 @@ const PreviewMode = (function () {
         console.log('[PreviewMode] 初始化完成');
     }
 
-    return { init, open, close, next, prev, isActive: () => active };
+    return { init, open, close, next, prev, setCloseHook, isActive: () => active };
 })();
 
 window.PreviewMode = PreviewMode;

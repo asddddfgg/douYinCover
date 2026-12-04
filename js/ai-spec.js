@@ -3222,14 +3222,14 @@ async function autoExportAfterApply(scope) {
         const idx = pages.findIndex(x => x.id === p.id);
         const name = '龙蛇变_第' + (idx + 1) + '页_' + Date.now() + '.png';
         try {
-            const ok = await exportElementToPNG(canvasNode, name, 3);
+            const ok = await exportElementToPNG(canvasNode, name, 3, { silent: true });
             if (ok) success++; else fail++;
         } catch (e) {
             fail++;
             if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 自动导出单页失败', e);
         }
         if (target.length > 1) {
-            await new Promise(r => setTimeout(r, 400));
+            await new Promise(r => setTimeout(r, 80));
         }
     }
     return { ok: fail === 0, success, fail, total: target.length };
@@ -6266,9 +6266,9 @@ window.loadAiSessionState = loadAiSessionState;
 function listAiQuickActions() {
     return [
         { group: 'AI 入口', items: [
-            { label: '一键生成提示词', hint: '原文 + 契约拼好复制到剪贴板，并打开 DeepSeek' },
+            { label: '复制提示词', hint: '原文 + 契约拼好复制到剪贴板；不会自动打开网页' },
             { label: '复制契约 / 简洁契约', hint: '只复制契约（不含原文），手动拼提示词' },
-            { label: '打开 DeepSeek', hint: '独立窗口弹出 DeepSeek 网页，免费账号可登录' }
+            { label: '打开 AI', hint: '打开当前选中的 AI 网页；网页来源可在高级选项管理' }
         ]},
         { group: '离线兜底（不依赖 AI）', items: [
             { label: '离线全自动', hint: '原文 → 生成多页封面 → 应用（可选导出）' },
@@ -9007,7 +9007,7 @@ function suggestNextActions(options) {
 
     // 1. 完全空白
     if (!textLayers.length && pages.length <= 1) {
-        items.push({ action: 'paste-and-run', label: '从空白开始', hint: '粘贴原文，点「一键生成提示词」', buttonId: 'ai-one-click' });
+        items.push({ action: 'paste-and-run', label: '从空白开始', hint: '粘贴原文，点「复制提示词」', buttonId: 'ai-one-click' });
         items.push({ action: 'nonai', label: '无 AI 极速通道', hint: '不用 AI 也能生成封面', buttonId: 'ai-quick-nonai' });
         items.push({ action: 'onboarding', label: '查看使用引导', hint: '4 步教你从 0 到 1', buttonId: 'ai-onboarding' });
         return { ok: true, items };

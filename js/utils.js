@@ -87,20 +87,35 @@ window.Utils = (function () {
     // ---------- 2. 剪贴板 ----------
     const clipboard = {
         copy(text) {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                return navigator.clipboard.writeText(text).catch(() => clipboard._fallback(text));
+            // file:// 不是安全上下文，Chrome 会对 navigator.clipboard 弹
+            // “查看/修改剪贴板”权限框；直接走用户手势内的旧式复制，避免弹窗。
+            let isFile = false;
+            try { isFile = String(window.location && window.location.protocol || '') === 'file:'; } catch (e) {}
+            if (isFile) {
+                return clipboard._fallback(text)
+                    ? Promise.resolve()
+                    : Promise.reject(new Error('浏览器拒绝复制，请手动 Ctrl+C'));
             }
-            clipboard._fallback(text);
-            return Promise.resolve();
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(text).catch(() => {
+                    if (clipboard._fallback(text)) return;
+                    throw new Error('浏览器拒绝复制，请手动 Ctrl+C');
+                });
+            }
+            if (clipboard._fallback(text)) return Promise.resolve();
+            return Promise.reject(new Error('浏览器拒绝复制，请手动 Ctrl+C'));
         },
         _fallback(text) {
             const ta = document.createElement('textarea');
             ta.value = text;
             ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
             document.body.appendChild(ta);
+            ta.focus();
             ta.select();
-            try { document.execCommand('copy'); } catch (e) {}
+            let ok = false;
+            try { ok = document.execCommand('copy'); } catch (e) {}
             document.body.removeChild(ta);
+            return !!ok;
         }
     };
 

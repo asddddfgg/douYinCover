@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>抖音爆款封面设计器 (Canva Ultimate Pro)</title>
     <link rel="stylesheet" href="style.css">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <link rel="stylesheet" href="vendor/font-awesome.min.css">
+    <script src="vendor/html2canvas.min.js"></script>
     <style>
         /* 提取的内联样式：用于统一管理频繁出现的按钮布局 */
         .btn-full { width: 100%; justify-content: center; font-size: 11px; }
@@ -586,8 +586,15 @@
             <div class="export-section">
                 <div class="export-section-title">导出分辨率</div>
                 <label class="export-radio"><input type="radio" name="export-scale" value="1"> 1x（360×640）</label>
-                <label class="export-radio"><input type="radio" name="export-scale" value="2"> 2x（720×1280）</label>
-                <label class="export-radio"><input type="radio" name="export-scale" value="3" checked> 3x（1080×1920）</label>
+                <label class="export-radio"><input type="radio" name="export-scale" value="2" checked> 2x（720×1280）</label>
+                <label class="export-radio"><input type="radio" name="export-scale" value="3"> 3x（1080×1920）</label>
+            </div>
+            <div class="export-section" id="export-folder-section">
+                <div class="export-section-title">多页保存文件夹</div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span id="export-folder-name" style="font-size:11px;opacity:.8;flex:1;min-width:120px;">未选择，首次多页导出时选择</span>
+                    <button id="export-folder-change" class="btn btn-mini" type="button">选择/更换</button>
+                </div>
             </div>
             <div class="export-panel-actions">
                 <button id="export-panel-cancel" class="btn">取消</button>
@@ -638,6 +645,8 @@
     <script src="js/projects.js"></script>
     <script src="js/app.js"></script>
     <script src="js/exporter.js"></script>
+    <script src="js/native-export-bundle.js"></script>
+    <script src="js/native-export-client.js"></script>
     <script src="js/effect-params-panel.js"></script>
     <script src="js/font-manager.js"></script>
     <script src="js/background-engine.js"></script>
@@ -668,6 +677,7 @@
     <script src="js/ai-v2-schema.js"></script>
     <script src="js/ai-v2-validator.js"></script>
     <script src="js/ai-v2-adapter.js"></script>
+    <script src="js/ai-sources.js"></script>
     <script src="js/ai-import-ui.js"></script>
 <!-- 一键成图（本地设计引擎，纯函数核心 + 浏览器面板；无外部 AI 依赖） -->
 <script src="js/auto-design-core.js"></script>
@@ -678,6 +688,16 @@
 <script src="js/rich-text-runs.js"></script>
 <script src="js/effect-stack.js"></script>
 <script src="js/effect-prefs.js"></script>
+<script src="js/style-pack-store.js"></script>
+<script src="js/style-pack-evolve.js"></script>
+<script src="js/style-pack-policy.js"></script>
+<script src="js/style-pack-candidates.js"></script>
+<script src="js/style-pack-ai.js"></script>
+<script src="js/style-pack-generator.js"></script>
+<script src="js/style-pack-tryon.js"></script>
+<script src="js/style-pack-page.js"></script>
+<script src="js/style-pack-monitor.js"></script>
+<script src="js/style-pack-ui.js"></script>
 <script src="js/layer-inspector.js"></script>
 <script src="js/auto-design-ui.js"></script>
 </body>

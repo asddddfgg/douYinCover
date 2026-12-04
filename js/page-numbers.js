@@ -18,7 +18,7 @@
 
   var DEFAULTS = {
     y: 562, height: 16, x: 28, width: 304,
-    fontSize: 12, opacity: 0.5, color: '#292B27', fontFamily: 'sans-serif',
+    fontSize: 12, opacity: 0.5, color: '#000000', fontFamily: 'Xiaolai-Regular',
     align: 'right', letterSpacing: 1, lineHeight: 1.1
   };
 

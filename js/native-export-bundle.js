@@ -1,0 +1,236 @@
+/* ============================================================
+   native-export-bundle.js
+   只负责把当前项目快照和本次引用资源收集成可传输 bundle。
+   不渲染、不改图层结构、不生成特效/背景/字体。
+   ============================================================ */
+(function (w) {
+  const VERSION = 1;
+  const cloneJson = (v) => JSON.parse(JSON.stringify(v == null ? null : v));
+
+  function dataLength(data) {
+    return String(data || '').length;
+  }
+  function fingerprint(data) {
+    const s = String(data || '');
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16);
+  }
+  function resourceKey(prefix, id, data) {
+    return prefix + ':' + id + ':' + dataLength(data) + ':' + fingerprint(data);
+  }
+
+  function getFontMetaList() {
+    try {
+      return JSON.parse(w.localStorage.getItem('douyin_cover_custom_fonts') || '[]');
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function cleanFamily(name) {
+    return String(name || '').replace(/^['"]|['"]$/g, '').trim();
+  }
+  function findFontMeta(family, list) {
+    const raw = cleanFamily(family);
+    if (!raw) return null;
+    return list.find(x => {
+      const a = cleanFamily(x.displayName);
+      const b = cleanFamily(x.fontName);
+      return raw === a || raw === b;
+    }) || null;
+  }
+
+  async function getAsset(id) {
+    if (!id || !w.AssetRegistry || typeof w.AssetRegistry.get !== 'function') return null;
+    try { return await w.AssetRegistry.get(id); } catch (e) { return null; }
+  }
+
+  async function buildNativeExportBundle(options) {
+    options = options || {};
+    const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
+    const appState = (typeof state !== 'undefined') ? state : w.state;
+    const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
+    const pages = cloneJson(pageIds ? allPages.filter(p => pageIds.includes(p.id)) : allPages);
+    const background = cloneJson(appState && appState.background ? appState.background : {});
+    const missing = [];
+    const warnings = [];
+    const usedFamilies = new Set();
+    const usedAssetIds = new Set();
+    const usedEffectIds = new Set();
+
+    for (const page of pages) {
+      for (const layer of (page.layers || [])) {
+        if (!layer) continue;
+        if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
+        if (layer.assetId && (!layer.content || /^(blob:|https?:)/i.test(String(layer.content)))) usedAssetIds.add(layer.assetId);
+        if (!layer.assetId && layer.content && /^blob:/i.test(String(layer.content))) {
+          missing.push({ kind: 'asset', assetId: '(blob-url)', reason: '贴纸/图片只有 blob URL，缺少可传输资产' });
+        }
+        if (layer.backdrop && layer.backdrop.type === 'custom' && layer.backdrop.customId != null) {
+          usedAssetIds.add('backdrop:' + layer.backdrop.customId);
+        }
+        if (layer.effectClass) usedEffectIds.add(layer.effectClass);
+        if (Array.isArray(layer.effectClasses)) layer.effectClasses.forEach(x => usedEffectIds.add(x));
+      }
+    }
+    if (background && background.customImageId != null && (!background.imageUrl || /^(blob:|https?:)/i.test(String(background.imageUrl)))) {
+      usedAssetIds.add('bgImage:' + background.customImageId);
+    }
+    const fontMeta = getFontMetaList();
+    const brandFonts = (typeof BrandManager !== 'undefined' && BrandManager.data && Array.isArray(BrandManager.data.fonts)) ? BrandManager.data.fonts : [];
+    const fontEntries = new Map();
+    for (const family of usedFamilies) {
+      const meta = findFontMeta(family, fontMeta) || brandFonts.find(x => x && x.name && cleanFamily(x.name) === cleanFamily(family)) || null;
+      if (!meta || !meta.assetId) {
+        if (w.__loadedCustomFonts && w.__loadedCustomFonts[family]) {
+          missing.push({ kind: 'font', family, reason: '字体已在页面加载，但找不到可传输的 assetId' });
+        }
+        continue;
+      }
+      const existing = fontEntries.get(meta.assetId);
+      if (existing) {
+        for (const alias of [family, meta.displayName, meta.fontName]) {
+          const clean = cleanFamily(alias);
+          if (clean && !existing.aliases.includes(clean)) existing.aliases.push(clean);
+        }
+        continue;
+      }
+      const asset = await getAsset(meta.assetId);
+      if (!asset || !asset.data || !dataLength(asset.data)) {
+        missing.push({ kind: 'font', family, assetId: meta.assetId, reason: '字体资产为空或不存在' });
+        continue;
+      }
+      fontEntries.set(meta.assetId, {
+        family: cleanFamily(family),
+        aliases: [family, meta.displayName, meta.fontName].map(cleanFamily).filter((x, i, a) => x && a.indexOf(x) === i),
+        assetId: meta.assetId,
+        data: asset.data,
+        dataLength: dataLength(asset.data),
+        cacheKey: resourceKey('font', meta.assetId, asset.data)
+      });
+    }
+    const fonts = Array.from(fontEntries.values());
+
+    const assets = [];
+    for (const id of usedAssetIds) {
+      if (String(id).startsWith('backdrop:') || String(id).startsWith('bgImage:')) continue;
+      const asset = await getAsset(id);
+      if (!asset || !asset.data) {
+        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在' });
+        continue;
+      }
+      assets.push({ id: asset.id, type: asset.type, name: asset.name || '', data: asset.data, cacheKey: resourceKey('asset', asset.id, asset.data) });
+    }
+
+    const backdrops = [];
+    for (const id of usedAssetIds) {
+      if (!String(id).startsWith('backdrop:')) continue;
+      const customId = String(id).slice('backdrop:'.length);
+      let item = null;
+      try {
+        if (typeof BackdropDB !== 'undefined') item = await BackdropDB.getBackdropById(Number(customId));
+      } catch (e) {}
+      if (!item || !item.dataUrl) {
+        missing.push({ kind: 'backdrop', customId, reason: '自定义底衬不存在' });
+        continue;
+      }
+      backdrops.push({ customId: Number(customId), name: item.name || '', dataUrl: item.dataUrl, isMask: !!item.isMask, cacheKey: resourceKey('backdrop', customId, item.dataUrl) });
+    }
+
+    const backgroundImages = [];
+    const bgImageKeys = new Set();
+    async function resolveBgImage(bg) {
+      if (!bg || bg.customImageId == null) return;
+      if (bg.imageUrl && !/^(blob:|https?:)/i.test(String(bg.imageUrl))) return;
+      const rawId = bg.customImageId;
+      const key = String(rawId);
+      let item = null;
+      let assetId = null;
+      if (key.startsWith('bgImage-')) assetId = key;
+      else {
+        try {
+          const map = JSON.parse(w.localStorage.getItem('douyin_bgimage_asset_map') || '{}');
+          assetId = map[key] || null;
+        } catch (e) {}
+      }
+      if (assetId) {
+        const asset = await getAsset(assetId);
+        if (asset && asset.data) item = { dataUrl: asset.data, name: asset.name || '' };
+      }
+      if (!item && /^\d+$/.test(key)) {
+        try {
+          if (w.BGImageDB && typeof w.BGImageDB.getImageById === 'function') {
+            item = await w.BGImageDB.getImageById(Number(key));
+          }
+        } catch (e) {}
+      }
+      if (!item || !item.dataUrl) {
+        missing.push({ kind: 'backgroundImage', customImageId: rawId, reason: '背景图片不存在' });
+        return;
+      }
+      if (!bgImageKeys.has(key)) {
+        bgImageKeys.add(key);
+        backgroundImages.push({ customImageId: rawId, dataUrl: item.dataUrl, cacheKey: resourceKey('bgImage', key, item.dataUrl) });
+      }
+      bg.imageUrl = item.dataUrl;
+      bg.type = 'image';
+    }
+    await resolveBgImage(background);
+    for (const page of pages) await resolveBgImage(page.bg);
+
+    let effectList = (typeof getAllEffectsMaster === 'function') ? getAllEffectsMaster() : (typeof w.getAllEffectsMaster === 'function' ? w.getAllEffectsMaster() : []);
+    if (usedEffectIds.size && effectList.every(e => !e || !usedEffectIds.has(e.id)) && w.EffectsDB && typeof w.EffectsDB.getAllEffects === 'function') {
+      try {
+        const dbList = await w.EffectsDB.getAllEffects();
+        if (Array.isArray(dbList) && dbList.length) {
+          w.__effectsCustomListCache = dbList;
+          effectList = (typeof getAllEffectsMaster === 'function') ? getAllEffectsMaster() : dbList;
+        }
+      } catch (e) {}
+    }
+    const rawEffectFallbacks = [
+      ...(typeof DEFAULT_ART_EFFECTS !== 'undefined' ? DEFAULT_ART_EFFECTS : []),
+      ...(Array.isArray(w.__effectsCustomListCache) ? w.__effectsCustomListCache : [])
+    ];
+    const effects = [];
+    for (const id of usedEffectIds) {
+      if (!id) continue;
+      const eff = effectList.find(x => x && x.id === id) || rawEffectFallbacks.find(x => x && x.id === id);
+      if (!eff) {
+        missing.push({ kind: 'effect', effectId: id, reason: '自定义/内置特效不存在' });
+        continue;
+      }
+      effects.push({
+        id: eff.id,
+        name: eff.name || '',
+        template: eff.template || '',
+        css: eff.css || '',
+        params: cloneJson(eff.params || {})
+      });
+    }
+
+    return {
+      version: VERSION,
+      createdAt: new Date().toISOString(),
+      projectId: (w.ProjectManager && w.ProjectManager.getCurrentId) ? w.ProjectManager.getCurrentId() : null,
+      projectName: (w.ProjectManager && w.ProjectManager.getName) ? w.ProjectManager.getName() : '未命名项目',
+      brand: (typeof BrandManager !== 'undefined' && BrandManager && BrandManager.data) ? cloneJson(BrandManager.data) : null,
+      pageIds: pages.map(p => p.id),
+      background,
+      pages,
+      fonts,
+      assets,
+      backdrops,
+      backgroundImages,
+      effects,
+      missing,
+      warnings
+    };
+  }
+
+  w.buildNativeExportBundle = buildNativeExportBundle;
+})(window);

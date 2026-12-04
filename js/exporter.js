@@ -32,6 +32,7 @@ function _needsRasterize(effectClass) {
     if (c.includes('background-clip: text') || c.includes('-webkit-background-clip: text')) return true;
     if (c.includes('-webkit-text-fill-color')) return true;
     if (c.includes('-webkit-text-stroke')) return true;
+    if (/(^|;|\s)text-shadow\s*:/.test(c)) return true;
     if (/(^|;|\s)animation\s*:/.test(c)) return true;
     if (/(^|;|\s)filter\s*:/.test(c)) return true;
     if (c.includes('backdrop-filter')) return true;
@@ -48,6 +49,12 @@ function _parseEffectStyle(effectClass, computedStyle) {
     const out = { fill: cs.color || '#ffffff', stroke: null, strokeWidth: 0, shadow: null, backgroundGradient: null };
     const ts = cs.textShadow;
     if (ts && ts !== 'none') out.shadow = ts;
+    // 自定义特效/描边不一定在固定 id 表里，优先使用浏览器实际计算出的描边值。
+    const computedStrokeWidth = parseFloat(cs.webkitTextStrokeWidth) || 0;
+    if (computedStrokeWidth > 0) {
+        out.stroke = cs.webkitTextStrokeColor || out.fill;
+        out.strokeWidth = computedStrokeWidth;
+    }
     if (/^my_custom_eff_2[6-9]$/.test(effectClass) || effectClass === 'my_custom_eff_30') {
         const strokeMap = {
             my_custom_eff_26: { color: '#000', width: 1 },
@@ -165,6 +172,8 @@ function _drawTextToDataUrl(el, layerStyle) {
     const mctx = measureCanvas.getContext('2d');
     const fontStr = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
     mctx.font = fontStr;
+    const shadowList = _parseTextShadowList(layerStyle.shadow, cs.color)
+        .concat(_parseFilterShadows(cs.filter, cs.color));
 
     function measureLineWidth(line) {
         const base = mctx.measureText(line).width;
@@ -180,12 +189,10 @@ function _drawTextToDataUrl(el, layerStyle) {
     const elW = Math.max(1, el.offsetWidth || 0);
     const elH = Math.max(1, el.offsetHeight || 0);
     let shadowPad = 0;
-    if (layerStyle.shadow) {
-        const firstShadow = layerStyle.shadow.split(/,(?![^(]*\))/)[0].trim();
-        const sm = firstShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px\s+(.+)/);
-        if (sm) shadowPad = Math.max(Math.abs(parseFloat(sm[1]) || 0), Math.abs(parseFloat(sm[2]) || 0)) + (parseFloat(sm[3]) || 0);
-    }
-    const pad = Math.ceil(8 + (layerStyle.strokeWidth || 0) * 2 + shadowPad);
+    shadowList.forEach(s => {
+        shadowPad = Math.max(shadowPad, Math.abs(s.x) + Math.abs(s.y) + s.blur);
+    });
+    const pad = Math.ceil((layerStyle.strokeWidth || 0) + shadowPad + 4); // Slightly more pad for safety but consistent
     const contentW = Math.max(elW, Math.ceil(maxWidth));
     const contentH = Math.max(elH, Math.ceil(lines.length * lineHeight));
     const canvasW = Math.ceil(contentW + pad * 2);
@@ -198,27 +205,40 @@ function _drawTextToDataUrl(el, layerStyle) {
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
 
+    // Ensure background matches DOM
     if (cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent') {
         ctx.fillStyle = cs.backgroundColor;
-        ctx.fillRect(0, 0, canvasW, canvasH);
+        ctx.fillRect(pad, pad, contentW, contentH); // Only fill the content area
     }
     ctx.font = fontStr;
     ctx.textBaseline = 'alphabetic';
     const fontMetrics = (function () {
         try { return mctx.measureText(lines[0] || '国'); } catch (e) { return null; }
     })();
-    const fontAscent = fontMetrics && isFinite(fontMetrics.fontBoundingBoxAscent)
+    
+    // Xiaolai-Regular specific baseline fix:
+    // Browser rendering of Xiaolai-Regular often has a different baseline offset 
+    // compared to standard fonts. We use fontBoundingBox if available, 
+    // otherwise fallback to a more aggressive ascent to lift the text.
+    const fontAscent = (fontMetrics && isFinite(fontMetrics.fontBoundingBoxAscent))
         ? fontMetrics.fontBoundingBoxAscent
         : (fontMetrics && isFinite(fontMetrics.actualBoundingBoxAscent)
-            ? fontMetrics.actualBoundingBoxAscent
-            : fontSize * 0.8);
-    const fontDescent = fontMetrics && isFinite(fontMetrics.fontBoundingBoxDescent)
+            ? fontMetrics.actualBoundingBoxAscent + (fontSize * 0.05) // Add slight lift
+            : fontSize * 0.85); // Slightly higher default ascent
+
+    const fontDescent = (fontMetrics && isFinite(fontMetrics.fontBoundingBoxDescent))
         ? fontMetrics.fontBoundingBoxDescent
         : (fontMetrics && isFinite(fontMetrics.actualBoundingBoxDescent)
             ? fontMetrics.actualBoundingBoxDescent
-            : fontSize * 0.2);
-    const halfLeading = (lineHeight - (fontAscent + fontDescent)) / 2;
-    const firstBaseline = pad + halfLeading + fontAscent;
+            : fontSize * 0.15);
+
+    // ROOT CAUSE FIX: DOM centers text within the lineHeight.
+    // To match this in Canvas, we must place the baseline at:
+    // Middle of the line (lineHeight / 2) + offset from middle to baseline.
+    // For standard fonts, the baseline is roughly (ascent - descent)/2 below the middle.
+    const middleToBaseline = (fontAscent - fontDescent) / 2;
+    const firstBaseline = pad + (lineHeight / 2) + middleToBaseline;
+    
     ctx.textAlign = 'left';
 
     let fillStyle = layerStyle.fill || cs.color || '#ffffff';
@@ -239,14 +259,7 @@ function _drawTextToDataUrl(el, layerStyle) {
     }
 
     if (layerStyle.shadow) {
-        const firstShadow = layerStyle.shadow.split(/,(?![^(]*\))/)[0].trim();
-        const sm = firstShadow.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px\s+(.+)/);
-        if (sm) {
-            ctx.shadowOffsetX = parseFloat(sm[1]);
-            ctx.shadowOffsetY = parseFloat(sm[2]);
-            ctx.shadowBlur = parseFloat(sm[3]);
-            ctx.shadowColor = sm[4];
-        }
+        // 每个 text-shadow 层后面单独绘制；真正的绘制在字符循环中完成。
     }
 
     lines.forEach((line, i) => {
@@ -259,6 +272,18 @@ function _drawTextToDataUrl(el, layerStyle) {
         const chars = Array.from(line);
         let charX = x;
         chars.forEach((ch, ci) => {
+            shadowList.forEach(s => {
+                ctx.shadowColor = s.color;
+                ctx.shadowOffsetX = s.x;
+                ctx.shadowOffsetY = s.y;
+                ctx.shadowBlur = s.blur;
+                ctx.fillStyle = fillStyle;
+                ctx.fillText(ch, charX, y);
+            });
+            ctx.shadowColor = 'transparent';
+            ctx.shadowOffsetX = 0;
+            ctx.shadowOffsetY = 0;
+            ctx.shadowBlur = 0;
             if (layerStyle.strokeWidth > 0) {
                 if (layerStyle.stroke) {
                     ctx.lineWidth = layerStyle.strokeWidth * 2;
@@ -389,7 +414,8 @@ function isBgBoxLayer(node) {
     const layerEl = node.closest('.canvas-layer');
     if (!layerEl) return false;
     const layerId = layerEl.dataset.id;
-    const layer = state.layers ? state.layers.find(l => l.id === layerId) : null;
+    const layer = (state.findLayerById ? state.findLayerById(layerId) : null) ||
+        (state.layers ? state.layers.find(l => l.id === layerId) : null);
     if (!layer || !layer.effectClass) return false;
     return _isBgBoxEffectClass(layer.effectClass);
 }
@@ -512,7 +538,9 @@ async function _rasterizeByOffscreenHtml2Canvas(originalNode, clonedNode) {
     }
     if (clonedNode && clonedNode.parentNode) {
         clonedNode.parentNode.replaceChild(img, clonedNode);
+        return _waitForImageLoad(img);
     }
+    return _waitForImageLoad(img);
 }
 
 console.log('[Exporter] module ready');
@@ -521,8 +549,36 @@ console.log('[Exporter] module ready');
 // ?4 ?A：_rasterizeTextNodeIntoClone / _rasterizeRiskyText / _invertCssColor
 // ============================================================
 
-function _rasterizeTextNodeIntoClone(originalNode, clonedNode, effectClass) {
-    if (!originalNode || !clonedNode) return Promise.resolve();
+function _waitForImageLoad(img) {
+    if (!img) return Promise.resolve();
+    if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+    return new Promise(resolve => {
+        let done = false;
+        let timer = null;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            resolve();
+        };
+        img.onload = finish;
+        img.onerror = finish;
+        timer = setTimeout(finish, 800);
+    });
+}
+
+function _copyTextStackingStyle(originalNode, img) {
+    if (!originalNode || !img) return;
+    const cs = window.getComputedStyle(originalNode);
+    const pos = cs.position && cs.position !== 'static' ? cs.position : 'relative';
+    // 必须保留原文字层的层叠位置：bgColor 的 .layer-fill 是 z-index:0，
+    // 替换成无定位的 <img> 会被底色盖住，表现就是导出后文字消失。
+    img.style.position = pos;
+    img.style.zIndex = cs.zIndex && cs.zIndex !== 'auto' ? cs.zIndex : '1';
+}
+
+async function _rasterizeTextNodeIntoClone(originalNode, clonedNode, effectClass) {
+    if (!originalNode || !clonedNode) return;
     try {
         if (originalNode.querySelector('span, b, i, u, s, strong, em')) {
             return Promise.resolve();
@@ -549,21 +605,22 @@ function _rasterizeTextNodeIntoClone(originalNode, clonedNode, effectClass) {
         img.style.marginTop = (-(meta.pad || 0)) + 'px';
         img.style.marginRight = (-(meta.pad || 0)) + 'px';
         img.style.marginBottom = (-(meta.pad || 0)) + 'px';
+        img.style.verticalAlign = 'top'; // Ensure no extra baseline gap in DOM
         img.style.display = 'block';
         img.style.objectFit = 'fill';
         img.crossOrigin = 'anonymous';
+        _copyTextStackingStyle(originalNode, img);
 
         if (clonedNode.parentNode) {
             clonedNode.parentNode.replaceChild(img, clonedNode);
         }
-        return Promise.resolve();
+        await _waitForImageLoad(img);
     } catch (e) {
         console.warn('rasterize text into clone failed:', e);
-        return Promise.resolve();
     }
 }
 
-function _rasterizeRiskyText(originalNode, clonedNode, effectClass) {
+async function _rasterizeRiskyText(originalNode, clonedNode, effectClass) {
     if (!originalNode || !clonedNode) return;
     if (originalNode.querySelector('span[data-effect-span]')) {
         return;
@@ -573,7 +630,7 @@ function _rasterizeRiskyText(originalNode, clonedNode, effectClass) {
     if (layerEl && layerEl.querySelector('.layer-backdrop')) {
         const clonedLayerEl = clonedNode.closest('.canvas-layer');
         if (clonedLayerEl) {
-            _rasterizeTextNodeIntoClone(originalNode, clonedNode, effectClass);
+            await _rasterizeTextNodeIntoClone(originalNode, clonedNode, effectClass);
             return _rasterizeByOffscreenHtml2Canvas(layerEl, clonedLayerEl);
         }
     }
@@ -606,6 +663,7 @@ function _rasterizeRiskyText(originalNode, clonedNode, effectClass) {
         img.style.display = 'block';
         img.style.objectFit = 'fill';
         img.crossOrigin = 'anonymous';
+        _copyTextStackingStyle(originalNode, img);
 
         try {
             window.__effectRasterDebug = window.__effectRasterDebug || [];
@@ -623,6 +681,7 @@ function _rasterizeRiskyText(originalNode, clonedNode, effectClass) {
         } catch (e) { }
 
         clonedNode.parentNode.replaceChild(img, clonedNode);
+        await _waitForImageLoad(img);
     } catch (e) {
         console.warn('rasterize text failed:', e);
     }
@@ -710,18 +769,41 @@ function _roundRectPath(ctx, x, y, w, h, r) {
     ctx.closePath();
 }
 
+function _parseTextShadowList(raw, fallbackColor) {
+    if (!raw || raw === 'none') return [];
+    const parts = String(raw).split(/,(?![^(]*\))/).map(s => s.trim()).filter(Boolean);
+    const out = [];
+    parts.forEach(part => {
+        const colorMatch = part.match(/rgba?\([^)]*\)|hsla?\([^)]*\)|#[0-9a-fA-F]{3,8}|\b(?:transparent|currentcolor|[a-zA-Z]+)\b/i);
+        const color = colorMatch ? colorMatch[0] : (fallbackColor || '#000');
+        const rest = colorMatch ? part.replace(colorMatch[0], '').trim() : part;
+        const nums = (rest.match(/-?[\d.]+(?:px)?/g) || []).map(parseFloat);
+        if (nums.length < 2) return;
+        out.push({
+            x: nums[0] || 0,
+            y: nums[1] || 0,
+            blur: nums[2] || 0,
+            color
+        });
+    });
+    return out;
+}
+
+function _parseFilterShadows(raw, fallbackColor) {
+    if (!raw || raw === 'none') return [];
+    const out = [];
+    const re = /drop-shadow\(([^)]*)\)/gi;
+    let match;
+    while ((match = re.exec(String(raw)))) {
+        const parsed = _parseTextShadowList(match[1], fallbackColor);
+        if (parsed[0]) out.push(parsed[0]);
+    }
+    return out;
+}
+
 function _firstTextShadow(cs) {
-    const raw = cs.textShadow;
-    if (!raw || raw === 'none') return null;
-    const first = raw.split(/,(?![^(]*\))/)[0].trim();
-    const m = first.match(/(-?[\d.]+)px\s+(-?[\d.]+)px\s+([\d.]+)px\s+(.+)/);
-    if (!m) return null;
-    return {
-        x: parseFloat(m[1]) || 0,
-        y: parseFloat(m[2]) || 0,
-        blur: parseFloat(m[3]) || 0,
-        color: m[4]
-    };
+    const list = _parseTextShadowList(cs && cs.textShadow, cs && cs.color);
+    return list[0] || null;
 }
 
 // 用零?inline-block 探针量出“span 边框盒顶??文字基线”的真实距离
@@ -1081,6 +1163,8 @@ function _isSimpleStrokeSpan(sp) {
         const cs = _getCS(sp);
         if (!(_spanPx(cs.webkitTextStrokeWidth) > 0)) return false;
         if ((cs.textDecorationLine || 'none') !== 'none') return false;
+        // 同时带 text-shadow（发光/描边光晕）时必须走完整栅格化，否则 html2canvas 会丢光晕。
+        if (cs.textShadow && cs.textShadow !== 'none') return false;
         const sides = ['Top', 'Right', 'Bottom', 'Left'];
         if (sides.some(side => {
             const w = _spanPx(cs['border' + side + 'Width']);
@@ -1129,7 +1213,9 @@ function _shouldRasterizeInlineSpan(sp) {
     // Gradient text / filters are left to html2canvas or layer effects.
     if (cs.backgroundClip === 'text' || cs.webkitBackgroundClip === 'text') return false;
     if (cs.webkitTextFillColor === 'transparent' || cs.webkitTextFillColor === 'rgba(0, 0, 0, 0)') return false;
-    if (cs.filter && cs.filter !== 'none') return false;
+    const filterRaw = cs.filter || 'none';
+    const filterShadow = /drop-shadow\(/i.test(filterRaw);
+    if (filterRaw !== 'none' && !filterShadow) return false;
     if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return false;
     const sides = ['Top', 'Right', 'Bottom', 'Left'];
     const hasBorder = sides.some(side => {
@@ -1142,12 +1228,15 @@ function _shouldRasterizeInlineSpan(sp) {
     const deco = (cs.textDecorationLine || 'none') !== 'none';
     const strokeW = _spanPx(cs.webkitTextStrokeWidth);
     const shadow = cs.textShadow && cs.textShadow !== 'none';
+    // 任意 text-shadow（包括从图层继承来的发光）都必须走完整栅格化，
+    // 不能走“简单下划线/简单描边”分支，否则 html2canvas 会丢掉多层光晕。
+    if (shadow || filterShadow) return true;
     if (_isSimpleBorderBottomSpan(sp)) return false;
     if (_isSimpleTextDecorationSpan(sp)) return false;
     if (_isSimpleBackgroundSpan(sp)) return false;
     if (_isSimpleBorderBoxSpan(sp)) return false;
     if (_isSimpleStrokeSpan(sp)) return false;
-    return hasBorder || bg || bgImg || deco || strokeW > 0 || !!shadow;
+    return hasBorder || bg || bgImg || deco || strokeW > 0 || !!shadow || filterShadow;
 }
 
 function _renderInlineSpanToImage(sp) {
@@ -1218,16 +1307,26 @@ function _renderInlineSpanToImage(sp) {
     if (/line-through/i.test(decoLineRaw)) {
         decoBottom = Math.max(decoBottom, strikeCenter + decoThickness / 2);
     }
-    const shadow = _firstTextShadow(cs);
-    if (shadow) {
-        decoBottom = Math.max(decoBottom, baseline + inkDesc + shadow.y + shadow.blur);
-    }
+    const shadows = _parseTextShadowList(cs.textShadow, fillColor || cs.color)
+        .concat(_parseFilterShadows(cs.filter, fillColor || cs.color));
+    shadows.forEach(s => {
+        decoBottom = Math.max(decoBottom, baseline + inkDesc + s.y + s.blur);
+    });
     const extraBottom = Math.max(0, Math.ceil(decoBottom - boxH) + 2);
-    const imgH = boxH + extraBottom;
+    const strokeW = _spanPx(cs.webkitTextStrokeWidth);
+    let shadowPad = 0;
+    shadows.forEach(s => {
+        shadowPad = Math.max(shadowPad, Math.ceil(Math.abs(s.x) + s.blur), Math.ceil(Math.abs(s.y) + s.blur));
+    });
+    shadowPad = Math.max(shadowPad, Math.ceil(strokeW));
+    const origin = shadowPad;
+    const baseImgH = boxH + extraBottom;
+    const imgW = w + origin * 2;
+    const imgH = baseImgH + origin * 2;
     const scale = _rasterScale();
 
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.width = Math.max(1, Math.round(imgW * scale));
     canvas.height = Math.max(1, Math.round(imgH * scale));
     const ctx = canvas.getContext('2d');
     ctx.scale(scale, scale);
@@ -1246,21 +1345,21 @@ function _renderInlineSpanToImage(sp) {
         const g = (typeof _parseLinearGradient === 'function') ? _parseLinearGradient(bgImage) : null;
         if (g) {
             const rad = (g.angleDeg - 90) * Math.PI / 180;
-            const cx = w / 2, cy = boxH / 2;
+            const cx = origin + w / 2, cy = origin + boxH / 2;
             const len = Math.abs(w * Math.cos(rad)) + Math.abs(boxH * Math.sin(rad));
             const grad = ctx.createLinearGradient(
                 cx - Math.cos(rad) * len / 2, cy - Math.sin(rad) * len / 2,
                 cx + Math.cos(rad) * len / 2, cy + Math.sin(rad) * len / 2
             );
             g.stops.forEach(s => grad.addColorStop(s.pos, s.color));
-            _roundRectPath(ctx, 0, 0, w, boxH, radius);
+            _roundRectPath(ctx, origin, origin, w, boxH, radius);
             ctx.fillStyle = grad;
             ctx.fill();
             painted = true;
         }
     }
     if (!painted && bgColor && bgColor !== 'transparent' && bgColor !== 'rgba(0, 0, 0, 0)') {
-        _roundRectPath(ctx, 0, 0, w, boxH, radius);
+        _roundRectPath(ctx, origin, origin, w, boxH, radius);
         ctx.fillStyle = bgColor;
         ctx.fill();
     }
@@ -1273,26 +1372,26 @@ function _renderInlineSpanToImage(sp) {
     const fullBorder = hasTopBorder && hasRightBorder && hasBottomBorder && hasLeftBorder;
     if (fullBorder) {
         const bw = Math.max(borderTop, borderRight, borderBottom, borderLeft);
-        _roundRectPath(ctx, bw / 2, bw / 2, w - bw, boxH - bw, Math.max(0, radius - bw / 2));
+        _roundRectPath(ctx, origin + bw / 2, origin + bw / 2, w - bw, boxH - bw, Math.max(0, radius - bw / 2));
         ctx.lineWidth = bw;
         ctx.strokeStyle = _spanColor(cs.borderTopColor, cs.color);
         ctx.stroke();
     } else {
         if (hasTopBorder) {
             ctx.fillStyle = _spanColor(cs.borderTopColor, cs.color);
-            ctx.fillRect(0, 0, w, borderTop);
+            ctx.fillRect(origin, origin, w, borderTop);
         }
         if (hasBottomBorder) {
             ctx.fillStyle = _spanColor(cs.borderBottomColor, cs.color);
-            ctx.fillRect(0, boxH - borderBottom, w, borderBottom);
+            ctx.fillRect(origin, origin + boxH - borderBottom, w, borderBottom);
         }
         if (hasLeftBorder) {
             ctx.fillStyle = _spanColor(cs.borderLeftColor, cs.color);
-            ctx.fillRect(0, 0, borderLeft, boxH);
+            ctx.fillRect(origin, origin, borderLeft, boxH);
         }
         if (hasRightBorder) {
             ctx.fillStyle = _spanColor(cs.borderRightColor, cs.color);
-            ctx.fillRect(w - borderRight, 0, borderRight, boxH);
+            ctx.fillRect(origin + w - borderRight, origin, borderRight, boxH);
         }
     }
 
@@ -1302,29 +1401,35 @@ function _renderInlineSpanToImage(sp) {
     ctx.textAlign = 'left';
     ctx.fillStyle = fillColor;
     ctx.lineJoin = 'round';
-    if (shadow) {
-        ctx.shadowColor = shadow.color;
-        ctx.shadowOffsetX = shadow.x;
-        ctx.shadowOffsetY = shadow.y;
-        ctx.shadowBlur = shadow.blur;
-    }
-
     const innerLeft = borderLeft + padLeft;
     const innerW = w - borderLeft - borderRight - padLeft - padRight;
-    let textX = innerLeft;
-    if (cs.textAlign === 'center') textX = innerLeft + (innerW - textW) / 2;
-    else if (cs.textAlign === 'right') textX = innerLeft + innerW - textW;
+    let textX = innerLeft + origin;
+    if (cs.textAlign === 'center') textX = innerLeft + origin + (innerW - textW) / 2;
+    else if (cs.textAlign === 'right') textX = innerLeft + origin + innerW - textW;
 
-    const strokeW = _spanPx(cs.webkitTextStrokeWidth);
+    const textBaseline = baseline + origin;
     function paintText(mode) {
         let xx = textX;
         for (let i = 0; i < chars.length; i++) {
             const ch = chars[i];
-            if (mode === 'stroke') ctx.strokeText(ch, xx, baseline);
-            else ctx.fillText(ch, xx, baseline);
+            if (mode === 'stroke') ctx.strokeText(ch, xx, textBaseline);
+            else ctx.fillText(ch, xx, textBaseline);
             xx += mctx.measureText(ch).width + letterSpacing;
         }
     }
+    // Canvas 的 shadow 一次只能设置一层；CSS 发光通常是多层 text-shadow，逐层绘制。
+    shadows.forEach(s => {
+        ctx.shadowColor = s.color;
+        ctx.shadowOffsetX = s.x;
+        ctx.shadowOffsetY = s.y;
+        ctx.shadowBlur = s.blur;
+        ctx.fillStyle = fillColor;
+        paintText('fill');
+    });
+    ctx.shadowColor = 'transparent';
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.shadowBlur = 0;
     if (strokeW > 0) {
         ctx.lineWidth = strokeW;
         ctx.strokeStyle = _spanColor(cs.webkitTextStrokeColor, cs.color);
@@ -1332,12 +1437,6 @@ function _renderInlineSpanToImage(sp) {
     }
     ctx.fillStyle = fillColor;
     paintText('fill');
-    if (shadow) {
-        ctx.shadowColor = 'transparent';
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = 0;
-        ctx.shadowBlur = 0;
-    }
 
     // ---- 文本装饰?----
     const decoColor = _spanColor(cs.textDecorationColor, cs.color);
@@ -1378,14 +1477,15 @@ function _renderInlineSpanToImage(sp) {
             ctx.fillRect(decoStart, center - decoThickness / 2, decoEnd - decoStart, decoThickness);
         }
     }
-    if (/underline/i.test(decoLineRaw)) drawDeco(underlineCenter);
-    if (/line-through/i.test(decoLineRaw)) drawDeco(strikeCenter);
+    if (/underline/i.test(decoLineRaw)) drawDeco(underlineCenter + origin);
+    if (/line-through/i.test(decoLineRaw)) drawDeco(strikeCenter + origin);
 
     return {
         dataUrl: canvas.toDataURL('image/png'),
-        width: w,
+        width: imgW,
         height: imgH,
-        baseline: baseline
+        baseline: baseline + origin,
+        pad: origin
     };
 }
 
@@ -1399,8 +1499,6 @@ function _findClonedLayer(root, layerId) {
 
 function _buildOnCloneForExport(originalCanvasNode) {
     return async function (clonedDoc, clonedCanvasEl) {
-console.log('[Exporter] onclone start');
-
         try {
             const origTextElsAll = originalCanvasNode.querySelectorAll('.text-content-editable');
             origTextElsAll.forEach(origEl => {
@@ -1489,6 +1587,7 @@ console.log('[Exporter] onclone start');
 
         try {
             window.__inlineRasterDebug = [];
+            const inlineRasterWaits = [];
             const origInlineEls = originalCanvasNode.querySelectorAll('.text-content-editable');
             origInlineEls.forEach(origEl => {
                 const layerEl = origEl.closest('.canvas-layer');
@@ -1529,26 +1628,29 @@ console.log('[Exporter] onclone start');
                             borderBottom: dcs.borderBottom,
                             deco: dcs.textDecorationLine,
                             decoStyle: dcs.textDecorationStyle,
+                            textShadow: dcs.textShadow,
+                            filter: dcs.filter,
+                            webkitTextStroke: dcs.webkitTextStroke,
                             whiteSpace: dcs.whiteSpace,
                             inline: osp.getAttribute('style')
                         };
                         if (window.__inlineRasterDebug) window.__inlineRasterDebug.push(dbg);
                     } catch (e) { }
-                    if (simpleUnderline) {
+                    if (!should && simpleUnderline) {
                         _decorateBorderBottomInClone(csp, csp, clonedTextEl);
                         continue;
                     }
-                    if (simpleDeco) {
+                    if (!should && simpleDeco) {
                         if (_decorateTextDecorationInClone(csp, csp, clonedTextEl)) continue;
                     }
                     let handled = false;
-                    if (simpleBg || simpleBox) {
+                    if (!should && (simpleBg || simpleBox)) {
                         // Leave background/border on the clone span: html2canvas paints them
                         // together with the text, so they cannot drift vertically.
                         continue;
                     }
                     if (handled) continue;
-                    if (simpleStroke) {
+                    if (!should && simpleStroke) {
                         if (_decorateStrokeInClone(csp, csp)) continue;
                     }
                     if (!should) continue;
@@ -1564,31 +1666,38 @@ console.log('[Exporter] onclone start');
                             };
                         }
                         const img = document.createElement('img');
+                        const pad = rendered.pad || 0;
                         img.src = rendered.dataUrl;
                         img.style.width = rendered.width + 'px';
                         img.style.height = rendered.height + 'px';
                         img.style.display = 'inline-block';
                         img.style.verticalAlign = 'baseline';
-                        img.style.marginTop = '0px';
+                        img.style.marginLeft = (-pad) + 'px';
+                        img.style.marginRight = (-pad) + 'px';
+                        img.style.marginTop = (-pad) + 'px';
                         img.style.marginBottom = (rendered.baseline - rendered.height) + 'px';
                         img.dataset.inlineRasterized = '1';
                         if (csp.parentNode) csp.parentNode.replaceChild(img, csp);
+                        inlineRasterWaits.push(_waitForImageLoad(img));
                     } catch (e) {
                         console.warn('[InlineRaster] rasterize failed:', e);
                     }
                 }
             });
+            if (inlineRasterWaits.length) await Promise.all(inlineRasterWaits);
         } catch (e) {
                         console.warn('[InlineRaster] rasterize failed:', e);
         }
 
+        // 保留普通字体/颜色/底衬，只对真正需要离屏栅格化的特效图层处理。
         const originalTextEls = originalCanvasNode.querySelectorAll('.text-content-editable');
         const tasks = [];
         originalTextEls.forEach(origEl => {
             const layerEl = origEl.closest('.canvas-layer');
             if (!layerEl) return;
             const layerId = layerEl.dataset.id;
-            const layer = state.layers.find(l => l.id === layerId);
+            const layer = (state.findLayerById ? state.findLayerById(layerId) : null) ||
+                state.layers.find(l => l.id === layerId);
             if (!layer || !layer.effectClass) return;
             if (!_needsRasterize(layer.effectClass)) return;
             const clonedLayer = _findClonedLayer(clonedCanvasEl, layerId);
@@ -1618,18 +1727,244 @@ console.log('[Exporter] module ready');
 // ?5 ?A：exportElementToPNG
 // ============================================================
 
-function exportElementToPNG(canvasDOMNode, filename, scale) {
+async function _waitForExportResources(root, timeoutMs) {
+    const limit = Number(timeoutMs) > 0 ? Number(timeoutMs) : 1200;
+    const waits = [];
+    const timeout = new Promise(resolve => setTimeout(resolve, limit));
+    try {
+        if (document.fonts && document.fonts.ready) {
+            waits.push(Promise.race([document.fonts.ready.catch(() => null), timeout]));
+        }
+        const images = Array.from((root && root.querySelectorAll ? root.querySelectorAll('img') : []));
+        images.forEach(img => {
+            if (!img) return;
+            const src = img.currentSrc || img.src || '';
+            // 远程图片离线时只会拖慢导出；不再为它等待，交给 html2canvas 的短 imageTimeout 处理。
+            if (/^https?:/i.test(src)) return;
+            if (img.complete && img.naturalWidth > 0) {
+                if (img.decode) waits.push(img.decode().catch(() => null));
+                return;
+            }
+            waits.push(new Promise(resolve => {
+                let done = false;
+                const finish = () => {
+                    if (done) return;
+                    done = true;
+                    resolve();
+                };
+                img.addEventListener('load', finish, { once: true });
+                img.addEventListener('error', finish, { once: true });
+                setTimeout(finish, limit);
+            }));
+        });
+        if (waits.length) await Promise.race([Promise.all(waits), timeout]);
+    } catch (e) { }
+}
+
+const _bgCompositeCache = new Map();
+function _bgCompositeCacheKey(bgEl, overlayEl, W, H) {
+    const read = (el) => {
+        if (!el) return '';
+        const cs = window.getComputedStyle(el);
+        return ['background', 'backgroundImage', 'backgroundSize', 'backgroundPosition',
+            'backgroundRepeat', 'backgroundColor', 'filter', 'transform', 'opacity']
+            .map(p => cs.getPropertyValue(p)).join('|');
+    };
+    const raw = W + 'x' + H + '|' + read(bgEl) + '|' + read(overlayEl);
+    let hash = 2166136261;
+    for (let i = 0; i < raw.length; i++) {
+        hash ^= raw.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+}
+
+function _shouldComposeBackground(bgEl, overlayEl) {
+    if (!bgEl) return false;
+    try {
+        const cs = window.getComputedStyle(bgEl);
+        if (cs.filter && cs.filter !== 'none') return true;
+        if (cs.transform && cs.transform !== 'none') return true;
+        if (overlayEl) {
+            const os = window.getComputedStyle(overlayEl);
+            if (os.mixBlendMode && os.mixBlendMode !== 'normal') return true;
+        }
+    } catch (e) { }
+    // 普通纯色/渐变/图片背景交给主 html2canvas 直接渲染，避免每页多截一次图。
+    return false;
+}
+
+function _downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function _saveBlobToDirectory(directoryHandle, blob, filename) {
+    const fileHandle = await directoryHandle.getFileHandle(filename, { create: true });
+    const writable = await fileHandle.createWritable();
+    try {
+        await writable.write(blob);
+    } finally {
+        await writable.close();
+    }
+}
+
+// ---------- 多页导出文件夹记忆 ----------
+const EXPORT_PREFS_DB = 'douyin_export_prefs_v1';
+const EXPORT_PREFS_STORE = 'prefs';
+const EXPORT_DIR_HANDLE_KEY = 'exportDirectoryHandle';
+let _exportPrefsDB = null;
+let _exportDirectoryHandle = null;
+
+function _openExportPrefsDB() {
+    if (_exportPrefsDB) return Promise.resolve(_exportPrefsDB);
+    return new Promise((resolve, reject) => {
+        if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB 不可用'));
+        const req = indexedDB.open(EXPORT_PREFS_DB, 1);
+        req.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(EXPORT_PREFS_STORE)) {
+                db.createObjectStore(EXPORT_PREFS_STORE, { keyPath: 'id' });
+            }
+        };
+        req.onsuccess = () => {
+            _exportPrefsDB = req.result;
+            resolve(_exportPrefsDB);
+        };
+        req.onerror = () => reject(req.error || new Error('打开导出偏好数据库失败'));
+    });
+}
+
+async function _loadExportDirectoryHandle() {
+    try {
+        const db = await _openExportPrefsDB();
+        return await new Promise((resolve) => {
+            const tx = db.transaction(EXPORT_PREFS_STORE, 'readonly');
+            const req = tx.objectStore(EXPORT_PREFS_STORE).get(EXPORT_DIR_HANDLE_KEY);
+            req.onsuccess = () => resolve(req.result && req.result.handle ? req.result.handle : null);
+            req.onerror = () => resolve(null);
+        });
+    } catch (e) {
+        return null;
+    }
+}
+
+async function _saveExportDirectoryHandle(handle) {
+    try {
+        const db = await _openExportPrefsDB();
+        await new Promise((resolve, reject) => {
+            const tx = db.transaction(EXPORT_PREFS_STORE, 'readwrite');
+            const req = tx.objectStore(EXPORT_PREFS_STORE).put({
+                id: EXPORT_DIR_HANDLE_KEY,
+                handle,
+                name: handle && handle.name ? handle.name : '',
+                savedAt: Date.now()
+            });
+            req.onsuccess = () => resolve();
+            req.onerror = () => reject(req.error);
+        });
+    } catch (e) {
+        console.warn('[Exporter] 保存导出文件夹失败', e);
+    }
+}
+
+function updateExportFolderUI() {
+    const nameEl = document.getElementById('export-folder-name');
+    const section = document.getElementById('export-folder-section');
+    if (!nameEl) return;
+    const handle = _exportDirectoryHandle || window.__exportDirHandle;
+    nameEl.textContent = handle && handle.name
+        ? `已记住：${handle.name}`
+        : '未选择，首次多页导出时选择';
+    if (section) {
+        const rangeEl = document.querySelector('#export-panel input[name="export-range"]:checked');
+        section.style.display = rangeEl && rangeEl.value === 'current' ? 'none' : 'block';
+    }
+}
+
+// 必须在用户点击的同步调用链里调用 requestPermission，避免丢失用户手势。
+async function _ensureExportDirectoryHandle() {
+    let handle = _exportDirectoryHandle || window.__exportDirHandle;
+    if (handle && typeof handle.requestPermission === 'function') {
+        try {
+            const permission = await handle.requestPermission({ mode: 'readwrite' });
+            if (permission === 'granted') {
+                _exportDirectoryHandle = handle;
+                window.__exportDirHandle = handle;
+                updateExportFolderUI();
+                return handle;
+            }
+        } catch (e) {
+            console.warn('[Exporter] 复用导出文件夹权限失败', e);
+        }
+        return null;
+    }
+    if (typeof window.showDirectoryPicker !== 'function') return null;
+    const selected = await window.showDirectoryPicker({ mode: 'readwrite' });
+    if (selected) {
+        _exportDirectoryHandle = selected;
+        window.__exportDirHandle = selected;
+        updateExportFolderUI();
+        _saveExportDirectoryHandle(selected);
+    }
+    return selected;
+}
+
+async function _pickExportDirectoryHandle() {
+    if (typeof window.showDirectoryPicker !== 'function') {
+        alert('当前浏览器不支持选择保存文件夹，将逐页下载多个文件。');
+        return null;
+    }
+    const selected = await window.showDirectoryPicker({ mode: 'readwrite' });
+    if (selected) {
+        _exportDirectoryHandle = selected;
+        window.__exportDirHandle = selected;
+        updateExportFolderUI();
+        _saveExportDirectoryHandle(selected);
+    }
+    return selected;
+}
+
+function exportElementToPNG(canvasDOMNode, filename, scale, options) {
+    options = options || {};
+    if (typeof html2canvas !== 'function') {
+        const msg = '导出组件未加载：请确认 vendor/html2canvas.min.js 存在，或刷新页面后重试。';
+        console.error('[Exporter]', msg);
+        if (!options.silent) alert(msg);
+        return Promise.resolve(false);
+    }
     const exportScale = (typeof scale === 'number' && scale > 0) ? scale : 2;
     window.__currentExportScale = exportScale;
+    const stats = {
+        filename: filename || '(未命名).png',
+        scale: exportScale,
+        mode: options.download === false ? 'blob' : 'download',
+        startedAt: Date.now(),
+        startedAtPerf: performance.now()
+    };
+    window.__lastExportStats = stats;
+    if (!Array.isArray(window.__exportStats)) window.__exportStats = [];
+    window.__exportStats.push(stats);
+    if (window.__exportTrace !== false) {
+        console.log('[Exporter] 开始导出', stats.filename, 'scale=' + exportScale, 'mode=' + stats.mode);
+    }
     return new Promise((resolve, reject) => {
+        let cleanup = null;
         const _start = async () => {
         const guidesLayer = canvasDOMNode.querySelector('.custom-guides-layer');
         const snapLayer = canvasDOMNode.querySelector('.snap-lines-layer');
         const selectionBox = canvasDOMNode.querySelector('.selection-box');
+        const safeAreaLayer = canvasDOMNode.querySelector('.safe-area-layer');
         const handles = canvasDOMNode.querySelectorAll('.resize-handle, .edge-handle, .rotate-handle');
         const selectedLayers = [...canvasDOMNode.querySelectorAll('.canvas-layer.selected')];
 
-        const toHide = [guidesLayer, snapLayer, selectionBox, ...handles].filter(Boolean);
+        const toHide = [guidesLayer, snapLayer, selectionBox, safeAreaLayer, ...handles].filter(Boolean);
         const prevDisplays = toHide.map(el => el.style.display);
         toHide.forEach(el => el.style.display = 'none');
         selectedLayers.forEach(el => el.classList.remove('selected'));
@@ -1638,14 +1973,29 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
         const overlayEl = canvasDOMNode.querySelector('.canvas-bg-overlay');
         let bgReplaced = null;
         let overlayHidden = null;
+
+        // 字体和图片只等一次；重试时跳过，避免同一页反复等待资源。
+        const resourcesStart = performance.now();
+        if (options.skipResourceWait) {
+            stats.resourcesSkipped = true;
+        } else {
+            await _waitForExportResources(canvasDOMNode, 1200);
+        }
+        stats.resourcesMs = Math.round(performance.now() - resourcesStart);
+
         const _bgComposePromise = (async () => {
             if (!bgEl) return;
+            if (!options.forceBgCompose && !_shouldComposeBackground(bgEl, overlayEl)) return;
             try {
                 const rect = bgEl.getBoundingClientRect();
                 const W = Math.round(rect.width) || 360;
                 const H = Math.round(rect.height) || 640;
                 if (W <= 0 || H <= 0) return;
 
+                const cacheKey = _bgCompositeCacheKey(bgEl, overlayEl, W, H);
+                let dataUrl = _bgCompositeCache.get(cacheKey) || '';
+                if (dataUrl) stats.bgCacheHit = true;
+                if (!dataUrl) {
                 const tempWrap = document.createElement('div');
                 tempWrap.style.cssText = `position:fixed;left:-99999px;top:0;width:${W}px;height:${H}px;overflow:hidden;`;
                 const bgClone = bgEl.cloneNode(true);
@@ -1705,12 +2055,19 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
                 });
                 document.body.removeChild(tempWrap);
 
-                const dataUrl = c.toDataURL('image/png');
+                dataUrl = c.toDataURL('image/png');
+                if (_bgCompositeCache.size >= 12) {
+                    const oldestKey = _bgCompositeCache.keys().next().value;
+                    if (oldestKey !== undefined) _bgCompositeCache.delete(oldestKey);
+                }
+                _bgCompositeCache.set(cacheKey, dataUrl);
+                }
                 const imgEl = document.createElement('img');
                 imgEl.src = dataUrl;
                 imgEl.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:fill;z-index:0;pointer-events:none;';
                 imgEl.className = 'canvas-bg-composited';
                 bgEl.parentNode.insertBefore(imgEl, bgEl);
+                await _waitForImageLoad(imgEl);
                 bgEl.style.visibility = 'hidden';
                 if (overlayEl) {
                     overlayHidden = { el: overlayEl, prev: overlayEl.style.visibility };
@@ -1726,6 +2083,30 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
         const hadActive = pageWrapper ? pageWrapper.classList.contains('active-page') : false;
         if (pageWrapper) pageWrapper.classList.remove('active-page');
 
+        // html2canvas 会克隆整个文档；导出目标页时先隐藏其它页，减少克隆和布局计算量。
+        const otherPageWrappers = pageWrapper
+            ? Array.from(document.querySelectorAll('.canvas-page-wrapper')).filter(w => w !== pageWrapper)
+            : [];
+        const prevOtherPageDisplays = otherPageWrappers.map(w => w.style.display);
+
+        // html2canvas 对完全滚出视口的页面会明显变慢；导出前临时滚入视口，结束后恢复。
+        const scrollParent = pageWrapper ? pageWrapper.parentElement : null;
+        const prevScroll = {
+            parentTop: scrollParent ? scrollParent.scrollTop : 0,
+            parentLeft: scrollParent ? scrollParent.scrollLeft : 0,
+            winX: window.scrollX,
+            winY: window.scrollY
+        };
+        otherPageWrappers.forEach(w => { w.style.display = 'none'; });
+        stats.hiddenPages = otherPageWrappers.length;
+        if (pageWrapper) {
+            const rect = pageWrapper.getBoundingClientRect();
+            if (rect.top < 0 || rect.left < 0 || rect.bottom > window.innerHeight || rect.right > window.innerWidth) {
+                pageWrapper.scrollIntoView({ block: 'center', inline: 'center' });
+                await new Promise(r => requestAnimationFrame(() => r()));
+            }
+        }
+
         const orig = {
             border: canvasDOMNode.style.border,
             borderColor: canvasDOMNode.style.borderColor,
@@ -1739,7 +2120,7 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
 
         document.body.classList.add('exporting');
 
-        const cleanup = () => {
+        const cleanupFn = () => {
             document.body.classList.remove('exporting');
             toHide.forEach((el, i) => { el.style.display = prevDisplays[i] || ''; });
             selectedLayers.forEach(el => el.classList.add('selected'));
@@ -1748,6 +2129,14 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
             canvasDOMNode.style.borderColor = orig.borderColor;
             canvasDOMNode.style.boxShadow = orig.boxShadow;
             canvasDOMNode.style.borderRadius = orig.borderRadius;
+            otherPageWrappers.forEach((w, i) => { w.style.display = prevOtherPageDisplays[i]; });
+            if (scrollParent) {
+                scrollParent.scrollTop = prevScroll.parentTop;
+                scrollParent.scrollLeft = prevScroll.parentLeft;
+            }
+            if (window.scrollX !== prevScroll.winX || window.scrollY !== prevScroll.winY) {
+                window.scrollTo(prevScroll.winX, prevScroll.winY);
+            }
             if (bgReplaced) {
                 bgReplaced.orig.style.visibility = '';
                 if (bgReplaced.img && bgReplaced.img.parentNode) bgReplaced.img.parentNode.removeChild(bgReplaced.img);
@@ -1758,19 +2147,24 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
                 overlayHidden = null;
             }
         };
+        cleanup = cleanupFn;
 
+        const bgStart = performance.now();
         await _bgComposePromise;
+        stats.bgComposeMs = Math.round(performance.now() - bgStart);
 
-        html2canvas(canvasDOMNode, {
+        stats.renderStart = performance.now();
+        return html2canvas(canvasDOMNode, {
             scale: exportScale,
             useCORS: true,
             allowTaint: true,
             backgroundColor: null,
             logging: false,
-            imageTimeout: 15000,
+            imageTimeout: 3000,
             onclone: async (clonedDoc, clonedEl) => {
                 clonedDoc.querySelectorAll(
                     '.custom-guides-layer, .snap-lines-layer, .selection-box, ' +
+                    '.safe-area-layer, .safe-area-handle, ' +
                     '.resize-handle, .edge-handle, .rotate-handle'
                 ).forEach(el => el.style.display = 'none');
                 clonedEl.querySelectorAll('.canvas-layer').forEach(el => {
@@ -1798,29 +2192,59 @@ function exportElementToPNG(canvasDOMNode, filename, scale) {
             if (!canvas || canvas.width === 0 || canvas.height === 0) {
                 throw new Error('html2canvas 渲染结果为空');
             }
+            stats.renderMs = Math.round(performance.now() - stats.renderStart);
+            stats.width = canvas.width;
+            stats.height = canvas.height;
+            const blobStart = performance.now();
             return new Promise((res, rej) => {
                 canvas.toBlob(blob => {
+                    stats.blobMs = Math.round(performance.now() - blobStart);
                     if (!blob || blob.size === 0) return rej(new Error('toBlob 返回空'));
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = filename;
-                    document.body.appendChild(a);
-                    a.click();
-                    document.body.removeChild(a);
-                    setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    res(true);
+                    stats.bytes = blob.size;
+                    if (options.download !== false) {
+                        _downloadBlob(blob, filename);
+                    }
+                    stats.totalMs = Math.round(performance.now() - stats.startedAtPerf);
+                    stats.finishedAt = Date.now();
+                    if (window.__exportTrace !== false) {
+                        console.log('[Exporter] 导出完成', {
+                            filename: stats.filename,
+                            scale: stats.scale,
+                            width: stats.width,
+                            height: stats.height,
+                            bytes: stats.bytes,
+                            resourcesMs: stats.resourcesMs,
+                            backgroundMs: stats.bgComposeMs,
+                            renderMs: stats.renderMs,
+                            blobMs: stats.blobMs,
+                            totalMs: stats.totalMs,
+                            mode: stats.mode
+                        });
+                    }
+                    res(options.download === false ? blob : true);
                 }, 'image/png');
             });
-        }).then(() => {
-            resolve(true);
+        }).then(result => {
+            resolve(result);
         }).catch(err => {
-            console.error('导出失败:', err);
-            alert('导出失败：' + (err && err.message ? err.message : '未知错误'));
+            stats.error = err && err.message ? err.message : String(err);
+            stats.totalMs = Math.round(performance.now() - stats.startedAtPerf);
+            console.error('[Exporter] 导出失败', stats.filename, stats, err);
+            if (!options.silent) {
+                alert('导出失败：' + (err && err.message ? err.message : '未知错误'));
+            }
             resolve(false);
-        }).finally(cleanup);
+        });
         };
-        _start();
+        _start().catch(err => {
+            console.error('导出失败:', err);
+            if (!options.silent) {
+                alert('导出失败：' + (err && err.message ? err.message : '未知错误'));
+            }
+            resolve(false);
+        }).finally(() => {
+            if (typeof cleanup === 'function') cleanup();
+        });
     });
 }
 
@@ -1835,8 +2259,8 @@ function openExportPanel() {
     if (!panel) return;
     const rangeCurrent = panel.querySelector('input[name="export-range"][value="current"]');
     if (rangeCurrent) rangeCurrent.checked = true;
-    const scale3 = panel.querySelector('input[name="export-scale"][value="3"]');
-    if (scale3) scale3.checked = true;
+    // 不覆盖用户选择的分辨率；默认值由 index.html 的 checked 决定（2x）。
+    updateExportFolderUI();
     const checkboxes = document.getElementById('export-page-checkboxes');
     if (checkboxes) checkboxes.style.display = 'none';
     const boxWrap = document.getElementById('export-page-checkboxes');
@@ -1857,6 +2281,7 @@ function openExportPanel() {
         radio.addEventListener('change', () => {
             const val = panel.querySelector('input[name="export-range"]:checked').value;
             if (boxWrap) boxWrap.style.display = (val === 'custom') ? 'block' : 'none';
+            updateExportFolderUI();
         });
     });
     panel.style.display = 'flex';
@@ -1867,7 +2292,102 @@ function closeExportPanel() {
     if (panel) panel.style.display = 'none';
 }
 
+async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory) {
+    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return false;
+    if (!window.NativeExport.isConfigured()) return false;
+    let available = false;
+    try { available = await window.NativeExport.available(); } catch (e) { available = false; }
+    if (!available) return false;
+
+    let bundle = null;
+    try {
+        bundle = await window.NativeExport.buildBundle({ pageIds: targetPageIds });
+    } catch (e) {
+        console.warn('[NativeExport] bundle 构建失败，回退 html2canvas', e);
+        return false;
+    }
+    if (bundle && Array.isArray(bundle.missing) && bundle.missing.length) {
+        const detail = bundle.missing.map(x => x.kind + ':' + (x.family || x.effectId || x.assetId || x.customId)).join('、');
+        if (typeof showBgToast === 'function') showBgToast('原生导出缺少必要资源，未执行导出', 6000);
+        alert('原生导出缺少必要资源：\n' + detail + '\n\n请先修复字体/图片/特效资源后再导出，已停止自动回退。');
+        return true;
+    }
+
+    if (typeof showBgToast === 'function') showBgToast('正在使用原生 Chromium 导出…', 600000);
+    const batchStarted = performance.now();
+    let result = null;
+    try {
+        result = await window.NativeExport.exportBundle(bundle, { scale });
+    } catch (e) {
+        if (e && (e.code === 'MISSING_RESOURCE' || e.code === 'BAD_BUNDLE')) {
+            const detail = (e.missing || []).map(x => x.kind + ':' + (x.family || x.effectId || x.assetId || x.customId)).join('、');
+            alert('原生导出缺少必要资源：\n' + (detail || e.message));
+            return true;
+        }
+        if (e && e.code === 'EXPORT_RENDER_FAILED') {
+            alert('原生渲染失败，已停止导出：\n' + e.message);
+            return true;
+        }
+        console.warn('[NativeExport] 原生导出失败，回退 html2canvas', e);
+        return false;
+    }
+
+    const exportedFiles = [];
+    let successCount = 0;
+    let failCount = 0;
+    const pages = (result && result.pages) || [];
+    if (!pages.length) return false;
+    for (let i = 0; i < pages.length; i++) {
+        const p = pages[i];
+        const pageIndex = targetPageIds.indexOf(p.pageId);
+        const globalPageIndex = state.pages.findIndex(x => x.id === p.pageId);
+        const pageNum = (globalPageIndex >= 0 ? globalPageIndex : (pageIndex >= 0 ? pageIndex : i)) + 1;
+        const filename = `龙蛇变_第${pageNum}页_${Date.now() + i}.png`;
+        try {
+            const blob = window.NativeExport.base64ToBlob(p.data, 'image/png');
+            if (saveToDirectory) {
+                await _saveBlobToDirectory(directoryHandle, blob, filename);
+            } else {
+                exportedFiles.push({ name: filename, blob });
+            }
+            successCount++;
+        } catch (e) {
+            failCount++;
+            console.error('[NativeExport] 保存页面失败', p.pageId, e);
+        }
+    }
+    if (!saveToDirectory && exportedFiles.length) {
+        if (exportedFiles.length === 1) _downloadBlob(exportedFiles[0].blob, exportedFiles[0].name);
+        else exportedFiles.forEach((f, idx) => setTimeout(() => _downloadBlob(f.blob, f.name), idx * 300));
+    }
+    const batchStats = {
+        targetPages: targetPageIds.length,
+        success: successCount,
+        fail: failCount,
+        totalMs: Math.round(performance.now() - batchStarted),
+        saveToDirectory,
+        folderName: directoryHandle ? directoryHandle.name : '',
+        downloaded: exportedFiles.length,
+        engine: 'native-chromium',
+        scale,
+        exported: exportedFiles.map(f => ({ name: f.name, bytes: f.blob.size }))
+    };
+    window.__lastBatchExportStats = batchStats;
+    console.log('[NativeExport] 批量导出完成', batchStats);
+    if (failCount === 0) {
+        const locationText = saveToDirectory ? `，已保存到文件夹「${batchStats.folderName || '所选文件夹'}」` : '，已下载';
+        const msg = successCount === 1 ? '页面导出成功！' : `全部 ${successCount} 页导出成功${locationText}！`;
+        if (typeof showBgToast === 'function') showBgToast(msg, 3000);
+        alert(msg);
+    } else {
+        alert(`原生导出完成：成功 ${successCount} 页，失败 ${failCount} 页。`);
+    }
+    return true;
+}
+
+
 async function runExportFromPanel() {
+
     const panel = document.getElementById('export-panel');
     if (!panel) return;
     const range = panel.querySelector('input[name="export-range"]:checked').value;
@@ -1884,31 +2404,150 @@ async function runExportFromPanel() {
         targetPageIds = Array.from(checked).map(cb => cb.value);
         if (targetPageIds.length === 0) { alert('请至少勾选一个页面！'); return; }
     }
-    closeExportPanel();
-    let successCount = 0;
-    let failCount = 0;
-    for (const pageId of targetPageIds) {
-        const wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
-        if (!wrapper) { failCount++; continue; }
-        const canvasNode = wrapper.querySelector('.cover-canvas');
-        if (!canvasNode) { failCount++; continue; }
-        const pageIndex = state.pages.findIndex(p => p.id === pageId);
-        const pageNum = pageIndex >= 0 ? pageIndex + 1 : 1;
-        const ok = await exportElementToPNG(canvasNode, `龙蛇变_第${pageNum}页_${Date.now()}.png`, scale);
-        if (ok) successCount++; else failCount++;
-        if (targetPageIds.length > 1) {
-            await new Promise(r => setTimeout(r, 500));
+    // 多页导出优先让用户选择一个文件夹，逐张写入；选择结果会记忆，后续优先复用。
+    let directoryHandle = null;
+    let saveToDirectory = false;
+    if (targetPageIds.length > 1) {
+        if (typeof window.showDirectoryPicker === 'function') {
+            try {
+                if (typeof showBgToast === 'function') showBgToast('正在检查保存文件夹…', 600000);
+                directoryHandle = await _ensureExportDirectoryHandle();
+                saveToDirectory = !!directoryHandle;
+            } catch (e) {
+                if (e && e.name === 'AbortError') {
+                    closeExportPanel();
+                    return;
+                }
+                console.warn('[Exporter] 无法使用保存文件夹，回退为逐页下载', e);
+            }
+        }
+        if (!saveToDirectory) {
+            const proceed = confirm('没有可用的保存文件夹，将逐页下载多个 PNG。浏览器若询问“下载多个文件”，请点击允许。是否继续？');
+            if (!proceed) {
+                closeExportPanel();
+                return;
+            }
         }
     }
+    closeExportPanel();
+    if (await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory)) {
+        return;
+    }
+    const batchStarted = performance.now();
+    const exportedFiles = [];
+    let successCount = 0;
+    let failCount = 0;
+    let pageCursor = 0;
+    for (const pageId of targetPageIds) {
+        pageCursor++;
+        if (typeof showBgToast === 'function') {
+            showBgToast(`正在导出第 ${pageCursor}/${targetPageIds.length} 页…`, 600000);
+        }
+        // 页面 DOM 偶尔尚未重建；最多尝试补渲染 3 次，避免整页直接判失败。
+        let wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
+        for (let attempt = 0; !wrapper && attempt < 3; attempt++) {
+            try { if (typeof renderCanvas === 'function') renderCanvas(); } catch (e) { }
+            await new Promise(r => setTimeout(r, attempt === 0 ? 0 : 120));
+            wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
+        }
+        if (!wrapper) {
+            console.warn('[Exporter] 找不到页面 DOM:', pageId);
+            failCount++;
+            continue;
+        }
+        let canvasNode = wrapper.querySelector('.cover-canvas');
+        if (!canvasNode) {
+            // 极少数情况下包装节点已存在但画布还没挂上，再补一次渲染。
+            try { if (typeof renderCanvas === 'function') renderCanvas(); } catch (e) { }
+            await new Promise(r => setTimeout(r, 120));
+            wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
+            canvasNode = wrapper ? wrapper.querySelector('.cover-canvas') : null;
+        }
+        if (!canvasNode) {
+            console.warn('[Exporter] 找不到画布节点:', pageId);
+            failCount++;
+            continue;
+        }
+        const pageIndex = state.pages.findIndex(p => p.id === pageId);
+        const pageNum = pageIndex >= 0 ? pageIndex + 1 : 1;
+        const filename = `龙蛇变_第${pageNum}页_${Date.now()}.png`;
+        // 先拿到 Blob；多页时写入文件夹，单页时最后只触发一次下载。
+        let blob = await exportElementToPNG(canvasNode, filename, scale, { silent: true, download: false });
+        if (!blob) {
+            // 失败页先用强制背景合成重试、再降一级分辨率重试。
+            console.warn('[Exporter] 第 ' + pageNum + ' 页首次失败，强制背景合成重试');
+            blob = await exportElementToPNG(canvasNode, filename, scale, { silent: true, download: false, forceBgCompose: true, skipResourceWait: true });
+            if (!blob && scale > 1) {
+                blob = await exportElementToPNG(canvasNode, filename, Math.max(1, scale - 1), { silent: true, download: false, skipResourceWait: true });
+            }
+        }
+        if (blob && typeof blob === 'object' && blob.size > 0) {
+            if (saveToDirectory) {
+                try {
+                    await _saveBlobToDirectory(directoryHandle, blob, filename);
+                    successCount++;
+                } catch (e) {
+                    failCount++;
+                    console.error('[Exporter] 写入文件夹失败:', filename, e);
+                }
+            } else {
+                exportedFiles.push({ name: filename, blob });
+                successCount++;
+            }
+        } else {
+            failCount++;
+        }
+        if (targetPageIds.length > 1) {
+            await new Promise(r => setTimeout(r, 80));
+        }
+    }
+
+    const batchStats = {
+        targetPages: targetPageIds.length,
+        success: successCount,
+        fail: failCount,
+        totalMs: Math.round(performance.now() - batchStarted),
+        saveToDirectory,
+        folderName: directoryHandle ? directoryHandle.name : '',
+        downloaded: exportedFiles.length,
+        exported: exportedFiles.map(f => ({ name: f.name, bytes: f.blob.size }))
+    };
+    window.__lastBatchExportStats = batchStats;
+
+    // 不支持文件夹选择时，逐页触发下载；只有多页时 Chrome 才可能询问“多个文件”。
+    if (!saveToDirectory && exportedFiles.length > 0) {
+        if (exportedFiles.length === 1) {
+            _downloadBlob(exportedFiles[0].blob, exportedFiles[0].name);
+        } else {
+            exportedFiles.forEach((f, i) => setTimeout(() => _downloadBlob(f.blob, f.name), i * 300));
+        }
+    }
+
+    if (window.__exportTrace !== false) {
+        console.log('[Exporter] 批量导出完成', batchStats);
+    }
+
     if (failCount === 0) {
         if (successCount === 1) {
             const idx = state.pages.findIndex(p => p.id === targetPageIds[0]);
-            alert(`第 ${idx + 1} 页导出成功！`);
+            const msg = `第 ${idx + 1} 页导出成功！`;
+            if (typeof showBgToast === 'function') showBgToast(`第 ${idx + 1} 页导出成功 ✓`, 3000);
+            alert(msg);
         } else {
-            alert(`全部 ${successCount} 页导出成功！`);
+            const locationText = saveToDirectory
+                ? `，已保存到文件夹「${batchStats.folderName || '所选文件夹'}」`
+                : '，已逐页下载';
+            const msg = `全部 ${successCount} 页导出成功${locationText}！`;
+            if (typeof showBgToast === 'function') showBgToast(`全部 ${successCount} 页导出成功 ✓`, 3000);
+            alert(msg);
         }
     } else {
-        alert(`导出完成：成功 ${successCount} 页，失败 ${failCount} 页。`);
+        const extra = successCount > 1
+            ? (saveToDirectory ? '，成功页已保存到所选文件夹' : '，成功页已逐页下载')
+            : '';
+        const msg = `导出完成：成功 ${successCount} 页，失败 ${failCount} 页${extra}。`;
+        if (typeof showBgToast === 'function') showBgToast(msg, 4000);
+        alert(msg);
     }
 }
 
@@ -1930,6 +2569,22 @@ function initExportPanel() {
     if (btnClose) btnClose.addEventListener('click', closeExportPanel);
     const btnCancel = document.getElementById('export-panel-cancel');
     if (btnCancel) btnCancel.addEventListener('click', closeExportPanel);
+    const btnFolder = document.getElementById('export-folder-change');
+    if (btnFolder) {
+        btnFolder.addEventListener('click', async () => {
+            try {
+                const handle = await _pickExportDirectoryHandle();
+                if (handle && typeof showBgToast === 'function') {
+                    showBgToast(`已记住导出文件夹：${handle.name}`, 2500);
+                }
+            } catch (e) {
+                if (e && e.name !== 'AbortError') {
+                    console.warn('[Exporter] 更换导出文件夹失败', e);
+                    alert('选择导出文件夹失败，请重试。');
+                }
+            }
+        });
+    }
     const btnConfirm = document.getElementById('export-panel-confirm');
     if (btnConfirm) btnConfirm.addEventListener('click', runExportFromPanel);
     const panel = document.getElementById('export-panel');
@@ -1938,6 +2593,14 @@ function initExportPanel() {
             if (e.target === panel) closeExportPanel();
         });
     }
+    // 提前从 IndexedDB 恢复上次的文件夹句柄，点击导出时就不必先 await 数据库。
+    _loadExportDirectoryHandle().then(handle => {
+        if (handle) {
+            _exportDirectoryHandle = handle;
+            window.__exportDirHandle = handle;
+            updateExportFolderUI();
+        }
+    });
 }
 
 async function exportAllPagesAsPNG() {

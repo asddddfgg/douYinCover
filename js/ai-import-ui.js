@@ -42,11 +42,11 @@ const AiImportUI = (function () {
             '  </div>',
             '  <div class="ai-step" data-step="3" style="flex:1;text-align:center;position:relative;">',
             '    <div class="ai-step-dot" style="width:22px;height:22px;border-radius:50%;margin:0 auto 4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #30363d;background:#0d1117;color:#6e7681;">3</div>',
-            '    <div class="ai-step-label" style="font-size:10px;color:#6e7681;line-height:1.2;">粘贴 AI 回复</div>',
+            '    <div class="ai-step-label" style="font-size:10px;color:#6e7681;line-height:1.2;">打开 AI / API</div>',
             '  </div>',
             '  <div class="ai-step" data-step="4" style="flex:1;text-align:center;position:relative;">',
             '    <div class="ai-step-dot" style="width:22px;height:22px;border-radius:50%;margin:0 auto 4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;border:2px solid #30363d;background:#0d1117;color:#6e7681;">4</div>',
-            '    <div class="ai-step-label" style="font-size:10px;color:#6e7681;line-height:1.2;">对比并应用</div>',
+            '    <div class="ai-step-label" style="font-size:10px;color:#6e7681;line-height:1.2;">粘贴 AI 回复</div>',
             '  </div>',
             '</div>',
 
@@ -59,29 +59,77 @@ const AiImportUI = (function () {
             '  <textarea id="ai-chunk-input" rows="5" style="width:100%;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:6px;border-radius:4px;font-size:11px;resize:vertical;font-family:monospace;" placeholder="把要排版的原文粘贴到这里（可用 --- / *** / === 分块）..."></textarea>',
             '</div>',
 
-            // 节点 2：复制提示词
+            // 节点 2：复制提示词，只复制，不打开网页
             '<div id="ai-node-2" class="ai-node" data-node="2" style="margin-bottom:10px;opacity:0.4;">',
             '  <div style="font-size:11px;color:#c9d1d9;font-weight:600;margin-bottom:4px;">② 复制提示词</div>',
-            '  <button id="ai-one-click" class="btn btn-primary" style="width:100%;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-copy"></i> 复制提示词并打开 DeepSeek</button>',
+            '  <button id="ai-one-click" class="btn btn-primary" style="width:100%;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-copy"></i> 复制提示词</button>',
             '  <div id="ai-node-2-hint" style="font-size:10px;color:#6e7681;margin-top:4px;line-height:1.4;">需要先在 ① 中粘贴原文</div>',
             '</div>',
 
-            // 节点 3：粘贴 AI 回复
+            // 节点 3：打开 AI / API
             '<div id="ai-node-3" class="ai-node" data-node="3" style="margin-bottom:10px;opacity:0.4;">',
             '  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">',
-            '    <span style="font-size:11px;color:#c9d1d9;font-weight:600;">③ 粘贴 AI 回复的 JSON</span>',
-            '    <button id="ai-clear-3" class="btn" style="padding:0 6px;font-size:10px;height:20px;">清空</button>',
+            '    <span style="font-size:11px;color:#c9d1d9;font-weight:600;">③ 打开 AI / API 生成</span>',
+            '    <span id="ai-selected-web-source" style="font-size:10px;color:#6e7681;">DeepSeek</span>',
             '  </div>',
-            '  <textarea id="ai-spec-input" rows="6" style="width:100%;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:6px;border-radius:4px;font-size:11px;resize:vertical;font-family:monospace;" placeholder="把 DeepSeek 回复的 JSON 粘贴到这里..." disabled></textarea>',
-            '  <div id="ai-node-3-hint" style="font-size:10px;color:#6e7681;margin-top:4px;line-height:1.4;">需要先完成 ② 复制提示词</div>',
+            '  <div style="display:flex;gap:6px;">',
+            '    <button id="ai-open-web" class="btn" style="flex:1;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-arrow-up-right-from-square"></i> 打开 AI</button>',
+            '    <button id="ai-api-generate" class="btn" style="flex:1;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-bolt"></i> API 生成</button>',
+            '  </div>',
+            '  <div id="ai-node-3-hint" style="font-size:10px;color:#6e7681;margin-top:4px;line-height:1.4;">网页来源和 API Key 在「高级选项」中管理</div>',
             '</div>',
 
-            // 节点 4 已移除：粘贴 ≥2 份 JSON 即自动应用三方案（见 doPreview 与 paste 监听）
+            // 节点 4：粘贴 AI 回复，自动对比并应用
+            '<div id="ai-node-4" class="ai-node" data-node="4" style="margin-bottom:10px;opacity:0.4;">',
+            '  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">',
+            '    <span style="font-size:11px;color:#c9d1d9;font-weight:600;">④ 粘贴 AI 回复的 JSON</span>',
+            '    <button id="ai-clear-4" class="btn" style="padding:0 6px;font-size:10px;height:20px;">清空</button>',
+            '  </div>',
+            '  <textarea id="ai-spec-input" rows="6" style="width:100%;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:6px;border-radius:4px;font-size:11px;resize:vertical;font-family:monospace;" placeholder="把 AI 回复的 JSON 粘贴到这里，会自动对比并应用..." disabled></textarea>',
+            '  <div id="ai-node-4-hint" style="font-size:10px;color:#6e7681;margin-top:4px;line-height:1.4;">需要先完成 ② 复制提示词，或直接用 ③ API 生成</div>',
+            '</div>',
 
-            // 高级选项（折叠）
-            '<div style="border-top:1px dashed #30363d;padding-top:8px;margin-top:8px;">',
+            // AI 回复回填提示：不阻塞、可撤销
+            '<div id="ai-reply-notice" role="status" aria-live="polite" style="display:none;margin:8px 0 10px;padding:7px 9px;background:#0d1117;border:1px solid #30363d;border-radius:6px;font-size:10px;line-height:1.5;color:#8b949e;"></div>',
+
+            // 高级选项（折叠）：DOM 中会移动到 ③ 底部、④ 上方
+            '<div id="ai-advanced-wrap" style="border-top:1px dashed #30363d;padding-top:8px;margin-top:8px;">',
             '  <button id="ai-advanced-toggle" class="btn" style="width:100%;justify-content:space-between;font-size:11px;padding:4px 8px;"><span><i class="fa-solid fa-sliders"></i> 高级选项</span><i class="fa-solid fa-chevron-down" style="font-size:9px;"></i></button>',
             '  <div id="ai-advanced-body" style="display:none;margin-top:8px;padding:8px;background:#0d1117;border:1px solid #30363d;border-radius:6px;">',
+            // 网页来源（单选）
+            '    <div style="font-size:11px;color:#c9d1d9;font-weight:600;margin-bottom:4px;"><i class="fa-solid fa-globe"></i> 网页来源（单选）</div>',
+            '    <div id="ai-web-source-list" style="margin-bottom:6px;"></div>',
+            '    <div style="display:flex;gap:4px;margin-bottom:4px;">',
+            '      <input id="ai-web-name" placeholder="名称" style="width:72px;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
+            '      <input id="ai-web-url" placeholder="https://..." style="flex:1;min-width:0;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
+            '      <button id="ai-web-add" class="btn" style="padding:0 6px;font-size:10px;height:24px;">添加</button>',
+            '    </div>',
+            '    <div style="display:flex;gap:4px;margin-bottom:8px;">',
+            '      <button id="ai-web-delete" class="btn" style="flex:1;justify-content:center;font-size:10px;height:22px;">删除选中</button>',
+            '      <button id="ai-web-reset" class="btn" style="flex:1;justify-content:center;font-size:10px;height:22px;">恢复默认</button>',
+            '    </div>',
+            // API 来源
+            '    <div style="border-top:1px dashed #30363d;padding-top:8px;margin-bottom:8px;">',
+            '      <div style="font-size:11px;color:#c9d1d9;font-weight:600;margin-bottom:4px;"><i class="fa-solid fa-key"></i> DeepSeek API</div>',
+            '      <div style="font-size:10px;color:#6e7681;margin-bottom:4px;">Endpoint 固定为官方接口；Key 只保存在本机</div>',
+            '      <input id="ai-api-key" type="password" placeholder="DeepSeek API Key" autocomplete="off" style="width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:4px 6px;border-radius:4px;font-size:10px;margin-bottom:4px;">',
+            '      <div style="display:flex;gap:4px;margin-bottom:4px;">',
+            '        <select id="ai-api-model" style="flex:1;min-width:0;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
+            '          <option value="deepseek-flash">deepseek-flash</option>',
+            '          <option value="deepseek-chat">deepseek-chat</option>',
+            '          <option value="deepseek-reasoner">deepseek-reasoner</option>',
+            '          <option value="__custom">自定义模型…</option>',
+            '        </select>',
+            '        <input id="ai-api-max-output" type="number" min="1024" max="131072" step="1024" value="32768" title="最大输出 tokens" style="width:76px;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
+            '      </div>',
+            '      <input id="ai-api-model-custom" placeholder="自定义模型名" style="display:none;width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;margin-bottom:4px;">',
+            '      <div style="display:flex;gap:4px;margin-bottom:4px;">',
+            '        <button id="ai-api-save" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">保存</button>',
+            '        <button id="ai-api-test" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">测试</button>',
+            '        <button id="ai-api-delete" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">删除</button>',
+            '      </div>',
+            '      <div id="ai-api-status" style="font-size:10px;color:#6e7681;line-height:1.4;">未保存 API Key</div>',
+            '    </div>',
             '    <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#8b949e;cursor:pointer;margin-bottom:6px;">',
             '      <input type="checkbox" id="ai-append-mode" style="accent-color:#ff2442;cursor:pointer;"> 加到现有封面后面（不覆盖）',
             '    </label>',
@@ -124,6 +172,15 @@ const AiImportUI = (function () {
             '<input type="file" id="ai-pack-file" accept=".json,application/json" multiple style="display:none;">',
             '<input type="file" id="ai-backup-file" accept=".json,application/json" style="display:none;">'
         ].join('');
+
+        // ③ 的配置（高级选项）放到 ③ 最下面、④ 粘贴回复上方。
+        (function moveAdvancedToStep3() {
+            const wrap = panel.querySelector('#ai-advanced-wrap');
+            const node4 = panel.querySelector('#ai-node-4');
+            if (wrap && node4 && wrap.parentNode && node4.parentNode === wrap.parentNode) {
+                wrap.parentNode.insertBefore(wrap, node4);
+            }
+        })();
 
         sidebar.insertBefore(panel, sidebar.firstChild);
         bindPanelEvents();
@@ -1113,21 +1170,213 @@ const AiImportUI = (function () {
         if (typeof showBgToast === 'function') showBgToast('AI 契约已复制');
     }
 
-    async function openDeepSeek() {
-        const w = window.open('https://chat.deepseek.com', 'deepseek_web',
+    function getSelectedWebSource() {
+        if (window.AiSources) return AiSources.getSelectedWeb();
+        return { name: 'DeepSeek', url: 'https://chat.deepseek.com' };
+    }
+
+    function updateSelectedWebLabel() {
+        const el = document.getElementById('ai-selected-web-source');
+        if (!el) return;
+        el.textContent = getSelectedWebSource().name;
+    }
+
+    function renderWebSources() {
+        const box = document.getElementById('ai-web-source-list');
+        if (!box) return;
+        const links = window.AiSources ? AiSources.getWebLinks() : [];
+        const selected = window.AiSources ? AiSources.getSelectedWeb() : null;
+        box.innerHTML = '';
+        links.forEach(link => {
+            const row = document.createElement('label');
+            row.style.cssText = 'display:flex;align-items:center;gap:5px;font-size:10px;color:#8b949e;cursor:pointer;padding:2px 0;';
+            const radio = document.createElement('input');
+            radio.type = 'radio';
+            radio.name = 'ai-web-source';
+            radio.value = link.id;
+            radio.checked = !!(selected && selected.id === link.id);
+            radio.style.cssText = 'accent-color:#ff2442;cursor:pointer;';
+            radio.addEventListener('change', () => {
+                if (window.AiSources) AiSources.selectWeb(link.id);
+                updateSelectedWebLabel();
+                if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+            });
+            const name = document.createElement('span');
+            name.textContent = link.name + (link.builtin ? '（默认）' : '');
+            name.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            const url = document.createElement('span');
+            url.textContent = (() => {
+                try { return new URL(link.url).hostname; } catch (e) { return ''; }
+            })();
+            url.style.cssText = 'color:#6e7681;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            row.appendChild(radio);
+            row.appendChild(name);
+            row.appendChild(url);
+            box.appendChild(row);
+        });
+        updateSelectedWebLabel();
+    }
+
+    function addWebSource() {
+        if (!window.AiSources) return;
+        const nameEl = document.getElementById('ai-web-name');
+        const urlEl = document.getElementById('ai-web-url');
+        const r = AiSources.addWeb(nameEl ? nameEl.value : '', urlEl ? urlEl.value : '');
+        if (!r.ok) {
+            showResult('❌ ' + r.reason, 'error');
+            return;
+        }
+        if (nameEl) nameEl.value = '';
+        if (urlEl) urlEl.value = '';
+        renderWebSources();
+        showResult('✅ 已添加网页来源：' + r.item.name, 'ok');
+    }
+
+    function deleteSelectedWebSource() {
+        if (!window.AiSources) return;
+        const selected = AiSources.getSelectedWeb();
+        const r = AiSources.deleteWeb(selected.id);
+        if (!r.ok) {
+            showResult('❌ ' + r.reason, 'error');
+            return;
+        }
+        renderWebSources();
+        showResult('✅ 已删除网页来源', 'ok');
+    }
+
+    function resetWebSources() {
+        if (!window.AiSources) return;
+        AiSources.resetWeb();
+        renderWebSources();
+        showResult('✅ 已恢复默认网页来源', 'ok');
+    }
+
+    function openSelectedWeb() {
+        const source = getSelectedWebSource();
+        if (!source || !source.url) {
+            showResult('❌ 没有可打开的网页来源', 'error');
+            return;
+        }
+        const w = window.open(source.url, 'ai_external',
             'width=480,height=800,left=' + Math.max(0, screen.width - 500) + ',top=100');
         if (!w) {
-            if (typeof showBgToast === 'function') showBgToast('弹窗被拦截，请允许弹窗');
+            showResult('⚠️ 弹窗被拦截；请允许弹窗，或手动打开：' + source.url, 'warn');
+            return;
+        }
+        window.__aiWebOpened = true;
+        showResult('✅ 已打开：' + source.name, 'ok');
+        if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+    }
+
+    function setApiStatus(text, kind) {
+        const el = document.getElementById('ai-api-status');
+        if (!el) return;
+        el.textContent = String(text || '');
+        el.style.color = kind === 'error' ? '#f85149' : (kind === 'warn' ? '#f1e05a' : (kind === 'ok' ? '#7ee787' : '#6e7681'));
+    }
+
+    function refreshApiUi() {
+        if (!window.AiSources) {
+            setApiStatus('AI 来源模块未加载', 'error');
+            return;
+        }
+        const cfg = AiSources.loadApiConfig();
+        const keyEl = document.getElementById('ai-api-key');
+        const modelEl = document.getElementById('ai-api-model');
+        const customEl = document.getElementById('ai-api-model-custom');
+        const maxOutEl = document.getElementById('ai-api-max-output');
+        const known = ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'];
+        if (keyEl) keyEl.value = cfg.apiKey || '';
+        if (modelEl) {
+            modelEl.value = known.indexOf(cfg.model) >= 0 ? cfg.model : '__custom';
+        }
+        if (customEl) {
+            customEl.value = known.indexOf(cfg.model) >= 0 ? '' : (cfg.model || '');
+            customEl.style.display = modelEl && modelEl.value === '__custom' ? 'block' : 'none';
+        }
+        if (maxOutEl) maxOutEl.value = cfg.maxOutputTokens || 32768;
+        setApiStatus(cfg.apiKey ? '已保存 Key（' + cfg.model + ' / ' + cfg.maxOutputTokens + ' tokens）' : '未保存 API Key', cfg.apiKey ? 'ok' : '');
+        if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+    }
+
+    function saveApiKey() {
+        if (!window.AiSources) return;
+        const keyEl = document.getElementById('ai-api-key');
+        const modelEl = document.getElementById('ai-api-model');
+        const customEl = document.getElementById('ai-api-model-custom');
+        const maxOutEl = document.getElementById('ai-api-max-output');
+        const model = (modelEl && modelEl.value === '__custom')
+            ? (customEl ? customEl.value : '')
+            : (modelEl ? modelEl.value : 'deepseek-flash');
+        const r = AiSources.saveApiConfig(
+            keyEl ? keyEl.value : '',
+            model || 'deepseek-flash',
+            maxOutEl ? maxOutEl.value : 32768
+        );
+        if (!r.ok) {
+            setApiStatus(r.reason || '保存失败', 'error');
+            return;
+        }
+        refreshApiUi();
+        showResult('✅ DeepSeek API Key 已保存到本机', 'ok');
+    }
+
+    async function testApiKey() {
+        if (!window.AiSources) return;
+        setApiStatus('正在测试 API Key…', '');
+        const r = await AiSources.testApiKey();
+        if (r.ok) {
+            setApiStatus('✅ API Key 可用', 'ok');
+            showResult('✅ DeepSeek API Key 测试通过', 'ok');
+        } else {
+            setApiStatus('❌ ' + (r.reason || '测试失败'), 'error');
+            showResult('❌ API Key 测试失败：' + (r.reason || '未知错误'), 'error');
         }
     }
 
-    async function oneClickPrompt() {
+    function deleteApiKey() {
+        if (!window.AiSources) return;
+        AiSources.clearApiConfig();
+        refreshApiUi();
+        showResult('✅ 已删除本机 API Key', 'ok');
+    }
+
+    function showManualCopy(text) {
+        const old = document.getElementById('manual-copy-overlay');
+        if (old) old.remove();
+        const overlay = document.createElement('div');
+        overlay.id = 'manual-copy-overlay';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.72);z-index:100000;display:flex;align-items:center;justify-content:center;padding:24px;';
+        const box = document.createElement('div');
+        box.style.cssText = 'width:min(900px,92vw);background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.5);';
+        const title = document.createElement('div');
+        title.style.cssText = 'color:#e1e4e8;font-size:13px;font-weight:600;margin-bottom:8px;';
+        title.textContent = '浏览器拒绝了自动复制，请按 Ctrl+C 手动复制';
+        const ta = document.createElement('textarea');
+        ta.readOnly = true;
+        ta.value = text;
+        ta.style.cssText = 'width:100%;height:55vh;background:#0d1117;border:1px solid #30363d;color:#c9d1d9;padding:10px;border-radius:6px;font-size:11px;font-family:monospace;resize:vertical;';
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:8px;';
+        const close = document.createElement('button');
+        close.className = 'btn';
+        close.textContent = '关闭';
+        close.addEventListener('click', () => overlay.remove());
+        actions.appendChild(close);
+        box.appendChild(title);
+        box.appendChild(ta);
+        box.appendChild(actions);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        setTimeout(() => { try { ta.focus(); ta.select(); } catch (e) {} }, 30);
+        return true;
+    }
+
+    async function copyPrompt() {
         const ta = document.getElementById('ai-chunk-input');
         const raw = ta ? (ta.value || '').trim() : '';
         if (!raw) {
             showResult('❌ 请先展开「原文分块」并粘贴原文', 'error');
-            const body = document.getElementById('ai-chunk-body');
-            if (body) body.style.display = 'block';
             return;
         }
         if (typeof buildDeepSeekPrompt !== 'function') {
@@ -1135,14 +1384,201 @@ const AiImportUI = (function () {
             return;
         }
         const p = buildDeepSeekPrompt(raw, undefined, {});
-        const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system + '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
+        const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system +
+            '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
+        let copiedManually = false;
         try {
             if (window.Utils && Utils.clipboard && Utils.clipboard.copy) await Utils.clipboard.copy(full);
-            else if (navigator.clipboard) await navigator.clipboard.writeText(full).catch(() => {});
-        } catch (e) {}
+            else if (navigator.clipboard) await navigator.clipboard.writeText(full);
+            else throw new Error('浏览器不支持剪贴板');
+        } catch (e) {
+            // file:// 下浏览器可能拒绝剪贴板 API；不弹系统权限窗，改为手动复制。
+            copiedManually = showManualCopy(full);
+            if (!copiedManually) {
+                showResult('❌ 复制失败：' + (e && e.message ? e.message : e), 'error');
+                return;
+            }
+        }
         if (typeof saveChunkDraft === 'function') saveChunkDraft(raw);
-        showResult('✅ 完整提示词已复制（' + full.length + ' 字符）。已打开 DeepSeek，直接 Ctrl+V 粘贴即可。', 'ok');
-        openDeepSeek();
+        window.__aiCopied = true;
+        window.__aiWebOpened = false;
+        window.__aiApiCalled = false;
+        window.__aiReplyPrevious = null;
+        clearReplyNotice();
+        const specTaForReset = document.getElementById('ai-spec-input');
+        if (specTaForReset) specTaForReset.value = '';
+        if (typeof resetAiSession === 'function') resetAiSession();
+        else if (typeof window.__aiResetSession === 'function') window.__aiResetSession();
+        if (copiedManually) {
+            showResult('✅ 已打开手动复制窗口，请按 Ctrl+C 复制提示词（' + full.length + ' 字符）。', 'ok');
+        } else {
+            showResult('✅ 提示词已复制（' + full.length + ' 字符）。现在可打开 AI 网页，或直接点 API 生成。', 'ok');
+        }
+        if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+    }
+
+    function showReplyNotice(text, kind, options) {
+        const el = document.getElementById('ai-reply-notice');
+        if (!el) return;
+        options = options || {};
+        el.style.display = 'block';
+        el.style.color = kind === 'error' ? '#f85149' : (kind === 'warn' ? '#f1e05a' : '#7ee787');
+        el.style.borderColor = kind === 'error' ? 'rgba(248,81,73,0.45)' : (kind === 'warn' ? 'rgba(241,224,90,0.4)' : 'rgba(126,231,135,0.35)');
+        el.innerHTML = '';
+        const textEl = document.createElement('span');
+        textEl.textContent = text;
+        el.appendChild(textEl);
+        if (options.undo && window.__aiReplyPrevious) {
+            const undo = document.createElement('button');
+            undo.type = 'button';
+            undo.className = 'btn';
+            undo.textContent = '撤销替换';
+            undo.style.cssText = 'margin-left:8px;padding:0 7px;font-size:10px;height:20px;';
+            undo.addEventListener('click', undoAiReplyReplacement);
+            el.appendChild(undo);
+        }
+    }
+
+    function clearReplyNotice() {
+        const el = document.getElementById('ai-reply-notice');
+        if (!el) return;
+        el.style.display = 'none';
+        el.innerHTML = '';
+    }
+
+    function undoAiReplyReplacement() {
+        const previous = window.__aiReplyPrevious;
+        if (!previous) return;
+        // 如果刚才已经应用了方案，撤销替换也应把画布恢复到应用前。
+        if (window.__aiApplied && typeof window.undoAiSpecApply === 'function') {
+            try { window.undoAiSpecApply(); } catch (e) { }
+        }
+        const ta = document.getElementById('ai-spec-input');
+        if (ta) ta.value = previous.value || '';
+        window.__aiReplyPrevious = null;
+        window.__aiApplied = false;
+        window.__aiChosen = false;
+        if (typeof window.__aiResetSession === 'function') window.__aiResetSession();
+        if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+        showReplyNotice('已撤销本次 JSON 替换', 'ok');
+    }
+
+    /**
+     * 手动粘贴和 API 回填的唯一入口。
+     * source: 'web' | 'api'
+     * options.previous: 手动 paste 事件触发前保存的旧文本
+     */
+    async function acceptAiReply(raw, source, options) {
+        options = options || {};
+        const ta = document.getElementById('ai-spec-input');
+        if (!ta) return { ok: false, reason: 'AI 回复输入框未就绪' };
+        const before = options.previous != null ? String(options.previous) : String(ta.value || '');
+        const incoming = String(raw == null ? '' : raw);
+        const changed = incoming !== before;
+        if (changed) {
+            window.__aiReplyPrevious = {
+                value: before,
+                source: source || 'unknown',
+                at: Date.now()
+            };
+        }
+        ta.value = incoming;
+        window.__aiReplySource = source || 'unknown';
+        if (source === 'api') window.__aiApiCalled = true;
+        if (typeof window.__aiResetSession === 'function') window.__aiResetSession();
+        if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
+
+        let specs = [];
+        try { specs = splitRawSpecs(incoming); } catch (e) { specs = []; }
+        if (!specs.length) {
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但没有解析出可应用方案；请检查 AI 返回是否完整。', 'error', { undo: changed });
+            return { ok: false, reason: 'NO_SPECS', count: 0 };
+        }
+        showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + ' · 正在生成 ' + specs.length + ' 套备选方案…', 'warn', { undo: changed });
+        if (typeof showBgToast === 'function') {
+            showBgToast('JSON 已' + (changed ? '替换' : '载入') + '，正在生成备选方案…');
+        }
+        try {
+            await doPreview();
+        } catch (e) {
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但方案预览/应用失败。', 'error', { undo: changed });
+            return { ok: false, reason: 'PREVIEW_FAILED', count: specs.length };
+        }
+        const label = source === 'api' ? 'API 已返回' : 'AI 回复已粘贴';
+        showReplyNotice(
+            label + ' · JSON ' + (changed ? '已替换' : '已载入') + ' · ' +
+            specs.length + ' 套备选方案已生成',
+            'ok',
+            { undo: changed }
+        );
+        if (typeof showBgToast === 'function') {
+            showBgToast(label + '：' + specs.length + ' 套备选方案已生成');
+        }
+        return { ok: true, count: specs.length };
+    }
+
+    async function generateViaApi() {
+        const ta = document.getElementById('ai-chunk-input');
+        const raw = ta ? (ta.value || '').trim() : '';
+        if (!raw) {
+            showResult('❌ 请先在 ① 中粘贴原文', 'error');
+            return;
+        }
+        if (!window.AiSources) {
+            showResult('❌ AI 来源模块未加载', 'error');
+            return;
+        }
+        if (!AiSources.hasApiKey()) {
+            showResult('❌ 请先在高级选项保存 DeepSeek API Key', 'error');
+            setApiStatus('未保存 API Key', 'error');
+            return;
+        }
+        if (typeof buildDeepSeekPrompt !== 'function') {
+            showResult('❌ buildDeepSeekPrompt 未就绪', 'error');
+            return;
+        }
+        const btn = document.getElementById('ai-api-generate');
+        if (btn) btn.disabled = true;
+        setApiStatus('正在调用 DeepSeek API…（最长等待 300 秒）', '');
+        showResult('⏳ 正在调用 DeepSeek API…', 'warn');
+        const p = buildDeepSeekPrompt(raw, undefined, {});
+        let result;
+        try {
+            result = await AiSources.callApi({
+                system: p.system,
+                user: p.user
+            });
+        } catch (e) {
+            result = { ok: false, reason: String(e && e.message ? e.message : e) };
+        }
+        if (!result || !result.ok) {
+            const reason = result && result.reason ? result.reason : '未知错误';
+            setApiStatus('API 失败：' + reason, 'error');
+            showResult('❌ API 调用失败：' + reason + '\n不会自动重试；可点「复制提示词」走网页。', 'error');
+            showReplyNotice('API 调用失败 · 未替换 JSON · 可点「复制提示词」走网页', 'error');
+            if (btn) btn.disabled = false;
+            return;
+        }
+        if (result.truncated) {
+            const ui = result.usage || {};
+            const msg = 'API 输出被截断（finish_reason=length，输出 ' +
+                (ui.completion_tokens || '?') + ' tokens），没有完整的 3 套方案；请提高“最大输出 tokens”或换模型。';
+            setApiStatus(msg, 'error');
+            showResult('❌ ' + msg + '\n本次没有替换 ④ 的 JSON，也没有自动应用。', 'error');
+            showReplyNotice(msg, 'error');
+            if (btn) btn.disabled = false;
+            return;
+        }
+        window.__aiApiCalled = true;
+        window.__aiCopied = true;
+        if (typeof saveChunkDraft === 'function') saveChunkDraft(raw);
+        const usage = result.usage || {};
+        setApiStatus('API 成功；输入 ' + (usage.prompt_tokens || '?') + ' / 输出 ' +
+            (usage.completion_tokens || '?') + ' tokens', 'ok');
+        showResult('✅ API 已返回，正在走 AI 回复通道…', 'ok');
+        if (btn) btn.disabled = false;
+        // API 只负责回填；解析/三套方案/切换/应用全部走与手动粘贴相同的入口。
+        await acceptAiReply(result.content, 'api');
     }
 
     async function doFallbackApply() {
@@ -1275,10 +1711,10 @@ const AiImportUI = (function () {
         box.style.cssText = 'background:#161b22;border:1px solid #30363d;border-radius:10px;width:520px;max-width:94vw;max-height:85vh;overflow-y:auto;padding:20px;color:#c9d1d9;font-size:13px;line-height:1.6;';
         const steps = [
             { n: '1', title: '粘贴原文', desc: '展开「原文分块」，把原文粘进去。分隔符用 --- 或 ***。' },
-            { n: '2', title: '一键生成提示词', desc: '点「一键生成提示词」，会自动把【契约 + 原文】拼好并复制，同时打开 DeepSeek。' },
-            { n: '3', title: 'DeepSeek 输出 JSON', desc: '粘到 DeepSeek 对话框，它输出 JSON。复制回来粘到「DeepSeek 输出的 JSON」框。' },
-            { n: '4', title: '校验 → 预览 → 应用', desc: '点「校验」看质量分，点「预览」看效果，点「应用」把方案写上画布。' },
-            { n: '备', title: 'AI 不可用？', desc: '直接点「离线全自动」，不依赖 AI 也能出可用封面。' }
+            { n: '2', title: '复制提示词', desc: '点「复制提示词」，只把【契约 + 原文】复制到剪贴板，不会自动打开网页。' },
+            { n: '3', title: '打开 AI / API', desc: '打开高级选项里选中的 AI 网页；已保存 API Key 时也可以直接调用 API。' },
+            { n: '4', title: '粘贴回复', desc: '把 AI 回复粘到 ④，自动解析、对比并应用；不再需要点“对比并应用”按钮。' },
+            { n: '备', title: 'AI 不可用？', desc: '直接点「本地快速生成」，不依赖 AI 也能出可用封面。' }
         ];
         let html = '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;"><b style="font-size:15px;">🤖 AI 方案导入使用引导</b><button id="ai-onboarding-close" class="btn" style="padding:1px 8px;font-size:11px;">关闭</button></div>';
         steps.forEach(s => {
@@ -1434,15 +1870,15 @@ const AiImportUI = (function () {
             const copied = !!window.__aiCopied;
             const applied = !!window.__aiApplied;
 
-            // 线性 Stepper（4 步）：每步的完成条件（严格依赖前置）
+            // 线性 Stepper（4 步）
             const done1 = hasRaw;
-            const done2 = done1 && copied;
-            const done3 = done2 && specValid;
-            const states = [done1, done2, done3];
+            const done2 = done1 && (copied || !!window.__aiApiCalled);
+            const done3 = done2 && (!!window.__aiWebOpened || !!window.__aiApiCalled || hasSpec);
+            const done4 = done3 && (specValid || applied);
+            const states = [done1, done2, done3, done4];
 
-            // 找第一个未完成的步作为 active，之前 done，之后 locked
             let activeIdx = states.findIndex(s => !s);
-            if (activeIdx === -1) activeIdx = states.length; // 全完成
+            if (activeIdx === -1) activeIdx = states.length;
             for (let i = 0; i < states.length; i++) {
                 const step = i + 1;
                 if (i < activeIdx) setStepState(step, 'done');
@@ -1450,43 +1886,47 @@ const AiImportUI = (function () {
                 else setStepState(step, 'locked');
             }
 
-            // 按钮禁用态
             const btn2 = document.getElementById('ai-one-click');
             if (btn2) btn2.disabled = !hasRaw;
+            const openBtn = document.getElementById('ai-open-web');
+            if (openBtn) openBtn.disabled = false;
+            const apiBtn = document.getElementById('ai-api-generate');
+            if (apiBtn) apiBtn.disabled = !hasRaw || !(window.AiSources && AiSources.hasApiKey());
             const specTaEl = document.getElementById('ai-spec-input');
             if (specTaEl) specTaEl.disabled = !hasRaw;
 
-            // 提示文字
             const hint2 = document.getElementById('ai-node-2-hint');
             if (hint2) hint2.style.display = hasRaw ? 'none' : 'block';
             const hint3 = document.getElementById('ai-node-3-hint');
-            if (hint3) hint3.style.display = copied ? 'none' : 'block';
+            if (hint3) hint3.style.display = hasRaw ? 'none' : 'block';
+            const hint4 = document.getElementById('ai-node-4-hint');
+            if (hint4) hint4.style.display = (copied || window.__aiApiCalled) ? 'none' : 'block';
 
-            // 状态栏
             const statusBar = document.getElementById('ai-status-bar');
             if (statusBar) {
                 if (!hasRaw) {
                     statusBar.textContent = '等待在 ① 中粘贴原文…';
                     statusBar.style.color = '#8b949e';
-                } else if (!copied) {
-                    statusBar.textContent = '✅ 原文已就绪，点 ② 复制提示词并打开 DeepSeek';
+                } else if (!copied && !window.__aiApiCalled) {
+                    statusBar.textContent = '✅ 原文已就绪：先点 ② 复制提示词，或直接点 ③ API 生成';
                     statusBar.style.color = '#8b949e';
                 } else if (!hasSpec) {
-                    statusBar.textContent = '✅ 提示词已复制，去 DeepSeek 粘贴后把回复粘到 ③';
+                    statusBar.textContent = '✅ 提示词已就绪，打开 AI 网页粘贴，或等待 API 返回；回复粘到 ④';
                     statusBar.style.color = '#8b949e';
                 } else if (!specValid) {
-                    statusBar.textContent = '⚠️ ③ 中粘贴的内容还解析不出合法 JSON，请检查是否复制完整';
+                    statusBar.textContent = '⚠️ ④ 中粘贴的内容还解析不出合法 JSON，请检查是否复制完整';
                     statusBar.style.color = '#f1e05a';
                 } else if (applied) {
                     statusBar.textContent = '✅ 方案已应用，如需回退请到「高级选项 → 撤销应用」';
                     statusBar.style.color = '#7ee787';
                 } else {
-                    statusBar.textContent = '🎉 已检测到合法方案，点 ④ 打开对比，选一套直接应用';
+                    statusBar.textContent = '🎉 已检测到合法方案，已自动对比并应用';
                     statusBar.style.color = '#7ee787';
                 }
             }
         }
         window.__aiRefreshStepper = refreshStepper;
+        window.__aiResetSession = resetAiSession;
 
         // 输入监听
         const chunkTa = document.getElementById('ai-chunk-input');
@@ -1496,6 +1936,10 @@ const AiImportUI = (function () {
                 if (t1) clearTimeout(t1);
                 t1 = setTimeout(() => {
                     if (typeof saveChunkDraft === 'function') saveChunkDraft(chunkTa.value);
+                    // 原文变化后，旧提示词/旧网页结果不再对应当前文本。
+                    window.__aiCopied = false;
+                    window.__aiWebOpened = false;
+                    window.__aiApiCalled = false;
                     refreshStepper();
                 }, 300);
             });
@@ -1515,24 +1959,14 @@ const AiImportUI = (function () {
                     refreshStepper();
                 }, 300);
             });
-            // 粘贴即检测
+            // 粘贴即检测：与 API 回填共用 acceptAiReply 入口
             specTa.addEventListener('paste', () => {
+                const before = specTa.value;
                 setTimeout(() => {
-                    resetAiSession();
-                    refreshStepper();
-                }, 50);
-                // ✅ 粘贴 ≥2 份即自动应用三方案（防抖 500ms，等 paste 数据写完）
-                setTimeout(() => {
-                    try {
-                        const v = specTa.value || '';
-                        const s = splitRawSpecs(v);
-                        if (s.length >= 2) {
-                            doPreview();
-                        }
-                    } catch (e) {
-                        if (window.Utils && Utils.log) Utils.log.warn('[AiImportUI] 粘贴自动应用失败', e);
-                    }
-                }, 500);
+                    const value = specTa.value || '';
+                    if (!value.trim()) return;
+                    acceptAiReply(value, 'web', { previous: before });
+                }, 80);
             });
         }
 
@@ -1542,50 +1976,41 @@ const AiImportUI = (function () {
             if (ta) ta.value = '';
             if (typeof saveChunkDraft === 'function') saveChunkDraft('');
             window.__aiCopied = false;
+            window.__aiWebOpened = false;
+            window.__aiApiCalled = false;
             resetAiSession();
             refreshStepper();
         });
-        bind('ai-clear-3', () => {
+        bind('ai-clear-4', () => {
             const ta = document.getElementById('ai-spec-input');
             if (ta) ta.value = '';
             resetAiSession();
             refreshStepper();
         });
 
-        // 节点 2：复制提示词
-        bind('ai-one-click', async () => {
-            const chunkTaEl = document.getElementById('ai-chunk-input');
-            const raw = chunkTaEl ? (chunkTaEl.value || '').trim() : '';
-            if (!raw) {
-                showResult('❌ 请先在 ① 中粘贴原文', 'error');
-                return;
-            }
-            if (typeof buildDeepSeekPrompt !== 'function') {
-                showResult('❌ buildDeepSeekPrompt 未就绪', 'error');
-                return;
-            }
-            const p = buildDeepSeekPrompt(raw, undefined, {});
-            const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system + '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
-            try {
-                if (window.Utils && Utils.clipboard && Utils.clipboard.copy) await Utils.clipboard.copy(full);
-                else if (navigator.clipboard) await navigator.clipboard.writeText(full).catch(() => {});
-            } catch (e) {}
-            if (typeof saveChunkDraft === 'function') saveChunkDraft(raw);
-            window.__aiCopied = true;
-            // ✅ 语义1：点②代表开始新一轮，清空上一轮的 JSON 与选择状态
-            const specTaForReset = document.getElementById('ai-spec-input');
-            if (specTaForReset) specTaForReset.value = '';
-            resetAiSession();
-            const statusBar = document.getElementById('ai-status-bar');
-            if (statusBar) {
-                statusBar.textContent = '✅ 提示词已复制（' + full.length + ' 字符）。已打开 DeepSeek，直接 Ctrl+V 粘贴，然后把它的回复粘到 ③';
-                statusBar.style.color = '#7ee787';
-            }
-            openDeepSeek();
-            if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
-        });
+        // 节点 2：只复制提示词，不自动打开网页
+        bind('ai-one-click', copyPrompt);
 
-        // 节点 4 已删除：粘贴 ≥2 份 JSON 时自动调用 doPreview 应用三方案
+        // 节点 3：网页 / API 分开
+        bind('ai-open-web', openSelectedWeb);
+        bind('ai-api-generate', generateViaApi);
+        bind('ai-web-add', addWebSource);
+        bind('ai-web-delete', deleteSelectedWebSource);
+        bind('ai-web-reset', resetWebSources);
+        bind('ai-api-save', saveApiKey);
+        bind('ai-api-test', testApiKey);
+        bind('ai-api-delete', deleteApiKey);
+        const modelSelect = document.getElementById('ai-api-model');
+        const customModel = document.getElementById('ai-api-model-custom');
+        if (modelSelect && customModel && !modelSelect.dataset.bound) {
+            modelSelect.dataset.bound = '1';
+            modelSelect.addEventListener('change', () => {
+                customModel.style.display = modelSelect.value === '__custom' ? 'block' : 'none';
+                if (modelSelect.value === '__custom') customModel.focus();
+            });
+        }
+
+        // 节点 4：粘贴 AI 回复后自动对比并应用，不再有“对比并应用”按钮
 
         // 高级选项折叠
         bind('ai-advanced-toggle', () => {
@@ -1699,15 +2124,29 @@ const AiImportUI = (function () {
         if (panel) {
             restoreDraft();
             try { refreshHistorySelect(); } catch (e) {}
+            try { renderWebSources(); } catch (e) {}
+            try { refreshApiUi(); } catch (e) {}
             try { refreshReadiness(); } catch (e) {}
-            setTimeout(() => { try { refreshReadiness(); } catch (e) {} }, 800);
+            setTimeout(() => {
+                try { refreshReadiness(); } catch (e) {}
+                try { refreshApiUi(); } catch (e) {}
+                if (typeof window.__aiRefreshStepper === 'function') {
+                    try { window.__aiRefreshStepper(); } catch (e) {}
+                }
+            }, 800);
             console.log('[AiImportUI] ✅ 面板就位');
         } else {
             console.warn('[AiImportUI] 未找到 .sidebar-left，面板未注入');
         }
     }
 
-    return { init, ensurePanel, openPreviewOverlay, refreshHistory, showOnboarding, openMultiCandidatePreview, openCandidatePicker, doValidate, doPreview, doApply, splitRawSpecs, rankSpecsLocal, parseSpec };
+    return {
+        init, ensurePanel, openPreviewOverlay, refreshHistory, showOnboarding,
+        openMultiCandidatePreview, openCandidatePicker, doValidate, doPreview, doApply,
+        splitRawSpecs, rankSpecsLocal, parseSpec,
+        copyPrompt, openSelectedWeb, generateViaApi, renderWebSources, refreshApiUi,
+        acceptAiReply, clearReplyNotice
+    };
 })();
 
 window.AiImportUI = AiImportUI;
