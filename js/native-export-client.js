@@ -1,14 +1,10 @@
 /* ============================================================
    native-export-client.js
-   与本机 native-export 服务通信。没有 token 时整体不可用，业务侧走原有导出。
+   与本机 Chromium 服务通信。没有有效 Token 时所有正式导出均停止，不回退旧渲染。
    ============================================================ */
 (function (w) {
   const PORT_KEY = 'douyin_native_export_port';
   const TOKEN_KEY = 'douyin_native_export_token';
-  const sentFontKeys = new Set();
-  const sentAssetKeys = new Set();
-  const sentBackdropKeys = new Set();
-  const sentBgImageKeys = new Set();
 
   function readConfig() {
     const q = new URLSearchParams(w.location.search || '');
@@ -28,11 +24,6 @@
       }
     } catch (e) {}
     return { port: Number(port) || 0, token: token || '' };
-  }
-
-  function baseUrl() {
-    const cfg = readConfig();
-    return cfg.port ? 'http://127.0.0.1:' + cfg.port : '';
   }
 
   function isConfigured() {
@@ -78,54 +69,6 @@
     } catch (e) {
       return false;
     }
-  }
-
-  function prepareForCache(bundle) {
-    const copy = Object.assign({}, bundle);
-    copy.fonts = (bundle.fonts || []).map(f => {
-      const key = f.cacheKey || (f.assetId + ':' + (f.dataLength || String(f.data || '').length));
-      if (!sentFontKeys.has(key)) return f;
-      return Object.assign({}, f, { data: null, dataLength: f.dataLength || String(f.data || '').length });
-    });
-    copy.assets = (bundle.assets || []).map(a => {
-      if (!a.cacheKey || !sentAssetKeys.has(a.cacheKey)) return a;
-      return Object.assign({}, a, { data: null, dataLength: String(a.data || '').length });
-    });
-    copy.backdrops = (bundle.backdrops || []).map(b => {
-      if (!b.cacheKey || !sentBackdropKeys.has(b.cacheKey)) return b;
-      return Object.assign({}, b, { dataUrl: null, dataLength: String(b.dataUrl || '').length });
-    });
-    copy.backgroundImages = (bundle.backgroundImages || []).map(b => {
-      if (!b.cacheKey || !sentBgImageKeys.has(b.cacheKey)) return b;
-      return Object.assign({}, b, { dataUrl: null, dataLength: String(b.dataUrl || '').length });
-    });
-    if (bundle.background && bundle.background.imageUrl) {
-      const match = copy.backgroundImages.find(x => String(x.customImageId) === String(bundle.background.customImageId));
-      if (match && match.dataUrl === null) {
-        const bg = Object.assign({}, bundle.background, { imageUrl: '' });
-        if (bg.__v2 && bg.__v2.base) bg.__v2 = Object.assign({}, bg.__v2, { base: Object.assign({}, bg.__v2.base, { imageUrl: '' }) });
-        copy.background = bg;
-      }
-    }
-    copy.pages = (bundle.pages || []).map(p => {
-      if (!p || !p.bg || !p.bg.imageUrl) return p;
-      const match = copy.backgroundImages.find(x => String(x.customImageId) === String(p.bg.customImageId));
-      if (!match || match.dataUrl !== null) return p;
-      const bg = Object.assign({}, p.bg, { imageUrl: '' });
-      if (bg.__v2 && bg.__v2.base) bg.__v2 = Object.assign({}, bg.__v2, { base: Object.assign({}, bg.__v2.base, { imageUrl: '' }) });
-      return Object.assign({}, p, { bg });
-    });
-    return copy;
-  }
-
-  function rememberFonts(bundle) {
-    for (const f of (bundle.fonts || [])) {
-      if (!f || !f.data) continue;
-      sentFontKeys.add(f.cacheKey || (f.assetId + ':' + (f.dataLength || String(f.data || '').length)));
-    }
-    for (const a of (bundle.assets || [])) if (a && a.data && a.cacheKey) sentAssetKeys.add(a.cacheKey);
-    for (const b of (bundle.backdrops || [])) if (b && b.dataUrl && b.cacheKey) sentBackdropKeys.add(b.cacheKey);
-    for (const b of (bundle.backgroundImages || [])) if (b && b.dataUrl && b.cacheKey) sentBgImageKeys.add(b.cacheKey);
   }
 
   async function exportBundle(bundle, options = {}) {
