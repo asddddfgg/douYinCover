@@ -111,14 +111,26 @@ async function installResources(page, bundle) {
     }));
     await putAll('douyin_backdrops_db', 'backdrops', backdrops, 'id');
     await putAll('douyin_effects_db', 'effects', data.effects || [], 'id');
+    // app 初始化时可能已把空特效库载入内存；同步更新运行时缓存，确保自定义特效可被 renderEffectCss 命中。
+    window.__effectsCustomListCache = data.effects || [];
     for (const font of (data.fonts || [])) {
       if (!font.data) continue;
       const familyNames = [...new Set([font.family, ...(font.aliases || [])].filter(Boolean))];
+      let buffer;
+      try {
+        const response = await fetch(font.data);
+        if (!response.ok) throw new Error('字体数据读取失败');
+        buffer = await response.arrayBuffer();
+      } catch (error) {
+        throw new Error('字体文件读取失败：' + (familyNames[0] || font.assetId || 'unknown'));
+      }
       for (const family of familyNames) {
         try {
-          const face = new FontFace(family, 'url("' + font.data + '")');
+          const face = new FontFace(family, buffer.slice(0));
           await face.load();
           document.fonts.add(face);
+          window.__loadedCustomFonts = window.__loadedCustomFonts || {};
+          window.__loadedCustomFonts[family] = true;
         } catch (error) {
           throw new Error('字体加载失败：' + family);
         }
