@@ -30,10 +30,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     });
     assert.equal(blocked.status, 422);
     assert.equal((await blocked.json()).code, 'MISSING_RESOURCE');
-    const response = await fetch('http://127.0.0.1:' + config.port + '/export', {
-      method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
+    const payload = {
         scale: 2,
         bundle: {
           version: 1,
@@ -62,7 +59,11 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
-      })
+      };
+    const response = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
     });
     const result = await response.json();
     assert.equal(response.status, 200, JSON.stringify(result));
@@ -75,6 +76,18 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
     assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
     assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
+    for (const scale of [1, 3]) {
+      const scaledResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, scale })
+      });
+      const scaled = await scaledResponse.json();
+      assert.equal(scaledResponse.status, 200, JSON.stringify(scaled));
+      const scaledPng = Buffer.from(scaled.pages[0].data, 'base64');
+      assert.equal(scaledPng.readUInt32BE(16), 360 * scale);
+      assert.equal(scaledPng.readUInt32BE(20), 640 * scale);
+    }
   } finally {
     child.kill('SIGTERM');
     lines.close();
