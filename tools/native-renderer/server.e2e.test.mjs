@@ -43,6 +43,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
+              assetId: 'e2e-image-asset', stickerType: 'uploaded',
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
               id: 'e2e-draw-1', type: 'draw', x: 0, y: 0, width: 360, height: 640,
@@ -59,7 +60,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               x: 30, y: 200, width: 300, height: 80, opacity: 1
             }]
           }],
-          fonts: [], assets: [], backdrops: [], backgroundImages: [],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [], backgroundImages: [],
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
@@ -72,6 +73,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     const result = await response.json();
     assert.equal(response.status, 200, JSON.stringify(result));
     assert.equal(result.pages.length, 2);
+    assert.equal(result.hydratedAssetCount, 1, 'assetId-backed layer should hydrate from AssetRegistry before renderCanvas');
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
     assert.equal(result.pages[1].pageId, 'e2e-page-2');
     const png = Buffer.from(result.pages[0].data, 'base64');
