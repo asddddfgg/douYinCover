@@ -233,7 +233,11 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(403); res.end(); return;
   }
   let stat;
-  try {\n    const real = fs.realpathSync(target);\n    if (!real.startsWith(ROOT + path.sep) && real !== path.join(ROOT, 'index.html')) { res.writeHead(403); res.end(); return; }\n    stat = fs.statSync(real);\n  } catch { res.writeHead(404); res.end(); return; }
+  try {
+    const real = fs.realpathSync(target);
+    if (!real.startsWith(ROOT + path.sep) && real !== path.join(ROOT, 'index.html')) { res.writeHead(403); res.end(); return; }
+    stat = fs.statSync(real);
+  } catch { res.writeHead(404); res.end(); return; }
   if (!stat.isFile()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, {
     'Content-Type': MIME.get(path.extname(target).toLowerCase()) || 'application/octet-stream',
