@@ -179,7 +179,7 @@ async function renderBundle(bundle, scale) {
     if (consoleErrors.length) throw new Error('渲染页面脚本异常：' + consoleErrors.join('; ').slice(0, 1000));
     for (const item of result.pages) {
       const locator = page.locator(item.selector);
-      item.png = (await locator.screenshot({ type: 'png', scale: 'device', animations: 'disabled' })).toString('base64');
+      item.data = (await locator.screenshot({ type: 'png', scale: 'device', animations: 'disabled' })).toString('base64');
     }
     return result;
   } finally {
@@ -215,7 +215,7 @@ const server = http.createServer(async (req, res) => {
       send(res, 200, result, cors(req));
     } catch (error) {
       send(res, error.status || 500, {
-        code: error.status === 422 ? 'RESOURCE_INCOMPLETE' : 'RENDER_FAILED',
+        code: error.status === 422 ? 'MISSING_RESOURCE' : 'EXPORT_RENDER_FAILED',
         reason: String(error.message || '渲染失败'),
         ...(error.details ? { missing: error.details } : {})
       }, cors(req));
@@ -229,11 +229,11 @@ const server = http.createServer(async (req, res) => {
   try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
   const target = path.resolve(ROOT, relative);
-  if (!target.startsWith(ROOT + path.sep) && target !== path.join(ROOT, 'index.html')) {
+  if ((!target.startsWith(ROOT + path.sep) && target !== path.join(ROOT, 'index.html')) || relative === '.git' || relative.startsWith('.git' + path.sep) || relative === 'tools' || relative.startsWith('tools' + path.sep)) {
     res.writeHead(403); res.end(); return;
   }
   let stat;
-  try { stat = fs.statSync(target); } catch { res.writeHead(404); res.end(); return; }
+  try {\n    const real = fs.realpathSync(target);\n    if (!real.startsWith(ROOT + path.sep) && real !== path.join(ROOT, 'index.html')) { res.writeHead(403); res.end(); return; }\n    stat = fs.statSync(real);\n  } catch { res.writeHead(404); res.end(); return; }
   if (!stat.isFile()) { res.writeHead(404); res.end(); return; }
   res.writeHead(200, {
     'Content-Type': MIME.get(path.extname(target).toLowerCase()) || 'application/octet-stream',
@@ -245,7 +245,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(0, HOST, () => {
   const address = server.address();
   process.stdout.write(JSON.stringify({
-    event: 'native-renderer-ready', host: HOST, port: address.port, token: TOKEN
+    event: 'native-renderer-ready', host: HOST, port: address.port, token: TOKEN, appUrl: 'http://' + HOST + ':' + address.port + '/index.html?nativeExportPort=' + address.port + '&nativeExportToken=' + TOKEN
   }) + '\n');
 });
 async function shutdown() {
