@@ -15,6 +15,8 @@ test('renderer uses a cryptographically random bearer token', () => {
 test('renderer enforces host, origin, and bounded request size', () => {
   assert.match(source, /allowedHost\(req, port\)/);
   assert.match(source, /allowedOrigin\(req\)/);
+  assert.match(source, /blockedExternalRequests/);
+  assert.match(source, /route\.abort\('blockedbyclient'\)/);
   assert.match(source, /MAX_BODY = 96 \* 1024 \* 1024/);
 });
 test('renderer rejects known missing resources instead of exporting incomplete images', () => {
