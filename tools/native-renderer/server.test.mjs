@@ -102,10 +102,11 @@ test('all official page export paths require Chromium and never fall back to htm
   const batch = exporter.slice(batchStart, batchEnd);
   assert.ok(directStart >= 0 && directEnd > directStart);
   assert.ok(batchStart >= 0 && batchEnd > batchStart);
-  assert.doesNotMatch(direct, /html2canvas\\s*\\(/);
-  assert.doesNotMatch(batch, /html2canvas\\s*\\(|exportElementToPNG\\s*\\(/);
-  assert.match(exporter, /请先双击 tools\\/native-renderer\\/start\\.cmd/);
-  assert.match(exporter, /return \\{ handled: true, success: false \\}/);
+  assert.ok(!direct.includes('html2canvas('));
+  assert.ok(!batch.includes('html2canvas('));
+  assert.ok(!batch.includes('exportElementToPNG('));
+  assert.ok(exporter.includes('请先双击 tools/native-renderer/start.cmd'));
+  assert.ok(exporter.includes('return { handled: true, success: false }'));
 });
 
 test('Chromium response validation checks PNG structure and dimensions before saving', () => {
