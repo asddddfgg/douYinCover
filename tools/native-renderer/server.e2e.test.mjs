@@ -86,6 +86,15 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
     assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
     assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
+    const invalidFontResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, bundle: { ...payload.bundle, fonts: [{ family: 'BrokenFixtureFont', aliases: [], data: 'data:font/ttf;base64,AAAA' }] } })
+    });
+    const invalidFont = await invalidFontResponse.json();
+    assert.equal(invalidFontResponse.status, 500);
+    assert.match(invalidFont.reason, /字体加载失败/);
+
     for (const scale of [1, 3]) {
       const scaledResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
         method: 'POST',
