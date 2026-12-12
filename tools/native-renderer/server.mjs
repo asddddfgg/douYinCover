@@ -171,6 +171,8 @@ async function renderBundle(bundle, scale) {
       // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
       if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
       await AssetRegistry.init();
+      if (!window.__effectsLibraryReady || typeof window.__effectsLibraryReady.then !== 'function') return false;
+      await window.__effectsLibraryReady;
       return AssetRegistry.isReady();
     }, null, { timeout: 60000 });
     await installResources(page, bundle);
