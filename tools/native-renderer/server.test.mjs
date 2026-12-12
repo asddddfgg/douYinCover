@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
 const effects = await readFile(new URL('../../js/effects.js', import.meta.url), 'utf8');
+const bundle = await readFile(new URL('../../js/native-export-bundle.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -29,6 +30,10 @@ test('renderer waits for the application effect library before restoring custom 
   assert.ok(source.includes('window.__effectsLibraryReady'));
   assert.ok(source.includes('await window.__effectsLibraryReady'));
   assert.ok(effects.includes('window.__effectsLibraryReady = loadEffectsFromDB()'));
+});
+
+test('native bundle preserves the requested page order', () => {
+  assert.ok(bundle.includes('pageIds.map(id => allPages.find(p => p && p.id === id))'));
 });
 
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
