@@ -32,7 +32,7 @@ npm --prefix tools/native-renderer exec -- playwright install chromium
 ## 启动
 
 ```powershell
-.\tools\native-renderer\start.ps1
+.\tools\native-renderer\start.cmd
 ```
 
 服务启动后会在终端输出一行 JSON，其中包含随机端口、随机 Token 和 `clientQuery`。**不要打开服务输出的 localhost 编辑器页面来代替你原来的编辑器**，否则浏览器会把它当成另一个站点，无法直接访问原来 `file://` 页面中的项目列表和本地存储。保持原来的编辑器页面，在地址末尾追加输出的 `clientQuery` 参数后刷新；这样仍使用原来的项目数据，同时由隔离 Chromium 负责渲染。Token 仅用于本机客户端鉴权，不要截图公开或提交到 Git。关闭终端或按 Ctrl+C 会关闭 Chromium 和服务。
