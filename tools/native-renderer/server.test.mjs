@@ -110,11 +110,11 @@ test('all official page export paths require Chromium and never fall back to htm
 });
 
 test('Chromium response validation checks PNG structure and dimensions before saving', () => {
-  assert.match(exporter, /value\\.length < 48/);
-  assert.match(exporter, /header\\.slice\\(12, 16\\) !== 'IHDR'/);
-  assert.match(exporter, /readU32\\(16\\) > 0/);
-  assert.match(exporter, /readU32\\(20\\) > 0/);
-  assert.ok(exporter.includes("value.slice(-16)"));
+  assert.ok(exporter.includes('value.length < 48'));
+  assert.ok(exporter.includes("header.slice(12, 16) !== 'IHDR'"));
+  assert.ok(exporter.includes('readU32(16) > 0'));
+  assert.ok(exporter.includes('readU32(20) > 0'));
+  assert.ok(exporter.includes('value.slice(-16)'));
   assert.ok(exporter.includes("tail.slice(4, 8) === 'IEND'"));
 });
 
