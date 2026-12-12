@@ -43,7 +43,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
-              backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: false, sizeMode: 'cover' },
+              backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
               id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
@@ -64,7 +64,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               x: 30, y: 200, width: 300, height: 80, opacity: 1
             }]
           }],
-          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: false }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
