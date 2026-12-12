@@ -26,9 +26,9 @@ test('renderer rejects known missing resources instead of exporting incomplete i
   assert.match(source, /项目资源不完整，已阻止导出/);
 });
 test('renderer waits for the application effect library before restoring custom effects', () => {
-  assert.match(source, /window\\.__effectsLibraryReady/);
-  assert.match(source, /await window\\.__effectsLibraryReady/);
-  assert.match(effects, /window\\.__effectsLibraryReady = loadEffectsFromDB\\(\\)/);
+  assert.ok(source.includes('window.__effectsLibraryReady'));
+  assert.ok(source.includes('await window.__effectsLibraryReady'));
+  assert.ok(effects.includes('window.__effectsLibraryReady = loadEffectsFromDB()'));
 });
 
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
