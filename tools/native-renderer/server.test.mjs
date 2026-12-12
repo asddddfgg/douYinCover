@@ -114,6 +114,8 @@ test('Chromium response validation checks PNG structure and dimensions before sa
   assert.match(exporter, /header\\.slice\\(12, 16\\) !== 'IHDR'/);
   assert.match(exporter, /readU32\\(16\\) > 0/);
   assert.match(exporter, /readU32\\(20\\) > 0/);
+  assert.ok(exporter.includes("value.slice(-16)"));
+  assert.ok(exporter.includes("tail.slice(4, 8) === 'IEND'"));
 });
 
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
