@@ -141,13 +141,14 @@ async function installResources(page, bundle) {
 }
 async function renderBundle(bundle, scale) {
   validateBundle(bundle);
-  if (!browser) browser = await chromium.launch({ headless: true });
+  if (!browser || !browser.isConnected()) browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
     viewport: { width: 420, height: 760 },
     deviceScaleFactor: scale,
     serviceWorkers: 'block'
   });
   const page = await context.newPage();
+  page.setDefaultTimeout(60000);
   const consoleErrors = [];
   const blockedExternalRequests = [];
   const localOrigin = 'http://' + HOST + ':' + server.address().port;
