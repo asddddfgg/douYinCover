@@ -13,8 +13,8 @@ test('renderer binds only to loopback and chooses a random port', () => {
 });
 test('renderer redacts data and blob URLs from returned diagnostics', () => {
   assert.match(source, /function sanitizeDiagnostic/);
-  assert.match(source, /data:\\[redacted\\]/);
-  assert.match(source, /blob:\\[redacted\\]/);
+  assert.ok(source.includes("'data:[redacted]'"));
+  assert.ok(source.includes("'blob:[redacted]'"));
   assert.match(source, /sanitizeDiagnostic\(error\.message/);
 });
 test('renderer uses a cryptographically random bearer token', () => {
