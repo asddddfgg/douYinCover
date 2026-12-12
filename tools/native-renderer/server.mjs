@@ -21,6 +21,13 @@ const MIME = new Map([
 let browser;
 let closing = false;
 
+function sanitizeDiagnostic(value) {
+  return String(value || '渲染失败')
+    .replace(/data:[^,\\s"')]+,[^\\s"')]+/gi, 'data:[redacted]')
+    .replace(/blob:[^\\s"')]+/gi, 'blob:[redacted]')
+    .slice(0, 2000);
+}
+
 function send(res, status, value, headers = {}) {
   const body = Buffer.from(JSON.stringify(value));
   res.writeHead(status, {
@@ -352,7 +359,7 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       send(res, error.status || 500, {
         code: error.status === 422 ? 'MISSING_RESOURCE' : 'EXPORT_RENDER_FAILED',
-        reason: String(error.message || '渲染失败'),
+        reason: sanitizeDiagnostic(error.message || '渲染失败'),
         ...(error.details ? { missing: error.details } : {})
       }, cors(req));
     }
