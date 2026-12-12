@@ -43,9 +43,12 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
-              assetId: 'e2e-image-asset', stickerType: 'uploaded',
               backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: false, sizeMode: 'cover' },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
+            }, {
+              id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
+              assetId: 'e2e-image-asset', stickerType: 'uploaded',
+              x: 120, y: 300, width: 96, height: 96, opacity: 1
             }, {
               id: 'e2e-draw-1', type: 'draw', x: 0, y: 0, width: 360, height: 640,
               rotation: 0, opacity: 1, mode: 'pen', color: '#ff2442', strokeWidth: 12,
