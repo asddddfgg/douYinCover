@@ -265,10 +265,12 @@ async function renderBundle(bundle, scale) {
       const cssImageUrls = new Set();
       const collectCssImageUrls = (style) => {
         if (!style) return;
-        for (const property of ['backgroundImage', 'maskImage', 'webkitMaskImage', 'borderImageSource', 'listStyleImage']) {
+        for (const property of ['backgroundImage', 'maskImage', 'webkitMaskImage', 'borderImageSource', 'listStyleImage', 'content', 'clipPath', 'filter']) {
           const value = style[property] || '';
-          for (const match of value.matchAll(/url\\(["']?(.*?)['"]?\\)/g)) {
-            if (match[1]) cssImageUrls.add(match[1]);
+          const pattern = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^'")\s][^)]*))\s*\)/gi;
+          for (const match of value.matchAll(pattern)) {
+            const src = match[1] || match[2] || match[3];
+            if (src && !src.startsWith('#')) cssImageUrls.add(src);
           }
         }
       };
