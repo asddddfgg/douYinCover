@@ -11,6 +11,7 @@ const launcher = await readFile(new URL('./start.ps1', import.meta.url), 'utf8')
 const launcherCmd = await readFile(new URL('./start.cmd', import.meta.url), 'utf8');
 const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
 const app = await readFile(new URL('../../js/app.js', import.meta.url), 'utf8');
+const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -57,6 +58,11 @@ test('renderer waits for delayed BrandManager initialization before restoring th
   assert.ok(brandManager.includes('window.__brandManagerReady = new Promise'));
   assert.ok(source.includes('await window.__brandManagerReady'));
   assert.ok(source.includes('品牌数据在渲染期间被覆盖'));
+});
+
+test('renderer waits for custom font module startup before loading bundle fonts', () => {
+  assert.ok(fontManager.includes('window.__fontManagerReady = Promise.resolve(loadCachedCustomFonts(fontSelect))'));
+  assert.ok(source.includes('await window.__fontManagerReady'));
 });
 
 test('renderer waits for built-in sticker asset seeding before resolving assetId layers', () => {
