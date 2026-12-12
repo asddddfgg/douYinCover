@@ -237,6 +237,14 @@ async function renderBundle(bundle, scale) {
         }
       }
       await document.fonts.ready;
+      for (const font of (data.fonts || [])) {
+        const names = [font.family, ...(font.aliases || [])].filter(Boolean);
+        for (const family of names) {
+          if (!document.fonts.check('16px ' + JSON.stringify(family))) {
+            throw new Error('字体加载未生效：' + family);
+          }
+        }
+      }
       // draw 图层由 Doodle 在独立 Canvas 上绘制；明确触发重绘并等待帧完成。
       const hasDrawLayers = data.pages.some(p => (p.layers || []).some(layer => layer && layer.type === 'draw'));
       if (hasDrawLayers) {
@@ -300,6 +308,10 @@ async function renderBundle(bundle, scale) {
         collectCssImageUrls(getComputedStyle(node));
         collectCssImageUrls(getComputedStyle(node, '::before'));
         collectCssImageUrls(getComputedStyle(node, '::after'));
+      });
+      document.querySelectorAll('.cover-canvas svg image').forEach(node => {
+        const href = node.getAttribute('href') || node.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+        if (href) cssImageUrls.add(href);
       });
       await Promise.all([...cssImageUrls].map(src => new Promise((resolve, reject) => {
         const image = new Image();
