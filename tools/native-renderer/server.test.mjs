@@ -18,11 +18,13 @@ test('renderer enforces host, origin, and bounded request size', () => {
   assert.match(source, /MAX_BODY = 96 \* 1024 \* 1024/);
 });
 test('renderer rejects known missing resources instead of exporting incomplete images', () => {
-  assert.match(source, /RESOURCE_INCOMPLETE/);
+  assert.match(source, /MISSING_RESOURCE/);
   assert.match(source, /项目资源不完整，已阻止导出/);
 });
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
   assert.match(source, /\/index\.html/);
   assert.match(source, /renderCanvas\(\)/);
   assert.match(source, /\.cover-canvas/);
+  assert.match(source, /locator\.screenshot/);
+  assert.match(source, /item\.data =/);
 });
