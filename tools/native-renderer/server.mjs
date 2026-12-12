@@ -184,6 +184,14 @@ async function renderBundle(bundle, scale) {
       if (typeof renderCanvas !== 'function') throw new Error('renderCanvas 不可用');
       renderCanvas();
       await document.fonts.ready;
+      // draw 图层由 Doodle 在独立 Canvas 上绘制；明确触发重绘并等待帧完成。
+      const hasDrawLayers = data.pages.some(p => (p.layers || []).some(layer => layer && layer.type === 'draw'));
+      if (hasDrawLayers) {
+        if (!window.Doodle || typeof Doodle.redrawDrawLayers !== 'function') {
+          throw new Error('项目包含涂鸦图层，但 Doodle 渲染模块不可用');
+        }
+        Doodle.redrawDrawLayers();
+      }
       const images = Array.from(document.querySelectorAll('.cover-canvas img'));
       await Promise.all(images.map(img => img.decode().catch(() => {
         throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
@@ -196,6 +204,17 @@ async function renderBundle(bundle, scale) {
         if (!canvas) throw new Error('页面画布未生成：' + p.id);
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) throw new Error('页面画布尺寸无效：' + p.id);
+        if ((p.layers || []).some(layer => layer && layer.type === 'draw')) {
+          const doodle = canvas.querySelector('canvas.doodle-canvas');
+          if (!doodle || !doodle.width || !doodle.height) throw new Error('涂鸦画布未生成：' + p.id);
+          const ctx = doodle.getContext('2d');
+          const pixels = ctx.getImageData(0, 0, doodle.width, doodle.height).data;
+          let visible = false;
+          for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+            if (pixels[alpha] > 0) { visible = true; break; }
+          }
+          if (!visible) throw new Error('涂鸦图层没有绘制出可见笔迹：' + p.id);
+        }
         output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
       return { pages: output, width: 360, height: 640 };
