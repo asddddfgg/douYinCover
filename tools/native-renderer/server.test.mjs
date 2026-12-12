@@ -142,13 +142,18 @@ test('all official page export paths require Chromium and never fall back to htm
   assert.ok(exporter.includes('return { handled: true, success: false }'));
 });
 
-test('Chromium response validation checks PNG structure and dimensions before saving', () => {
+test('Chromium response validation checks PNG structure and reports the exact failed condition', () => {
   assert.ok(exporter.includes('value.length < 48'));
   assert.ok(exporter.includes("header.slice(12, 16) !== 'IHDR'"));
-  assert.ok(exporter.includes('readU32(16) <= 0'));
-  assert.ok(exporter.includes('readU32(20) <= 0'));
+  assert.ok(exporter.includes('const width = readU32(16)'));
+  assert.ok(exporter.includes('const height = readU32(20)'));
   assert.ok(exporter.includes('value.slice(-16)'));
-  assert.ok(exporter.includes("tail.slice(4, 8) === 'IEND'"));
+  assert.ok(exporter.includes("tail.slice(4, 8) !== 'IEND'"));
+  assert.ok(exporter.includes('PNG Base64 签名不匹配'));
+  assert.ok(exporter.includes('PNG 末尾缺少完整 IEND 块'));
+  assert.ok(exporter.includes('pageDiagnostics'));
+  assert.ok(exporter.includes('validationProblems'));
+  assert.ok(exporter.includes('[NativeExport] 返回数据校验失败'));
 });
 
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
