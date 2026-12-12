@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $rendererRoot = Join-Path $projectRoot 'tools\native-renderer'
 $cacheRoot = 'D:\douyinCover-cache'
