@@ -2042,8 +2042,20 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     let failCount = 0;
     const pages = (result && result.pages) || [];
     const validPng = value => {
-        if (typeof value !== 'string' || !/^iVBORw0KGgo/.test(value)) return false;
-        return true;
+        if (typeof value !== 'string' || value.length < 48 || !/^iVBORw0KGgo/.test(value)) return false;
+        try {
+            const header = atob(value.slice(0, 48));
+            if (header.length < 24 || header.slice(12, 16) !== 'IHDR') return false;
+            const readU32 = offset => (
+                (header.charCodeAt(offset) * 0x1000000) +
+                (header.charCodeAt(offset + 1) << 16) +
+                (header.charCodeAt(offset + 2) << 8) +
+                header.charCodeAt(offset + 3)
+            );
+            return readU32(8) === 13 && readU32(16) > 0 && readU32(20) > 0;
+        } catch (e) {
+            return false;
+        }
     };
     if (pages.length !== targetPageIds.length ||
         pages.some((page, index) => !page || page.pageId !== targetPageIds[index] || !validPng(page.data))) {
