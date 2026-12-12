@@ -54,7 +54,7 @@
     const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
     const appState = (typeof state !== 'undefined') ? state : w.state;
     const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
-    const pages = cloneJson(pageIds ? allPages.filter(p => pageIds.includes(p.id)) : allPages);
+    const pages = cloneJson(pageIds ? pageIds.map(id => allPages.find(p => p && p.id === id)).filter(Boolean) : allPages);
     const background = cloneJson(appState && appState.background ? appState.background : {});
     const missing = [];
     const warnings = [];
