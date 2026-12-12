@@ -71,6 +71,14 @@ test('renderer waits for built-in sticker asset seeding before resolving assetId
   assert.ok(source.includes('贴纸资产模块初始化失败'));
 });
 
+test('renderer fails closed when font or effect libraries fail startup initialization', () => {
+  assert.ok(source.includes('const fontsReady = await window.__fontManagerReady'));
+  assert.ok(source.includes('if (fontsReady !== true) throw new Error'));
+  assert.ok(source.includes('const effectsReady = await window.__effectsLibraryReady'));
+  assert.ok(source.includes('if (effectsReady !== true) throw new Error'));
+  assert.ok(effects.includes('return true;') && effects.includes('return false;'));
+});
+
 test('renderer waits for the application effect library before restoring custom effects', () => {
   assert.ok(source.includes('window.__effectsLibraryReady'));
   assert.ok(source.includes('await window.__effectsLibraryReady'));
