@@ -25,6 +25,11 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
   assert.ok(launcher.includes('$env:TMP'));
   assert.doesNotMatch(launcher, /Remove-Item|Clear-Content|Clear-Item|Format-Volume/i);
   assert.ok(launcherCmd.includes('ExecutionPolicy Bypass'));
+  assert.ok(launcher.includes('Set-Location $rendererRoot'));
+  assert.ok(launcher.includes('npm install --no-audit --no-fund'));
+  assert.ok(launcher.includes('npm exec -- playwright install chromium'));
+  assert.ok(launcher.includes('npm start'));
+  assert.ok(!launcher.includes('--prefix'));
 });
 
 test('native client removes its one-time bearer token from the URL on startup', () => {
