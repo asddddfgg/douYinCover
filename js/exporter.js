@@ -2369,7 +2369,7 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         const pageTitle = safeName((bundle.pages || []).find(x => x && x.id === p.pageId)?.title);
         const defaultName = pageTitle || `${projectName}_第${pageNum}页`;
         const requestedName = targetPageIds.length === 1 && singleFilename ? singleFilename : defaultName + `_${Date.now() + i}.png`;
-        const filename = safeName(requestedName.replace(/\\.png$/i, '')) + '.png';
+        const filename = safeName(requestedName.replace(/\.png$/i, '')) + '.png';
         try {
             const blob = window.NativeExport.base64ToBlob(p.data, 'image/png');
             if (saveToDirectory) {
