@@ -93,6 +93,21 @@ test('direct page export and export-panel batches share the Chromium pipeline', 
   assert.ok(exporter.includes('bundle && bundle.projectName'));
 });
 
+test('all official page export paths require Chromium and never fall back to html2canvas', () => {
+  const directStart = exporter.indexOf('function exportElementToPNG(');
+  const directEnd = exporter.indexOf('function openExportPanel()', directStart);
+  const direct = exporter.slice(directStart, directEnd);
+  const batchStart = exporter.indexOf('async function runExportFromPanel()');
+  const batchEnd = exporter.indexOf('function initExportPanel()', batchStart);
+  const batch = exporter.slice(batchStart, batchEnd);
+  assert.ok(directStart >= 0 && directEnd > directStart);
+  assert.ok(batchStart >= 0 && batchEnd > batchStart);
+  assert.doesNotMatch(direct, /html2canvas/);
+  assert.doesNotMatch(batch, /html2canvas|exportElementToPNG/);
+  assert.match(exporter, /请先双击 tools\\/native-renderer\\/start\\.cmd/);
+  assert.match(exporter, /return \\{ handled: true, success: false \\}/);
+});
+
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
   assert.match(exporter, /本机 Chromium 渲染服务未连接或鉴权失败/);
   assert.match(exporter, /已停止导出，未切换到旧版渲染/);
