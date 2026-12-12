@@ -172,23 +172,16 @@ async function renderBundle(bundle, scale) {
         if (!canvas) throw new Error('页面画布未生成：' + p.id);
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) throw new Error('页面画布尺寸无效：' + p.id);
-        const png = await new Promise((resolve, reject) => {
-          const done = async () => {
-            try {
-              const blob = await new Promise((ok, fail) => canvas.toBlob(v => v ? ok(v) : fail(new Error('截图编码失败')), 'image/png'));
-              const reader = new FileReader();
-              reader.onload = () => resolve(String(reader.result).split(',')[1]);
-              reader.onerror = () => reject(reader.error);
-              reader.readAsDataURL(blob);
-            } catch (error) { reject(error); }
-          };
-          done();
-        });
-        output.push({ pageId: p.id, png });
+        output.push({ pageId: p.id });
       }
       return { pages: output, width: 360, height: 640 };
     }, bundle);
     if (consoleErrors.length) throw new Error('渲染页面脚本异常：' + consoleErrors.join('; ').slice(0, 1000));
+    for (const item of result.pages) {
+      const selector = '.canvas-page-wrapper[data-page-id="' + CSS.escape(item.pageId) + '"] .cover-canvas';
+      const locator = page.locator(selector);
+      item.png = (await locator.screenshot({ type: 'png', scale: 'device', animations: 'disabled' })).toString('base64');
+    }
     return result;
   } finally {
     await context.close();
