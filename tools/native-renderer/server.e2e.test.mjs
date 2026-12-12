@@ -34,6 +34,11 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
         scale: 2,
         bundle: {
           version: 1,
+          brand: {
+            palettes: [{ id: 'e2e-brand', name: 'E2E Brand', colors: ['#123456', '#FFFFFF'], bgPresets: [] }],
+            activePaletteId: 'e2e-brand', fonts: [], logos: [],
+            strictMode: false, strictColors: false, strictFonts: false
+          },
           background: { type: 'image', customImageId: 77, imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', fit: 'cover', scale: 1, positionX: 50, positionY: 50 },
           pages: [{
             id: 'e2e-page-1',
