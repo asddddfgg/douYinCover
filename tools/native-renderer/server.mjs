@@ -172,14 +172,13 @@ async function renderBundle(bundle, scale) {
         if (!canvas) throw new Error('页面画布未生成：' + p.id);
         const rect = canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) throw new Error('页面画布尺寸无效：' + p.id);
-        output.push({ pageId: p.id });
+        output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
       return { pages: output, width: 360, height: 640 };
     }, bundle);
     if (consoleErrors.length) throw new Error('渲染页面脚本异常：' + consoleErrors.join('; ').slice(0, 1000));
     for (const item of result.pages) {
-      const selector = '.canvas-page-wrapper[data-page-id="' + CSS.escape(item.pageId) + '"] .cover-canvas';
-      const locator = page.locator(selector);
+      const locator = page.locator(item.selector);
       item.png = (await locator.screenshot({ type: 'png', scale: 'device', animations: 'disabled' })).toString('base64');
     }
     return result;
