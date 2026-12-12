@@ -108,6 +108,13 @@ test('all official page export paths require Chromium and never fall back to htm
   assert.match(exporter, /return \\{ handled: true, success: false \\}/);
 });
 
+test('Chromium response validation checks PNG structure and dimensions before saving', () => {
+  assert.match(exporter, /value\\.length < 48/);
+  assert.match(exporter, /header\\.slice\\(12, 16\\) !== 'IHDR'/);
+  assert.match(exporter, /readU32\\(16\\) > 0/);
+  assert.match(exporter, /readU32\\(20\\) > 0/);
+});
+
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
   assert.match(exporter, /本机 Chromium 渲染服务未连接或鉴权失败/);
   assert.match(exporter, /已停止导出，未切换到旧版渲染/);
