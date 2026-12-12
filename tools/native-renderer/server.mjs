@@ -324,6 +324,9 @@ async function renderBundle(bundle, scale) {
         if (image.complete && image.naturalWidth > 0) resolve();
       })));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (data.brand && window.BrandManager && BrandManager.data.activePaletteId !== data.brand.activePaletteId) {
+        throw new Error('品牌数据在渲染期间被覆盖，已停止导出');
+      }
       const output = [];
       for (const p of data.pages) {
         const wrapper = document.querySelector('.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"]');
