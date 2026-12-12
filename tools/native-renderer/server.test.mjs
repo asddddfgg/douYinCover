@@ -9,6 +9,7 @@ const bundle = await readFile(new URL('../../js/native-export-bundle.js', import
 const client = await readFile(new URL('../../js/native-export-client.js', import.meta.url), 'utf8');
 const launcher = await readFile(new URL('./start.ps1', import.meta.url), 'utf8');
 const launcherCmd = await readFile(new URL('./start.cmd', import.meta.url), 'utf8');
+const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -51,6 +52,12 @@ test('renderer rejects known missing resources instead of exporting incomplete i
   assert.match(source, /MISSING_RESOURCE/);
   assert.match(source, /项目资源不完整，已阻止导出/);
 });
+test('renderer waits for delayed BrandManager initialization before restoring the bundle brand', () => {
+  assert.ok(brandManager.includes('window.__brandManagerReady = new Promise'));
+  assert.ok(source.includes('await window.__brandManagerReady'));
+  assert.ok(source.includes('品牌数据在渲染期间被覆盖'));
+});
+
 test('renderer waits for the application effect library before restoring custom effects', () => {
   assert.ok(source.includes('window.__effectsLibraryReady'));
   assert.ok(source.includes('await window.__effectsLibraryReady'));
