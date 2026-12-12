@@ -2095,15 +2095,14 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         if (!item.png.valid) validationProblems.push('第 ' + (index + 1) + ' 项 PNG 无效：' + item.png.reason);
     });
     if (validationProblems.length) {
-        console.error('[NativeExport] 返回数据校验失败', {
+        const diagnostic = {
             expectedPageCount: targetPageIds.length,
             actualPageCount: pages.length,
             problems: validationProblems,
             pages: pageDiagnostics
-        });
-        alert('Chromium 返回数据校验失败，已停止保存。\\n\\n' +
-            validationProblems.join('\\n') +
-            '\\n\\n详细诊断已写入 F12 Console（[NativeExport] 返回数据校验失败）。');
+        };
+        console.error('[NativeExport] 返回数据校验失败', diagnostic);
+        prompt('Chromium 导出诊断结果：请复制下面全部内容发给我。', JSON.stringify(diagnostic, null, 2));
         return { handled: true, success: false };
     }
     for (let i = 0; i < pages.length; i++) {
