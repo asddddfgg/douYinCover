@@ -11,6 +11,12 @@ test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
   assert.match(source, /const HOST = '127\.0\.0\.1'/);
 });
+test('renderer redacts data and blob URLs from returned diagnostics', () => {
+  assert.match(source, /function sanitizeDiagnostic/);
+  assert.match(source, /data:\\[redacted\\]/);
+  assert.match(source, /blob:\\[redacted\\]/);
+  assert.match(source, /sanitizeDiagnostic\(error\.message/);
+});
 test('renderer uses a cryptographically random bearer token', () => {
   assert.match(source, /crypto\.randomBytes\(32\)/);
   assert.match(source, /crypto\.timingSafeEqual/);
