@@ -41,6 +41,13 @@ test('renderer waits for CSS background and backdrop image decoding', () => {
   assert.match(source, /getComputedStyle\(node\)\.backgroundImage/);
   assert.match(source, /背景或底衬图片加载失败/);
 });
+test('direct page export and export-panel batches share the Chromium pipeline', () => {
+  assert.match(exporter, /画布页面的直接导出按钮也必须走统一 Chromium 管线/);
+  assert.match(exporter, /_tryNativeExportBatch\(\[pageId\], exportScale, null, false\)/);
+  assert.match(exporter, /nativeOutcome && nativeOutcome\.handled/);
+  assert.match(exporter, /return \{ handled: true, success: failCount === 0 \}/);
+});
+
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
   assert.match(exporter, /本机 Chromium 渲染服务未连接或鉴权失败/);
   assert.match(exporter, /已停止导出，未切换到旧版渲染/);
