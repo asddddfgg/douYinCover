@@ -38,7 +38,10 @@ test('renderer redraws and validates vector doodle canvas layers', () => {
   assert.match(source, /涂鸦图层没有绘制出可见笔迹/);
 });
 test('renderer waits for CSS background and backdrop image decoding', () => {
-  assert.match(source, /getComputedStyle\(node\)\.backgroundImage/);
+  assert.match(source, /collectCssImageUrls\(getComputedStyle\(node\)\)/);
+  assert.match(source, /getComputedStyle\(node, '::before'\)/);
+  assert.match(source, /getComputedStyle\(node, '::after'\)/);
+  assert.match(source, /maskImage/);
   assert.match(source, /背景或底衬图片加载失败/);
 });
 test('direct page export and export-panel batches share the Chromium pipeline', () => {
