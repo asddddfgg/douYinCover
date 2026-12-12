@@ -25,8 +25,10 @@ $env:npm_config_cache = "D:\\douyinCover-cache\\npm"
 $env:PLAYWRIGHT_BROWSERS_PATH = "D:\\douyinCover-cache\\browsers"
 $env:TEMP = "D:\\douyinCover-cache\\tmp"
 $env:TMP = "D:\\douyinCover-cache\\tmp"
-npm --prefix tools/native-renderer install --no-audit --no-fund
-npm --prefix tools/native-renderer exec -- playwright install chromium
+Push-Location tools/native-renderer
+npm install --no-audit --no-fund
+npm exec -- playwright install chromium
+Pop-Location
 ```
 
 ## 启动
