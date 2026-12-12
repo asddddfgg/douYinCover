@@ -15,13 +15,13 @@ test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /const HOST = '127\.0\.0\.1'/);
 });
 test('Windows launcher keeps npm, Chromium, and temp caches on D drive without cleanup', () => {
-  assert.match(launcher, /D:\\\\douyinCover-cache/);
-  assert.match(launcher, /PLAYWRIGHT_BROWSERS_PATH/);
-  assert.match(launcher, /npm_config_cache/);
-  assert.match(launcher, /\\$env:TEMP/);
-  assert.match(launcher, /\\$env:TMP/);
+  assert.ok(launcher.includes("$cacheRoot = 'D:\\douyinCover-cache'"));
+  assert.ok(launcher.includes('$env:PLAYWRIGHT_BROWSERS_PATH'));
+  assert.ok(launcher.includes('$env:npm_config_cache'));
+  assert.ok(launcher.includes('$env:TEMP'));
+  assert.ok(launcher.includes('$env:TMP'));
   assert.doesNotMatch(launcher, /Remove-Item|Clear-Content|Clear-Item|Format-Volume/i);
-  assert.match(launcherCmd, /ExecutionPolicy Bypass/);
+  assert.ok(launcherCmd.includes('ExecutionPolicy Bypass'));
 });
 
 test('native client removes its one-time bearer token from the URL on startup', () => {
