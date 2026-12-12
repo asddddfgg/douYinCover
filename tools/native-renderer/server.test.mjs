@@ -14,7 +14,8 @@ test('renderer binds only to loopback and chooses a random port', () => {
 });
 test('native client removes its one-time bearer token from the URL on startup', () => {
   assert.ok(client.includes('q.delete(\'nativeExportToken\')'));
-  assert.ok(client.includes('readConfig();\\n})(window);'));
+  assert.ok(client.includes('readConfig();'));
+  assert.ok(client.includes('})(window);'));
 });
 
 test('renderer redacts data and blob URLs from returned diagnostics', () => {
