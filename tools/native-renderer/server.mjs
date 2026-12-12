@@ -228,11 +228,35 @@ async function renderBundle(bundle, scale) {
       // assetId-backed sticker layers must reach the actual editor DOM as decoded images.
       for (const p of data.pages) {
         for (const layer of (p.layers || [])) {
-          if (!layer || layer.type !== 'sticker' || !layer.assetId || layer.stickerType === 'emoji') continue;
-          const image = document.querySelector('.canvas-layer[data-id="' + CSS.escape(layer.id) + '"] img');
-          if (!image || !image.complete || !image.naturalWidth) {
-            throw new Error('贴纸资产未进入实际画布：' + layer.id);
+          if (!layer) continue;
+          const layerEl = document.querySelector('.canvas-layer[data-id="' + CSS.escape(layer.id) + '"]');
+          if (layer.type === 'sticker' && layer.assetId && layer.stickerType !== 'emoji') {
+            const image = layerEl && layerEl.querySelector('img');
+            if (!image || !image.complete || !image.naturalWidth) {
+              throw new Error('贴纸资产未进入实际画布：' + layer.id);
+            }
           }
+          if (layer.backdrop && layer.backdrop.type === 'custom') {
+            const backdrop = layerEl && layerEl.querySelector('.layer-backdrop');
+            if (!backdrop || getComputedStyle(backdrop).backgroundImage === 'none') {
+              throw new Error('自定义底衬未进入实际画布：' + layer.id);
+            }
+          }
+          if (layer.effectClass && typeof renderEffectCss === 'function') {
+            const effectCss = renderEffectCss(layer.effectClass, (layer.effectParams || {})[layer.effectClass] || {});
+            if (/text-shadow\\s*:/.test(effectCss)) {
+              const text = layerEl && layerEl.querySelector('.text-content-editable');
+              if (!text || getComputedStyle(text).textShadow === 'none') {
+                throw new Error('自定义文字特效未应用：' + layer.effectClass);
+              }
+            }
+          }
+        }
+      }
+      if (data.background && data.background.type === 'image') {
+        const bg = document.querySelector('.cover-canvas .canvas-bg');
+        if (!bg || getComputedStyle(bg).backgroundImage === 'none') {
+          throw new Error('自定义背景图片未进入实际画布');
         }
       }
       // 背景图、底衬、蒙版常通过 CSS background-image 绘制，不在 img 集合内。
