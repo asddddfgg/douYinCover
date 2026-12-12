@@ -661,9 +661,11 @@ async function loadEffectsFromDB() {
             if (window.Utils && Utils.log) Utils.log.warn('[Effects] 批量补全语义失败', e2);
         }
         renderEffectsGrid();
+        return true;
     } catch (e) {
         console.error('读取特效库失败:', e);
         renderEffectsGrid();
+        return false;
     }
 }
 
