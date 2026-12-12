@@ -19,7 +19,7 @@ npm --prefix tools/native-renderer install
 npm --prefix tools/native-renderer exec -- playwright install chromium
 ```
 
-Playwright Chromium 可能占用数百 MB。不要在未确认磁盘空间前执行浏览器安装；上面的环境变量将 npm 缓存和浏览器缓存指向 D 盘。
+Playwright Chromium 可能占用数百 MB。不要在未确认磁盘空间前执行浏览器安装；npm 缓存、浏览器缓存和渲染临时目录均指向 D 盘，避免把大体积缓存/临时用户配置写入 C 盘。
 
 ## 启动
 
