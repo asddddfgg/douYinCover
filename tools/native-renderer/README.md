@@ -8,21 +8,26 @@
 - Node.js 20+
 - npm
 
-## 安装（建议将依赖和浏览器缓存放在非 C 盘）
+## 安装（首次启动自动完成）
 
-在项目根目录 PowerShell 执行：
+双击 `start.cmd` 即可。首次启动会自动安装 Playwright 依赖并下载匹配版本的 Chromium；后续启动会复用已安装内容。
+
+- 项目依赖写入 `tools/native-renderer/node_modules`。
+- npm 缓存、Chromium 浏览器和临时文件固定写入 `D:\\douyinCover-cache`。
+- 需要 Node.js 20+、D 盘和网络连接；Chromium 下载可能占用数百 MB。
+- 脚本不会清理或删除任何文件，也不会修改系统级 PowerShell 执行策略。
+
+如果希望手动安装，可在项目根目录 PowerShell 执行：
 
 ```powershell
-New-Item -ItemType Directory -Force -Path "D:\douyinCover-cache\tmp" | Out-Null
-$env:npm_config_cache = "D:\douyinCover-cache\npm"
-$env:PLAYWRIGHT_BROWSERS_PATH = "D:\douyinCover-cache\browsers"
-$env:TEMP = "D:\douyinCover-cache\tmp"
-$env:TMP = "D:\douyinCover-cache\tmp"
-npm --prefix tools/native-renderer install
+New-Item -ItemType Directory -Force -Path "D:\\douyinCover-cache\\tmp" | Out-Null
+$env:npm_config_cache = "D:\\douyinCover-cache\\npm"
+$env:PLAYWRIGHT_BROWSERS_PATH = "D:\\douyinCover-cache\\browsers"
+$env:TEMP = "D:\\douyinCover-cache\\tmp"
+$env:TMP = "D:\\douyinCover-cache\\tmp"
+npm --prefix tools/native-renderer install --no-audit --no-fund
 npm --prefix tools/native-renderer exec -- playwright install chromium
 ```
-
-Playwright Chromium 可能占用数百 MB。不要在未确认磁盘空间前执行浏览器安装；npm 缓存、浏览器缓存和渲染临时目录均指向 D 盘，避免把大体积缓存/临时用户配置写入 C 盘。
 
 ## 启动
 
