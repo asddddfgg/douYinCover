@@ -10,6 +10,7 @@ const client = await readFile(new URL('../../js/native-export-client.js', import
 const launcher = await readFile(new URL('./start.ps1', import.meta.url), 'utf8');
 const launcherCmd = await readFile(new URL('./start.cmd', import.meta.url), 'utf8');
 const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
+const app = await readFile(new URL('../../js/app.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -56,6 +57,12 @@ test('renderer waits for delayed BrandManager initialization before restoring th
   assert.ok(brandManager.includes('window.__brandManagerReady = new Promise'));
   assert.ok(source.includes('await window.__brandManagerReady'));
   assert.ok(source.includes('品牌数据在渲染期间被覆盖'));
+});
+
+test('renderer waits for built-in sticker asset seeding before resolving assetId layers', () => {
+  assert.ok(app.includes('window.__stickersModuleReady = Promise.resolve(initStickersModule())'));
+  assert.ok(source.includes('await window.__stickersModuleReady'));
+  assert.ok(source.includes('贴纸资产模块初始化失败'));
 });
 
 test('renderer waits for the application effect library before restoring custom effects', () => {
