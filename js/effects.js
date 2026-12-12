@@ -595,7 +595,9 @@ function augmentEffectWithCss(eff) {
 function initEffectsLibrary() {
     migrateEffectOrdersIfNeeded();
     initEffectsManagerPanel();
-    loadEffectsFromDB();
+    // 暴露启动读取 Promise，供隔离渲染器等待真实特效库初始化完成。
+    window.__effectsLibraryReady = loadEffectsFromDB();
+    return window.__effectsLibraryReady;
 }
 
 function getAllEffectsMaster() {
