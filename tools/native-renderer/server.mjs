@@ -261,11 +261,19 @@ async function renderBundle(bundle, scale) {
       }
       // 背景图、底衬、蒙版常通过 CSS background-image 绘制，不在 img 集合内。
       const cssImageUrls = new Set();
-      document.querySelectorAll('.cover-canvas, .cover-canvas *').forEach(node => {
-        const value = getComputedStyle(node).backgroundImage || '';
-        for (const match of value.matchAll(/url\(["']?(.*?)["']?\)/g)) {
-          if (match[1]) cssImageUrls.add(match[1]);
+      const collectCssImageUrls = (style) => {
+        if (!style) return;
+        for (const property of ['backgroundImage', 'maskImage', 'webkitMaskImage', 'borderImageSource', 'listStyleImage']) {
+          const value = style[property] || '';
+          for (const match of value.matchAll(/url\\(["']?(.*?)['"]?\\)/g)) {
+            if (match[1]) cssImageUrls.add(match[1]);
+          }
         }
+      };
+      document.querySelectorAll('.cover-canvas, .cover-canvas *').forEach(node => {
+        collectCssImageUrls(getComputedStyle(node));
+        collectCssImageUrls(getComputedStyle(node, '::before'));
+        collectCssImageUrls(getComputedStyle(node, '::after'));
       });
       await Promise.all([...cssImageUrls].map(src => new Promise((resolve, reject) => {
         const image = new Image();
