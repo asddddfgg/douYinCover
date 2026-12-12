@@ -154,6 +154,7 @@ test('Chromium response validation checks PNG structure and reports the exact fa
   assert.ok(exporter.includes('pageDiagnostics'));
   assert.ok(exporter.includes('validationProblems'));
   assert.ok(exporter.includes('[NativeExport] 返回数据校验失败'));
+  assert.ok(exporter.includes('prompt(\'Chromium 导出诊断结果')); 
 });
 
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
