@@ -19,8 +19,17 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
   });
   try {
     const headers = { Authorization: 'Bearer ' + config.token };
+    const unauthenticated = await fetch('http://127.0.0.1:' + config.port + '/auth-check');
+    assert.equal(unauthenticated.status, 401);
     const auth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', { headers });
     assert.equal(auth.status, 200);
+    const blocked = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bundle: { version: 1, pages: [{ id: 'bad', layers: [] }], missing: [{ kind: 'font', family: 'MissingFont' }] } })
+    });
+    assert.equal(blocked.status, 422);
+    assert.equal((await blocked.json()).code, 'MISSING_RESOURCE');
     const response = await fetch('http://127.0.0.1:' + config.port + '/export', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
