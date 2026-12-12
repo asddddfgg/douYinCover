@@ -6,11 +6,17 @@ const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
 const effects = await readFile(new URL('../../js/effects.js', import.meta.url), 'utf8');
 const bundle = await readFile(new URL('../../js/native-export-bundle.js', import.meta.url), 'utf8');
+const client = await readFile(new URL('../../js/native-export-client.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
   assert.match(source, /const HOST = '127\.0\.0\.1'/);
 });
+test('native client removes its one-time bearer token from the URL on startup', () => {
+  assert.ok(client.includes('q.delete(\'nativeExportToken\')'));
+  assert.ok(client.includes('readConfig();\\n})(window);'));
+});
+
 test('renderer redacts data and blob URLs from returned diagnostics', () => {
   assert.match(source, /function sanitizeDiagnostic/);
   assert.ok(source.includes("'data:[redacted]'"));
