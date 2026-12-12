@@ -13,8 +13,11 @@
 在项目根目录 PowerShell 执行：
 
 ```powershell
+New-Item -ItemType Directory -Force -Path "D:\douyinCover-cache\tmp" | Out-Null
 $env:npm_config_cache = "D:\douyinCover-cache\npm"
 $env:PLAYWRIGHT_BROWSERS_PATH = "D:\douyinCover-cache\browsers"
+$env:TEMP = "D:\douyinCover-cache\tmp"
+$env:TMP = "D:\douyinCover-cache\tmp"
 npm --prefix tools/native-renderer install
 npm --prefix tools/native-renderer exec -- playwright install chromium
 ```
