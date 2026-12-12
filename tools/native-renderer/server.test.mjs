@@ -81,6 +81,8 @@ test('renderer waits for CSS background and backdrop image decoding', () => {
   assert.match(source, /maskImage/);
   assert.ok(source.includes('const pattern = /url\\('));
   assert.ok(source.includes("'content', 'clipPath', 'filter'"));
+  assert.ok(source.includes("querySelectorAll('.cover-canvas svg image')"));
+  assert.ok(source.includes('document.fonts.check('));
   assert.match(source, /背景或底衬图片加载失败/);
 });
 test('direct page export and export-panel batches share the Chromium pipeline', () => {
