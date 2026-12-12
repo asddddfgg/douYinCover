@@ -165,9 +165,14 @@ async function renderBundle(bundle, scale) {
     await page.goto('http://' + HOST + ':' + server.address().port + '/index.html', {
       waitUntil: 'domcontentloaded', timeout: 60000
     });
-    await page.waitForFunction(() =>
-      window.state && typeof window.renderCanvas === 'function' &&
-      document.querySelector('.canvas-container'), null, { timeout: 60000 });
+    await page.waitForFunction(async () => {
+      if (!window.state || typeof window.renderCanvas !== 'function' || !document.querySelector('.canvas-container')) return false;
+      // 等待应用自己的 AssetRegistry 完成 DB schema 初始化与初始缓存读取，
+      // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
+      if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
+      await AssetRegistry.init();
+      return AssetRegistry.isReady();
+    }, null, { timeout: 60000 });
     await installResources(page, bundle);
     const result = await page.evaluate(async (data) => {
       const clone = value => JSON.parse(JSON.stringify(value));
