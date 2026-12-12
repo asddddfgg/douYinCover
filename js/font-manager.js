@@ -162,6 +162,24 @@ function _safeFontFamily(name) {
 }
 window._safeFontFamily = _safeFontFamily;
 
+// 小来字体垂直度量兼容：仅规范已确认的小来字体，不影响其他字体。
+// 数值取自该字体 hhea / OS/2 sTypo 指标：ascent 880、descent 144、lineGap 0，UPM 1000。
+// 这是可逆的字体度量实验，不改写用户字体文件，也不改动项目文字内容。
+function _fontFaceDescriptors(family) {
+    const normalized = String(family || '').trim().replace(/["']/g, '').toLowerCase();
+    const isXiaolai = /^(xiaolai|xiaolai-regular|小賴字體|小赖字体|小賴|小赖)$/.test(normalized);
+    if (isXiaolai) {
+        return {
+            weight: 'normal',
+            style: 'normal',
+            ascentOverride: '88%',
+            descentOverride: '14.4%',
+            lineGapOverride: '0%'
+        };
+    }
+    return { weight: 'normal', style: 'normal' };
+}
+
 console.log('[FontManager] 第1批已接管：initCustomFontUpload / _safeFontFamily');
 
 // ============================================================
@@ -314,7 +332,7 @@ function registerAndApplyFont(fontName, displayName, fontDataUrl, autoSelect = f
             const buffer = await res.arrayBuffer();
 
             // ✅ 家族名、weight、style 全部显式指定，防伪加粗/伪斜体
-            const fontFace = new FontFace(realFamilyName, buffer, { weight: 'normal', style: 'normal' });
+            const fontFace = new FontFace(realFamilyName, buffer, _fontFaceDescriptors(realFamilyName));
             const loadedFace = await fontFace.load();
             document.fonts.add(loadedFace);
             try { await document.fonts.load(`normal normal 16px "${realFamilyName}"`); } catch (e) {
@@ -437,7 +455,7 @@ async function loadCachedCustomFonts(fontSelect) {
                 const res = await fetch(dataUrl);
                 const buffer = await res.arrayBuffer();
                 // ✅ 关键：家族名 = f.family；明确 weight/style=normal，防止伪加粗
-                const fontFace = new FontFace(f.family, buffer, { weight: 'normal', style: 'normal' });
+                const fontFace = new FontFace(f.family, buffer, _fontFaceDescriptors(f.family));
                 const loadedFace = await fontFace.load();
                 document.fonts.add(loadedFace);
                 try { await document.fonts.load(`normal normal 16px "${f.family}"`); } catch (e) {
