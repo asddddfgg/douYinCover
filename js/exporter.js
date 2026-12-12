@@ -2296,15 +2296,19 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return false;
     if (!window.NativeExport.isConfigured()) return false;
     let available = false;
-    try { available = await window.NativeExport.available(); } catch (e) { available = false; }
-    if (!available) return false;
+    try { available = await window.NativeExport.available(); } catch (e) {}
+    if (!available) {
+        alert('本机 Chromium 渲染服务未连接或鉴权失败。为避免导出结果与预览不一致，已停止导出；请先启动本机渲染服务。');
+        return true;
+    }
 
     let bundle = null;
     try {
         bundle = await window.NativeExport.buildBundle({ pageIds: targetPageIds });
     } catch (e) {
-        console.warn('[NativeExport] bundle 构建失败，回退 html2canvas', e);
-        return false;
+        console.error('[NativeExport] bundle 构建失败，已停止导出', e);
+        alert('导出资源整理失败，已停止导出，未切换到旧版渲染：\n' + (e && e.message ? e.message : String(e)));
+        return true;
     }
     if (bundle && Array.isArray(bundle.missing) && bundle.missing.length) {
         const detail = bundle.missing.map(x => x.kind + ':' + (x.family || x.effectId || x.assetId || x.customId)).join('、');
@@ -2328,15 +2332,24 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
             alert('原生渲染失败，已停止导出：\n' + e.message);
             return true;
         }
-        console.warn('[NativeExport] 原生导出失败，回退 html2canvas', e);
-        return false;
+        console.error('[NativeExport] Chromium 导出失败，已停止导出', e);
+        alert('Chromium 导出失败，已停止导出，未切换到旧版渲染：\n' + (e && e.message ? e.message : String(e)));
+        return true;
     }
 
     const exportedFiles = [];
     let successCount = 0;
     let failCount = 0;
     const pages = (result && result.pages) || [];
-    if (!pages.length) return false;
+    const validPng = value => {
+        if (typeof value !== 'string' || !/^iVBORw0KGgo/.test(value)) return false;
+        return true;
+    };
+    if (pages.length !== targetPageIds.length ||
+        pages.some((page, index) => !page || page.pageId !== targetPageIds[index] || !validPng(page.data))) {
+        alert('Chromium 返回的页面数量、顺序或 PNG 数据不完整，已停止保存，避免生成缺页或损坏文件。');
+        return true;
+    }
     for (let i = 0; i < pages.length; i++) {
         const p = pages[i];
         const pageIndex = targetPageIds.indexOf(p.pageId);
