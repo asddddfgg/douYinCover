@@ -196,6 +196,21 @@ async function renderBundle(bundle, scale) {
       await Promise.all(images.map(img => img.decode().catch(() => {
         throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
       })));
+      // 背景图、底衬、蒙版常通过 CSS background-image 绘制，不在 img 集合内。
+      const cssImageUrls = new Set();
+      document.querySelectorAll('.cover-canvas, .cover-canvas *').forEach(node => {
+        const value = getComputedStyle(node).backgroundImage || '';
+        for (const match of value.matchAll(/url\\(["']?(.*?)["']?\\)/g)) {
+          if (match[1]) cssImageUrls.add(match[1]);
+        }
+      });
+      await Promise.all([...cssImageUrls].map(src => new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = resolve;
+        image.onerror = () => reject(new Error('背景或底衬图片加载失败：' + src.slice(0, 120)));
+        image.src = src;
+        if (image.complete && image.naturalWidth > 0) resolve();
+      })));
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const output = [];
       for (const p of data.pages) {
