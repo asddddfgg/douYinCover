@@ -41,9 +41,17 @@ function initCustomFontUpload() {
     const btnUpload = document.getElementById('btn-upload-font');
     const fileInput = document.getElementById('local-font-file');
     const fontSelect = document.getElementById('tb-font');
-    if (!fileInput || !fontSelect) return;
+    if (!fileInput || !fontSelect) {
+        window.__fontManagerReady = Promise.resolve(true);
+        return;
+    }
 
-    loadCachedCustomFonts(fontSelect);
+    // 导出器会在写入 Bundle 字体前等待本模块完成启动时的旧字体读取，
+    // 避免启动时异步读取与资源注入交错。
+    window.__fontManagerReady = Promise.resolve(loadCachedCustomFonts(fontSelect)).then(() => true).catch(error => {
+        console.warn('[FontManager] 初始化字体列表失败', error);
+        return false;
+    });
 
     // ✅ 上传按钮已迁入「文件▾」菜单，事件由 app.js 的 rebindToolbarMenuActions 绑定
     //    这里只在 btnUpload 仍存在且未被 rebind 时兜底绑定
