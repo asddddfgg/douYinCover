@@ -1939,7 +1939,7 @@ function exportElementToPNG(canvasDOMNode, filename, scale, options) {
     const pageId = pageWrapper && pageWrapper.dataset ? pageWrapper.dataset.pageId : '';
     if (pageId && window.NativeExport && typeof window.NativeExport.isConfigured === 'function' && window.NativeExport.isConfigured()) {
         return (async () => {
-            const outcome = await _tryNativeExportBatch([pageId], exportScale, null, false);
+            const outcome = await _tryNativeExportBatch([pageId], exportScale, null, false, filename);
             return !!(outcome && outcome.handled && outcome.success);
         })();
     }
@@ -2301,7 +2301,7 @@ function closeExportPanel() {
     if (panel) panel.style.display = 'none';
 }
 
-async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory) {
+async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory, singleFilename) {
     if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return { handled: false, success: false };
     if (!window.NativeExport.isConfigured()) return { handled: false, success: false };
     let available = false;
@@ -2364,7 +2364,12 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         const pageIndex = targetPageIds.indexOf(p.pageId);
         const globalPageIndex = state.pages.findIndex(x => x.id === p.pageId);
         const pageNum = (globalPageIndex >= 0 ? globalPageIndex : (pageIndex >= 0 ? pageIndex : i)) + 1;
-        const filename = `龙蛇变_第${pageNum}页_${Date.now() + i}.png`;
+        const safeName = value => String(value || '').replace(/[\\\\/:*?"<>|]/g, '_').replace(/[. ]+$/g, '').slice(0, 100);
+        const projectName = safeName(bundle && bundle.projectName) || '未命名项目';
+        const pageTitle = safeName((bundle.pages || []).find(x => x && x.id === p.pageId)?.title);
+        const defaultName = pageTitle || `${projectName}_第${pageNum}页`;
+        const requestedName = targetPageIds.length === 1 && singleFilename ? singleFilename : defaultName + `_${Date.now() + i}.png`;
+        const filename = safeName(requestedName.replace(/\\.png$/i, '')) + '.png';
         try {
             const blob = window.NativeExport.base64ToBlob(p.data, 'image/png');
             if (saveToDirectory) {
