@@ -1589,14 +1589,21 @@ const BrandManager = {
 window.BrandManager = BrandManager;
 
 document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(() => {
-        try {
-            if (document.getElementById('brand-panel')) {
-                BrandManager.init();
-                console.log('[Brand] BrandManager 初始化完成');
+    // 暴露完整初始化 Promise，供隔离 Chromium 导出器等待品牌数据和下游 UI 同步结束。
+    window.__brandManagerReady = new Promise(resolve => {
+        setTimeout(() => {
+            try {
+                if (document.getElementById('brand-panel')) {
+                    BrandManager.init();
+                    setTimeout(() => resolve(true), 350);
+                    console.log('[Brand] BrandManager 初始化完成');
+                } else {
+                    resolve(true);
+                }
+            } catch (e) {
+                console.error('[Brand] 初始化失败', e);
+                resolve(false);
             }
-        } catch (e) {
-            console.error('[Brand] 初始化失败', e);
-        }
-    }, 500);
+        }, 500);
+    });
 });
