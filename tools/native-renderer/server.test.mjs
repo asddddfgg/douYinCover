@@ -53,9 +53,11 @@ test('renderer waits for CSS background and backdrop image decoding', () => {
 });
 test('direct page export and export-panel batches share the Chromium pipeline', () => {
   assert.match(exporter, /画布页面的直接导出按钮也必须走统一 Chromium 管线/);
-  assert.match(exporter, /_tryNativeExportBatch\(\[pageId\], exportScale, null, false\)/);
+  assert.match(exporter, /_tryNativeExportBatch\(\[pageId\], exportScale, null, false, filename\)/);
   assert.match(exporter, /nativeOutcome && nativeOutcome\.handled/);
   assert.match(exporter, /return \{ handled: true, success: failCount === 0 \}/);
+  assert.match(exporter, /singleFilename/);
+  assert.match(exporter, /bundle && bundle\\.projectName/);
 });
 
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
