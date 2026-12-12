@@ -52,8 +52,11 @@ jobs:
             exit 1
           }
       - name: Install renderer dependencies
-        run: npm --prefix tools/native-renderer install --no-audit --no-fund
+        working-directory: tools/native-renderer
+        run: npm install --no-audit --no-fund
       - name: Install Chromium for Windows end-to-end tests
-        run: npm --prefix tools/native-renderer exec -- playwright install chromium
+        working-directory: tools/native-renderer
+        run: npx playwright install chromium
       - name: Run renderer tests on Windows
-        run: npm --prefix tools/native-renderer test
+        working-directory: tools/native-renderer
+        run: npm test
