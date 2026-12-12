@@ -22,7 +22,10 @@ window.state = state;
 document.addEventListener('DOMContentLoaded', () => {
     initEffectsLibrary();
     initTextLayersModule();
-    initStickersModule();
+    window.__stickersModuleReady = Promise.resolve(initStickersModule()).then(() => true).catch(error => {
+        console.error('[Stickers] 初始化失败', error);
+        return false;
+    });
     initDragModule();
         initBackgroundPanelV2();
     initPaginationModule();
