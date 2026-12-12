@@ -181,13 +181,15 @@ async function renderBundle(bundle, scale) {
       const stickersReady = await window.__stickersModuleReady;
       if (stickersReady !== true) throw new Error('贴纸资产模块初始化失败');
       if (!window.__fontManagerReady || typeof window.__fontManagerReady.then !== 'function') return false;
-      await window.__fontManagerReady;
+      const fontsReady = await window.__fontManagerReady;
+      if (fontsReady !== true) throw new Error('字体模块初始化失败');
       // 等待应用自己的 AssetRegistry 完成 DB schema 初始化与初始缓存读取，
       // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
       if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
       await AssetRegistry.init();
       if (!window.__effectsLibraryReady || typeof window.__effectsLibraryReady.then !== 'function') return false;
-      await window.__effectsLibraryReady;
+      const effectsReady = await window.__effectsLibraryReady;
+      if (effectsReady !== true) throw new Error('特效库初始化失败');
       return AssetRegistry.isReady();
     }, null, { timeout: 60000 });
     await installResources(page, bundle);
