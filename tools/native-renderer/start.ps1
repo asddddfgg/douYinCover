@@ -25,14 +25,16 @@ $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $cacheRoot 'browsers'
 
 if (-not (Test-Path (Join-Path $rendererRoot 'node_modules\playwright\package.json'))) {
     Write-Host '首次启动：正在安装本地渲染依赖（项目文件写入项目目录，缓存写入 D 盘）…' -ForegroundColor Cyan
-    npm --prefix $rendererRoot install --no-audit --no-fund
+    Set-Location $rendererRoot
+    npm install --no-audit --no-fund
     if ($LASTEXITCODE -ne 0) { throw '渲染依赖安装失败。未删除任何文件，请检查网络后重试。' }
 }
 
 Write-Host '正在检查 Chromium 浏览器…' -ForegroundColor Cyan
-npm --prefix $rendererRoot exec -- playwright install chromium
+Set-Location $rendererRoot
+npm exec -- playwright install chromium
 if ($LASTEXITCODE -ne 0) { throw 'Chromium 安装或检查失败。未删除任何文件，请检查 D 盘空间和网络后重试。' }
 
-Set-Location $projectRoot
+Set-Location $rendererRoot
 Write-Host '正在启动本机 Chromium 渲染服务。保持此窗口运行；关闭窗口即可停止服务。' -ForegroundColor Cyan
-npm --prefix $rendererRoot start
+npm start
