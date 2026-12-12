@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
+const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -29,4 +30,20 @@ test('renderer loads the app and invokes its real renderCanvas entry point', () 
   assert.match(source, /\.cover-canvas/);
   assert.match(source, /locator\.screenshot/);
   assert.match(source, /item\.data =/);
+});
+
+test('renderer redraws and validates vector doodle canvas layers', () => {
+  assert.match(source, /Doodle\.redrawDrawLayers\(\)/);
+  assert.match(source, /canvas\.doodle-canvas/);
+  assert.match(source, /涂鸦图层没有绘制出可见笔迹/);
+});
+test('renderer waits for CSS background and backdrop image decoding', () => {
+  assert.match(source, /getComputedStyle\(node\)\.backgroundImage/);
+  assert.match(source, /背景或底衬图片加载失败/);
+});
+test('configured Chromium export fails closed instead of silently using html2canvas', () => {
+  assert.match(exporter, /本机 Chromium 渲染服务未连接或鉴权失败/);
+  assert.match(exporter, /已停止导出，未切换到旧版渲染/);
+  assert.match(exporter, /pages\.length !== targetPageIds\.length/);
+  assert.match(exporter, /page\.pageId !== targetPageIds\[index\]/);
 });
