@@ -221,6 +221,21 @@ async function renderBundle(bundle, scale) {
       state.history.pointer = -1;
       if (typeof renderCanvas !== 'function') throw new Error('renderCanvas 不可用');
       renderCanvas();
+      // PNG 形状蒙版可能需要异步解码后着色；必须等原应用的异步回调真正写入背景图，
+      // 否则截图可能只得到底色而丢失蒙版形状。
+      for (const p of data.pages) {
+        for (const layer of (p.layers || [])) {
+          if (!layer || !layer.backdrop || layer.backdrop.type !== 'custom' || !layer.backdrop.isMask) continue;
+          const selector = '.canvas-layer[data-id="' + CSS.escape(layer.id) + '"] .layer-backdrop';
+          const backdrop = document.querySelector(selector);
+          if (!backdrop) throw new Error('自定义蒙版底衬未生成：' + layer.id);
+          const deadline = performance.now() + 10000;
+          while (getComputedStyle(backdrop).backgroundImage === 'none') {
+            if (performance.now() >= deadline) throw new Error('自定义蒙版底衬着色超时：' + layer.id);
+            await new Promise(resolve => requestAnimationFrame(resolve));
+          }
+        }
+      }
       await document.fonts.ready;
       // draw 图层由 Doodle 在独立 Canvas 上绘制；明确触发重绘并等待帧完成。
       const hasDrawLayers = data.pages.some(p => (p.layers || []).some(layer => layer && layer.type === 'draw'));
