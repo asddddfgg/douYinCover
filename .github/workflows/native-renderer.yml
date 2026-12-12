@@ -1,0 +1,28 @@
+name: Native renderer checks
+
+on:
+  push:
+    branches:
+      - feat/chromium-unified-renderer
+  pull_request:
+    branches:
+      - main
+      - feat/chromium-unified-renderer
+
+jobs:
+  renderer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: tools/native-renderer/package.json
+      - name: Install renderer dependencies
+        run: npm --prefix tools/native-renderer install --no-audit --no-fund
+      - name: Check JavaScript syntax
+        run: node --check tools/native-renderer/server.mjs
+      - name: Run renderer tests
+        run: npm --prefix tools/native-renderer test
