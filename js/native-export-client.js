@@ -123,31 +123,15 @@
 
   async function exportBundle(bundle, options = {}) {
     const scale = Math.max(1, Math.min(3, Number(options.scale) || 2));
-    let body = JSON.stringify({ bundle: prepareForCache(bundle), scale });
-    try {
-      const result = await request('/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        timeout: options.timeout || 240000
-      });
-      rememberFonts(bundle);
-      return result;
-    } catch (e) {
-      // 服务重启后内存字体缓存会丢；自动补发完整字体重试一次。
-      if (e && String(e.code || '').endsWith('_CACHE_MISS')) {
-        body = JSON.stringify({ bundle, scale });
-        const result = await request('/export', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          timeout: options.timeout || 240000
-        });
-        rememberFonts(bundle);
-        return result;
-      }
-      throw e;
-    }
+    // Chromium 使用隔离的临时 BrowserContext；每次导出都从空资源库开始。
+    // 因此必须发送完整资源，不能复用旧 native 服务的进程内资源缓存协议。
+    const body = JSON.stringify({ bundle, scale });
+    return await request('/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      timeout: options.timeout || 240000
+    });
   }
 
   function base64ToBlob(base64, type = 'image/png') {
