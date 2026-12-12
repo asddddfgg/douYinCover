@@ -149,6 +149,16 @@ async function renderBundle(bundle, scale) {
   });
   const page = await context.newPage();
   const consoleErrors = [];
+  const blockedExternalRequests = [];
+  const localOrigin = 'http://' + HOST + ':' + server.address().port;
+  await context.route('**/*', route => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.origin === localOrigin || requestUrl.protocol === 'data:' || requestUrl.protocol === 'blob:') {
+      return route.continue();
+    }
+    blockedExternalRequests.push(requestUrl.origin);
+    return route.abort('blockedbyclient');
+  });
   page.on('pageerror', error => consoleErrors.push(String(error.message || error)));
   try {
     await page.goto('http://' + HOST + ':' + server.address().port + '/index.html', {
@@ -188,6 +198,9 @@ async function renderBundle(bundle, scale) {
       }
       return { pages: output, width: 360, height: 640 };
     }, bundle);
+    if (blockedExternalRequests.length) {
+      throw new Error('为保护本地项目隐私，渲染过程禁止访问外网；检测到外部资源请求：' + [...new Set(blockedExternalRequests)].join(', '));
+    }
     if (consoleErrors.length) throw new Error('渲染页面脚本异常：' + consoleErrors.join('; ').slice(0, 1000));
     for (const item of result.pages) {
       const locator = page.locator(item.selector);
