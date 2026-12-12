@@ -1934,15 +1934,19 @@ async function _pickExportDirectoryHandle() {
 function exportElementToPNG(canvasDOMNode, filename, scale, options) {
     options = options || {};
     const exportScale = (typeof scale === 'number' && scale > 0) ? scale : 2;
-    // 画布页面的直接导出按钮也必须走统一 Chromium 管线，不能绕过批量导出入口。
     const pageWrapper = canvasDOMNode && canvasDOMNode.closest ? canvasDOMNode.closest('.canvas-page-wrapper') : null;
     const pageId = pageWrapper && pageWrapper.dataset ? pageWrapper.dataset.pageId : '';
-    if (pageId && window.NativeExport && typeof window.NativeExport.isConfigured === 'function' && window.NativeExport.isConfigured()) {
-        return (async () => {
-            const outcome = await _tryNativeExportBatch([pageId], exportScale, null, false, filename);
-            return !!(outcome && outcome.handled && outcome.success);
-        })();
+    if (!pageId) {
+        const msg = '无法识别要导出的画布页面，已停止导出。请刷新页面后重试。';
+        if (!options.silent) alert(msg);
+        return Promise.resolve(false);
     }
+    // 所有正式画布导出都使用 Chromium；未配置服务时不回退到 html2canvas。
+    return (async () => {
+        const outcome = await _tryNativeExportBatch([pageId], exportScale, null, false, filename);
+        return !!(outcome && outcome.handled && outcome.success);
+    })();
+}
     if (typeof html2canvas !== 'function') {
         const msg = '导出组件未加载：请确认 vendor/html2canvas.min.js 存在，或刷新页面后重试。';
         console.error('[Exporter]', msg);
@@ -2302,8 +2306,14 @@ function closeExportPanel() {
 }
 
 async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory, singleFilename) {
-    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return { handled: false, success: false };
-    if (!window.NativeExport.isConfigured()) return { handled: false, success: false };
+    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') {
+        alert('本机 Chromium 导出客户端未加载。请刷新页面后重试；未使用旧版渲染导出。');
+        return { handled: true, success: false };
+    }
+    if (!window.NativeExport.isConfigured()) {
+        alert('请先双击 tools/native-renderer/start.cmd 启动本机渲染服务，并使用终端输出的 clientQuery 重新打开当前编辑器页面。');
+        return { handled: true, success: false };
+    }
     let available = false;
     try { available = await window.NativeExport.available(); } catch (e) {}
     if (!available) {
