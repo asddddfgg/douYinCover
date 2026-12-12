@@ -12,6 +12,9 @@ if (-not (Test-Path (Join-Path $rendererRoot 'node_modules\playwright\package.js
 
 New-Item -ItemType Directory -Force -Path (Join-Path $cacheRoot 'npm') | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $cacheRoot 'browsers') | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $cacheRoot 'tmp') | Out-Null
+$env:TEMP = Join-Path $cacheRoot 'tmp'
+$env:TMP = Join-Path $cacheRoot 'tmp'
 $env:npm_config_cache = Join-Path $cacheRoot 'npm'
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $cacheRoot 'browsers'
 
