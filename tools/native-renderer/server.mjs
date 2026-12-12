@@ -249,7 +249,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(0, HOST, () => {
   const address = server.address();
   process.stdout.write(JSON.stringify({
-    event: 'native-renderer-ready', host: HOST, port: address.port, token: TOKEN, appUrl: 'http://' + HOST + ':' + address.port + '/index.html?nativeExportPort=' + address.port + '&nativeExportToken=' + TOKEN
+    event: 'native-renderer-ready', host: HOST, port: address.port, token: TOKEN, clientQuery: '?nativeExportPort=' + address.port + '&nativeExportToken=' + TOKEN
   }) + '\n');
 });
 async function shutdown() {
