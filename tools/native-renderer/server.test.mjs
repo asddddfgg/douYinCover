@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 
 const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
+const effects = await readFile(new URL('../../js/effects.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
   assert.match(source, /server\.listen\(0, HOST/);
@@ -27,7 +28,7 @@ test('renderer rejects known missing resources instead of exporting incomplete i
 test('renderer waits for the application effect library before restoring custom effects', () => {
   assert.match(source, /window\\.__effectsLibraryReady/);
   assert.match(source, /await window\\.__effectsLibraryReady/);
-  assert.match(await readFile(new URL('../../js/effects.js', import.meta.url), 'utf8'), /window\\.__effectsLibraryReady = loadEffectsFromDB\\(\\)/);
+  assert.match(effects, /window\\.__effectsLibraryReady = loadEffectsFromDB\\(\\)/);
 });
 
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
