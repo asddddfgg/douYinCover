@@ -49,6 +49,8 @@ test('renderer waits for CSS background and backdrop image decoding', () => {
   assert.match(source, /getComputedStyle\(node, '::before'\)/);
   assert.match(source, /getComputedStyle\(node, '::after'\)/);
   assert.match(source, /maskImage/);
+  assert.ok(source.includes('const pattern = /url\\('));
+  assert.ok(source.includes("'content', 'clipPath', 'filter'"));
   assert.match(source, /背景或底衬图片加载失败/);
 });
 test('direct page export and export-panel batches share the Chromium pipeline', () => {
@@ -57,7 +59,7 @@ test('direct page export and export-panel batches share the Chromium pipeline', 
   assert.match(exporter, /nativeOutcome && nativeOutcome\.handled/);
   assert.match(exporter, /return \{ handled: true, success: failCount === 0 \}/);
   assert.match(exporter, /singleFilename/);
-  assert.match(exporter, /bundle && bundle\\.projectName/);
+  assert.ok(exporter.includes('bundle && bundle.projectName'));
 });
 
 test('configured Chromium export fails closed instead of silently using html2canvas', () => {
