@@ -1933,13 +1933,22 @@ async function _pickExportDirectoryHandle() {
 
 function exportElementToPNG(canvasDOMNode, filename, scale, options) {
     options = options || {};
+    const exportScale = (typeof scale === 'number' && scale > 0) ? scale : 2;
+    // 画布页面的直接导出按钮也必须走统一 Chromium 管线，不能绕过批量导出入口。
+    const pageWrapper = canvasDOMNode && canvasDOMNode.closest ? canvasDOMNode.closest('.canvas-page-wrapper') : null;
+    const pageId = pageWrapper && pageWrapper.dataset ? pageWrapper.dataset.pageId : '';
+    if (pageId && window.NativeExport && typeof window.NativeExport.isConfigured === 'function' && window.NativeExport.isConfigured()) {
+        return (async () => {
+            const outcome = await _tryNativeExportBatch([pageId], exportScale, null, false);
+            return !!(outcome && outcome.handled && outcome.success);
+        })();
+    }
     if (typeof html2canvas !== 'function') {
         const msg = '导出组件未加载：请确认 vendor/html2canvas.min.js 存在，或刷新页面后重试。';
         console.error('[Exporter]', msg);
         if (!options.silent) alert(msg);
         return Promise.resolve(false);
     }
-    const exportScale = (typeof scale === 'number' && scale > 0) ? scale : 2;
     window.__currentExportScale = exportScale;
     const stats = {
         filename: filename || '(未命名).png',
@@ -2293,13 +2302,13 @@ function closeExportPanel() {
 }
 
 async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory) {
-    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return false;
-    if (!window.NativeExport.isConfigured()) return false;
+    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') return { handled: false, success: false };
+    if (!window.NativeExport.isConfigured()) return { handled: false, success: false };
     let available = false;
     try { available = await window.NativeExport.available(); } catch (e) {}
     if (!available) {
         alert('本机 Chromium 渲染服务未连接或鉴权失败。为避免导出结果与预览不一致，已停止导出；请先启动本机渲染服务。');
-        return true;
+        return { handled: true, success: false };
     }
 
     let bundle = null;
@@ -2308,13 +2317,13 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     } catch (e) {
         console.error('[NativeExport] bundle 构建失败，已停止导出', e);
         alert('导出资源整理失败，已停止导出，未切换到旧版渲染：\n' + (e && e.message ? e.message : String(e)));
-        return true;
+        return { handled: true, success: false };
     }
     if (bundle && Array.isArray(bundle.missing) && bundle.missing.length) {
         const detail = bundle.missing.map(x => x.kind + ':' + (x.family || x.effectId || x.assetId || x.customId)).join('、');
         if (typeof showBgToast === 'function') showBgToast('原生导出缺少必要资源，未执行导出', 6000);
         alert('原生导出缺少必要资源：\n' + detail + '\n\n请先修复字体/图片/特效资源后再导出，已停止自动回退。');
-        return true;
+        return { handled: true, success: false };
     }
 
     if (typeof showBgToast === 'function') showBgToast('正在使用原生 Chromium 导出…', 600000);
@@ -2326,15 +2335,15 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         if (e && (e.code === 'MISSING_RESOURCE' || e.code === 'BAD_BUNDLE')) {
             const detail = (e.missing || []).map(x => x.kind + ':' + (x.family || x.effectId || x.assetId || x.customId)).join('、');
             alert('原生导出缺少必要资源：\n' + (detail || e.message));
-            return true;
+            return { handled: true, success: false };
         }
         if (e && e.code === 'EXPORT_RENDER_FAILED') {
             alert('原生渲染失败，已停止导出：\n' + e.message);
-            return true;
+            return { handled: true, success: false };
         }
         console.error('[NativeExport] Chromium 导出失败，已停止导出', e);
         alert('Chromium 导出失败，已停止导出，未切换到旧版渲染：\n' + (e && e.message ? e.message : String(e)));
-        return true;
+        return { handled: true, success: false };
     }
 
     const exportedFiles = [];
@@ -2343,12 +2352,12 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     const pages = (result && result.pages) || [];
     const validPng = value => {
         if (typeof value !== 'string' || !/^iVBORw0KGgo/.test(value)) return false;
-        return true;
+        return { handled: true, success: false };
     };
     if (pages.length !== targetPageIds.length ||
         pages.some((page, index) => !page || page.pageId !== targetPageIds[index] || !validPng(page.data))) {
         alert('Chromium 返回的页面数量、顺序或 PNG 数据不完整，已停止保存，避免生成缺页或损坏文件。');
-        return true;
+        return { handled: true, success: false };
     }
     for (let i = 0; i < pages.length; i++) {
         const p = pages[i];
@@ -2443,9 +2452,8 @@ async function runExportFromPanel() {
         }
     }
     closeExportPanel();
-    if (await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory)) {
-        return;
-    }
+    const nativeOutcome = await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory);
+    if (nativeOutcome && nativeOutcome.handled) return;
     const batchStarted = performance.now();
     const exportedFiles = [];
     let successCount = 0;
