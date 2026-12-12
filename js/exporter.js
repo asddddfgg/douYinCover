@@ -2041,30 +2041,69 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     let successCount = 0;
     let failCount = 0;
     const pages = (result && result.pages) || [];
-    const validPng = value => {
-        if (typeof value !== 'string' || value.length < 48 || !/^iVBORw0KGgo/.test(value)) return false;
+    const inspectPng = value => {
+        if (typeof value !== 'string') return { valid: false, reason: 'PNG 数据不是字符串', type: typeof value };
+        if (value.length < 48) return { valid: false, reason: 'PNG Base64 长度不足', length: value.length };
+        if (!/^iVBORw0KGgo/.test(value)) {
+            return { valid: false, reason: 'PNG Base64 签名不匹配', length: value.length, prefix: value.slice(0, 32) };
+        }
         try {
             const header = atob(value.slice(0, 48));
-            if (header.length < 24 || header.slice(12, 16) !== 'IHDR') return false;
+            if (header.length < 24) return { valid: false, reason: 'PNG 文件头解码长度不足', headerBytes: header.length };
+            if (header.slice(12, 16) !== 'IHDR') return { valid: false, reason: 'PNG 缺少 IHDR 标记' };
             const readU32 = offset => (
                 (header.charCodeAt(offset) * 0x1000000) +
                 (header.charCodeAt(offset + 1) << 16) +
                 (header.charCodeAt(offset + 2) << 8) +
                 header.charCodeAt(offset + 3)
             );
-            if (readU32(8) !== 13 || readU32(16) <= 0 || readU32(20) <= 0) return false;
+            const ihdrLength = readU32(8);
+            const width = readU32(16);
+            const height = readU32(20);
+            if (ihdrLength !== 13) return { valid: false, reason: 'IHDR 长度异常', ihdrLength };
+            if (width <= 0 || height <= 0) return { valid: false, reason: 'PNG 尺寸无效', width, height };
             const tail = atob(value.slice(-16));
-            return tail.length === 12 &&
-                tail.charCodeAt(0) === 0 && tail.charCodeAt(1) === 0 &&
-                tail.charCodeAt(2) === 0 && tail.charCodeAt(3) === 0 &&
-                tail.slice(4, 8) === 'IEND';
+            if (tail.length !== 12 || tail.slice(4, 8) !== 'IEND' ||
+                tail.charCodeAt(0) !== 0 || tail.charCodeAt(1) !== 0 ||
+                tail.charCodeAt(2) !== 0 || tail.charCodeAt(3) !== 0) {
+                return { valid: false, reason: 'PNG 末尾缺少完整 IEND 块', tailBytes: tail.length, tailHex: Array.from(tail, c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ') };
+            }
+            return { valid: true, width, height, length: value.length };
         } catch (e) {
-            return false;
+            return { valid: false, reason: 'PNG Base64 解码失败', error: String(e && e.message || e) };
         }
     };
-    if (pages.length !== targetPageIds.length ||
-        pages.some((page, index) => !page || page.pageId !== targetPageIds[index] || !validPng(page.data))) {
-        alert('Chromium 返回的页面数量、顺序或 PNG 数据不完整，已停止保存，避免生成缺页或损坏文件。');
+    const validPng = value => inspectPng(value).valid;
+    const pageDiagnostics = pages.map((page, index) => {
+        const png = inspectPng(page && page.data);
+        const expectedPageId = targetPageIds[index];
+        const actualPageId = page && page.pageId;
+        return {
+            index,
+            pageIdMatches: !!page && actualPageId === expectedPageId,
+            expectedPageId: String(expectedPageId || '').slice(0, 80),
+            actualPageId: String(actualPageId || '').slice(0, 80),
+            png
+        };
+    });
+    const validationProblems = [];
+    if (pages.length !== targetPageIds.length) {
+        validationProblems.push('页面数量不匹配：期望 ' + targetPageIds.length + '，实际 ' + pages.length);
+    }
+    pageDiagnostics.forEach((item, index) => {
+        if (!item.pageIdMatches) validationProblems.push('第 ' + (index + 1) + ' 项页面顺序/ID 不匹配');
+        if (!item.png.valid) validationProblems.push('第 ' + (index + 1) + ' 项 PNG 无效：' + item.png.reason);
+    });
+    if (validationProblems.length) {
+        console.error('[NativeExport] 返回数据校验失败', {
+            expectedPageCount: targetPageIds.length,
+            actualPageCount: pages.length,
+            problems: validationProblems,
+            pages: pageDiagnostics
+        });
+        alert('Chromium 返回数据校验失败，已停止保存。\\n\\n' +
+            validationProblems.join('\\n') +
+            '\\n\\n详细诊断已写入 F12 Console（[NativeExport] 返回数据校验失败）。');
         return { handled: true, success: false };
     }
     for (let i = 0; i < pages.length; i++) {
