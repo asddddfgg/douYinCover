@@ -174,6 +174,9 @@ async function renderBundle(bundle, scale) {
     });
     await page.waitForFunction(async () => {
       if (!window.state || typeof window.renderCanvas !== 'function' || !document.querySelector('.canvas-container')) return false;
+      if (!window.__brandManagerReady || typeof window.__brandManagerReady.then !== 'function') return false;
+      const brandReady = await window.__brandManagerReady;
+      if (brandReady !== true) throw new Error('BrandManager 初始化失败');
       // 等待应用自己的 AssetRegistry 完成 DB schema 初始化与初始缓存读取，
       // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
       if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
