@@ -253,8 +253,14 @@ const server = http.createServer(async (req, res) => {
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
   const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const pathParts = relative.split(/[\\/]+/);
+  const blockedNames = new Set(['.git', '.github', 'tools', 'node_modules', 'backup', 'backups', 'exports', 'secrets']);
+  const extension = path.extname(relative).toLowerCase();
+  const allowedExtensions = new Set(['.html', '.js', '.css', '.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ttf', '.otf', '.gif', '.avif', '.ico']);
   const target = path.resolve(ROOT, relative);
-  if ((!target.startsWith(ROOT + path.sep) && target !== path.join(ROOT, 'index.html')) || relative === '.git' || relative.startsWith('.git' + path.sep) || relative === 'tools' || relative.startsWith('tools' + path.sep)) {
+  if ((!target.startsWith(ROOT + path.sep) && target !== path.join(ROOT, 'index.html')) ||
+      pathParts.some(part => !part || part.startsWith('.') || blockedNames.has(part.toLowerCase())) ||
+      !allowedExtensions.has(extension)) {
     res.writeHead(403); res.end(); return;
   }
   let stat;
