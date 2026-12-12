@@ -191,6 +191,13 @@ async function renderBundle(bundle, scale) {
           hydratedAssetCount++;
         }
       }
+      // createBackdropElement 先同步读取 backdropCache；把本次 bundle 的底衬快照预热到该缓存，
+      // 避免 renderCanvas 后异步 IndexedDB 回调晚于截图时机。
+      if (typeof backdropCache !== 'undefined' && Array.isArray(data.backdrops)) {
+        for (const item of data.backdrops) {
+          if (item && item.customId != null && item.dataUrl) backdropCache[item.customId] = item.dataUrl;
+        }
+      }
       state.currentPageId = data.pages[0].id;
       state.guides = [];
       state.selectedLayerId = null;
