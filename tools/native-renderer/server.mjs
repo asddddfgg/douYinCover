@@ -180,6 +180,8 @@ async function renderBundle(bundle, scale) {
       if (!window.__stickersModuleReady || typeof window.__stickersModuleReady.then !== 'function') return false;
       const stickersReady = await window.__stickersModuleReady;
       if (stickersReady !== true) throw new Error('贴纸资产模块初始化失败');
+      if (!window.__fontManagerReady || typeof window.__fontManagerReady.then !== 'function') return false;
+      await window.__fontManagerReady;
       // 等待应用自己的 AssetRegistry 完成 DB schema 初始化与初始缓存读取，
       // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
       if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
