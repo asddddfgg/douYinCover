@@ -1,0 +1,266 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '../..');
+const HOST = '127.0.0.1';
+const MAX_BODY = 96 * 1024 * 1024;
+const TOKEN = crypto.randomBytes(32).toString('hex');
+const MIME = new Map([
+  ['.html','text/html; charset=utf-8'],['.js','text/javascript; charset=utf-8'],
+  ['.css','text/css; charset=utf-8'],['.json','application/json; charset=utf-8'],
+  ['.svg','image/svg+xml'],['.png','image/png'],['.jpg','image/jpeg'],
+  ['.jpeg','image/jpeg'],['.webp','image/webp'],['.woff','font/woff'],
+  ['.woff2','font/woff2'],['.ttf','font/ttf'],['.otf','font/otf']
+]);
+
+let browser;
+let closing = false;
+
+function send(res, status, value, headers = {}) {
+  const body = Buffer.from(JSON.stringify(value));
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': body.length,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...headers
+  });
+  res.end(body);
+}
+function allowedHost(req, port) {
+  return req.headers.host === HOST + ':' + port;
+}
+function allowedOrigin(req) {
+  const origin = req.headers.origin;
+  return !origin || origin === 'null' || origin === 'http://' + HOST + ':' + server.address().port;
+}
+function cors(req) {
+  const origin = req.headers.origin;
+  return origin === 'null'
+    ? { 'Access-Control-Allow-Origin': 'null', 'Vary': 'Origin' }
+    : origin === 'http://' + HOST + ':' + server.address().port
+      ? { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' } : {};
+}
+function authorized(req) {
+  const value = req.headers.authorization || '';
+  const supplied = value.startsWith('Bearer ') ? value.slice(7) : '';
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+async function readJson(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw Object.assign(new Error('request too large'), { status: 413 });
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+function validateBundle(bundle) {
+  if (!bundle || bundle.version !== 1 || !Array.isArray(bundle.pages) || !bundle.pages.length) {
+    throw Object.assign(new Error('无效或空项目 Bundle'), { status: 400 });
+  }
+  if (Array.isArray(bundle.missing) && bundle.missing.length) {
+    throw Object.assign(new Error('项目资源不完整，已阻止导出'), { status: 422, details: bundle.missing });
+  }
+  const ids = new Set(bundle.pages.map(p => p && p.id).filter(Boolean));
+  if (ids.size !== bundle.pages.length || bundle.pages.some(p => !Array.isArray(p.layers))) {
+    throw Object.assign(new Error('页面数据结构无效'), { status: 400 });
+  }
+  return true;
+}
+async function installResources(page, bundle) {
+  await page.evaluate(async (data) => {
+    const open = (name, version, stores) => new Promise((resolve, reject) => {
+      const req = indexedDB.open(name, version);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        for (const [store, options] of stores) {
+          if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, options);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const putAll = async (name, storeName, records, keyPath, autoIncrement = false) => {
+      if (!records.length) return;
+      const db = await open(name, 1, [[storeName, { keyPath, autoIncrement }]]);
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        for (const item of records) tx.objectStore(storeName).put(item);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    };
+    const assets = (data.assets || []).map(a => ({
+      id: a.id, type: a.type, name: a.name || '', data: a.data,
+      tags: [], source: 'native-export', colorable: false, createdAt: Date.now()
+    }));
+    await putAll('douyin_assets_db', 'assets', assets, 'id');
+    const backdrops = (data.backdrops || []).map(x => ({
+      id: Number(x.customId), name: x.name || '', dataUrl: x.dataUrl,
+      isMask: !!x.isMask, createdAt: Date.now()
+    }));
+    await putAll('douyin_backdrops_db', 'backdrops', backdrops, 'id');
+    await putAll('douyin_effects_db', 'effects', data.effects || [], 'id');
+    for (const font of (data.fonts || [])) {
+      if (!font.data) continue;
+      const familyNames = [...new Set([font.family, ...(font.aliases || [])].filter(Boolean))];
+      for (const family of familyNames) {
+        try {
+          const face = new FontFace(family, 'url("' + font.data + '")');
+          await face.load();
+          document.fonts.add(face);
+        } catch (error) {
+          throw new Error('字体加载失败：' + family);
+        }
+      }
+    }
+    await document.fonts.ready;
+  }, bundle);
+}
+async function renderBundle(bundle, scale) {
+  validateBundle(bundle);
+  if (!browser) browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
+    viewport: { width: 420, height: 760 },
+    deviceScaleFactor: scale,
+    serviceWorkers: 'block'
+  });
+  const page = await context.newPage();
+  const consoleErrors = [];
+  page.on('pageerror', error => consoleErrors.push(String(error.message || error)));
+  try {
+    await page.goto('http://' + HOST + ':' + server.address().port + '/index.html', {
+      waitUntil: 'domcontentloaded', timeout: 60000
+    });
+    await page.waitForFunction(() =>
+      window.state && typeof window.renderCanvas === 'function' &&
+      document.querySelector('.canvas-container'), null, { timeout: 60000 });
+    await installResources(page, bundle);
+    const result = await page.evaluate(async (data) => {
+      const clone = value => JSON.parse(JSON.stringify(value));
+      state.background = clone(data.background || {});
+      state.pages = clone(data.pages);
+      state.currentPageId = data.pages[0].id;
+      state.guides = [];
+      state.selectedLayerId = null;
+      state.selectedLayerIds = [];
+      state.editingLayerId = null;
+      state.history.stack = [];
+      state.history.pointer = -1;
+      if (typeof renderCanvas !== 'function') throw new Error('renderCanvas 不可用');
+      renderCanvas();
+      await document.fonts.ready;
+      const images = Array.from(document.querySelectorAll('.cover-canvas img'));
+      await Promise.all(images.map(img => img.decode().catch(() => {
+        throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
+      })));
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const output = [];
+      for (const p of data.pages) {
+        const wrapper = document.querySelector('.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"]');
+        const canvas = wrapper && wrapper.querySelector('.cover-canvas');
+        if (!canvas) throw new Error('页面画布未生成：' + p.id);
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) throw new Error('页面画布尺寸无效：' + p.id);
+        const png = await new Promise((resolve, reject) => {
+          const done = async () => {
+            try {
+              const blob = await new Promise((ok, fail) => canvas.toBlob(v => v ? ok(v) : fail(new Error('截图编码失败')), 'image/png'));
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result).split(',')[1]);
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(blob);
+            } catch (error) { reject(error); }
+          };
+          done();
+        });
+        output.push({ pageId: p.id, png });
+      }
+      return { pages: output, width: 360, height: 640 };
+    }, bundle);
+    if (consoleErrors.length) throw new Error('渲染页面脚本异常：' + consoleErrors.join('; ').slice(0, 1000));
+    return result;
+  } finally {
+    await context.close();
+  }
+}
+const server = http.createServer(async (req, res) => {
+  const port = server.address()?.port;
+  if (!port || !allowedHost(req, port) || !allowedOrigin(req)) {
+    res.writeHead(403, { 'Cache-Control': 'no-store' }); res.end(); return;
+  }
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      ...cors(req), 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Max-Age': '300'
+    }); res.end(); return;
+  }
+  const url = new URL(req.url, 'http://' + HOST);
+  if (url.pathname === '/health') {
+    send(res, 200, { ok: true }, cors(req)); return;
+  }
+  if (url.pathname === '/auth-check') {
+    if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    send(res, 200, { authenticated: true }, cors(req)); return;
+  }
+  if (url.pathname === '/export' && req.method === 'POST') {
+    if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    try {
+      const body = await readJson(req);
+      const scale = Math.max(1, Math.min(3, Math.floor(Number(body.scale) || 2)));
+      const result = await renderBundle(body.bundle, scale);
+      send(res, 200, result, cors(req));
+    } catch (error) {
+      send(res, error.status || 500, {
+        code: error.status === 422 ? 'RESOURCE_INCOMPLETE' : 'RENDER_FAILED',
+        reason: String(error.message || '渲染失败'),
+        ...(error.details ? { missing: error.details } : {})
+      }, cors(req));
+    }
+    return;
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { Allow: 'GET, HEAD' }); res.end(); return;
+  }
+  let pathname;
+  try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400); res.end(); return; }
+  const relative = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  const target = path.resolve(ROOT, relative);
+  if (!target.startsWith(ROOT + path.sep) && target !== path.join(ROOT, 'index.html')) {
+    res.writeHead(403); res.end(); return;
+  }
+  let stat;
+  try { stat = fs.statSync(target); } catch { res.writeHead(404); res.end(); return; }
+  if (!stat.isFile()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, {
+    'Content-Type': MIME.get(path.extname(target).toLowerCase()) || 'application/octet-stream',
+    'Content-Length': stat.size, 'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  });
+  if (req.method === 'HEAD') res.end(); else fs.createReadStream(target).pipe(res);
+});
+server.listen(0, HOST, () => {
+  const address = server.address();
+  process.stdout.write(JSON.stringify({
+    event: 'native-renderer-ready', host: HOST, port: address.port, token: TOKEN
+  }) + '\n');
+});
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  try { if (browser) await browser.close(); } catch {}
+  server.close(() => process.exit(0));
+}
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
