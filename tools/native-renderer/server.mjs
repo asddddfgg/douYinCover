@@ -23,8 +23,8 @@ let closing = false;
 
 function sanitizeDiagnostic(value) {
   return String(value || '渲染失败')
-    .replace(/data:[^,\\s"')]+,[^\\s"')]+/gi, 'data:[redacted]')
-    .replace(/blob:[^\\s"')]+/gi, 'blob:[redacted]')
+    .replace(/data:[^,]+,[^"' )]+/gi, 'data:[redacted]')
+    .replace(/blob:[^"' )]+/gi, 'blob:[redacted]')
     .slice(0, 2000);
 }
 
