@@ -66,7 +66,7 @@
       for (const layer of (page.layers || [])) {
         if (!layer) continue;
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
-        if (layer.assetId && (!layer.content || /^(blob:|https?:)/i.test(String(layer.content)))) usedAssetIds.add(layer.assetId);
+        if (layer.assetId) usedAssetIds.add(layer.assetId);
         if (!layer.assetId && layer.content && /^blob:/i.test(String(layer.content))) {
           missing.push({ kind: 'asset', assetId: '(blob-url)', reason: '贴纸/图片只有 blob URL，缺少可传输资产' });
         }
