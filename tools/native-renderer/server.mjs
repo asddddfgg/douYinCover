@@ -172,6 +172,7 @@ async function renderBundle(bundle, scale) {
     const result = await page.evaluate(async (data) => {
       const clone = value => JSON.parse(JSON.stringify(value));
       state.background = clone(data.background || {});
+      if (data.brand && window.BrandManager) BrandManager.data = clone(data.brand);
       state.pages = clone(data.pages);
       state.currentPageId = data.pages[0].id;
       state.guides = [];
