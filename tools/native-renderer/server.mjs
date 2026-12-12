@@ -174,6 +174,23 @@ async function renderBundle(bundle, scale) {
       state.background = clone(data.background || {});
       if (data.brand && window.BrandManager) BrandManager.data = clone(data.brand);
       state.pages = clone(data.pages);
+      // AssetRegistry 的资产在新 Chromium 上下文中有新的 Blob 生命周期。
+      // 先按持久 assetId 取回原始 data，再让原生 renderCanvas 渲染，绝不沿用旧上下文 blob: URL。
+      let hydratedAssetCount = 0;
+      for (const page of state.pages) {
+        for (const layer of (page.layers || [])) {
+          if (!layer || !layer.assetId) continue;
+          if (!window.AssetRegistry || typeof AssetRegistry.get !== 'function') {
+            throw new Error('图层引用了资产，但 AssetRegistry 不可用：' + layer.assetId);
+          }
+          const asset = await AssetRegistry.get(layer.assetId);
+          if (!asset || typeof asset.data !== 'string' || !asset.data) {
+            throw new Error('图层引用的资产不存在或内容为空：' + layer.assetId);
+          }
+          layer.content = asset.data;
+          hydratedAssetCount++;
+        }
+      }
       state.currentPageId = data.pages[0].id;
       state.guides = [];
       state.selectedLayerId = null;
@@ -232,7 +249,7 @@ async function renderBundle(bundle, scale) {
         }
         output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
-      return { pages: output, width: 360, height: 640 };
+      return { pages: output, width: 360, height: 640, hydratedAssetCount };
     }, bundle);
     if (blockedExternalRequests.length) {
       throw new Error('为保护本地项目隐私，渲染过程禁止访问外网；检测到外部资源请求：' + [...new Set(blockedExternalRequests)].join(', '));
