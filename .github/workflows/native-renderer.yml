@@ -28,3 +28,32 @@ jobs:
         run: node --check tools/native-renderer/server.mjs
       - name: Run renderer tests
         run: npm --prefix tools/native-renderer test
+
+  windows-renderer:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Validate Windows launcher PowerShell syntax
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'tools/native-renderer/start.ps1'),
+            [ref]$tokens,
+            [ref]$errors
+          ) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | Format-List
+            exit 1
+          }
+      - name: Install renderer dependencies
+        run: npm --prefix tools/native-renderer install --no-audit --no-fund
+      - name: Install Chromium for Windows end-to-end tests
+        run: npm --prefix tools/native-renderer exec -- playwright install chromium
+      - name: Run renderer tests on Windows
+        run: npm --prefix tools/native-renderer test
