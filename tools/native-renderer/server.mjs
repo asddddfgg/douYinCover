@@ -200,7 +200,7 @@ async function renderBundle(bundle, scale) {
       const cssImageUrls = new Set();
       document.querySelectorAll('.cover-canvas, .cover-canvas *').forEach(node => {
         const value = getComputedStyle(node).backgroundImage || '';
-        for (const match of value.matchAll(/url\\(["']?(.*?)["']?\\)/g)) {
+        for (const match of value.matchAll(/url\(["']?(.*?)["']?\)/g)) {
           if (match[1]) cssImageUrls.add(match[1]);
         }
       });
