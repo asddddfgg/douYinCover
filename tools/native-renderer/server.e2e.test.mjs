@@ -44,6 +44,10 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
               x: 30, y: 160, width: 300, height: 90, opacity: 1
+            }, {
+              id: 'e2e-draw-1', type: 'draw', x: 0, y: 0, width: 360, height: 640,
+              rotation: 0, opacity: 1, mode: 'pen', color: '#ff2442', strokeWidth: 12,
+              segments: [{ type: 'free', points: [{ x: 20, y: 30, pressure: 1 }, { x: 180, y: 320, pressure: 1 }, { x: 330, y: 600, pressure: 1 }] }]
             }]
           }, {
             id: 'e2e-page-2',
