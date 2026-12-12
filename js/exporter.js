@@ -2105,12 +2105,12 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
 
 
 async function runExportFromPanel() {
-
     const panel = document.getElementById('export-panel');
     if (!panel) return;
     const range = panel.querySelector('input[name="export-range"]:checked').value;
     const scale = parseInt(panel.querySelector('input[name="export-scale"]:checked').value, 10) || 2;
     window._exportScale = scale;
+
     let targetPageIds = [];
     if (range === 'current') {
         if (!state.currentPageId) { alert('当前没有可导出的页面！'); return; }
@@ -2120,9 +2120,19 @@ async function runExportFromPanel() {
     } else {
         const checked = panel.querySelectorAll('#export-page-checkboxes input[type="checkbox"]:checked');
         targetPageIds = Array.from(checked).map(cb => cb.value);
-        if (targetPageIds.length === 0) { alert('请至少勾选一个页面！'); return; }
+        if (!targetPageIds.length) { alert('请至少勾选一个页面！'); return; }
     }
-    // 多页导出优先让用户选择一个文件夹，逐张写入；选择结果会记忆，后续优先复用。
+
+    // 先确认服务已连接，再询问保存目录，避免服务未启动时打断用户流程。
+    if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function' || !window.NativeExport.isConfigured()) {
+        alert('请先双击 tools/native-renderer/start.cmd 启动本机渲染服务，并使用终端输出的 clientQuery 重新打开当前编辑器页面。');
+        return;
+    }
+    if (!(await window.NativeExport.available())) {
+        alert('本机 Chromium 渲染服务未连接或鉴权失败。请检查启动窗口，并确认当前页面使用的是最新 clientQuery。');
+        return;
+    }
+
     let directoryHandle = null;
     let saveToDirectory = false;
     if (targetPageIds.length > 1) {
@@ -2132,139 +2142,21 @@ async function runExportFromPanel() {
                 directoryHandle = await _ensureExportDirectoryHandle();
                 saveToDirectory = !!directoryHandle;
             } catch (e) {
-                if (e && e.name === 'AbortError') {
-                    closeExportPanel();
-                    return;
-                }
-                console.warn('[Exporter] 无法使用保存文件夹，回退为逐页下载', e);
+                if (e && e.name === 'AbortError') return;
+                console.warn('[Exporter] 无法使用保存文件夹，改为逐页下载', e);
             }
         }
         if (!saveToDirectory) {
             const proceed = confirm('没有可用的保存文件夹，将逐页下载多个 PNG。浏览器若询问“下载多个文件”，请点击允许。是否继续？');
-            if (!proceed) {
-                closeExportPanel();
-                return;
-            }
+            if (!proceed) return;
         }
     }
+
     closeExportPanel();
-    const nativeOutcome = await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory);
-    if (nativeOutcome && nativeOutcome.handled) return;
-    const batchStarted = performance.now();
-    const exportedFiles = [];
-    let successCount = 0;
-    let failCount = 0;
-    let pageCursor = 0;
-    for (const pageId of targetPageIds) {
-        pageCursor++;
-        if (typeof showBgToast === 'function') {
-            showBgToast(`正在导出第 ${pageCursor}/${targetPageIds.length} 页…`, 600000);
-        }
-        // 页面 DOM 偶尔尚未重建；最多尝试补渲染 3 次，避免整页直接判失败。
-        let wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
-        for (let attempt = 0; !wrapper && attempt < 3; attempt++) {
-            try { if (typeof renderCanvas === 'function') renderCanvas(); } catch (e) { }
-            await new Promise(r => setTimeout(r, attempt === 0 ? 0 : 120));
-            wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
-        }
-        if (!wrapper) {
-            console.warn('[Exporter] 找不到页面 DOM:', pageId);
-            failCount++;
-            continue;
-        }
-        let canvasNode = wrapper.querySelector('.cover-canvas');
-        if (!canvasNode) {
-            // 极少数情况下包装节点已存在但画布还没挂上，再补一次渲染。
-            try { if (typeof renderCanvas === 'function') renderCanvas(); } catch (e) { }
-            await new Promise(r => setTimeout(r, 120));
-            wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${pageId}"]`);
-            canvasNode = wrapper ? wrapper.querySelector('.cover-canvas') : null;
-        }
-        if (!canvasNode) {
-            console.warn('[Exporter] 找不到画布节点:', pageId);
-            failCount++;
-            continue;
-        }
-        const pageIndex = state.pages.findIndex(p => p.id === pageId);
-        const pageNum = pageIndex >= 0 ? pageIndex + 1 : 1;
-        const filename = `龙蛇变_第${pageNum}页_${Date.now()}.png`;
-        // 先拿到 Blob；多页时写入文件夹，单页时最后只触发一次下载。
-        let blob = await exportElementToPNG(canvasNode, filename, scale, { silent: true, download: false });
-        if (!blob) {
-            // 失败页先用强制背景合成重试、再降一级分辨率重试。
-            console.warn('[Exporter] 第 ' + pageNum + ' 页首次失败，强制背景合成重试');
-            blob = await exportElementToPNG(canvasNode, filename, scale, { silent: true, download: false, forceBgCompose: true, skipResourceWait: true });
-            if (!blob && scale > 1) {
-                blob = await exportElementToPNG(canvasNode, filename, Math.max(1, scale - 1), { silent: true, download: false, skipResourceWait: true });
-            }
-        }
-        if (blob && typeof blob === 'object' && blob.size > 0) {
-            if (saveToDirectory) {
-                try {
-                    await _saveBlobToDirectory(directoryHandle, blob, filename);
-                    successCount++;
-                } catch (e) {
-                    failCount++;
-                    console.error('[Exporter] 写入文件夹失败:', filename, e);
-                }
-            } else {
-                exportedFiles.push({ name: filename, blob });
-                successCount++;
-            }
-        } else {
-            failCount++;
-        }
-        if (targetPageIds.length > 1) {
-            await new Promise(r => setTimeout(r, 80));
-        }
-    }
-
-    const batchStats = {
-        targetPages: targetPageIds.length,
-        success: successCount,
-        fail: failCount,
-        totalMs: Math.round(performance.now() - batchStarted),
-        saveToDirectory,
-        folderName: directoryHandle ? directoryHandle.name : '',
-        downloaded: exportedFiles.length,
-        exported: exportedFiles.map(f => ({ name: f.name, bytes: f.blob.size }))
-    };
-    window.__lastBatchExportStats = batchStats;
-
-    // 不支持文件夹选择时，逐页触发下载；只有多页时 Chrome 才可能询问“多个文件”。
-    if (!saveToDirectory && exportedFiles.length > 0) {
-        if (exportedFiles.length === 1) {
-            _downloadBlob(exportedFiles[0].blob, exportedFiles[0].name);
-        } else {
-            exportedFiles.forEach((f, i) => setTimeout(() => _downloadBlob(f.blob, f.name), i * 300));
-        }
-    }
-
-    if (window.__exportTrace !== false) {
-        console.log('[Exporter] 批量导出完成', batchStats);
-    }
-
-    if (failCount === 0) {
-        if (successCount === 1) {
-            const idx = state.pages.findIndex(p => p.id === targetPageIds[0]);
-            const msg = `第 ${idx + 1} 页导出成功！`;
-            if (typeof showBgToast === 'function') showBgToast(`第 ${idx + 1} 页导出成功 ✓`, 3000);
-            alert(msg);
-        } else {
-            const locationText = saveToDirectory
-                ? `，已保存到文件夹「${batchStats.folderName || '所选文件夹'}」`
-                : '，已逐页下载';
-            const msg = `全部 ${successCount} 页导出成功${locationText}！`;
-            if (typeof showBgToast === 'function') showBgToast(`全部 ${successCount} 页导出成功 ✓`, 3000);
-            alert(msg);
-        }
-    } else {
-        const extra = successCount > 1
-            ? (saveToDirectory ? '，成功页已保存到所选文件夹' : '，成功页已逐页下载')
-            : '';
-        const msg = `导出完成：成功 ${successCount} 页，失败 ${failCount} 页${extra}。`;
-        if (typeof showBgToast === 'function') showBgToast(msg, 4000);
-        alert(msg);
+    const outcome = await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory);
+    // 所有正式出口均已收口到 Chromium；此处绝不再回退 html2canvas。
+    if (!outcome || !outcome.handled) {
+        alert('统一 Chromium 渲染未能接管导出，已停止操作；未使用旧版渲染。');
     }
 }
 
