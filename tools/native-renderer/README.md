@@ -43,4 +43,4 @@ npm --prefix tools/native-renderer exec -- playwright install chromium
 - `GET /auth-check`：Bearer Token 鉴权。
 - `POST /export`：提交现有 `buildNativeExportBundle()` 生成的 Bundle 和 `scale`（1–3），返回逐页 PNG 的 Base64。
 
-服务严格检查 Host、仅绑定回环地址、要求 Bearer Token、限制请求体 96 MiB，并拒绝 Bundle 中已知缺失的资源。现有 `native-export-client.js` 已连接此协议；当前仍处于功能分支验证阶段，不能视为已完成本机实测。
+服务严格检查 Host、仅绑定回环地址、要求 Bearer Token、限制请求体 96 MiB，并拒绝 Bundle 中已知缺失的资源。所有正式单页和批量导出入口均强制使用 Chromium；未启动或鉴权失败时会停止导出，不会回退到 html2canvas。当前仍处于功能分支验证阶段，尚未在用户本机实测。
