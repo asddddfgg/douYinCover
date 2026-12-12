@@ -16,7 +16,7 @@
 $env:npm_config_cache = "D:\douyinCover-cache\npm"
 $env:PLAYWRIGHT_BROWSERS_PATH = "D:\douyinCover-cache\browsers"
 npm --prefix tools/native-renderer install
-npx --prefix tools/native-renderer playwright install chromium
+npm --prefix tools/native-renderer exec -- playwright install chromium
 ```
 
 Playwright Chromium 可能占用数百 MB。不要在未确认磁盘空间前执行浏览器安装；上面的环境变量将 npm 缓存和浏览器缓存指向 D 盘。
@@ -28,7 +28,7 @@ $env:PLAYWRIGHT_BROWSERS_PATH = "D:\douyinCover-cache\browsers"
 npm --prefix tools/native-renderer start
 ```
 
-服务启动后会在终端输出一行 JSON，其中包含随机端口和随机 Token。Token 仅用于本机客户端鉴权，不要截图公开或提交到 Git。关闭终端或按 Ctrl+C 会关闭 Chromium 和服务。
+服务启动后会在终端输出一行 JSON，其中包含随机端口、随机 Token 和完整的 `appUrl`。在浏览器打开输出的 `appUrl`，即可在同一页面中使用现有编辑器和本机渲染服务。Token 仅用于本机客户端鉴权，不要截图公开或提交到 Git。关闭终端或按 Ctrl+C 会关闭 Chromium 和服务。
 
 ## API
 
@@ -36,4 +36,4 @@ npm --prefix tools/native-renderer start
 - `GET /auth-check`：Bearer Token 鉴权。
 - `POST /export`：提交现有 `buildNativeExportBundle()` 生成的 Bundle 和 `scale`（1–3），返回逐页 PNG 的 Base64。
 
-服务严格检查 Host、仅绑定回环地址、要求 Bearer Token、限制请求体 96 MiB，并拒绝 Bundle 中已知缺失的资源。当前为独立基础设施提交，尚未接管编辑器现有导出按钮；客户端接线和真实项目端到端测试将在后续提交完成。
+服务严格检查 Host、仅绑定回环地址、要求 Bearer Token、限制请求体 96 MiB，并拒绝 Bundle 中已知缺失的资源。现有 `native-export-client.js` 已连接此协议；当前仍处于功能分支验证阶段，不能视为已完成本机实测。
