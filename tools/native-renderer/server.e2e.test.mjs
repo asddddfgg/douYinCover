@@ -34,7 +34,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
         scale: 2,
         bundle: {
           version: 1,
-          background: { type: 'gradient', color1: '#102030', color2: '#405060', angle: 135 },
+          background: { type: 'image', customImageId: 77, imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', fit: 'cover', scale: 1, positionX: 50, positionY: 50 },
           pages: [{
             id: 'e2e-page-1',
             title: 'Renderer test',
@@ -44,6 +44,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
               assetId: 'e2e-image-asset', stickerType: 'uploaded',
+              backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: false, sizeMode: 'cover' },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
               id: 'e2e-draw-1', type: 'draw', x: 0, y: 0, width: 360, height: 640,
@@ -60,7 +61,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               x: 30, y: 200, width: 300, height: 80, opacity: 1
             }]
           }],
-          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [], backgroundImages: [],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: false }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
