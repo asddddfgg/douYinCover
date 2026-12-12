@@ -220,6 +220,16 @@ async function renderBundle(bundle, scale) {
       await Promise.all(images.map(img => img.decode().catch(() => {
         throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
       })));
+      // assetId-backed sticker layers must reach the actual editor DOM as decoded images.
+      for (const p of data.pages) {
+        for (const layer of (p.layers || [])) {
+          if (!layer || layer.type !== 'sticker' || !layer.assetId || layer.stickerType === 'emoji') continue;
+          const image = document.querySelector('.canvas-layer[data-id="' + CSS.escape(layer.id) + '"] img');
+          if (!image || !image.complete || !image.naturalWidth) {
+            throw new Error('贴纸资产未进入实际画布：' + layer.id);
+          }
+        }
+      }
       // 背景图、底衬、蒙版常通过 CSS background-image 绘制，不在 img 集合内。
       const cssImageUrls = new Set();
       document.querySelectorAll('.cover-canvas, .cover-canvas *').forEach(node => {
