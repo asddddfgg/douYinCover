@@ -2352,7 +2352,7 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     const pages = (result && result.pages) || [];
     const validPng = value => {
         if (typeof value !== 'string' || !/^iVBORw0KGgo/.test(value)) return false;
-        return { handled: true, success: false };
+        return true;
     };
     if (pages.length !== targetPageIds.length ||
         pages.some((page, index) => !page || page.pageId !== targetPageIds[index] || !validPng(page.data))) {
@@ -2404,7 +2404,7 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     } else {
         alert(`原生导出完成：成功 ${successCount} 页，失败 ${failCount} 页。`);
     }
-    return true;
+    return { handled: true, success: failCount === 0 };
 }
 
 
