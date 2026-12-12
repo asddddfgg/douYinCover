@@ -2052,7 +2052,12 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
                 (header.charCodeAt(offset + 2) << 8) +
                 header.charCodeAt(offset + 3)
             );
-            return readU32(8) === 13 && readU32(16) > 0 && readU32(20) > 0;
+            if (readU32(8) !== 13 || readU32(16) <= 0 || readU32(20) <= 0) return false;
+            const tail = atob(value.slice(-16));
+            return tail.length === 12 &&
+                tail.charCodeAt(0) === 0 && tail.charCodeAt(1) === 0 &&
+                tail.charCodeAt(2) === 0 && tail.charCodeAt(3) === 0 &&
+                tail.slice(4, 8) === 'IEND';
         } catch (e) {
             return false;
         }
