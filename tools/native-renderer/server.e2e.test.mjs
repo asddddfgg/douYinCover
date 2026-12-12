@@ -36,21 +36,36 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               id: 'e2e-text-1', type: 'text', content: 'Chromium render test',
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
+              effectClass: 'e2e-custom-glow',
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }]
+          }, {
+            id: 'e2e-page-2',
+            title: 'Renderer test page 2',
+            layers: [{
+              id: 'e2e-text-2', type: 'text', content: 'Second page',
+              fontSize: '28px', fontFamily: 'Arial', color: '#ffcc55',
+              bgColor: 'transparent', bold: false, align: 'center',
+              x: 30, y: 200, width: 300, height: 80, opacity: 1
+            }]
           }],
-          fonts: [], assets: [], backdrops: [], backgroundImages: [], effects: [],
+          fonts: [], assets: [], backdrops: [], backgroundImages: [],
+          effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
       })
     });
     const result = await response.json();
     assert.equal(response.status, 200, JSON.stringify(result));
-    assert.equal(result.pages.length, 1);
+    assert.equal(result.pages.length, 2);
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
+    assert.equal(result.pages[1].pageId, 'e2e-page-2');
     const png = Buffer.from(result.pages[0].data, 'base64');
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.ok(png.length > 1000, 'PNG output should contain rendered content');
+    assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
+    assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
+    assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
   } finally {
     child.kill('SIGTERM');
     lines.close();
