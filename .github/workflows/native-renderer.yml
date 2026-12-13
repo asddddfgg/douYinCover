@@ -47,6 +47,7 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile(
             (Resolve-Path 'tools/native-renderer/start.ps1'),
+            (Resolve-Path 'tools/native-renderer/open-designer.ps1'),
             [ref]$tokens,
             [ref]$errors
           ) | Out-Null
