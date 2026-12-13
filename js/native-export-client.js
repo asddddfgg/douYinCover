@@ -16,7 +16,7 @@
       if (!token) token = w.sessionStorage.getItem(TOKEN_KEY) || '';
       if (port) w.sessionStorage.setItem(PORT_KEY, port);
       if (token) w.sessionStorage.setItem(TOKEN_KEY, token);
-      // Token 仅在首次打开服务 URL 时从 query 读取，随后移出地址栏。
+      // 凭证仅在首次启动时从 URL query/fragment 读取，随后立即移出地址栏。
       if (q.has('nativeExportPort') || q.has('nativeExportToken') ||
           hash.has('nativeExportPort') || hash.has('nativeExportToken')) {
         q.delete('nativeExportPort');
