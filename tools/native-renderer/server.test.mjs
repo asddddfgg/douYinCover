@@ -67,7 +67,7 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncherVbs.includes('shell.CurrentDirectory = projectRoot'));
   assert.ok(openLauncherVbs.includes('SystemRoot'));
   assert.ok(openLauncherVbs.includes('WindowsPowerShell\\v1.0\\powershell.exe'));
-  assert.doesNotMatch(openLauncherVbs, /[^\\x00-\\x7F]/, 'VBScript source must remain ASCII-only for Windows Script Host compatibility');
+  assert.doesNotMatch(openLauncherVbs, /[^\x00-\x7F]/, 'VBScript source must remain ASCII-only for Windows Script Host compatibility');
   assert.ok(openLauncherVbs.includes('Function DecodeUnicode'));
   assert.ok(openLauncherVbs.includes('ChrW(CLng("&H" & parts(i)))'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
