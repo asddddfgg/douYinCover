@@ -85,10 +85,54 @@ try {
             throw '本机 Chromium 服务启动响应无效。'
         }
 
-        $indexPath = Join-Path $projectRoot 'index.html'
-        $fileUrl = ([System.Uri]::new($indexPath)).AbsoluteUri
-        $launchUrl = $fileUrl + $ready.clientQuery
-        if ($ready.clientQuery -notmatch '^\?nativeExportPort=\d+&nativeExportToken=[A-Fa-f0-9]{64}$') {
+        $launchUrl = 'http://127.0.0.1:' + [int]$ready.port + '/index.html' + $ready.clientQuery
+        if ($ready.clientQuery -notmatch '^\?nativeExportPort=\d+&nativeExportToken=[A-Fa-f0-9]{64}
+            if (-not $service.HasExited) { $service.Kill() }
+            throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
+        }
+
+        # Serve the editor and renderer API from the same loopback origin.
+        # This avoids file:// opaque-origin/CORS behavior while keeping the bearer token one-time.
+        Start-Process -FilePath $launchUrl
+        Write-Host '设计器已通过本机安全连接打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
+        $service.WaitForExit()
+    }
+    finally {
+        Pop-Location
+    }
+}
+catch {
+    if ($service -and -not $service.HasExited) {
+        try { $service.Kill(); $service.WaitForExit(5000) | Out-Null } catch {}
+    }
+    Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+    [System.Windows.MessageBox]::Show($_.Exception.Message, '抖音封面设计器启动失败', 'OK', 'Error') | Out-Null
+    exit 1
+} -or
+            [int]$ready.port -lt 1 -or [int]$ready.port -gt 65535 -or
+            $ready.clientQuery -notmatch ('^\?nativeExportPort=' + [int]$ready.port + '&nativeExportToken=[A-Fa-f0-9]{64}
+            if (-not $service.HasExited) { $service.Kill() }
+            throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
+        }
+
+        # Use ShellExecute directly for the file URL, avoiding command-interpreter parsing:
+        # Query-string ampersands remain URL data and are never parsed as shell syntax.
+        Start-Process -FilePath $launchUrl
+        Write-Host '设计器已打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
+        $service.WaitForExit()
+    }
+    finally {
+        Pop-Location
+    }
+}
+catch {
+    if ($service -and -not $service.HasExited) {
+        try { $service.Kill(); $service.WaitForExit(5000) | Out-Null } catch {}
+    }
+    Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+    [System.Windows.MessageBox]::Show($_.Exception.Message, '抖音封面设计器启动失败', 'OK', 'Error') | Out-Null
+    exit 1
+})) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
