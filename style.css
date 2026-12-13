@@ -1344,18 +1344,38 @@ button, input, select, textarea {
     box-shadow: 2px 3px 8px rgba(0,0,0,0.2);
 }
 .backdrop-tape {
-    background: #fff8dc;
-    box-shadow: 2px 3px 8px rgba(0,0,0,0.2);
+    background:
+        repeating-linear-gradient(
+            90deg,
+            rgba(100,65,30,0.035) 0px,
+            transparent 2px,
+            transparent 5px
+        ),
+        linear-gradient(180deg,#e8d0a5,#d8b98a);
+    clip-path: polygon(
+        0 5%, 3% 0, 7% 4%, 11% 1%, 16% 5%,
+        22% 1%, 28% 4%, 34% 0, 40% 4%,
+        48% 1%, 54% 5%, 61% 0, 68% 4%,
+        75% 1%, 82% 5%, 90% 0, 96% 4%,
+        100% 1%, 98% 95%, 94% 100%, 88% 96%,
+        80% 100%, 73% 96%, 65% 100%, 58% 96%,
+        50% 100%, 43% 96%, 35% 100%, 27% 96%,
+        19% 100%, 12% 96%, 5% 100%, 0 95%
+    );
+    box-shadow: 0 3px 7px rgba(0,0,0,0.18);
+    border-radius: 0;
 }
 .backdrop-tape::before {
     content: '';
     position: absolute;
-    top: -8px; left: 50%;
-    transform: translateX(-50%) rotate(-3deg);
-    width: 60%; height: 20px;
-    background: rgba(255,255,200,0.75);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.15);
-    border-radius: 2px;
+    inset: 0;
+    background: repeating-linear-gradient(
+        0deg,
+        transparent 0px,
+        rgba(255,255,255,0.15) 1px,
+        transparent 2px,
+        transparent 4px
+    );
 }
 .backdrop-torn {
     background: #fff8dc;
