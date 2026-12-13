@@ -46,14 +46,13 @@ function allowedHost(req, port) {
 }
 function allowedOrigin(req) {
   const origin = req.headers.origin;
-  return !origin || origin === 'null' || origin === 'http://' + HOST + ':' + server.address().port;
+  // The editor is served by this same loopback origin; opaque file:// origins are not trusted.
+  return !origin || origin === 'http://' + HOST + ':' + server.address().port;
 }
 function cors(req) {
   const origin = req.headers.origin;
-  return origin === 'null'
-    ? { 'Access-Control-Allow-Origin': 'null', 'Vary': 'Origin' }
-    : origin === 'http://' + HOST + ':' + server.address().port
-      ? { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' } : {};
+  return origin === 'http://' + HOST + ':' + server.address().port
+    ? { 'Access-Control-Allow-Origin': origin, 'Vary': 'Origin' } : {};
 }
 function authorized(req) {
   const value = req.headers.authorization || '';
