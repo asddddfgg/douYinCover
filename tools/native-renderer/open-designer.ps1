@@ -85,9 +85,10 @@ try {
             throw '本机 Chromium 服务启动响应无效。'
         }
 
-        $launchUrl = 'http://127.0.0.1:' + [int]$ready.port + '/index.html' + $ready.clientQuery
-        $expectedQuery = '^\?nativeExportPort=' + [int]$ready.port + '&nativeExportToken=[A-Fa-f0-9]{64}$'
-        if ([int]$ready.port -lt 1 -or [int]$ready.port -gt 65535 -or $ready.clientQuery -notmatch $expectedQuery) {
+        $port = [int]$ready.port
+        $launchUrl = 'http://127.0.0.1:' + $port + '/index.html' + $ready.clientQuery
+        $expectedQuery = "^\?nativeExportPort=$port&nativeExportToken=[A-Fa-f0-9]{64}$"
+        if ($port -lt 1 -or $port -gt 65535 -or $ready.clientQuery -notmatch $expectedQuery) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
