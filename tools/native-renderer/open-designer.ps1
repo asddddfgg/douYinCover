@@ -77,8 +77,31 @@ try {
         $indexPath = Join-Path $projectRoot 'index.html'
         $fileUrl = ([System.Uri]::new($indexPath)).AbsoluteUri
         $launchUrl = $fileUrl + $ready.clientQuery
-        Start-Process -FilePath $launchUrl
-        Write-Host '设计器已打开。关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
+        if ($launchUrl -notmatch '\\?nativeExportPort=\\d+&nativeExportToken=[A-Za-z0-9_-]+
+        $service.WaitForExit()
+    }
+    finally {
+        Pop-Location
+    }
+}
+catch {
+    Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
+    [System.Windows.MessageBox]::Show($_.Exception.Message, '抖音封面设计器启动失败', 'OK', 'Error') | Out-Null
+    exit 1
+}
+) {
+            if (-not $service.HasExited) { $service.Kill() }
+            throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
+        }
+
+        # Open through cmd.exe's quoted START command. Passing a file:// URL directly
+        # as Start-Process -FilePath can be mishandled by Windows file associations:
+        # the editor opens, but its query string (port/token) may be dropped.
+        # Keep the complete URL inside quotes so the ampersand is not treated as CMD syntax.
+        $quotedLaunchUrl = '"' + $launchUrl.Replace('"', '""') + '"'
+        $startCommand = '/d /c start "" ' + $quotedLaunchUrl
+        Start-Process -FilePath $env:ComSpec -ArgumentList $startCommand -WindowStyle Hidden
+        Write-Host '设计器已打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
         $service.WaitForExit()
     }
     finally {
