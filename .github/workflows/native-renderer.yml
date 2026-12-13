@@ -43,17 +43,19 @@ jobs:
       - name: Validate Windows launcher PowerShell syntax
         shell: pwsh
         run: |
-          $tokens = $null
-          $errors = $null
-          [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path 'tools/native-renderer/start.ps1'),
-            (Resolve-Path 'tools/native-renderer/open-designer.ps1'),
-            [ref]$tokens,
-            [ref]$errors
-          ) | Out-Null
-          if ($errors.Count -gt 0) {
-            $errors | Format-List
-            exit 1
+          foreach ($path in @('tools/native-renderer/start.ps1', 'tools/native-renderer/open-designer.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $path),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              Write-Host "PowerShell syntax errors in $path"
+              $errors | Format-List
+              exit 1
+            }
           }
       - name: Install renderer dependencies
         working-directory: tools/native-renderer
