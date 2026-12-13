@@ -35,8 +35,13 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
 });
 
 test('one-click launcher starts the local service, opens the existing file-based editor, and hides credentials after handoff', () => {
-  assert.ok(openLauncher.includes('npm install --no-audit --no-fund'));
-  assert.ok(openLauncher.includes('playwright install chromium'));
+  assert.ok(openLauncher.includes('Get-Command npm.cmd'));
+  assert.ok(openLauncher.includes('$npmCommand.Source install --no-audit --no-fund'));
+  assert.ok(openLauncher.includes('$npmCommand.Source exec -- playwright install chromium'));
+  assert.ok(openLauncher.includes('playwright-install-'));
+  assert.ok(openLauncher.includes('$installOutput | Set-Content'));
+  assert.ok(openLauncher.includes('Select-Object -Last 12'));
+  assert.ok(openLauncher.includes('npm.ps1 can be blocked'));
   assert.ok(openLauncher.includes('native-renderer-ready'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
