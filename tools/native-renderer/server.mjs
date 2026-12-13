@@ -20,6 +20,8 @@ const MIME = new Map([
 
 let browser;
 let closing = false;
+let lastClientHeartbeat = Date.now();
+const IDLE_SHUTDOWN_MS = 180000;
 
 function sanitizeDiagnostic(value) {
   return String(value || '渲染失败')
@@ -382,6 +384,11 @@ const server = http.createServer(async (req, res) => {
     }); res.end(); return;
   }
   const url = new URL(req.url, 'http://' + HOST);
+  if (url.pathname === '/heartbeat') {
+    if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    lastClientHeartbeat = Date.now();
+    send(res, 200, { ok: true }, cors(req)); return;
+  }
   if (url.pathname === '/health') {
     send(res, 200, { ok: true }, cors(req)); return;
   }
@@ -449,3 +456,10 @@ async function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+const idleWatchdog = setInterval(() => {
+  if (Date.now() - lastClientHeartbeat > IDLE_SHUTDOWN_MS) {
+    clearInterval(idleWatchdog);
+    shutdown();
+  }
+}, 15000);
+idleWatchdog.unref();
