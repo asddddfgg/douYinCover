@@ -8,19 +8,25 @@
 
   function readConfig() {
     const q = new URLSearchParams(w.location.search || '');
-    let port = q.get('nativeExportPort') || '';
-    let token = q.get('nativeExportToken') || '';
+    const hash = new URLSearchParams((w.location.hash || '').replace(/^#/, ''));
+    let port = q.get('nativeExportPort') || hash.get('nativeExportPort') || '';
+    let token = q.get('nativeExportToken') || hash.get('nativeExportToken') || '';
     try {
       if (!port) port = w.sessionStorage.getItem(PORT_KEY) || '';
       if (!token) token = w.sessionStorage.getItem(TOKEN_KEY) || '';
       if (port) w.sessionStorage.setItem(PORT_KEY, port);
       if (token) w.sessionStorage.setItem(TOKEN_KEY, token);
       // Token 仅在首次打开服务 URL 时从 query 读取，随后移出地址栏。
-      if (q.has('nativeExportPort') || q.has('nativeExportToken')) {
+      if (q.has('nativeExportPort') || q.has('nativeExportToken') ||
+          hash.has('nativeExportPort') || hash.has('nativeExportToken')) {
         q.delete('nativeExportPort');
         q.delete('nativeExportToken');
+        hash.delete('nativeExportPort');
+        hash.delete('nativeExportToken');
         const cleanQuery = q.toString();
-        w.history.replaceState(null, '', w.location.pathname + (cleanQuery ? '?' + cleanQuery : '') + w.location.hash);
+        const cleanHash = hash.toString();
+        w.history.replaceState(null, '', w.location.pathname +
+          (cleanQuery ? '?' + cleanQuery : '') + (cleanHash ? '#' + cleanHash : ''));
       }
     } catch (e) {}
     return { port: Number(port) || 0, token: token || '' };
