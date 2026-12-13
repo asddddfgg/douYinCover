@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 180000 }, async () => {
@@ -24,10 +24,10 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(unauthenticated.status, 401);
     const auth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', { headers });
     assert.equal(auth.status, 200);
-    const opaqueOrigin = await fetch('http://127.0.0.1:' + config.port + '/auth-check', {
+    const fileOriginAuth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', {
       headers: { ...headers, Origin: 'null' }
     });
-    assert.equal(opaqueOrigin.status, 403, 'file:// opaque origins must not access the renderer API');
+    assert.equal(fileOriginAuth.status, 200, 'the original file:// editor origin must authenticate with its bearer token');
 
     // Exercise the exact browser handoff used by open-designer.ps1: editor and API share
     // one loopback HTTP origin, credentials are consumed from the launch query, and auth is real.
@@ -35,25 +35,29 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     try {
       const context = await browser.newContext();
       const page = await context.newPage();
-      const editorUrl = 'http://127.0.0.1:' + config.port + '/index.html?nativeExportPort=' +
-        config.port + '&nativeExportToken=' + encodeURIComponent(config.token);
+      const editorUrl = pathToFileURL(fileURLToPath(new URL('../../index.html', import.meta.url))).href +
+        '#nativeExportPort=' + config.port + '&nativeExportToken=' + encodeURIComponent(config.token);
       await page.goto(editorUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.waitForFunction(() => window.NativeExport && typeof window.NativeExport.available === 'function', null, { timeout: 30000 });
       const connected = await page.evaluate(async () => ({
         configured: window.NativeExport.isConfigured(),
         available: await window.NativeExport.available(),
         query: window.location.search,
+        hash: window.location.hash,
+        protocol: window.location.protocol,
         origin: window.location.origin
       }));
       assert.equal(connected.configured, true);
       assert.equal(connected.available, true);
-      assert.equal(connected.query, '', 'one-time renderer credentials must be removed from the address bar');
-      assert.equal(connected.origin, 'http://127.0.0.1:' + config.port);
+      assert.equal(connected.query, '');
+      assert.equal(connected.hash, '', 'one-time renderer credentials must be removed from the address bar');
+      assert.equal(connected.protocol, 'file:', 'the editor must retain its existing local storage origin');
 
       const badContext = await browser.newContext();
       const badPage = await badContext.newPage();
-      await badPage.goto('http://127.0.0.1:' + config.port + '/index.html?nativeExportPort=' +
-        config.port + '&nativeExportToken=' + '0'.repeat(64), { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await badPage.goto(pathToFileURL(fileURLToPath(new URL('../../index.html', import.meta.url))).href +
+        '#nativeExportPort=' + config.port + '&nativeExportToken=' + '0'.repeat(64),
+        { waitUntil: 'domcontentloaded', timeout: 30000 });
       await badPage.waitForFunction(() => window.NativeExport && typeof window.NativeExport.available === 'function', null, { timeout: 30000 });
       const rejected = await badPage.evaluate(() => window.NativeExport.available());
       assert.equal(rejected, false, 'invalid bearer token must fail the frontend connection check');
