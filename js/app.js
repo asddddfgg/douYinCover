@@ -784,6 +784,16 @@ function createBackdropElement(layer) {
     el.style.backgroundRepeat = 'no-repeat';
 
 
+    if (bd.type === 'custom-css') {
+        const styleId = String(bd.customStyleId || '');
+        if (!/^[a-z0-9-]{8,80}$/i.test(styleId) ||
+            !(window.CustomBackdropWorkshop && CustomBackdropWorkshop.has(styleId))) {
+            return null;
+        }
+        el.dataset.customBackdropStyle = styleId;
+        el.classList.add('backdrop-custom-css');
+        return el;
+    }
     if (bd.type === 'mark') {
         el.classList.add('backdrop-mark');
         el.dataset.markKind = bd.markKind || 'box';
