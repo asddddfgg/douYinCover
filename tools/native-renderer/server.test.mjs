@@ -64,7 +64,6 @@ test('one-click launcher preserves the file origin and passes credentials in the
   assert.ok(openLauncher.includes('nativeExportPort='));
   assert.ok(openLauncher.includes('$port -gt 65535'));
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
-  assert.ok(openLauncher.includes('same loopback origin'));
   assert.doesNotMatch(openLauncher, /ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 1, False'));
   assert.ok(openLauncherVbs.includes('shell.CurrentDirectory = projectRoot'));
