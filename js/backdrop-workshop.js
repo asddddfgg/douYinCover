@@ -120,7 +120,7 @@
             layer.backdrop.customStyleId === id));
         if (w.state && hasRef(w.state.pages)) return true;
         try {
-            if (w.ProjectDB && typeof ProjectDB.getAll === 'function') {
+            if (typeof ProjectDB !== 'undefined' && typeof ProjectDB.getAll === 'function') {
                 const projects = await ProjectDB.getAll();
                 if (projects.some(project => hasRef(project && project.data && project.data.pages))) return true;
             }
