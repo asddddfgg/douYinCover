@@ -8,9 +8,13 @@
 - Node.js 20+
 - npm
 
-## 安装（首次启动自动完成）
+## 一键启动（推荐）
 
-双击 `start.cmd` 即可。首次启动会自动安装 Playwright 依赖并下载匹配版本的 Chromium；后续启动会复用已安装内容。
+双击项目根目录中的 `打开设计器.vbs`。它会在隐藏窗口中完成依赖检查、必要时安装 Playwright/Chromium、启动本机服务，并自动打开当前文件夹中的 `index.html`。随机端口和 Token 由启动器自动传递；网页会立即把 Token 移入当前标签页的 sessionStorage 并从地址栏移除。
+
+网页每 30 秒发送一次本机心跳；关闭页面后，服务在 3 分钟无心跳时自动退出。无需手动运行 `start.cmd`、复制 Token 或拼接网址。若需查看启动错误，可直接运行 `tools/native-renderer/open-designer.ps1`，此时会显示诊断信息。
+
+注意：Windows 浏览器安全模型不允许普通 `file://` 页面自行启动本机进程，因此不能让双击 `index.html` 本身启动服务；`打开设计器.vbs` 是无需安装浏览器扩展、且保留原有本地存储的最小权限启动入口。
 
 - 项目依赖写入 `tools/native-renderer/node_modules`。
 - npm 缓存、Chromium 浏览器和临时文件固定写入 `D:\\douyinCover-cache`。
@@ -37,7 +41,7 @@ Pop-Location
 .\tools\native-renderer\start.cmd
 ```
 
-服务启动后会在终端输出一行 JSON，其中包含随机端口、随机 Token 和 `clientQuery`。**不要打开服务输出的 localhost 编辑器页面来代替你原来的编辑器**，否则浏览器会把它当成另一个站点，无法直接访问原来 `file://` 页面中的项目列表和本地存储。保持原来的编辑器页面，在地址末尾追加输出的 `clientQuery` 参数后刷新；这样仍使用原来的项目数据，同时由隔离 Chromium 负责渲染。Token 仅用于本机客户端鉴权，不要截图公开或提交到 Git。关闭终端或按 Ctrl+C 会关闭 Chromium 和服务。
+手动模式仍可双击 `start.cmd`，再按启动输出中的参数打开原来的 `file://` 编辑器页面。不要把 localhost 编辑器页面当作原页面使用，否则会切换浏览器站点存储。
 
 ## API
 
