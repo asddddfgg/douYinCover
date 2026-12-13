@@ -9,6 +9,8 @@ const bundle = await readFile(new URL('../../js/native-export-bundle.js', import
 const client = await readFile(new URL('../../js/native-export-client.js', import.meta.url), 'utf8');
 const launcher = await readFile(new URL('./start.ps1', import.meta.url), 'utf8');
 const launcherCmd = await readFile(new URL('./start.cmd', import.meta.url), 'utf8');
+const openLauncher = await readFile(new URL('./open-designer.ps1', import.meta.url), 'utf8');
+const openLauncherVbs = await readFile(new URL('./open-designer.vbs', import.meta.url), 'utf8');
 const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
 const app = await readFile(new URL('../../js/app.js', import.meta.url), 'utf8');
 const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
@@ -30,6 +32,19 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
   assert.ok(launcher.includes('npm exec -- playwright install chromium'));
   assert.ok(launcher.includes('npm start'));
   assert.ok(!launcher.includes('--prefix'));
+});
+
+test('one-click launcher starts the local service, opens the existing file-based editor, and hides credentials after handoff', () => {
+  assert.ok(openLauncher.includes('npm install --no-audit --no-fund'));
+  assert.ok(openLauncher.includes('playwright install chromium'));
+  assert.ok(openLauncher.includes('native-renderer-ready'));
+  assert.ok(openLauncher.includes('nativeExportPort='));
+  assert.ok(openLauncher.includes('nativeExportToken='));
+  assert.ok(openLauncher.includes('Start-Process'));
+  assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 0, False'));
+  assert.ok(source.includes("url.pathname === '/heartbeat'"));
+  assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
+  assert.ok(client.includes("request('/heartbeat'"));
 });
 
 test('native client removes its one-time bearer token from the URL on startup', () => {
@@ -138,7 +153,7 @@ test('all official page export paths require Chromium and never fall back to htm
   assert.ok(!direct.includes('html2canvas('));
   assert.ok(!batch.includes('html2canvas('));
   assert.ok(!batch.includes('exportElementToPNG('));
-  assert.ok(exporter.includes('请先双击 tools/native-renderer/start.cmd'));
+  assert.ok(exporter.includes('请双击项目目录中的“打开设计器.vbs”'));
   assert.ok(exporter.includes('return { handled: true, success: false }'));
 });
 
