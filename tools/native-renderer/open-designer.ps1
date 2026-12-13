@@ -82,11 +82,9 @@ try {
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
 
-        # Hand the complete file URL to Windows Shell through a quoted START command.
-        # Quoting protects the query-string ampersand from being treated as CMD syntax.
-        $quotedLaunchUrl = '"' + $launchUrl.Replace('"', '""') + '"'
-        $startCommand = '/d /c start "" ' + $quotedLaunchUrl
-        Start-Process -FilePath $env:ComSpec -ArgumentList $startCommand -WindowStyle Hidden
+        # Use ShellExecute directly for the file URL. Avoid cmd.exe parsing entirely:
+        # query-string ampersands must remain URL data, not CMD command separators.
+        Start-Process -FilePath $launchUrl
         Write-Host '设计器已打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
         $service.WaitForExit()
     }
