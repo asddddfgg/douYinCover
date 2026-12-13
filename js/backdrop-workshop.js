@@ -12,14 +12,17 @@
         'background-position','background-repeat','border','border-color',
         'border-width','border-style','border-radius','box-shadow','clip-path',
         'filter','outline','outline-color','outline-width','outline-style',
-        'mix-blend-mode'
+        'mix-blend-mode',
+        'background-position-x','background-position-y','background-repeat-x','background-repeat-y','background-attachment','background-origin','background-clip',
+        'border-top-color','border-top-width','border-top-style','border-right-color','border-right-width','border-right-style','border-bottom-color','border-bottom-width','border-bottom-style','border-left-color','border-left-width','border-left-style','outline-offset'
     ]);
     const PSEUDO_PROPS = new Set([
         'content','background','background-color','background-image',
         'background-size','background-position','background-repeat',
         'inset','top','right','bottom','left','width','height','border',
         'border-color','border-width','border-style','border-radius',
-        'box-shadow','clip-path','opacity','transform','transform-origin'
+        'box-shadow','clip-path','opacity','transform','transform-origin',
+        'background-position-x','background-position-y','background-repeat-x','background-repeat-y','background-attachment','background-origin','background-clip'
     ]);
     let records = [];
     let draft = null;
