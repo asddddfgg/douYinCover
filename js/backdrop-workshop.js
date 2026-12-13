@@ -96,11 +96,21 @@
         ensureStyleTag();
         return records;
     }
-    function isUsed(id) {
-        const pages = w.state && Array.isArray(w.state.pages) ? w.state.pages : [];
-        return pages.some(page => (page.layers || []).some(layer =>
+    async function isUsed(id) {
+        const hasRef = pages => (pages || []).some(page => (page.layers || []).some(layer =>
             layer && layer.backdrop && layer.backdrop.type === 'custom-css' &&
             layer.backdrop.customStyleId === id));
+        if (w.state && hasRef(w.state.pages)) return true;
+        try {
+            if (w.ProjectDB && typeof ProjectDB.getAll === 'function') {
+                const projects = await ProjectDB.getAll();
+                if (projects.some(project => hasRef(project && project.data && project.data.pages))) return true;
+            }
+        } catch (e) {
+            console.warn('[BackdropWorkshop] 检查项目引用失败，拒绝删除以保护数据', e);
+            return true;
+        }
+        return false;
     }
     async function save(item) {
         const existing = records.find(x => x.id === item.id);
@@ -113,7 +123,7 @@
     async function remove(id) {
         const item = records.find(x => x.id === id);
         if (!item) return;
-        if (isUsed(id)) {
+        if (await isUsed(id)) {
             alert('这款底衬正在项目图层中使用。请先移除项目中的引用，再删除底衬，避免项目重开后丢失效果。');
             return;
         }
@@ -272,8 +282,11 @@
         });
     }
     async function init() {
-        try { await load(); renderCards(); }
-        catch (e) { console.error('[BackdropWorkshop] 初始化失败', e); }
+        try {
+            await load();
+            renderCards();
+            if (typeof w.renderCanvas === 'function') w.renderCanvas();
+        } catch (e) { console.error('[BackdropWorkshop] 初始化失败', e); }
         const button = document.getElementById('btn-backdrop-workshop');
         if (button && button.dataset.bound !== '1') {
             button.dataset.bound = '1';
@@ -285,7 +298,11 @@
         has: id => records.some(x => x.id === id),
         buildExportCss: ids => records.filter(x => ids.includes(x.id)).map(x => ({
             id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
-        }))
+        })),
+        installExternal: items => {
+            records = Array.isArray(items) ? items.slice() : [];
+            ensureStyleTag();
+        }
     };
     document.addEventListener('DOMContentLoaded', () => {
         w.__backdropWorkshopReady = init().then(() => true).catch(error => {
