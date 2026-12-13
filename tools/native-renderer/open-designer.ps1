@@ -95,9 +95,32 @@ try {
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
 
-        # Keep the editor on its existing file:// origin so IndexedDB projects and assets remain available.
-        # Pass credentials in the URL fragment: it is not sent in HTTP requests and is removed by the client.
-        Start-Process -FilePath $launchUrl
+        # Resolve a Chromium browser executable and pass the URL as one explicit process argument.
+        # ShellExecute on a file:// URL can discard the fragment on some Windows associations.
+        $browserCandidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Google\Chrome\Application\chrome.exe'),
+            (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\Application\msedge.exe'),
+            (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'Microsoft\Edge\Application\msedge.exe'),
+            (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Microsoft\Edge\Application\msedge.exe')
+        )
+        $browserPath = $browserCandidates |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } |
+            Select-Object -First 1
+        if (-not $browserPath) {
+            throw '未找到 Google Chrome 或 Microsoft Edge。请先安装其中一个浏览器，再双击“打开设计器.vbs”。'
+        }
+
+        $browserStart = New-Object System.Diagnostics.ProcessStartInfo
+        $browserStart.FileName = $browserPath
+        $browserStart.Arguments = '--new-window "' + $launchUrl + '"'
+        $browserStart.UseShellExecute = $false
+        $browserProcess = [System.Diagnostics.Process]::Start($browserStart)
+        if (-not $browserProcess) {
+            throw '浏览器启动失败，未能打开已配置的设计器页面。'
+        }
+
         Write-Host '设计器已在原有本地存储环境中打开。启动凭证已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
         $service.WaitForExit()
     }
