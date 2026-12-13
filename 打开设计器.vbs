@@ -19,10 +19,10 @@ If Not fso.FileExists(powershellPath) Then
 End If
 
 shell.CurrentDirectory = projectRoot
-command = Chr(34) & powershellPath & Chr(34) & " -NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File " & Chr(34) & scriptPath & Chr(34)
+command = Chr(34) & powershellPath & Chr(34) & " -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Chr(34) & scriptPath & Chr(34)
 
-' Keep the PowerShell console visible so startup errors can be diagnosed.
-shell.Run command, 1, False
+' Run PowerShell without a console; startup failures are shown by the launcher's message box.
+shell.Run command, 0, False
 
 Function DecodeUnicode(ByVal hexCodes)
     Dim parts, i, result
