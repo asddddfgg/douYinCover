@@ -61,6 +61,7 @@
     const usedFamilies = new Set();
     const usedAssetIds = new Set();
     const usedEffectIds = new Set();
+    const usedCustomBackdropStyleIds = new Set();
 
     for (const page of pages) {
       for (const layer of (page.layers || [])) {
@@ -72,6 +73,9 @@
         }
         if (layer.backdrop && layer.backdrop.type === 'custom' && layer.backdrop.customId != null) {
           usedAssetIds.add('backdrop:' + layer.backdrop.customId);
+        }
+        if (layer.backdrop && layer.backdrop.type === 'custom-css' && layer.backdrop.customStyleId) {
+          usedCustomBackdropStyleIds.add(layer.backdrop.customStyleId);
         }
         if (layer.effectClass) usedEffectIds.add(layer.effectClass);
         if (Array.isArray(layer.effectClasses)) layer.effectClasses.forEach(x => usedEffectIds.add(x));
@@ -139,6 +143,25 @@
         continue;
       }
       backdrops.push({ customId: Number(customId), name: item.name || '', dataUrl: item.dataUrl, isMask: !!item.isMask, cacheKey: resourceKey('backdrop', customId, item.dataUrl) });
+    }
+
+    const customBackdropStyles = [];
+    if (usedCustomBackdropStyleIds.size) {
+      let styleList = [];
+      try {
+        if (w.CustomBackdropStyleDB) styleList = await w.CustomBackdropStyleDB.getAll();
+      } catch (e) {}
+      for (const id of usedCustomBackdropStyleIds) {
+        const item = styleList.find(x => x && x.id === id);
+        if (!item) {
+          missing.push({ kind: 'customBackdropStyle', styleId: id, reason: '自定义 CSS 底衬不存在' });
+          continue;
+        }
+        customBackdropStyles.push({
+          id: item.id, name: item.name || '',
+          css: item.css || '', before: item.before || '', after: item.after || ''
+        });
+      }
     }
 
     const backgroundImages = [];
@@ -225,6 +248,7 @@
       fonts,
       assets,
       backdrops,
+      customBackdropStyles,
       backgroundImages,
       effects,
       missing,

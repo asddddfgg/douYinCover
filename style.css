@@ -3508,3 +3508,57 @@ input:focus, select:focus, textarea:focus {
     background: #F3F4F6 !important;
     color: #111827 !important;
 }
+
+/* ===================== 底衬工坊 ===================== */
+.backdrop-workshop-modal {
+    position: fixed; inset: 0; z-index: 100500;
+    display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: rgba(0,0,0,.76);
+}
+.backdrop-workshop-dialog {
+    width: min(720px, 96vw); max-height: 92vh; overflow: auto;
+    padding: 18px; color: #c9d1d9; background: #161b22;
+    border: 1px solid #3d444d; border-radius: 12px;
+    box-shadow: 0 18px 60px rgba(0,0,0,.55);
+}
+.backdrop-workshop-head, .backdrop-workshop-actions, .backdrop-workshop-footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.backdrop-workshop-head { font-size: 16px; margin-bottom: 10px; }
+.backdrop-workshop-head button {
+    border: 0; color: #c9d1d9; background: transparent; font-size: 24px; cursor: pointer;
+}
+.backdrop-workshop-hint, .backdrop-workshop-status {
+    color: #8b949e; font-size: 12px; line-height: 1.6; margin: 8px 0;
+}
+.backdrop-workshop-actions { justify-content: flex-start; margin: 10px 0; }
+.backdrop-workshop-actions button, .backdrop-workshop-footer button {
+    border: 1px solid #3d444d; border-radius: 6px; padding: 7px 12px;
+    color: #c9d1d9; background: #21262d; cursor: pointer;
+}
+.backdrop-workshop-footer button[data-save] { color: #fff; background: #238636; border-color: #238636; }
+.backdrop-workshop-footer button:disabled { opacity: .45; cursor: not-allowed; }
+.backdrop-workshop-code {
+    display: block; width: 100%; min-height: 220px; resize: vertical;
+    padding: 10px; color: #9ecbff; background: #0d1117;
+    border: 1px solid #30363d; border-radius: 7px;
+    font: 12px/1.5 Consolas, monospace; box-sizing: border-box;
+}
+.backdrop-workshop-preview-wrap { margin-top: 12px; }
+.backdrop-workshop-preview-label { color: #8b949e; font-size: 11px; margin-bottom: 6px; }
+.backdrop-workshop-preview {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    min-height: 150px; overflow: hidden; border: 1px dashed #484f58;
+    border-radius: 8px; background:
+      linear-gradient(45deg,#20252b 25%,transparent 25%),
+      linear-gradient(-45deg,#20252b 25%,transparent 25%),
+      linear-gradient(45deg,transparent 75%,#20252b 75%),
+      linear-gradient(-45deg,transparent 75%,#20252b 75%);
+    background-size: 16px 16px; background-position: 0 0,0 8px,8px -8px,-8px 0;
+}
+.backdrop-workshop-preview-shape {
+    position: absolute; inset: 18px; border-radius: 4px;
+}
+.backdrop-workshop-status.is-error { color: #ff7b72; }
+.backdrop-workshop-footer { justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+.custom-css-backdrop-card .bd-preview { position: relative; overflow: hidden; }

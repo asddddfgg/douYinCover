@@ -217,7 +217,6 @@ async function renderCustomBackdropGrid(grid) {
 
     try {
         const items = await BackdropDB.getAllBackdrops();
-        if (items.length === 0) return;
         for (const item of items) {
             backdropCache[item.id] = item.dataUrl;
             const card = document.createElement('div');
@@ -297,6 +296,7 @@ async function renderCustomBackdropGrid(grid) {
 
             grid.appendChild(card);
         }
+        if (window.CustomBackdropWorkshop) CustomBackdropWorkshop.renderCards();
     } catch (e) {
         console.error('读取自定义底衬失败:', e);
     }

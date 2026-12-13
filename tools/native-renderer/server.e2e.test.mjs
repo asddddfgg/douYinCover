@@ -73,6 +73,19 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     });
     assert.equal(blocked.status, 422);
     assert.equal((await blocked.json()).code, 'MISSING_RESOURCE');
+    const unsafeCss = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bundle: {
+        version: 1, pages: [{ id: 'unsafe-css', layers: [{
+          id: 'unsafe-layer', type: 'text', content: 'unsafe',
+          backdrop: { type: 'custom-css', customStyleId: 'bcs-unsafe-css-01' }
+        }] }],
+        customBackdropStyles: [{ id: 'bcs-unsafe-css-01', name: 'unsafe', css: 'background-image:url(https://example.com/x.png)' }],
+        missing: []
+      } })
+    });
+    assert.equal(unsafeCss.status, 400, 'renderer must reject external CSS resources');
     const payload = {
         scale: 2,
         bundle: {
@@ -94,6 +107,12 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
+              id: 'e2e-css-backdrop-layer', type: 'text', content: 'CSS backdrop renderer test',
+              fontSize: '26px', fontFamily: 'Arial', color: '#ffffff',
+              bgColor: 'transparent', bold: true, align: 'center',
+              backdrop: { type: 'custom-css', customStyleId: 'bcs-e2e-fixture-01', opacity: 1, padding: 10, rotate: 0 },
+              x: 30, y: 260, width: 320, height: 72, opacity: 1
+            }, {
               id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
               assetId: 'e2e-image-asset', stickerType: 'uploaded',
               x: 120, y: 300, width: 96, height: 96, opacity: 1
@@ -112,7 +131,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               x: 30, y: 200, width: 300, height: 80, opacity: 1
             }]
           }],
-          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], customBackdropStyles: [{ id: 'bcs-e2e-fixture-01', name: 'E2E CSS backdrop', css: 'background:linear-gradient(90deg,#ff2442,#ffcc55);border-radius:12px;box-shadow:0 2px 6px rgba(0,0,0,.2)', before: 'inset:0;background:repeating-linear-gradient(45deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 2px,transparent 5px)', after: '' }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
