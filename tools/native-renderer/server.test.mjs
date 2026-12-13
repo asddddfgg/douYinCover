@@ -50,6 +50,12 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('Select-Object -Last 12'));
   assert.ok(openLauncher.includes('npm.ps1 can be blocked'));
   assert.ok(openLauncher.includes('native-renderer-ready'));
+  assert.ok(openLauncher.includes('ReadLineAsync()'));
+  assert.ok(openLauncher.includes('FromSeconds(30)'));
+  assert.ok(openLauncher.includes('RedirectStandardError = $true'));
+  assert.ok(openLauncher.includes('StandardError.ReadToEnd()'));
+  assert.ok(openLauncher.includes('本机 Chromium 服务启动超时'));
+  assert.ok(openLauncher.includes('$service.Kill()'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
   assert.ok(openLauncher.includes('$launchUrl = $fileUrl + $ready.clientQuery'));
@@ -57,6 +63,9 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
   assert.doesNotMatch(openLauncher, /ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 1, False'));
+  assert.ok(openLauncherVbs.includes('shell.CurrentDirectory = projectRoot'));
+  assert.ok(openLauncherVbs.includes('SystemRoot'));
+  assert.ok(openLauncherVbs.includes('WindowsPowerShell\\v1.0\\powershell.exe'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
   assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
   assert.ok(client.includes("request('/heartbeat'"));

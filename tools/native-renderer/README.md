@@ -10,7 +10,7 @@
 
 ## 一键启动（推荐）
 
-双击项目根目录中的 `打开设计器.vbs`。它会在隐藏窗口中完成依赖检查、必要时安装 Playwright/Chromium、启动本机服务，并自动打开当前文件夹中的 `index.html`。随机端口和 Token 由启动器自动传递；网页会立即把 Token 移入当前标签页的 sessionStorage 并从地址栏移除。
+双击项目根目录中的 `打开设计器.vbs`。它会在可见的 PowerShell 窗口中完成依赖检查、必要时安装 Playwright/Chromium、启动本机服务，并自动打开当前文件夹中的 `index.html`。随机端口和 Token 由启动器自动传递；网页会立即把 Token 移入当前标签页的 sessionStorage 并从地址栏移除。
 
 网页每 30 秒发送一次本机心跳；关闭页面后，服务在 3 分钟无心跳时自动退出。无需手动运行 `start.cmd`、复制 Token 或拼接网址。若需查看启动错误，可直接运行 `tools/native-renderer/open-designer.ps1`，此时会显示诊断信息。
 

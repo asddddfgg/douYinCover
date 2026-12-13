@@ -2,6 +2,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $rendererRoot = Join-Path $PSScriptRoot ''
 $cacheRoot = 'D:\douyinCover-cache'
+$service = $null
 
 try {
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
@@ -58,17 +59,27 @@ try {
         $psi.WorkingDirectory = $rendererRoot
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
         $psi.CreateNoWindow = $true
         $service = New-Object System.Diagnostics.Process
         $service.StartInfo = $psi
         if (-not $service.Start()) { throw '本机 Chromium 服务启动失败。' }
 
-        $readyLine = $service.StandardOutput.ReadLine()
-        if (-not $readyLine) {
+        # Do not wait forever if Node exits or fails before announcing readiness.
+        $readyTask = $service.StandardOutput.ReadLineAsync()
+        if (-not $readyTask.Wait([TimeSpan]::FromSeconds(30))) {
             if (-not $service.HasExited) { $service.Kill() }
-            throw '本机 Chromium 服务没有返回启动凭证。'
+            $service.WaitForExit()
+            $startupError = $service.StandardError.ReadToEnd()
+            throw ('本机 Chromium 服务启动超时（30 秒）。' + [Environment]::NewLine + $startupError)
         }
-        $ready = $readyLine | ConvertFrom-Json
+        $readyLine = $readyTask.Result
+        if (-not $readyLine) {
+            $service.WaitForExit()
+            $startupError = $service.StandardError.ReadToEnd()
+            throw ('本机 Chromium 服务提前退出，未返回启动凭证。退出代码：' + $service.ExitCode + [Environment]::NewLine + $startupError)
+        }
+        try { $ready = $readyLine | ConvertFrom-Json } catch { throw ('本机 Chromium 服务返回了无法解析的启动响应。' + [Environment]::NewLine + $readyLine) }
         if ($ready.event -ne 'native-renderer-ready' -or -not $ready.port -or -not $ready.token -or -not $ready.clientQuery) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '本机 Chromium 服务启动响应无效。'
@@ -93,6 +104,9 @@ try {
     }
 }
 catch {
+    if ($service -and -not $service.HasExited) {
+        try { $service.Kill(); $service.WaitForExit(5000) | Out-Null } catch {}
+    }
     Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
     [System.Windows.MessageBox]::Show($_.Exception.Message, '抖音封面设计器启动失败', 'OK', 'Error') | Out-Null
     exit 1
