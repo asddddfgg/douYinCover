@@ -42,7 +42,7 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
   assert.ok(!launcher.includes('--prefix'));
 });
 
-test('one-click launcher serves the editor on the authenticated loopback origin and hides credentials after handoff', () => {
+test('one-click launcher preserves the file origin and passes credentials in the URL fragment', () => {
   assert.ok(openLauncher.includes('Get-Command npm.cmd'));
   assert.ok(openLauncher.includes('$npmCommand.Source install --no-audit --no-fund'));
   assert.ok(openLauncher.includes('$npmCommand.Source exec -- playwright install chromium'));
@@ -59,12 +59,13 @@ test('one-click launcher serves the editor on the authenticated loopback origin 
   assert.ok(openLauncher.includes('$service.Kill()'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
-  assert.ok(openLauncher.includes("'http://127.0.0.1:' + $port + '/index.html' + $ready.clientQuery"));
+  assert.ok(openLauncher.includes("$fileUrl + '#' + $ready.clientQuery.TrimStart('?')"));
+  assert.ok(openLauncher.includes("existing file:// origin"));
   assert.ok(openLauncher.includes('nativeExportPort='));
   assert.ok(openLauncher.includes('$port -gt 65535'));
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
   assert.ok(openLauncher.includes('same loopback origin'));
-  assert.doesNotMatch(openLauncher, /\$fileUrl|ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
+  assert.doesNotMatch(openLauncher, /ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 1, False'));
   assert.ok(openLauncherVbs.includes('shell.CurrentDirectory = projectRoot'));
   assert.ok(openLauncherVbs.includes('SystemRoot'));
@@ -90,7 +91,7 @@ test('native client removes its one-time bearer token from the URL on startup', 
 });
 
 
-test('Chromium reads renderer credentials from a real file URL query and stores them before cleaning the address', async () => {
+test('Chromium reads renderer credentials from a real file URL fragment and stores them before cleaning the address', async () => {
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'douyin-native-url-'));
   const htmlPath = path.join(tempRoot, 'handoff-test.html');
   const clientUrl = new URL('../../js/native-export-client.js', import.meta.url).href;
@@ -100,11 +101,12 @@ test('Chromium reads renderer credentials from a real file URL query and stores 
   try {
     await writeFile(htmlPath, '<!doctype html><html><head></head><body><script src="' + clientUrl + '"></script></body></html>');
     const page = await browser.newPage();
-    await page.goto(pathToFileURL(htmlPath).href + '?nativeExportPort=' + port + '&nativeExportToken=' + token);
+    await page.goto(pathToFileURL(htmlPath).href + '#nativeExportPort=' + port + '&nativeExportToken=' + token);
     const result = await page.evaluate(() => ({
       configured: window.NativeExport.isConfigured(),
       config: window.NativeExport.readConfig(),
       search: window.location.search,
+      hash: window.location.hash,
       storedPort: window.sessionStorage.getItem('douyin_native_export_port'),
       storedToken: window.sessionStorage.getItem('douyin_native_export_token')
     }));
@@ -112,6 +114,7 @@ test('Chromium reads renderer credentials from a real file URL query and stores 
     assert.equal(result.config.port, Number(port));
     assert.equal(result.config.token, token);
     assert.equal(result.search, '');
+    assert.equal(result.hash, '');
     assert.equal(result.storedPort, port);
     assert.equal(result.storedToken, token);
   } finally {
@@ -133,7 +136,7 @@ test('renderer uses a cryptographically random bearer token', () => {
 test('renderer enforces host, origin, and bounded request size', () => {
   assert.match(source, /allowedHost\(req, port\)/);
   assert.match(source, /allowedOrigin\(req\)/);
-  assert.doesNotMatch(source, /origin === 'null'/, 'opaque file:// origins must not be trusted');
+  assert.match(source, /origin === 'null'/, 'the file:// editor needs explicit opaque-origin CORS for its bearer-authenticated requests');
   assert.match(source, /blockedExternalRequests/);
   assert.match(source, /route\.abort\('blockedbyclient'\)/);
   assert.match(source, /MAX_BODY = 96 \* 1024 \* 1024/);
