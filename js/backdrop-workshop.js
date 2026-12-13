@@ -288,6 +288,9 @@
         }))
     };
     document.addEventListener('DOMContentLoaded', () => {
-        init();
+        w.__backdropWorkshopReady = init().then(() => true).catch(error => {
+            console.error('[BackdropWorkshop] 就绪失败', error);
+            return false;
+        });
     });
 })(window);
