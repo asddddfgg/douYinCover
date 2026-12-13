@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
@@ -223,7 +224,7 @@ test('Chromium response validation checks PNG structure and reports the exact fa
   assert.ok(exporter.includes("header.slice(12, 16) !== 'IHDR'"));
   assert.ok(exporter.includes('const width = readU32(16)'));
   assert.ok(exporter.includes('const height = readU32(20)'));
-  assert.ok(exporter.includes('value.slice(-16)'));
+  assert.ok(exporter.includes('value.slice(-20)).slice(-12)'));
   assert.ok(exporter.includes("tail.slice(4, 8) !== 'IEND'"));
   assert.ok(exporter.includes('PNG Base64 签名不匹配'));
   assert.ok(exporter.includes('PNG 末尾缺少完整 IEND 块'));
@@ -238,4 +239,33 @@ test('configured Chromium export fails closed instead of silently using html2can
   assert.match(exporter, /已停止导出，未切换到旧版渲染/);
   assert.match(exporter, /pages\.length !== targetPageIds\.length/);
   assert.match(exporter, /pageIdMatches:\s*!!page\s*&&\s*actualPageId\s*===\s*expectedPageId/);
+});
+test('multi-page export obtains the folder picker before asynchronous rendering begins', () => {
+  const start = exporter.indexOf('async function runExportFromPanel()');
+  const end = exporter.indexOf('\nfunction initExportPanel()', start);
+  const flow = exporter.slice(start, end);
+  const picker = flow.indexOf('await _ensureExportDirectoryHandle()');
+  const render = flow.indexOf('await _tryNativeExportBatch(');
+  assert.ok(picker > 0 && render > picker);
+  assert.equal(flow.includes('await window.NativeExport.available()'), false);
+  assert.ok(flow.includes('文件夹选择器必须在首次 await 之前'));
+});
+
+test('save failures retain filenames and actionable error details', () => {
+  assert.ok(exporter.includes('const saveFailures = []'));
+  assert.ok(exporter.includes('saveFailures.push({ pageId: p.pageId, filename, reason })'));
+  assert.ok(exporter.includes('失败原因：'));
+  assert.ok(exporter.includes('failures: saveFailures'));
+});
+
+test('PNG response validation accepts valid PNG Base64 with trailing padding', () => {
+  const start = exporter.indexOf('function _inspectNativeExportPng(value)');
+  const end = exporter.indexOf('\n}', start) + 2;
+  assert.ok(start >= 0 && end > start);
+  const inspect = runInNewContext('(' + exporter.slice(start, end) + ')', {
+    atob: value => Buffer.from(value, 'base64').toString('binary')
+  });
+  const validPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
+  assert.equal(validPng.endsWith('='), true);
+  assert.equal(inspect(validPng).valid, true, JSON.stringify(inspect(validPng)));
 });

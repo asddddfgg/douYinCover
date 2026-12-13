@@ -1986,6 +1986,40 @@ function closeExportPanel() {
     if (panel) panel.style.display = 'none';
 }
 
+function _inspectNativeExportPng(value) {
+        if (typeof value !== 'string') return { valid: false, reason: 'PNG 数据不是字符串', type: typeof value };
+        if (value.length < 48) return { valid: false, reason: 'PNG Base64 长度不足', length: value.length };
+        if (!/^iVBORw0KGgo/.test(value)) {
+            return { valid: false, reason: 'PNG Base64 签名不匹配', length: value.length, prefix: value.slice(0, 32) };
+        }
+        try {
+            const header = atob(value.slice(0, 48));
+            if (header.length < 24) return { valid: false, reason: 'PNG 文件头解码长度不足', headerBytes: header.length };
+            if (header.slice(12, 16) !== 'IHDR') return { valid: false, reason: 'PNG 缺少 IHDR 标记' };
+            const readU32 = offset => (
+                (header.charCodeAt(offset) * 0x1000000) +
+                (header.charCodeAt(offset + 1) << 16) +
+                (header.charCodeAt(offset + 2) << 8) +
+                header.charCodeAt(offset + 3)
+            );
+            const ihdrLength = readU32(8);
+            const width = readU32(16);
+            const height = readU32(20);
+            if (ihdrLength !== 13) return { valid: false, reason: 'IHDR 长度异常', ihdrLength };
+            if (width <= 0 || height <= 0) return { valid: false, reason: 'PNG 尺寸无效', width, height };
+            // Decode an aligned Base64 suffix; 16 chars alone lose bytes when the string ends in padding.
+            const tail = atob(value.slice(-20)).slice(-12);
+            if (tail.length !== 12 || tail.slice(4, 8) !== 'IEND' ||
+                tail.charCodeAt(0) !== 0 || tail.charCodeAt(1) !== 0 ||
+                tail.charCodeAt(2) !== 0 || tail.charCodeAt(3) !== 0) {
+                return { valid: false, reason: 'PNG 末尾缺少完整 IEND 块', tailBytes: tail.length, tailHex: Array.from(tail, c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ') };
+            }
+            return { valid: true, width, height, length: value.length };
+        } catch (e) {
+            return { valid: false, reason: 'PNG Base64 解码失败', error: String(e && e.message || e) };
+        }
+}
+
 async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory, singleFilename) {
     if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function') {
         alert('本机 Chromium 导出客户端未加载。请刷新页面后重试；未使用旧版渲染导出。');
@@ -2038,44 +2072,13 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     }
 
     const exportedFiles = [];
+    const saveFailures = [];
     let successCount = 0;
     let failCount = 0;
     const pages = (result && result.pages) || [];
-    const inspectPng = value => {
-        if (typeof value !== 'string') return { valid: false, reason: 'PNG 数据不是字符串', type: typeof value };
-        if (value.length < 48) return { valid: false, reason: 'PNG Base64 长度不足', length: value.length };
-        if (!/^iVBORw0KGgo/.test(value)) {
-            return { valid: false, reason: 'PNG Base64 签名不匹配', length: value.length, prefix: value.slice(0, 32) };
-        }
-        try {
-            const header = atob(value.slice(0, 48));
-            if (header.length < 24) return { valid: false, reason: 'PNG 文件头解码长度不足', headerBytes: header.length };
-            if (header.slice(12, 16) !== 'IHDR') return { valid: false, reason: 'PNG 缺少 IHDR 标记' };
-            const readU32 = offset => (
-                (header.charCodeAt(offset) * 0x1000000) +
-                (header.charCodeAt(offset + 1) << 16) +
-                (header.charCodeAt(offset + 2) << 8) +
-                header.charCodeAt(offset + 3)
-            );
-            const ihdrLength = readU32(8);
-            const width = readU32(16);
-            const height = readU32(20);
-            if (ihdrLength !== 13) return { valid: false, reason: 'IHDR 长度异常', ihdrLength };
-            if (width <= 0 || height <= 0) return { valid: false, reason: 'PNG 尺寸无效', width, height };
-            const tail = atob(value.slice(-16));
-            if (tail.length !== 12 || tail.slice(4, 8) !== 'IEND' ||
-                tail.charCodeAt(0) !== 0 || tail.charCodeAt(1) !== 0 ||
-                tail.charCodeAt(2) !== 0 || tail.charCodeAt(3) !== 0) {
-                return { valid: false, reason: 'PNG 末尾缺少完整 IEND 块', tailBytes: tail.length, tailHex: Array.from(tail, c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ') };
-            }
-            return { valid: true, width, height, length: value.length };
-        } catch (e) {
-            return { valid: false, reason: 'PNG Base64 解码失败', error: String(e && e.message || e) };
-        }
-    };
     const validPng = value => inspectPng(value).valid;
     const pageDiagnostics = pages.map((page, index) => {
-        const png = inspectPng(page && page.data);
+        const png = _inspectNativeExportPng(page && page.data);
         const expectedPageId = targetPageIds[index];
         const actualPageId = page && page.pageId;
         return {
@@ -2126,12 +2129,28 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
             successCount++;
         } catch (e) {
             failCount++;
-            console.error('[NativeExport] 保存页面失败', p.pageId, e);
+            const reason = e && e.message ? e.message : String(e);
+            saveFailures.push({ pageId: p.pageId, filename, reason });
+            console.error('[NativeExport] 保存页面失败', { pageId: p.pageId, filename, reason, error: e });
         }
     }
     if (!saveToDirectory && exportedFiles.length) {
-        if (exportedFiles.length === 1) _downloadBlob(exportedFiles[0].blob, exportedFiles[0].name);
-        else exportedFiles.forEach((f, idx) => setTimeout(() => _downloadBlob(f.blob, f.name), idx * 300));
+        try {
+            if (exportedFiles.length === 1) {
+                _downloadBlob(exportedFiles[0].blob, exportedFiles[0].name);
+            } else {
+                for (let i = 0; i < exportedFiles.length; i++) {
+                    _downloadBlob(exportedFiles[i].blob, exportedFiles[i].name);
+                    if (i < exportedFiles.length - 1) await new Promise(resolve => setTimeout(resolve, 500));
+                }
+            }
+        } catch (e) {
+            const reason = e && e.message ? e.message : String(e);
+            saveFailures.push({ filename: '(浏览器下载)', reason });
+            failCount += exportedFiles.length;
+            successCount = Math.max(0, successCount - exportedFiles.length);
+            console.error('[NativeExport] 触发浏览器下载失败', e);
+        }
     }
     const batchStats = {
         targetPages: targetPageIds.length,
@@ -2143,7 +2162,8 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         downloaded: exportedFiles.length,
         engine: 'native-chromium',
         scale,
-        exported: exportedFiles.map(f => ({ name: f.name, bytes: f.blob.size }))
+        exported: exportedFiles.map(f => ({ name: f.name, bytes: f.blob.size })),
+        failures: saveFailures
     };
     window.__lastBatchExportStats = batchStats;
     console.log('[NativeExport] 批量导出完成', batchStats);
@@ -2153,7 +2173,10 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         if (typeof showBgToast === 'function') showBgToast(msg, 3000);
         alert(msg);
     } else {
-        alert(`原生导出完成：成功 ${successCount} 页，失败 ${failCount} 页。`);
+        const detail = saveFailures.slice(0, 5).map(x => x.filename + '：' + x.reason).join('\n');
+        alert(`原生导出未完全成功：成功 ${successCount} 页，失败 ${failCount} 页。` +
+            (detail ? '\n\n失败原因：\n' + detail : '') +
+            (saveFailures.length > 5 ? '\n另有 ' + (saveFailures.length - 5) + ' 项失败，详见控制台。' : ''));
     }
     return { handled: true, success: failCount === 0 };
 }
@@ -2162,8 +2185,11 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
 async function runExportFromPanel() {
     const panel = document.getElementById('export-panel');
     if (!panel) return;
-    const range = panel.querySelector('input[name="export-range"]:checked').value;
-    const scale = parseInt(panel.querySelector('input[name="export-scale"]:checked').value, 10) || 2;
+    const rangeInput = panel.querySelector('input[name="export-range"]:checked');
+    const scaleInput = panel.querySelector('input[name="export-scale"]:checked');
+    if (!rangeInput) { alert('请先选择导出范围。'); return; }
+    const range = rangeInput.value;
+    const scale = parseInt(scaleInput && scaleInput.value, 10) || 2;
     window._exportScale = scale;
 
     let targetPageIds = [];
@@ -2177,14 +2203,11 @@ async function runExportFromPanel() {
         targetPageIds = Array.from(checked).map(cb => cb.value);
         if (!targetPageIds.length) { alert('请至少勾选一个页面！'); return; }
     }
+    if (!targetPageIds.length) { alert('没有找到可导出的页面。'); return; }
 
-    // 先确认服务已连接，再询问保存目录，避免服务未启动时打断用户流程。
+    // 文件夹选择器必须在首次 await 之前由用户点击直接触发，避免网络检查消耗瞬时用户激活。
     if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function' || !window.NativeExport.isConfigured()) {
         alert('本机渲染服务尚未连接。请关闭当前页面，双击项目根目录中的“打开设计器.vbs”，由启动器自动打开已配置的编辑器页面。不要手动启动 start.cmd，也不要复制终端中的 Token。');
-        return;
-    }
-    if (!(await window.NativeExport.available())) {
-        alert('本机 Chromium 渲染服务未连接或鉴权失败。请检查启动窗口，并确认当前页面使用的是最新 clientQuery。');
         return;
     }
 
@@ -2208,10 +2231,12 @@ async function runExportFromPanel() {
     }
 
     closeExportPanel();
-    const outcome = await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory);
-    // 所有正式出口均已收口到 Chromium；此处绝不再回退 html2canvas。
-    if (!outcome || !outcome.handled) {
-        alert('统一 Chromium 渲染未能接管导出，已停止操作；未使用旧版渲染。');
+    try {
+        const outcome = await _tryNativeExportBatch(targetPageIds, scale, directoryHandle, saveToDirectory);
+        if (!outcome || !outcome.handled) alert('统一 Chromium 渲染未能接管导出，已停止操作；未使用旧版渲染。');
+    } catch (e) {
+        console.error('[Exporter] 导出流程发生未处理异常', e);
+        alert('导出流程异常，未切换到旧版渲染：\n' + (e && e.message ? e.message : String(e)));
     }
 }
 
