@@ -24,6 +24,10 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(unauthenticated.status, 401);
     const auth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', { headers });
     assert.equal(auth.status, 200);
+    const opaqueOrigin = await fetch('http://127.0.0.1:' + config.port + '/auth-check', {
+      headers: { ...headers, Origin: 'null' }
+    });
+    assert.equal(opaqueOrigin.status, 403, 'file:// opaque origins must not access the renderer API');
 
     // Exercise the exact browser handoff used by open-designer.ps1: editor and API share
     // one loopback HTTP origin, credentials are consumed from the launch query, and auth is real.
