@@ -38,8 +38,8 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('npm install --no-audit --no-fund'));
   assert.ok(openLauncher.includes('playwright install chromium'));
   assert.ok(openLauncher.includes('native-renderer-ready'));
-  assert.ok(openLauncher.includes('nativeExportPort='));
-  assert.ok(openLauncher.includes('nativeExportToken='));
+  assert.ok(openLauncher.includes('$ready.clientQuery'));
+  assert.ok(openLauncher.includes('$ready.token'));
   assert.ok(openLauncher.includes('Start-Process'));
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 0, False'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
