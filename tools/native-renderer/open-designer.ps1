@@ -83,7 +83,7 @@ try {
         }
 
         # Use ShellExecute directly for the file URL. Avoid cmd.exe parsing entirely:
-        # query-string ampersands must remain URL data, not CMD command separators.
+        # Query-string ampersands remain URL data and are never parsed as shell syntax.
         Start-Process -FilePath $launchUrl
         Write-Host '设计器已打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
         $service.WaitForExit()
