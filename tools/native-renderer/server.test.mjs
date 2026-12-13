@@ -153,7 +153,7 @@ test('all official page export paths require Chromium and never fall back to htm
   assert.ok(!direct.includes('html2canvas('));
   assert.ok(!batch.includes('html2canvas('));
   assert.ok(!batch.includes('exportElementToPNG('));
-  assert.ok(exporter.includes('请双击项目目录中的“打开设计器.vbs”'));
+  assert.ok(exporter.includes('请关闭当前页面，双击项目根目录中的“打开设计器.vbs”重新启动设计器。'));
   assert.ok(exporter.includes('return { handled: true, success: false }'));
 });
 
@@ -176,5 +176,5 @@ test('configured Chromium export fails closed instead of silently using html2can
   assert.match(exporter, /本机 Chromium 渲染服务未连接或鉴权失败/);
   assert.match(exporter, /已停止导出，未切换到旧版渲染/);
   assert.match(exporter, /pages\.length !== targetPageIds\.length/);
-  assert.match(exporter, /page\.pageId !== targetPageIds\[index\]/);
+  assert.match(exporter, /pageIdMatches:\s*!!page\s*&&\s*actualPageId\s*===\s*expectedPageId/);
 });
