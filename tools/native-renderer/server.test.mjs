@@ -27,6 +27,9 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
   assert.ok(launcher.includes('$env:TMP'));
   assert.doesNotMatch(launcher, /Remove-Item|Clear-Content|Clear-Item|Format-Volume/i);
   assert.ok(launcherCmd.includes('ExecutionPolicy Bypass'));
+  assert.ok(launcherCmd.includes('open-designer.ps1'));
+  assert.doesNotMatch(launcherCmd, /start\.ps1/);
+  assert.doesNotMatch(launcherCmd, /npm start/);
   assert.ok(launcher.includes('Set-Location $rendererRoot'));
   assert.ok(launcher.includes('npm install --no-audit --no-fund'));
   assert.ok(launcher.includes('npm exec -- playwright install chromium'));
@@ -50,6 +53,12 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
   assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
   assert.ok(client.includes("request('/heartbeat'"));
+});
+
+test('all export entry points direct users to the one-click launcher, never manual clientQuery copying', () => {
+  assert.doesNotMatch(exporter, /请先双击 tools\/native-renderer\/start\.cmd 启动本机渲染服务/);
+  assert.match(exporter, /双击项目根目录中的“打开设计器\.vbs”/);
+  assert.match(launcherCmd, /open-designer\.ps1/);
 });
 
 test('native client removes its one-time bearer token from the URL on startup', () => {
