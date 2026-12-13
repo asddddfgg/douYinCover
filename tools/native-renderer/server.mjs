@@ -346,6 +346,16 @@ async function renderBundle(bundle, scale) {
         if (Math.abs(rect.width - 360) > 0.5 || Math.abs(rect.height - 640) > 0.5) {
           throw new Error('页面画布布局尺寸异常：' + p.id + '（实际 ' + rect.width + ' × ' + rect.height + '，预期 360 × 640）。已停止导出，避免截取编辑器界面。');
         }
+        // A narrow viewport can make the editor's fixed side panels overlap the canvas.
+        // Refuse the export if any editor chrome intersects the actual screenshot target.
+        for (const selector of ['.app-header', '.left-rail', '.sidebar-left', '.sidebar-right']) {
+          const chrome = document.querySelector(selector);
+          if (!chrome) continue;
+          const other = chrome.getBoundingClientRect();
+          const overlaps = rect.left < other.right && rect.right > other.left &&
+            rect.top < other.bottom && rect.bottom > other.top;
+          if (overlaps) throw new Error('编辑器界面与画布发生重叠（' + selector + '），已停止导出，避免把工具栏混入 PNG。');
+        }
         if ((p.layers || []).some(layer => layer && layer.type === 'draw')) {
           const doodle = canvas.querySelector('canvas.doodle-canvas');
           if (!doodle || !doodle.width || !doodle.height) throw new Error('涂鸦画布未生成：' + p.id);
