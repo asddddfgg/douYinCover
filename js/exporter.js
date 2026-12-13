@@ -1992,7 +1992,7 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
         return { handled: true, success: false };
     }
     if (!window.NativeExport.isConfigured()) {
-        alert('请先双击 tools/native-renderer/start.cmd 启动本机渲染服务，并使用终端输出的 clientQuery 重新打开当前编辑器页面。');
+        alert('请双击项目目录中的“打开设计器.vbs” 启动本机渲染服务，并使用终端输出的 clientQuery 重新打开当前编辑器页面。');
         return { handled: true, success: false };
     }
     let available = false;
