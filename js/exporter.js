@@ -2076,7 +2076,6 @@ async function _tryNativeExportBatch(targetPageIds, scale, directoryHandle, save
     let successCount = 0;
     let failCount = 0;
     const pages = (result && result.pages) || [];
-    const validPng = value => inspectPng(value).valid;
     const pageDiagnostics = pages.map((page, index) => {
         const png = _inspectNativeExportPng(page && page.data);
         const expectedPageId = targetPageIds[index];
