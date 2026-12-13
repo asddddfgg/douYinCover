@@ -42,7 +42,7 @@ test('Windows launcher keeps npm, Chromium, and temp caches on D drive without c
   assert.ok(!launcher.includes('--prefix'));
 });
 
-test('one-click launcher starts the local service, opens the existing file-based editor, and hides credentials after handoff', () => {
+test('one-click launcher serves the editor on the authenticated loopback origin and hides credentials after handoff', () => {
   assert.ok(openLauncher.includes('Get-Command npm.cmd'));
   assert.ok(openLauncher.includes('$npmCommand.Source install --no-audit --no-fund'));
   assert.ok(openLauncher.includes('$npmCommand.Source exec -- playwright install chromium'));
@@ -59,7 +59,7 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('$service.Kill()'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
-  assert.ok(openLauncher.includes("'http://127.0.0.1:' + [int]$ready.port + '/index.html' + $ready.clientQuery"));
+  assert.ok(openLauncher.includes("'http://127.0.0.1:' + $port + '/index.html' + $ready.clientQuery"));
   assert.ok(openLauncher.includes('nativeExportPort='));
   assert.ok(openLauncher.includes('$port -gt 65535'));
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
