@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $rendererRoot = Join-Path $PSScriptRoot ''
 $cacheRoot = 'D:\douyinCover-cache'
@@ -69,7 +69,7 @@ try {
             throw '本机 Chromium 服务没有返回启动凭证。'
         }
         $ready = $readyLine | ConvertFrom-Json
-        if ($ready.event -ne 'native-renderer-ready' -or -not $ready.port -or -not $ready.token) {
+        if ($ready.event -ne 'native-renderer-ready' -or -not $ready.port -or -not $ready.token -or -not $ready.clientQuery) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '本机 Chromium 服务启动响应无效。'
         }
@@ -77,27 +77,13 @@ try {
         $indexPath = Join-Path $projectRoot 'index.html'
         $fileUrl = ([System.Uri]::new($indexPath)).AbsoluteUri
         $launchUrl = $fileUrl + $ready.clientQuery
-        if ($launchUrl -notmatch '\\?nativeExportPort=\\d+&nativeExportToken=[A-Za-z0-9_-]+
-        $service.WaitForExit()
-    }
-    finally {
-        Pop-Location
-    }
-}
-catch {
-    Add-Type -AssemblyName PresentationFramework -ErrorAction SilentlyContinue
-    [System.Windows.MessageBox]::Show($_.Exception.Message, '抖音封面设计器启动失败', 'OK', 'Error') | Out-Null
-    exit 1
-}
-) {
+        if ($ready.clientQuery -notmatch '^\?nativeExportPort=\d+&nativeExportToken=[A-Fa-f0-9]{64}$') {
             if (-not $service.HasExited) { $service.Kill() }
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
 
-        # Open through cmd.exe's quoted START command. Passing a file:// URL directly
-        # as Start-Process -FilePath can be mishandled by Windows file associations:
-        # the editor opens, but its query string (port/token) may be dropped.
-        # Keep the complete URL inside quotes so the ampersand is not treated as CMD syntax.
+        # Hand the complete file URL to Windows Shell through a quoted START command.
+        # Quoting protects the query-string ampersand from being treated as CMD syntax.
         $quotedLaunchUrl = '"' + $launchUrl.Replace('"', '""') + '"'
         $startCommand = '/d /c start "" ' + $quotedLaunchUrl
         Start-Process -FilePath $env:ComSpec -ArgumentList $startCommand -WindowStyle Hidden
