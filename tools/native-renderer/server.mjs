@@ -73,6 +73,57 @@ async function readJson(req) {
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
+
+const CUSTOM_BACKDROP_MAIN_PROPS = new Set([
+  'background','background-color','background-image','background-size',
+  'background-position','background-repeat','border','border-color',
+  'border-width','border-style','border-radius','box-shadow','clip-path',
+  'filter','outline','outline-color','outline-width','outline-style','mix-blend-mode'
+]);
+const CUSTOM_BACKDROP_PSEUDO_PROPS = new Set([
+  'content','background','background-color','background-image','background-size',
+  'background-position','background-repeat','inset','top','right','bottom','left',
+  'width','height','border','border-color','border-width','border-style',
+  'border-radius','box-shadow','clip-path','opacity','transform','transform-origin'
+]);
+function validateCustomBackdropDeclarations(raw, pseudo = false) {
+  if (typeof raw !== 'string' || raw.length > 5000 || /[{}<>\\]/.test(raw) ||
+      /@import|url\s*\(|expression\s*\(|javascript\s*:|behavior\s*:|var\s*\(/i.test(raw)) return false;
+  const allowed = pseudo ? CUSTOM_BACKDROP_PSEUDO_PROPS : CUSTOM_BACKDROP_MAIN_PROPS;
+  const parts = raw.split(';').map(x => x.trim()).filter(Boolean);
+  if (!parts.length) return false;
+  return parts.every(part => {
+    const i = part.indexOf(':');
+    if (i <= 0) return false;
+    const prop = part.slice(0, i).trim().toLowerCase();
+    const value = part.slice(i + 1).trim();
+    if (!allowed.has(prop) || !value || value.length > 1000) return false;
+    if (prop === 'content' && !/^(?:"[^"<>]*"|'[^'<>]*'|none|normal)$/i.test(value)) return false;
+    return true;
+  });
+}
+function validateCustomBackdropStyles(bundle) {
+  const styles = Array.isArray(bundle.customBackdropStyles) ? bundle.customBackdropStyles : [];
+  const ids = new Set();
+  for (const item of styles) {
+    if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
+        ids.has(item.id) || !validateCustomBackdropDeclarations(item.css, false) ||
+        (item.before && !validateCustomBackdropDeclarations(item.before, true)) ||
+        (item.after && !validateCustomBackdropDeclarations(item.after, true))) {
+      throw Object.assign(new Error('自定义 CSS 底衬资源不安全或格式无效'), { status: 400 });
+    }
+    ids.add(item.id);
+  }
+  for (const page of bundle.pages) {
+    for (const layer of (page.layers || [])) {
+      if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' &&
+          (!layer.backdrop.customStyleId || !ids.has(layer.backdrop.customStyleId))) {
+        throw Object.assign(new Error('项目引用的自定义 CSS 底衬未随导出资源包提供'), { status: 422 });
+      }
+    }
+  }
+}
+
 function validateBundle(bundle) {
   if (!bundle || bundle.version !== 1 || !Array.isArray(bundle.pages) || !bundle.pages.length) {
     throw Object.assign(new Error('无效或空项目 Bundle'), { status: 400 });
@@ -84,6 +135,7 @@ function validateBundle(bundle) {
   if (ids.size !== bundle.pages.length || bundle.pages.some(p => !Array.isArray(p.layers))) {
     throw Object.assign(new Error('页面数据结构无效'), { status: 400 });
   }
+  validateCustomBackdropStyles(bundle);
   return true;
 }
 async function installResources(page, bundle) {
@@ -121,6 +173,17 @@ async function installResources(page, bundle) {
     }));
     await putAll('douyin_backdrops_db', 'backdrops', backdrops, 'id');
     await putAll('douyin_effects_db', 'effects', data.effects || [], 'id');
+    const styleRules = [];
+    for (const item of (data.customBackdropStyles || [])) {
+      const selector = '.layer-backdrop[data-custom-backdrop-style="' + item.id + '"]';
+      styleRules.push(selector + '{' + item.css + '}');
+      if (item.before) styleRules.push(selector + '::before{position:absolute;pointer-events:none;content:"";' + item.before + '}');
+      if (item.after) styleRules.push(selector + '::after{position:absolute;pointer-events:none;content:"";' + item.after + '}');
+    }
+    const customBackdropStyleTag = document.createElement('style');
+    customBackdropStyleTag.id = 'native-export-custom-backdrop-styles';
+    customBackdropStyleTag.textContent = styleRules.join('\n');
+    document.head.appendChild(customBackdropStyleTag);
     // app 初始化时可能已把空特效库载入内存；同步更新运行时缓存，确保自定义特效可被 renderEffectCss 命中。
     window.__effectsCustomListCache = data.effects || [];
     for (const font of (data.fonts || [])) {
@@ -190,6 +253,9 @@ async function renderBundle(bundle, scale) {
       // 避免渲染服务抢先创建一个缺少项目索引的同版本数据库。
       if (!window.AssetRegistry || typeof AssetRegistry.init !== 'function') return false;
       await AssetRegistry.init();
+      if (!window.__backdropWorkshopReady || typeof window.__backdropWorkshopReady.then !== 'function') return false;
+      const backdropWorkshopReady = await window.__backdropWorkshopReady;
+      if (backdropWorkshopReady !== true) throw new Error('自定义底衬工坊初始化失败');
       if (!window.__effectsLibraryReady || typeof window.__effectsLibraryReady.then !== 'function') return false;
       const effectsReady = await window.__effectsLibraryReady;
       if (effectsReady !== true) throw new Error('特效库初始化失败');
@@ -285,6 +351,13 @@ async function renderBundle(bundle, scale) {
             const backdrop = layerEl && layerEl.querySelector('.layer-backdrop');
             if (!backdrop || getComputedStyle(backdrop).backgroundImage === 'none') {
               throw new Error('自定义底衬未进入实际画布：' + layer.id);
+            }
+          }
+          if (layer.backdrop && layer.backdrop.type === 'custom-css') {
+            const backdrop = layerEl && layerEl.querySelector('.layer-backdrop[data-custom-backdrop-style]');
+            const style = backdrop && getComputedStyle(backdrop);
+            if (!backdrop || !style || (style.backgroundImage === 'none' && style.backgroundColor === 'rgba(0, 0, 0, 0)')) {
+              throw new Error('自定义 CSS 底衬未进入实际画布：' + layer.id);
             }
           }
           if (layer.effectClass && typeof renderEffectCss === 'function') {
