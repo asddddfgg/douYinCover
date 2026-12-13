@@ -153,7 +153,7 @@ async function renderBundle(bundle, scale) {
   validateBundle(bundle);
   if (!browser || !browser.isConnected()) browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({
-    viewport: { width: 420, height: 760 },
+    viewport: { width: 1600, height: 1000 },
     deviceScaleFactor: scale,
     serviceWorkers: 'block'
   });
@@ -343,7 +343,9 @@ async function renderBundle(bundle, scale) {
         const canvas = wrapper && wrapper.querySelector('.cover-canvas');
         if (!canvas) throw new Error('页面画布未生成：' + p.id);
         const rect = canvas.getBoundingClientRect();
-        if (!rect.width || !rect.height) throw new Error('页面画布尺寸无效：' + p.id);
+        if (Math.abs(rect.width - 360) > 0.5 || Math.abs(rect.height - 640) > 0.5) {
+          throw new Error('页面画布布局尺寸异常：' + p.id + '（实际 ' + rect.width + ' × ' + rect.height + '，预期 360 × 640）。已停止导出，避免截取编辑器界面。');
+        }
         if ((p.layers || []).some(layer => layer && layer.type === 'draw')) {
           const doodle = canvas.querySelector('canvas.doodle-canvas');
           if (!doodle || !doodle.width || !doodle.height) throw new Error('涂鸦画布未生成：' + p.id);
