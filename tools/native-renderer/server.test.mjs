@@ -133,6 +133,7 @@ test('renderer uses a cryptographically random bearer token', () => {
 test('renderer enforces host, origin, and bounded request size', () => {
   assert.match(source, /allowedHost\(req, port\)/);
   assert.match(source, /allowedOrigin\(req\)/);
+  assert.doesNotMatch(source, /origin === 'null'/, 'opaque file:// origins must not be trusted');
   assert.match(source, /blockedExternalRequests/);
   assert.match(source, /route\.abort\('blockedbyclient'\)/);
   assert.match(source, /MAX_BODY = 96 \* 1024 \* 1024/);
