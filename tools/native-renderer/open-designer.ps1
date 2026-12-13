@@ -95,6 +95,7 @@ try {
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
 
+        # Keep the editor on its existing file:// origin so IndexedDB projects and assets remain available.
         # Resolve a Chromium browser executable and pass the URL as one explicit process argument.
         # ShellExecute on a file:// URL can discard the fragment on some Windows associations.
         $browserCandidates = @(
