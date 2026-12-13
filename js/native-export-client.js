@@ -108,4 +108,14 @@
   };
   // 页面加载时立即把启动参数转入 sessionStorage，并从地址栏移除随机 Token。
   readConfig();
+
+  // 页面打开期间向本机服务发送轻量心跳；页面关闭后服务会在 3 分钟无心跳时自动退出。
+  let heartbeatTimer = null;
+  function startHeartbeat() {
+    if (heartbeatTimer || !isConfigured()) return;
+    const beat = () => request('/heartbeat', { timeout: 4000 }).catch(() => {});
+    beat();
+    heartbeatTimer = w.setInterval(beat, 30000);
+  }
+  startHeartbeat();
 })(window);
