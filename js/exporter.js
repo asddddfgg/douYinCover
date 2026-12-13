@@ -2180,7 +2180,7 @@ async function runExportFromPanel() {
 
     // 先确认服务已连接，再询问保存目录，避免服务未启动时打断用户流程。
     if (!window.NativeExport || typeof window.NativeExport.isConfigured !== 'function' || !window.NativeExport.isConfigured()) {
-        alert('请先双击 tools/native-renderer/start.cmd 启动本机渲染服务，并使用终端输出的 clientQuery 重新打开当前编辑器页面。');
+        alert('本机渲染服务尚未连接。请关闭当前页面，双击项目根目录中的“打开设计器.vbs”，由启动器自动打开已配置的编辑器页面。不要手动启动 start.cmd，也不要复制终端中的 Token。');
         return;
     }
     if (!(await window.NativeExport.available())) {
