@@ -86,17 +86,19 @@ try {
         }
 
         $port = [int]$ready.port
-        $launchUrl = 'http://127.0.0.1:' + $port + '/index.html' + $ready.clientQuery
+        $indexPath = Join-Path $projectRoot 'index.html'
+        $fileUrl = ([System.Uri]::new($indexPath)).AbsoluteUri
+        $launchUrl = $fileUrl + '#' + $ready.clientQuery.TrimStart('?')
         $expectedQuery = "^\?nativeExportPort=$port&nativeExportToken=[A-Fa-f0-9]{64}$"
         if ($port -lt 1 -or $port -gt 65535 -or $ready.clientQuery -notmatch $expectedQuery) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
 
-        # Serve the editor and renderer API from the same loopback origin.
-        # This avoids file:// opaque-origin/CORS behavior while keeping the bearer token one-time.
+        # Keep the editor on its existing file:// origin so IndexedDB projects and assets remain available.
+        # Pass credentials in the URL fragment: it is not sent in HTTP requests and is removed by the client.
         Start-Process -FilePath $launchUrl
-        Write-Host '设计器已通过本机安全连接打开。启动参数已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
+        Write-Host '设计器已在原有本地存储环境中打开。启动凭证已自动传递；关闭设计器页面后，本机服务会在 3 分钟内自动退出。'
         $service.WaitForExit()
     }
     finally {
