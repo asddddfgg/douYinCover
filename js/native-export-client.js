@@ -1,31 +1,35 @@
 /* ============================================================
    native-export-client.js
-   与本机 native-export 服务通信。没有 token 时整体不可用，业务侧走原有导出。
+   与本机 Chromium 服务通信。没有有效 Token 时所有正式导出均停止，不回退旧渲染。
    ============================================================ */
 (function (w) {
   const PORT_KEY = 'douyin_native_export_port';
   const TOKEN_KEY = 'douyin_native_export_token';
-  const sentFontKeys = new Set();
-  const sentAssetKeys = new Set();
-  const sentBackdropKeys = new Set();
-  const sentBgImageKeys = new Set();
 
   function readConfig() {
     const q = new URLSearchParams(w.location.search || '');
-    let port = q.get('nativeExportPort') || '';
-    let token = q.get('nativeExportToken') || '';
+    const hash = new URLSearchParams((w.location.hash || '').replace(/^#/, ''));
+    let port = q.get('nativeExportPort') || hash.get('nativeExportPort') || '';
+    let token = q.get('nativeExportToken') || hash.get('nativeExportToken') || '';
     try {
       if (!port) port = w.sessionStorage.getItem(PORT_KEY) || '';
       if (!token) token = w.sessionStorage.getItem(TOKEN_KEY) || '';
       if (port) w.sessionStorage.setItem(PORT_KEY, port);
       if (token) w.sessionStorage.setItem(TOKEN_KEY, token);
+      // 凭证仅在首次启动时从 URL query/fragment 读取，随后立即移出地址栏。
+      if (q.has('nativeExportPort') || q.has('nativeExportToken') ||
+          hash.has('nativeExportPort') || hash.has('nativeExportToken')) {
+        q.delete('nativeExportPort');
+        q.delete('nativeExportToken');
+        hash.delete('nativeExportPort');
+        hash.delete('nativeExportToken');
+        const cleanQuery = q.toString();
+        const cleanHash = hash.toString();
+        w.history.replaceState(null, '', w.location.pathname +
+          (cleanQuery ? '?' + cleanQuery : '') + (cleanHash ? '#' + cleanHash : ''));
+      }
     } catch (e) {}
     return { port: Number(port) || 0, token: token || '' };
-  }
-
-  function baseUrl() {
-    const cfg = readConfig();
-    return cfg.port ? 'http://127.0.0.1:' + cfg.port : '';
   }
 
   function isConfigured() {
@@ -73,81 +77,17 @@
     }
   }
 
-  function prepareForCache(bundle) {
-    const copy = Object.assign({}, bundle);
-    copy.fonts = (bundle.fonts || []).map(f => {
-      const key = f.cacheKey || (f.assetId + ':' + (f.dataLength || String(f.data || '').length));
-      if (!sentFontKeys.has(key)) return f;
-      return Object.assign({}, f, { data: null, dataLength: f.dataLength || String(f.data || '').length });
-    });
-    copy.assets = (bundle.assets || []).map(a => {
-      if (!a.cacheKey || !sentAssetKeys.has(a.cacheKey)) return a;
-      return Object.assign({}, a, { data: null, dataLength: String(a.data || '').length });
-    });
-    copy.backdrops = (bundle.backdrops || []).map(b => {
-      if (!b.cacheKey || !sentBackdropKeys.has(b.cacheKey)) return b;
-      return Object.assign({}, b, { dataUrl: null, dataLength: String(b.dataUrl || '').length });
-    });
-    copy.backgroundImages = (bundle.backgroundImages || []).map(b => {
-      if (!b.cacheKey || !sentBgImageKeys.has(b.cacheKey)) return b;
-      return Object.assign({}, b, { dataUrl: null, dataLength: String(b.dataUrl || '').length });
-    });
-    if (bundle.background && bundle.background.imageUrl) {
-      const match = copy.backgroundImages.find(x => String(x.customImageId) === String(bundle.background.customImageId));
-      if (match && match.dataUrl === null) {
-        const bg = Object.assign({}, bundle.background, { imageUrl: '' });
-        if (bg.__v2 && bg.__v2.base) bg.__v2 = Object.assign({}, bg.__v2, { base: Object.assign({}, bg.__v2.base, { imageUrl: '' }) });
-        copy.background = bg;
-      }
-    }
-    copy.pages = (bundle.pages || []).map(p => {
-      if (!p || !p.bg || !p.bg.imageUrl) return p;
-      const match = copy.backgroundImages.find(x => String(x.customImageId) === String(p.bg.customImageId));
-      if (!match || match.dataUrl !== null) return p;
-      const bg = Object.assign({}, p.bg, { imageUrl: '' });
-      if (bg.__v2 && bg.__v2.base) bg.__v2 = Object.assign({}, bg.__v2, { base: Object.assign({}, bg.__v2.base, { imageUrl: '' }) });
-      return Object.assign({}, p, { bg });
-    });
-    return copy;
-  }
-
-  function rememberFonts(bundle) {
-    for (const f of (bundle.fonts || [])) {
-      if (!f || !f.data) continue;
-      sentFontKeys.add(f.cacheKey || (f.assetId + ':' + (f.dataLength || String(f.data || '').length)));
-    }
-    for (const a of (bundle.assets || [])) if (a && a.data && a.cacheKey) sentAssetKeys.add(a.cacheKey);
-    for (const b of (bundle.backdrops || [])) if (b && b.dataUrl && b.cacheKey) sentBackdropKeys.add(b.cacheKey);
-    for (const b of (bundle.backgroundImages || [])) if (b && b.dataUrl && b.cacheKey) sentBgImageKeys.add(b.cacheKey);
-  }
-
   async function exportBundle(bundle, options = {}) {
     const scale = Math.max(1, Math.min(3, Number(options.scale) || 2));
-    let body = JSON.stringify({ bundle: prepareForCache(bundle), scale });
-    try {
-      const result = await request('/export', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body,
-        timeout: options.timeout || 240000
-      });
-      rememberFonts(bundle);
-      return result;
-    } catch (e) {
-      // 服务重启后内存字体缓存会丢；自动补发完整字体重试一次。
-      if (e && String(e.code || '').endsWith('_CACHE_MISS')) {
-        body = JSON.stringify({ bundle, scale });
-        const result = await request('/export', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body,
-          timeout: options.timeout || 240000
-        });
-        rememberFonts(bundle);
-        return result;
-      }
-      throw e;
-    }
+    // Chromium 使用隔离的临时 BrowserContext；每次导出都从空资源库开始。
+    // 因此必须发送完整资源，不能复用旧 native 服务的进程内资源缓存协议。
+    const body = JSON.stringify({ bundle, scale });
+    return await request('/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      timeout: options.timeout || 240000
+    });
   }
 
   function base64ToBlob(base64, type = 'image/png') {
@@ -172,4 +112,16 @@
     base64ToBlob,
     readConfig
   };
+  // 页面加载时立即把启动参数转入 sessionStorage，并从地址栏移除随机 Token。
+  readConfig();
+
+  // 页面打开期间向本机服务发送轻量心跳；页面关闭后服务会在 3 分钟无心跳时自动退出。
+  let heartbeatTimer = null;
+  function startHeartbeat() {
+    if (heartbeatTimer || !isConfigured()) return;
+    const beat = () => request('/heartbeat', { timeout: 4000 }).catch(() => {});
+    beat();
+    heartbeatTimer = w.setInterval(beat, 30000);
+  }
+  startHeartbeat();
 })(window);

@@ -1,0 +1,164 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 180000 }, async () => {
+  const serverPath = fileURLToPath(new URL('./server.mjs', import.meta.url));
+  const child = spawn(process.execPath, [serverPath], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const lines = createInterface({ input: child.stdout });
+  const config = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('renderer startup timeout')), 30000);
+    lines.once('line', line => {
+      clearTimeout(timer);
+      try { resolve(JSON.parse(line)); } catch (error) { reject(error); }
+    });
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error('renderer exited before ready: ' + code)));
+  });
+  try {
+    const headers = { Authorization: 'Bearer ' + config.token };
+    const unauthenticated = await fetch('http://127.0.0.1:' + config.port + '/auth-check');
+    assert.equal(unauthenticated.status, 401);
+    const auth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', { headers });
+    assert.equal(auth.status, 200);
+    const fileOriginAuth = await fetch('http://127.0.0.1:' + config.port + '/auth-check', {
+      headers: { ...headers, Origin: 'null' }
+    });
+    assert.equal(fileOriginAuth.status, 200, 'the original file:// editor origin must authenticate with its bearer token');
+
+    // Exercise the exact browser handoff used by open-designer.ps1: preserve the editor's file://
+    // storage origin, pass credentials in the URL fragment, and authenticate to the loopback API.
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const editorUrl = pathToFileURL(fileURLToPath(new URL('../../index.html', import.meta.url))).href +
+        '#nativeExportPort=' + config.port + '&nativeExportToken=' + encodeURIComponent(config.token);
+      await page.goto(editorUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await page.waitForFunction(() => window.NativeExport && typeof window.NativeExport.available === 'function', null, { timeout: 30000 });
+      const connected = await page.evaluate(async () => ({
+        configured: window.NativeExport.isConfigured(),
+        available: await window.NativeExport.available(),
+        query: window.location.search,
+        hash: window.location.hash,
+        protocol: window.location.protocol,
+        origin: window.location.origin
+      }));
+      assert.equal(connected.configured, true);
+      assert.equal(connected.available, true);
+      assert.equal(connected.query, '');
+      assert.equal(connected.hash, '', 'one-time renderer credentials must be removed from the address bar');
+      assert.equal(connected.protocol, 'file:', 'the editor must retain its existing local storage origin');
+
+      const badContext = await browser.newContext();
+      const badPage = await badContext.newPage();
+      await badPage.goto(pathToFileURL(fileURLToPath(new URL('../../index.html', import.meta.url))).href +
+        '#nativeExportPort=' + config.port + '&nativeExportToken=' + '0'.repeat(64),
+        { waitUntil: 'domcontentloaded', timeout: 30000 });
+      await badPage.waitForFunction(() => window.NativeExport && typeof window.NativeExport.available === 'function', null, { timeout: 30000 });
+      const rejected = await badPage.evaluate(() => window.NativeExport.available());
+      assert.equal(rejected, false, 'invalid bearer token must fail the frontend connection check');
+      await badContext.close();
+      await context.close();
+    } finally {
+      await browser.close();
+    }
+    const blocked = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bundle: { version: 1, pages: [{ id: 'bad', layers: [] }], missing: [{ kind: 'font', family: 'MissingFont' }] } })
+    });
+    assert.equal(blocked.status, 422);
+    assert.equal((await blocked.json()).code, 'MISSING_RESOURCE');
+    const payload = {
+        scale: 2,
+        bundle: {
+          version: 1,
+          brand: {
+            palettes: [{ id: 'e2e-brand', name: 'E2E Brand', colors: ['#123456', '#FFFFFF'], bgPresets: [] }],
+            activePaletteId: 'e2e-brand', fonts: [], logos: [],
+            strictMode: false, strictColors: false, strictFonts: false
+          },
+          background: { type: 'image', customImageId: 77, imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', fit: 'cover', scale: 1, positionX: 50, positionY: 50 },
+          pages: [{
+            id: 'e2e-page-1',
+            title: 'Renderer test',
+            layers: [{
+              id: 'e2e-text-1', type: 'text', content: 'Chromium render test',
+              fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
+              bgColor: 'transparent', bold: true, align: 'center',
+              effectClass: 'e2e-custom-glow',
+              backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
+              x: 30, y: 160, width: 300, height: 90, opacity: 1
+            }, {
+              id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
+              assetId: 'e2e-image-asset', stickerType: 'uploaded',
+              x: 120, y: 300, width: 96, height: 96, opacity: 1
+            }, {
+              id: 'e2e-draw-1', type: 'draw', x: 0, y: 0, width: 360, height: 640,
+              rotation: 0, opacity: 1, mode: 'pen', color: '#ff2442', strokeWidth: 12,
+              segments: [{ type: 'free', points: [{ x: 20, y: 30, pressure: 1 }, { x: 180, y: 320, pressure: 1 }, { x: 330, y: 600, pressure: 1 }] }]
+            }]
+          }, {
+            id: 'e2e-page-2',
+            title: 'Renderer test page 2',
+            layers: [{
+              id: 'e2e-text-2', type: 'text', content: 'Second page',
+              fontSize: '28px', fontFamily: 'Arial', color: '#ffcc55',
+              bgColor: 'transparent', bold: false, align: 'center',
+              x: 30, y: 200, width: 300, height: 80, opacity: 1
+            }]
+          }],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
+          effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
+          missing: [], warnings: []
+        }
+      };
+    const response = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(result));
+    assert.equal(result.pages.length, 2);
+    assert.equal(result.hydratedAssetCount, 1, 'assetId-backed layer should hydrate from AssetRegistry before renderCanvas');
+    assert.equal(result.pages[0].pageId, 'e2e-page-1');
+    assert.equal(result.pages[1].pageId, 'e2e-page-2');
+    // The renderer must use a desktop-sized viewport so fixed editor sidebars cannot
+    // collapse/overlap the canvas before the canvas-only locator screenshot.
+    const png = Buffer.from(result.pages[0].data, 'base64');
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.ok(png.length > 1000, 'PNG output should contain rendered content');
+    assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
+    assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
+    assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
+    const invalidFontResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, bundle: { ...payload.bundle, fonts: [{ family: 'BrokenFixtureFont', aliases: [], data: 'data:font/ttf;base64,AAAA' }] } })
+    });
+    const invalidFont = await invalidFontResponse.json();
+    assert.equal(invalidFontResponse.status, 500);
+    assert.match(invalidFont.reason, /字体加载失败/);
+
+    for (const scale of [1, 3]) {
+      const scaledResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, scale })
+      });
+      const scaled = await scaledResponse.json();
+      assert.equal(scaledResponse.status, 200, JSON.stringify(scaled));
+      const scaledPng = Buffer.from(scaled.pages[0].data, 'base64');
+      assert.equal(scaledPng.readUInt32BE(16), 360 * scale);
+      assert.equal(scaledPng.readUInt32BE(20), 640 * scale);
+    }
+  } finally {
+    child.kill('SIGTERM');
+    lines.close();
+  }
+});

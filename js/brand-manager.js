@@ -39,8 +39,9 @@ const BrandManager = {
         activePaletteId: 'palette-default',
         fonts: [],
         logos: [],
-        strictMode: false,
+        strictMode: true,
         strictColors: true,
+        strictColorsConfigured: false,
         strictFonts: false
     },
 
@@ -78,7 +79,10 @@ const BrandManager = {
                         fonts: Array.isArray(saved.fonts) ? saved.fonts : [],
                         logos: Array.isArray(saved.logos) ? saved.logos : [],
                         strictMode: !!saved.strictMode,
-                        strictColors: saved.strictColors !== undefined ? !!saved.strictColors : !!saved.strictMode,
+                        // 旧版本可能保存了默认 false；首次升级时改为默认开启。
+                        // 用户在本版本手动切换后，strictColorsConfigured=true，后续重启尊重其选择。
+                        strictColors: saved.strictColorsConfigured === true ? !!saved.strictColors : true,
+                        strictColorsConfigured: saved.strictColorsConfigured === true,
                         strictFonts: !!saved.strictFonts
                     };
                     // 颜色结构迁移：string → { hex, label }
@@ -245,6 +249,7 @@ const BrandManager = {
             strictCb.checked = !!this.data.strictColors;
             strictCb.addEventListener('change', () => {
                 this.data.strictColors = !!strictCb.checked;
+                this.data.strictColorsConfigured = true;
                 this.data.strictMode = !!strictCb.checked;
                 this.save();
                 this.applyStrictModeToUI();
@@ -1589,14 +1594,21 @@ const BrandManager = {
 window.BrandManager = BrandManager;
 
 document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(() => {
-        try {
-            if (document.getElementById('brand-panel')) {
-                BrandManager.init();
-                console.log('[Brand] BrandManager 初始化完成');
+    // 暴露完整初始化 Promise，供隔离 Chromium 导出器等待品牌数据和下游 UI 同步结束。
+    window.__brandManagerReady = new Promise(resolve => {
+        setTimeout(() => {
+            try {
+                if (document.getElementById('brand-panel')) {
+                    BrandManager.init();
+                    setTimeout(() => resolve(true), 350);
+                    console.log('[Brand] BrandManager 初始化完成');
+                } else {
+                    resolve(true);
+                }
+            } catch (e) {
+                console.error('[Brand] 初始化失败', e);
+                resolve(false);
             }
-        } catch (e) {
-            console.error('[Brand] 初始化失败', e);
-        }
-    }, 500);
+        }, 500);
+    });
 });

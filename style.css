@@ -806,12 +806,9 @@ button, input, select, textarea {
     border-radius: 6px;
     overflow: hidden;
     user-select: none;
-    border: 2px solid transparent;
-    transition: border-color 0.2s;
-}
-
-.canvas-page-wrapper.active-page .cover-canvas {
-    border-color: #ff2442;
+    /* 画布边缘不绘制边框，避免编辑预览和导出图片出现黑/红色框线 */
+    border: 0;
+    transition: none;
 }
 
 .canvas-bg {

@@ -54,7 +54,7 @@
     const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
     const appState = (typeof state !== 'undefined') ? state : w.state;
     const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
-    const pages = cloneJson(pageIds ? allPages.filter(p => pageIds.includes(p.id)) : allPages);
+    const pages = cloneJson(pageIds ? pageIds.map(id => allPages.find(p => p && p.id === id)).filter(Boolean) : allPages);
     const background = cloneJson(appState && appState.background ? appState.background : {});
     const missing = [];
     const warnings = [];
@@ -66,7 +66,7 @@
       for (const layer of (page.layers || [])) {
         if (!layer) continue;
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
-        if (layer.assetId && (!layer.content || /^(blob:|https?:)/i.test(String(layer.content)))) usedAssetIds.add(layer.assetId);
+        if (layer.assetId) usedAssetIds.add(layer.assetId);
         if (!layer.assetId && layer.content && /^blob:/i.test(String(layer.content))) {
           missing.push({ kind: 'asset', assetId: '(blob-url)', reason: '贴纸/图片只有 blob URL，缺少可传输资产' });
         }
