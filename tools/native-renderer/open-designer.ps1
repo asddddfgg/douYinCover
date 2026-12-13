@@ -1,4 +1,4 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $rendererRoot = Join-Path $PSScriptRoot ''
 $cacheRoot = 'D:\douyinCover-cache'
@@ -9,7 +9,7 @@ try {
         throw '未找到 Node.js。请安装 Node.js 20 或更高版本后重试。'
     }
     $nodeVersion = & node --version
-    if ($nodeVersion -notmatch '^v(?<major>\d+)\.' -or [int]$Matches.major -lt 20) {
+    if ($nodeVersion -notmatch '^v([0-9]+)\.' -or [int]$Matches[1] -lt 20) {
         throw "需要 Node.js 20 或更高版本，当前版本：$nodeVersion"
     }
     if (-not (Test-Path 'D:\')) {
