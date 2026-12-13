@@ -173,8 +173,12 @@ async function installResources(page, bundle) {
     }));
     await putAll('douyin_backdrops_db', 'backdrops', backdrops, 'id');
     await putAll('douyin_effects_db', 'effects', data.effects || [], 'id');
-    if (window.CustomBackdropWorkshop && typeof CustomBackdropWorkshop.installExternal === 'function') {
-      CustomBackdropWorkshop.installExternal(data.customBackdropStyles || []);
+    if (!window.CustomBackdropWorkshop || typeof CustomBackdropWorkshop.installExternal !== 'function') {
+      throw new Error('自定义底衬工坊模块未加载');
+    }
+    CustomBackdropWorkshop.installExternal(data.customBackdropStyles || []);
+    for (const item of (data.customBackdropStyles || [])) {
+      if (!CustomBackdropWorkshop.has(item.id)) throw new Error('自定义底衬注册失败：' + item.id);
     }
     const styleRules = [];
     for (const item of (data.customBackdropStyles || [])) {
