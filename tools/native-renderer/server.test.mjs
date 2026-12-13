@@ -48,7 +48,11 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('native-renderer-ready'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
-  assert.ok(openLauncher.includes('Start-Process'));
+  assert.ok(openLauncher.includes('$env:ComSpec'));
+  assert.ok(openLauncher.includes('/d /c start ""'));
+  assert.ok(openLauncher.includes('$quotedLaunchUrl'));
+  assert.ok(openLauncher.includes('nativeExportPort='));
+  assert.ok(openLauncher.includes('Start-Process -FilePath $env:ComSpec'));
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 0, False'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
   assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
