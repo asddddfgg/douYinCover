@@ -173,6 +173,9 @@ async function installResources(page, bundle) {
     }));
     await putAll('douyin_backdrops_db', 'backdrops', backdrops, 'id');
     await putAll('douyin_effects_db', 'effects', data.effects || [], 'id');
+    if (window.CustomBackdropWorkshop && typeof CustomBackdropWorkshop.installExternal === 'function') {
+      CustomBackdropWorkshop.installExternal(data.customBackdropStyles || []);
+    }
     const styleRules = [];
     for (const item of (data.customBackdropStyles || [])) {
       const selector = '.layer-backdrop[data-custom-backdrop-style="' + item.id + '"]';
