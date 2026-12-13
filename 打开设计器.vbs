@@ -19,7 +19,7 @@ If Not fso.FileExists(powershellPath) Then
 End If
 
 shell.CurrentDirectory = projectRoot
-command = Chr(34) & powershellPath & Chr(34) & " -NoLogo -NoProfile -ExecutionPolicy Bypass -File " & Chr(34) & scriptPath & Chr(34)
+command = Chr(34) & powershellPath & Chr(34) & " -NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File " & Chr(34) & scriptPath & Chr(34)
 
 ' Keep the PowerShell console visible so startup errors can be diagnosed.
 shell.Run command, 1, False
