@@ -15,7 +15,7 @@ try {
         throw '未找到 D: 盘。为避免占用 C: 盘，缓存固定放在 D:\douyinCover-cache。'
     }
 
-    foreach ($name in @('npm','browsers','tmp')) {
+    foreach ($name in @('npm','browsers','tmp','logs')) {
         New-Item -ItemType Directory -Force -Path (Join-Path $cacheRoot $name) | Out-Null
     }
     $env:TEMP = Join-Path $cacheRoot 'tmp'
@@ -23,16 +23,34 @@ try {
     $env:npm_config_cache = Join-Path $cacheRoot 'npm'
     $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $cacheRoot 'browsers'
 
+    # Use npm.cmd explicitly: npm.ps1 can be blocked by Windows PowerShell execution policy.
+    $npmCommand = Get-Command npm.cmd -ErrorAction SilentlyContinue
+    if (-not $npmCommand) {
+        throw '找到了 Node.js，但没有找到 npm.cmd。请修复 Node.js/npm 安装（确保 npm.cmd 位于 PATH），然后重试。'
+    }
+
     Push-Location $rendererRoot
     try {
         if (-not (Test-Path (Join-Path $rendererRoot 'node_modules\playwright\package.json'))) {
             Write-Host '首次启动：正在安装 Chromium 渲染依赖…'
-            & npm install --no-audit --no-fund
-            if ($LASTEXITCODE -ne 0) { throw 'Playwright 依赖安装失败。' }
+            $installLog = Join-Path $cacheRoot ('logs\playwright-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+            $installOutput = @(& $npmCommand.Source install --no-audit --no-fund 2>&1 | ForEach-Object { $_.ToString() })
+            $installExitCode = $LASTEXITCODE
+            $installOutput | Set-Content -Path $installLog -Encoding UTF8
+            if ($installExitCode -ne 0) {
+                $details = ($installOutput | Select-Object -Last 12) -join [Environment]::NewLine
+                throw ('Playwright 依赖安装失败（npm exit code: ' + $installExitCode + '）。日志：' + $installLog + [Environment]::NewLine + '最后输出：' + [Environment]::NewLine + $details)
+            }
         }
         Write-Host '正在检查 Chromium…'
-        & npm exec -- playwright install chromium
-        if ($LASTEXITCODE -ne 0) { throw 'Chromium 检查/安装失败。' }
+        $chromiumLog = Join-Path $cacheRoot ('logs\chromium-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+        $chromiumOutput = @(& $npmCommand.Source exec -- playwright install chromium 2>&1 | ForEach-Object { $_.ToString() })
+        $chromiumExitCode = $LASTEXITCODE
+        $chromiumOutput | Set-Content -Path $chromiumLog -Encoding UTF8
+        if ($chromiumExitCode -ne 0) {
+            $details = ($chromiumOutput | Select-Object -Last 12) -join [Environment]::NewLine
+            throw ('Chromium 检查/安装失败（npm exit code: ' + $chromiumExitCode + '）。日志：' + $chromiumLog + [Environment]::NewLine + '最后输出：' + [Environment]::NewLine + $details)
+        }
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = (Get-Command node).Source
