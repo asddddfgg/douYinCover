@@ -29,8 +29,8 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     });
     assert.equal(fileOriginAuth.status, 200, 'the original file:// editor origin must authenticate with its bearer token');
 
-    // Exercise the exact browser handoff used by open-designer.ps1: editor and API share
-    // one loopback HTTP origin, credentials are consumed from the launch query, and auth is real.
+    // Exercise the exact browser handoff used by open-designer.ps1: preserve the editor's file://
+    // storage origin, pass credentials in the URL fragment, and authenticate to the loopback API.
     const browser = await chromium.launch({ headless: true });
     try {
       const context = await browser.newContext();
