@@ -56,7 +56,7 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('nativeExportPort='));
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
   assert.doesNotMatch(openLauncher, /ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
-  assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 0, False'));
+  assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 1, False'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
   assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
   assert.ok(client.includes("request('/heartbeat'"));
