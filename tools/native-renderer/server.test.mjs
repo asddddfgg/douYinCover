@@ -61,7 +61,7 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('$ready.token'));
   assert.ok(openLauncher.includes("'http://127.0.0.1:' + [int]$ready.port + '/index.html' + $ready.clientQuery"));
   assert.ok(openLauncher.includes('nativeExportPort='));
-  assert.ok(openLauncher.includes('[int]$ready.port -gt 65535'));
+  assert.ok(openLauncher.includes('$port -gt 65535'));
   assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
   assert.ok(openLauncher.includes('same loopback origin'));
   assert.doesNotMatch(openLauncher, /\$fileUrl|ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
