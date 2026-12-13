@@ -39,7 +39,7 @@ const BrandManager = {
         activePaletteId: 'palette-default',
         fonts: [],
         logos: [],
-        strictMode: false,
+        strictMode: true,
         strictColors: true,
         strictFonts: false
     },
