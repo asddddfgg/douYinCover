@@ -90,8 +90,26 @@
         tag.textContent = records.map(item => ruleFor(item,
             '.layer-backdrop[data-custom-backdrop-style="' + item.id + '"]')).join('\n');
     }
+    function sanitizeStoredRecord(item) {
+        if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
+        try {
+            return {
+                id: item.id, format: FORMAT, version: VERSION,
+                name: cleanName(item.name),
+                css: normalizeDeclarations(item.css, false),
+                before: item.before ? normalizeDeclarations(item.before, true) : '',
+                after: item.after ? normalizeDeclarations(item.after, true) : '',
+                createdAt: Number(item.createdAt) || Date.now(),
+                updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+            };
+        } catch (e) {
+            console.warn('[BackdropWorkshop] 已隔离无效的本地底衬记录', item && item.id, e.message);
+            return null;
+        }
+    }
     async function load() {
-        records = await CustomBackdropStyleDB.getAll();
+        const stored = await CustomBackdropStyleDB.getAll();
+        records = stored.map(sanitizeStoredRecord).filter(Boolean);
         records.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
         ensureStyleTag();
         return records;
@@ -300,7 +318,7 @@
             id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
         })),
         installExternal: items => {
-            records = Array.isArray(items) ? items.slice() : [];
+            records = (Array.isArray(items) ? items : []).map(sanitizeStoredRecord).filter(Boolean);
             ensureStyleTag();
         }
     };
