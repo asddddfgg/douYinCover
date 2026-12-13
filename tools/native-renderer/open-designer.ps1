@@ -86,7 +86,8 @@ try {
         }
 
         $launchUrl = 'http://127.0.0.1:' + [int]$ready.port + '/index.html' + $ready.clientQuery
-        if ($ready.clientQuery -notmatch '^\?nativeExportPort=\d+&nativeExportToken=[A-Fa-f0-9]{64}
+        $expectedQuery = '^\?nativeExportPort=' + [int]$ready.port + '&nativeExportToken=[A-Fa-f0-9]{64}$'
+        if ([int]$ready.port -lt 1 -or [int]$ready.port -gt 65535 -or $ready.clientQuery -notmatch $expectedQuery) {
             if (-not $service.HasExited) { $service.Kill() }
             throw '启动参数格式无效，已停止打开未配置的编辑器页面。'
         }
