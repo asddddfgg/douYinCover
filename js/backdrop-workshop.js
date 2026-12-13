@@ -318,7 +318,8 @@
             id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
         })),
         installExternal: items => {
-            records = (Array.isArray(items) ? items : []).map(sanitizeStoredRecord).filter(Boolean);
+            records = (Array.isArray(items) ? items : []).filter(item =>
+                item && typeof item.id === 'string' && /^bcs-[a-z0-9-]{8,80}$/i.test(item.id));
             ensureStyleTag();
         }
     };
