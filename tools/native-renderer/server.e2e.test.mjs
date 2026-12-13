@@ -128,6 +128,8 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(result.hydratedAssetCount, 1, 'assetId-backed layer should hydrate from AssetRegistry before renderCanvas');
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
     assert.equal(result.pages[1].pageId, 'e2e-page-2');
+    // The renderer must use a desktop-sized viewport so fixed editor sidebars cannot
+    // collapse/overlap the canvas before the canvas-only locator screenshot.
     const png = Buffer.from(result.pages[0].data, 'base64');
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.ok(png.length > 1000, 'PNG output should contain rendered content');
