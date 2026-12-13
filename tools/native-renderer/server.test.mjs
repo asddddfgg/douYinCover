@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
 
 const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
 const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
@@ -48,11 +52,10 @@ test('one-click launcher starts the local service, opens the existing file-based
   assert.ok(openLauncher.includes('native-renderer-ready'));
   assert.ok(openLauncher.includes('$ready.clientQuery'));
   assert.ok(openLauncher.includes('$ready.token'));
-  assert.ok(openLauncher.includes('$env:ComSpec'));
-  assert.ok(openLauncher.includes('/d /c start ""'));
-  assert.ok(openLauncher.includes('$quotedLaunchUrl'));
+  assert.ok(openLauncher.includes('$launchUrl = $fileUrl + $ready.clientQuery'));
   assert.ok(openLauncher.includes('nativeExportPort='));
-  assert.ok(openLauncher.includes('Start-Process -FilePath $env:ComSpec'));
+  assert.ok(openLauncher.includes('Start-Process -FilePath $launchUrl'));
+  assert.doesNotMatch(openLauncher, /ComSpec|cmd\.exe|startCommand|quotedLaunchUrl/);
   assert.ok(openLauncherVbs.includes('Run') && openLauncherVbs.includes(', 0, False'));
   assert.ok(source.includes("url.pathname === '/heartbeat'"));
   assert.ok(source.includes('IDLE_SHUTDOWN_MS = 180000'));
@@ -69,6 +72,37 @@ test('native client removes its one-time bearer token from the URL on startup', 
   assert.ok(client.includes('q.delete(\'nativeExportToken\')'));
   assert.ok(client.includes('readConfig();'));
   assert.ok(client.includes('})(window);'));
+});
+
+
+test('Chromium reads renderer credentials from a real file URL query and stores them before cleaning the address', async () => {
+  const tempRoot = await mkdtemp(path.join(os.tmpdir(), 'douyin-native-url-'));
+  const htmlPath = path.join(tempRoot, 'handoff-test.html');
+  const clientUrl = new URL('../../js/native-export-client.js', import.meta.url).href;
+  const token = 'a'.repeat(64);
+  const port = '45678';
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(htmlPath, '<!doctype html><html><head></head><body><script src="' + clientUrl + '"></script></body></html>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(htmlPath).href + '?nativeExportPort=' + port + '&nativeExportToken=' + token);
+    const result = await page.evaluate(() => ({
+      configured: window.NativeExport.isConfigured(),
+      config: window.NativeExport.readConfig(),
+      search: window.location.search,
+      storedPort: window.sessionStorage.getItem('douyin_native_export_port'),
+      storedToken: window.sessionStorage.getItem('douyin_native_export_token')
+    }));
+    assert.equal(result.configured, true);
+    assert.equal(result.config.port, Number(port));
+    assert.equal(result.config.token, token);
+    assert.equal(result.search, '');
+    assert.equal(result.storedPort, port);
+    assert.equal(result.storedToken, token);
+  } finally {
+    await browser.close();
+    await rm(tempRoot, { recursive: true, force: true });
+  }
 });
 
 test('renderer redacts data and blob URLs from returned diagnostics', () => {
