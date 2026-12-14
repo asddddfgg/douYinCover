@@ -318,7 +318,9 @@
     loadApiConfig: loadApiConfig,
     getApiConfig: getApiConfig,
     saveApiConfig: saveApiConfig,
-    clearApiConfig: clearApiConfig,\n    hasLegacyApiKey: hasLegacyApiKey,\n    clearLegacyApiKey: clearLegacyApiKey,
+    clearApiConfig: clearApiConfig,
+    hasLegacyApiKey: hasLegacyApiKey,
+    clearLegacyApiKey: clearLegacyApiKey,
     hasApiKey: hasApiKey,
     callApi: callApi,
     testApiKey: testApiKey
