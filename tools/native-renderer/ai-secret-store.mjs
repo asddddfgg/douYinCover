@@ -37,6 +37,8 @@ function runDpapi(mode, input, options = {}) {
     const stdout = [];
     const stderr = [];
     let size = 0;
+    const killTimer = setTimeout(() => child.kill(), 15000);
+    child.stdin.on('error', () => {});
     child.stdout.on('data', chunk => {
       size += chunk.length;
       if (size > 2 * 1024 * 1024) child.kill();
@@ -47,6 +49,7 @@ function runDpapi(mode, input, options = {}) {
     });
     child.on('error', () => reject(new Error('Windows DPAPI 服务不可用')));
     child.on('close', code => {
+      clearTimeout(killTimer);
       if (code !== 0) return reject(new Error('Windows DPAPI 加密操作失败'));
       const output = Buffer.concat(stdout).toString('utf8').trim();
       if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(output)) {

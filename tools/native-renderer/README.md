@@ -50,3 +50,13 @@ Pop-Location
 - `POST /export`：提交现有 `buildNativeExportBundle()` 生成的 Bundle 和 `scale`（1–3），返回逐页 PNG 的 Base64。
 
 服务严格检查 Host、仅绑定回环地址、要求 Bearer Token、限制请求体 96 MiB，并拒绝 Bundle 中已知缺失的资源。所有正式单页和批量导出入口均强制使用 Chromium；未启动或鉴权失败时会停止导出，不会回退到 html2canvas。当前仍处于功能分支验证阶段，尚未在用户本机实测。
+
+
+## DeepSeek API 本机密钥保护（P0-01）
+
+- API Key 由本机 Node 服务接收，使用 Windows DPAPI CurrentUser 加密后保存到 `%LOCALAPPDATA%\\DouyinCover\\secrets\\deepseek.dpapi.json`。
+- 浏览器只读取是否已配置、模型名和输出预算；不会读取、回填或持久化明文 API Key。
+- AI 请求由仅监听 `127.0.0.1` 的本机服务转发到固定的 DeepSeek 官方 Chat Completions 地址，浏览器不再直接携带 Key 请求外网。
+- 旧版 `localStorage` Key 仅在本机服务确认保存成功后才会清除；服务不可用或加密失败时保留旧值，不做破坏性迁移。
+- DPAPI 密文绑定当前 Windows 用户；更换 Windows 用户或系统配置文件后不能直接解密。必要时需重新配置 API Key。
+- 运行回归测试：在本目录执行 `npm test`。DPAPI 的真实加解密仍需在 Windows 用户会话下验证；自动化测试使用可控替身验证存储与迁移逻辑。
