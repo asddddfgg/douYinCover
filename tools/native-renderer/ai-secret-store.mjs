@@ -76,7 +76,10 @@ export function createAiSecretStore(options = {}) {
       if (error && error.code === 'ENOENT') return null;
       throw new Error('本机 AI 密钥文件无法读取或格式损坏');
     }
-    if (!record || record.version !== 1 || typeof record.ciphertext !== 'string' ||
+    if (!record || record.version !== 1 || record.protection !== 'Windows-DPAPI-CurrentUser' ||
+        typeof record.model !== 'string' || !/^[A-Za-z0-9._:-]{1,100}$/.test(record.model) ||
+        !Number.isInteger(record.maxOutputTokens) || record.maxOutputTokens < 1024 || record.maxOutputTokens > 131072 ||
+        typeof record.ciphertext !== 'string' ||
         !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(record.ciphertext)) {
       throw new Error('本机 AI 密钥文件格式无效，未执行覆盖');
     }

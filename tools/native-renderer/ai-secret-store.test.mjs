@@ -63,3 +63,19 @@ test('corrupt encrypted record fails closed without silently replacing it', asyn
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('tampered metadata is rejected before it can select an upstream model', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(filePath, JSON.stringify({
+    version: 1, protection: 'Windows-DPAPI-CurrentUser', ciphertext: 'YWJjZA==',
+    model: 'https://attacker.invalid', maxOutputTokens: 4096
+  }));
+  const store = createAiSecretStore({ filePath, transform: async (_mode, data) => data });
+  try {
+    await assert.rejects(store.status(), /格式无效/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
