@@ -282,6 +282,12 @@ test('PNG response validation accepts valid PNG Base64 with trailing padding', (
   assert.equal(inspect(validPng).valid, true, JSON.stringify(inspect(validPng)));
 });
 
+test('AI chat reads its model settings and API key from one secret-store snapshot', () => {
+  assert.ok(source.includes('const config = await aiSecrets.getCredentials()'));
+  assert.ok(source.includes('apiKey = config.apiKey'));
+  assert.doesNotMatch(source, /const config = await aiSecrets\.status\(\)[\\s\\S]{0,180}aiSecrets\.getKey\(\)/);
+});
+
 test('AI API routes are authenticated, bounded, and use only the fixed DeepSeek endpoint', () => {
   assert.ok(source.includes("url.pathname === '/ai/config'"));
   assert.ok(source.includes("url.pathname === '/ai/chat'"));
