@@ -50,6 +50,33 @@ test('invalid replacement key does not overwrite the existing encrypted record',
   }
 });
 
+test('valid key rotation atomically replaces the encrypted record', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const prefix = Buffer.from('encrypted:');
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => mode === 'protect'
+      ? Buffer.concat([prefix, data])
+      : data.subarray(prefix.length)
+  });
+  try {
+    await store.save('old-secret-value', 'deepseek-chat', 4096);
+    const oldRecord = await readFile(filePath, 'utf8');
+    await store.save('new-secret-value', 'deepseek-flash', 8192);
+    const newRecord = await readFile(filePath, 'utf8');
+    assert.notEqual(newRecord, oldRecord);
+    assert.equal(newRecord.includes('old-secret-value'), false);
+    assert.equal(newRecord.includes('new-secret-value'), false);
+    assert.equal(await store.getKey(), 'new-secret-value');
+    assert.deepEqual(await store.status(), {
+      configured: true, model: 'deepseek-flash', maxOutputTokens: 8192
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('corrupt encrypted record fails closed without silently replacing it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
