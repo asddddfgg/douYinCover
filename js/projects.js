@@ -734,7 +734,7 @@ const ProjectManager = (function () {
         if (btnNew) btnNew.addEventListener('click', newProject);
 
                 const lastId = localStorage.getItem(AUTOSAVE_KEY);
-        if (lastId) restoreLastProject(lastId);
+        if (lastId) setTimeout(() => restoreLastProject(lastId), 0);
         updateProjectTitleUI();
 
         document.addEventListener('visibilitychange', () => {
