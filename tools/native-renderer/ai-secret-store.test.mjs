@@ -79,3 +79,19 @@ test('tampered metadata is rejected before it can select an upstream model', asy
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('Windows DPAPI CurrentUser encrypt/decrypt round trip', { skip: process.platform !== 'win32' }, async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-dpapi-live-'));
+  const filePath = path.join(dir, 'temporary-secret.dpapi.json');
+  const store = createAiSecretStore({ filePath });
+  try {
+    await store.save('temporary-dpapi-roundtrip-test-key', 'deepseek-flash', 4096);
+    assert.equal((await store.status()).configured, true);
+    assert.equal(await store.getKey(), 'temporary-dpapi-roundtrip-test-key');
+    const disk = await readFile(filePath, 'utf8');
+    assert.equal(disk.includes('temporary-dpapi-roundtrip-test-key'), false);
+  } finally {
+    await store.clear();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
