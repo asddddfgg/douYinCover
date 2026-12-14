@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 const source = await readFile(new URL('./server.mjs', import.meta.url), 'utf8');
+const diagnosticSanitizer = await readFile(new URL('./diagnostic-sanitizer.mjs', import.meta.url), 'utf8');
 const exporter = await readFile(new URL('../../js/exporter.js', import.meta.url), 'utf8');
 const effects = await readFile(new URL('../../js/effects.js', import.meta.url), 'utf8');
 const bundle = await readFile(new URL('../../js/native-export-bundle.js', import.meta.url), 'utf8');
@@ -124,11 +125,12 @@ test('Chromium reads renderer credentials from a real file URL fragment and stor
   }
 });
 
-test('renderer redacts data and blob URLs from returned diagnostics', () => {
-  assert.match(source, /function sanitizeDiagnostic/);
-  assert.ok(source.includes("'data:[redacted]'"));
-  assert.ok(source.includes("'blob:[redacted]'"));
-  assert.match(source, /sanitizeDiagnostic\(error\.message/);
+test('renderer redacts known API keys and data/blob URLs from returned diagnostics', () => {
+  assert.ok(source.includes("import { sanitizeDiagnostic } from './diagnostic-sanitizer.mjs';"));
+  assert.ok(diagnosticSanitizer.includes("'data:[redacted]'"));
+  assert.ok(diagnosticSanitizer.includes("'blob:[redacted]'"));
+  assert.ok(source.includes("sanitizeDiagnostic(error.message || 'AI 配置操作失败', [submittedApiKey])"));
+  assert.ok(source.includes("sanitizeDiagnostic(error.message || 'AI 请求失败', [apiKey])"));
 });
 test('renderer uses a cryptographically random bearer token', () => {
   assert.match(source, /crypto\.randomBytes\(32\)/);
