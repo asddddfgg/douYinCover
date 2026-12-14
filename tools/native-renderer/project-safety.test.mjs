@@ -135,3 +135,22 @@ test('opening a project checks all referenced resources before prompting or muta
   assert.match(openProject, /目标项目存在缺失素材或字体/);
   assert.match(openProject, /资源检查失败，已阻止切换/);
 });
+
+test('startup auto-restore waits for resource modules and preflights the saved project before changing canvas state', () => {
+  const restoreStart = source.indexOf('    async function restoreLastProject(lastId) {');
+  const initStart = source.indexOf('    function init() {', restoreStart);
+  const restore = source.slice(restoreStart, initStart);
+  assert.ok(restoreStart >= 0 && initStart > restoreStart);
+  assert.match(restore, /window\.__stickersModuleReady/);
+  assert.match(restore, /window\.__effectsLibraryReady/);
+  assert.match(restore, /window\.__fontManagerReady/);
+  assert.match(restore, /window\.__brandManagerReady/);
+  assert.match(restore, /await Promise\.all\(readiness\)/);
+  assert.match(restore, /window\.buildNativeExportBundle/);
+  assert.match(restore, /if \(resourceCheck\.missing\.length\)/);
+  assert.ok(restore.indexOf('window.buildNativeExportBundle') < restore.indexOf('state.background = normalizeBackground(snapshot.background)'));
+  assert.match(restore, /原项目数据未删除/);
+  assert.match(restore, /state\.pages = rollback\.pages/);
+  assert.match(restore, /currentProjectId = rollback\.currentProjectId/);
+  assert.match(restore, /finally \{\s*suspendAutosave = false/);
+});
