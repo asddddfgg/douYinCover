@@ -603,6 +603,86 @@ const ProjectManager = (function () {
         });
     }
 
+    async function restoreLastProject(lastId) {
+        try {
+            // 自动恢复必须等到资源库、特效、字体和品牌数据完成启动读取。
+            const readiness = [
+                window.__stickersModuleReady,
+                window.__effectsLibraryReady,
+                window.__fontManagerReady,
+                window.__brandManagerReady
+            ];
+            if (readiness.some(item => !item || typeof item.then !== 'function')) {
+                throw new Error('启动资源模块尚未全部就绪，已跳过自动恢复');
+            }
+            const readyResults = await Promise.all(readiness);
+            if (readyResults.some(result => result === false)) {
+                throw new Error('启动资源模块初始化失败，已跳过自动恢复');
+            }
+
+            const proj = await ProjectDB.get(lastId);
+            if (!proj) return;
+            if (!proj.data || !Array.isArray(proj.data.pages) || !proj.data.pages.length || !proj.data.background) {
+                throw new Error('项目数据结构不完整');
+            }
+            if (typeof window.buildNativeExportBundle !== 'function') {
+                throw new Error('资源完整性检查模块未就绪');
+            }
+            const snapshot = {
+                pages: JSON.parse(JSON.stringify(proj.data.pages)),
+                background: JSON.parse(JSON.stringify(proj.data.background)),
+                currentPageId: proj.data.currentPageId,
+                guides: JSON.parse(JSON.stringify(proj.data.guides || [])),
+                snapEnabled: proj.data.snapEnabled !== false
+            };
+            const resourceCheck = await window.buildNativeExportBundle({
+                stateSnapshot: snapshot,
+                projectId: proj.id,
+                projectName: proj.name,
+                brandSnapshot: window.BrandManager && BrandManager.data
+                    ? JSON.parse(JSON.stringify(BrandManager.data))
+                    : null
+            });
+            if (!resourceCheck || !Array.isArray(resourceCheck.missing)) {
+                throw new Error('资源完整性检查未返回有效结果');
+            }
+            if (resourceCheck.missing.length) {
+                const details = resourceCheck.missing.slice(0, 8).map(item =>
+                    (item.kind || '资源') + '：' + (item.family || item.assetId || item.customId || item.styleId || item.effectId || '') +
+                    (item.reason ? '（' + item.reason + '）' : '')
+                ).join('\\n');
+                const more = resourceCheck.missing.length > 8 ? '\\n……另有 ' + (resourceCheck.missing.length - 8) + ' 项' : '';
+                alert('上次项目存在缺失素材或字体，已阻止自动恢复。原项目数据未删除，仍可通过项目管理检查或修复。\\n\\n' + details + more);
+                return;
+            }
+
+            suspendAutosave = true;
+            try {
+                state.background = normalizeBackground(snapshot.background);
+                state.pages = snapshot.pages;
+                state.currentPageId = snapshot.currentPageId || state.pages[0]?.id;
+                state.guides = snapshot.guides;
+                state.snapEnabled = snapshot.snapEnabled;
+                state.selectedLayerIds = [];
+                state.selectedLayerId = null;
+                state.editingLayerId = null;
+                state.history.stack = [];
+                state.history.pointer = -1;
+                state.history.record();
+                if (typeof renderAll === 'function') renderAll();
+                if (window.Guides) Guides.renderGuides();
+                currentProjectId = proj.id;
+                currentProjectName = proj.name;
+                updateProjectTitleUI();
+            } finally {
+                suspendAutosave = false;
+            }
+        } catch (error) {
+            console.warn('启动自动恢复已安全跳过：', error);
+            showProjectToast('上次项目未自动恢复：' + (error && error.message ? error.message : error) + '。原项目数据仍保留。');
+        }
+    }
+
     function init() {
         hookStateChange();
 
@@ -626,38 +706,7 @@ const ProjectManager = (function () {
         if (btnNew) btnNew.addEventListener('click', newProject);
 
                 const lastId = localStorage.getItem(AUTOSAVE_KEY);
-        if (lastId) {
-            ProjectDB.get(lastId).then(proj => {
-                if (!proj) return;
-                // ✅ 关键修复：读取项目后必须真正把数据载入 state（不只是记 id/名字）
-                currentProjectId = proj.id;
-                currentProjectName = proj.name;
-                localStorage.setItem(AUTOSAVE_KEY, proj.id);
-
-                if (proj.data) {
-                    suspendAutosave = true;
-                    try {
-                        state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-                        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
-                        state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
-                        state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
-                        state.snapEnabled = proj.data.snapEnabled !== false;
-                        state.selectedLayerIds = [];
-                        state.selectedLayerId = null;
-                        state.editingLayerId = null;
-                        state.history.stack = [];
-                        state.history.pointer = -1;
-                        state.history.record();
-                    } catch (err) {
-                        console.warn('启动加载项目失败:', err);
-                    }
-                    if (typeof renderAll === 'function') renderAll();
-                    if (window.Guides) Guides.renderGuides();
-                    setTimeout(() => { suspendAutosave = false; }, 500);
-                }
-                updateProjectTitleUI();
-            }).catch(() => {});
-        }
+        if (lastId) restoreLastProject(lastId);
         updateProjectTitleUI();
 
         document.addEventListener('visibilitychange', () => {
