@@ -128,7 +128,7 @@ const AiImportUI = (function () {
             '        <button id="ai-api-test" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">测试</button>',
             '        <button id="ai-api-delete" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">删除</button>',
             '      </div>',
-            '      <div id="ai-api-status" style="font-size:10px;color:#6e7681;line-height:1.4;">未保存 API Key</div>',
+            '      <div id="ai-api-status" style="font-size:10px;color:#6e7681;line-height:1.4;">未保存 API Key</div>',\n            '      <button id="ai-api-clear-legacy" class="btn" style="display:none;width:100%;justify-content:center;font-size:10px;height:24px;margin-top:5px;">清除旧版浏览器明文 Key</button>',
             '    </div>',
             '    <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#8b949e;cursor:pointer;margin-bottom:6px;">',
             '      <input type="checkbox" id="ai-append-mode" style="accent-color:#ff2442;cursor:pointer;"> 加到现有封面后面（不覆盖）',
@@ -1350,6 +1350,19 @@ const AiImportUI = (function () {
         }
     }
 
+    async function clearLegacyBrowserApiKey() {
+        if (!window.AiSources || !AiSources.loadApiConfig().configured ||
+            !AiSources.hasLegacyApiKey()) return;
+        if (!window.confirm('这会仅删除浏览器中遗留的旧版明文 API Key，不会删除本机 DPAPI 加密配置。请先确认本机加密 Key 已测试可用。继续吗？')) return;
+        const result = AiSources.clearLegacyApiKey();
+        if (!result.ok) {
+            setApiStatus('旧版浏览器 Key 清理失败；原数据可能仍保留。', 'error');
+            return;
+        }
+        await refreshApiUi();
+        showResult('已清除旧版浏览器明文 Key；本机 DPAPI 配置未改变。', 'ok');
+    }
+
     async function deleteApiKey() {
         if (!window.AiSources) return;
         if (!window.confirm('确定删除本机加密保存的 DeepSeek API Key？此操作不会影响项目和素材。')) return;
@@ -2021,7 +2034,7 @@ const AiImportUI = (function () {
         bind('ai-web-reset', resetWebSources);
         bind('ai-api-save', saveApiKey);
         bind('ai-api-test', testApiKey);
-        bind('ai-api-delete', deleteApiKey);
+        bind('ai-api-delete', deleteApiKey);\n        bind('ai-api-clear-legacy', clearLegacyBrowserApiKey);
         const modelSelect = document.getElementById('ai-api-model');
         const customModel = document.getElementById('ai-api-model-custom');
         if (modelSelect && customModel && !modelSelect.dataset.bound) {
