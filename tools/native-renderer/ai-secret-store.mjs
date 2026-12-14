@@ -117,7 +117,7 @@ export function createAiSecretStore(options = {}) {
       try {
         const clear = await transform('unprotect', Buffer.from(record.ciphertext, 'base64'));
         const apiKey = clear.toString('utf8');
-        if (!apiKey || apiKey.length > 512 || /[\\r\\n]/.test(apiKey)) throw new Error('invalid');
+        if (!apiKey || apiKey.length > 512 || /[\r\n]/.test(apiKey)) throw new Error('invalid');
         return {
           configured: true,
           model: record.model,
