@@ -162,7 +162,7 @@ const ProjectManager = (function () {
 
 
     async function save(silent = false) {
-        if (!state) return;
+        if (!state) return false;
         const thumb = await captureThumbnail();
         const now = Date.now();
         if (!currentProjectId) currentProjectId = 'proj-' + now;
@@ -177,23 +177,66 @@ const ProjectManager = (function () {
         };
         await ProjectDB.put(record);
         isDirty = false;
-        localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
+        try {
+            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
+        } catch (storageError) {
+            showProjectToast('项目数据已保存，但自动恢复标记写入失败；请稍后另存备份。');
+        }
         updateProjectTitleUI();
         if (!silent) showProjectToast('项目已保存 ✓');
+        return true;
     }
 
     async function saveAs() {
-        const name = prompt('请输入新项目名称：', currentProjectName + ' 副本');
-        if (!name) return;
-        currentProjectId = 'proj-' + Date.now();
-        currentProjectName = name.trim();
-        await save();
+        const rawName = prompt('请输入新项目名称：', currentProjectName + ' 副本');
+        if (rawName == null || !rawName.trim()) return false;
+        const name = rawName.trim();
+        const newId = 'proj-' + Date.now();
+        try {
+            const thumb = await captureThumbnail();
+            const now = Date.now();
+            const record = {
+                id: newId,
+                name: name,
+                thumbnail: thumb,
+                updatedAt: now,
+                createdAt: now,
+                data: serializeState()
+            };
+            // 先完整写入新记录；写入失败时当前项目 ID/名称完全不变。
+            await ProjectDB.put(record);
+        } catch (error) {
+            showProjectToast('另存失败，当前项目未切换：' + (error && error.message ? error.message : error));
+            return false;
+        }
+        currentProjectId = newId;
+        currentProjectName = name;
+        isDirty = false;
+        try {
+            localStorage.setItem(AUTOSAVE_KEY, newId);
+        } catch (storageError) {
+            showProjectToast('副本已保存，但自动恢复标记写入失败；请从项目列表打开副本。');
+        }
+        updateProjectTitleUI();
+        showProjectToast('已另存为新项目 ✓');
+        return true;
     }
 
     async function newProject() {
         const ok = confirm('新建项目会先保存当前项目，然后清空画布开始新项目。是否继续？');
-        if (!ok) return;
-        if (isDirty) await save(true);
+        if (!ok) return false;
+        if (isDirty) {
+            try {
+                const saved = await save(true);
+                if (saved !== true) {
+                    showProjectToast('当前项目未能确认保存，已取消新建；原画布保持不变。');
+                    return false;
+                }
+            } catch (error) {
+                showProjectToast('保存失败，已取消新建；原画布保持不变：' + (error && error.message ? error.message : error));
+                return false;
+            }
+        }
         currentProjectId = null;
         currentProjectName = '未命名项目';
 
@@ -224,39 +267,66 @@ const ProjectManager = (function () {
         if (typeof renderAll === 'function') renderAll();
         updateProjectTitleUI();
         showProjectToast('已新建项目');
+        return true;
     }
 
     async function openProject(id) {
         const proj = await ProjectDB.get(id);
-        if (!proj) return;
+        if (!proj) return false;
         if (isDirty) {
-            const ok = confirm('当前项目有未保存修改，是否先保存？');
-            if (ok) await save(true);
+            const saveFirst = confirm('当前项目有未保存修改。\n确定：先保存并切换。\n取消：进入下一步，选择是否放弃修改。');
+            if (saveFirst) {
+                try {
+                    const saved = await save(true);
+                    if (saved !== true) {
+                        showProjectToast('保存未能确认完成，已取消切换；当前项目保持不变。');
+                        return false;
+                    }
+                } catch (error) {
+                    showProjectToast('保存失败，已取消切换；当前项目保持不变：' + (error && error.message ? error.message : error));
+                    return false;
+                }
+            } else {
+                const discard = confirm('确定放弃当前项目的未保存修改并切换到另一个项目吗？\n确定：放弃未保存修改并切换。\n取消：留在当前项目。');
+                if (!discard) {
+                    showProjectToast('已取消切换，当前项目保持不变。');
+                    return false;
+                }
+            }
         }
         suspendAutosave = true;
-                state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
-        state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
-        state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
-        state.snapEnabled = proj.data.snapEnabled !== false;
-        state.selectedLayerIds = [];
-        state.selectedLayerId = null;
-        state.editingLayerId = null;
-        state.history.stack = [];
-        state.history.pointer = -1;
-        state.history.record();
+        try {
+            state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
+            state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+            state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
+            state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
+            state.snapEnabled = proj.data.snapEnabled !== false;
+            state.selectedLayerIds = [];
+            state.selectedLayerId = null;
+            state.editingLayerId = null;
+            state.history.stack = [];
+            state.history.pointer = -1;
+            state.history.record();
 
-        currentProjectId = proj.id;
-        currentProjectName = proj.name;
-        isDirty = false;
-        localStorage.setItem(AUTOSAVE_KEY, proj.id);
+            currentProjectId = proj.id;
+            currentProjectName = proj.name;
+            isDirty = false;
+            try { localStorage.setItem(AUTOSAVE_KEY, proj.id); } catch (storageError) {
+                showProjectToast('项目已打开，但自动恢复标记写入失败。');
+            }
 
-        if (typeof renderAll === 'function') renderAll();
-        if (window.Guides) Guides.renderGuides();
-        closeProjectPanel();
-        updateProjectTitleUI();
-        showProjectToast(`已打开「${proj.name}」`);
-        setTimeout(() => { suspendAutosave = false; }, 500);
+            if (typeof renderAll === 'function') renderAll();
+            if (window.Guides) Guides.renderGuides();
+            closeProjectPanel();
+            updateProjectTitleUI();
+            showProjectToast('已打开「' + proj.name + '」');
+            setTimeout(() => { suspendAutosave = false; }, 500);
+            return true;
+        } catch (error) {
+            suspendAutosave = false;
+            showProjectToast('打开项目失败，当前画布未能切换：' + (error && error.message ? error.message : error));
+            return false;
+        }
     }
 
     async function duplicateProject(id) {
