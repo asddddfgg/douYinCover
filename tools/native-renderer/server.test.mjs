@@ -286,7 +286,7 @@ test('AI API routes are authenticated, bounded, and use only the fixed DeepSeek 
   assert.ok(source.includes("readJson(req, AI_BODY_MAX)"));
   assert.ok(source.includes("https://api.deepseek.com/chat/completions"));
   assert.ok(source.includes("redirect: 'error'"));
-  assert.ok(source.includes("Windows DPAPI"));
+  assert.ok(source.includes("createAiSecretStore"));
   assert.ok(source.includes("AI_UPSTREAM_ERROR"));
   assert.doesNotMatch(source, /send\\(res,\\s*200,\\s*\\{[^}]*apiKey/i);
 });

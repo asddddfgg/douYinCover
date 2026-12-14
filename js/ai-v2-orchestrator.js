@@ -204,45 +204,8 @@
    * @param {{endpoint:string, apiKey?:string, model?:string, fetchImpl?:Function,
    *          jsonMode?:boolean, temperature?:number, system?:string}} opts
    */
-  function createFetchProvider(opts) {
-    opts = opts || {};
-    var fetchImpl = opts.fetchImpl || (typeof w.fetch === 'function' ? w.fetch : null);
-    if (!fetchImpl) throw new Error('当前环境没有 fetch');
-    if (!opts.endpoint) throw new Error('缺少 endpoint');
-    function call(messages, temperature) {
-      var headers = { 'Content-Type': 'application/json' };
-      if (opts.apiKey) headers.Authorization = 'Bearer ' + opts.apiKey;
-      var body = {
-        model: opts.model || 'gpt-4o-mini',
-        messages: messages,
-        temperature: temperature
-      };
-      if (opts.jsonMode !== false) body.response_format = { type: 'json_object' };
-      return fetchImpl(opts.endpoint, {
-        method: 'POST', headers: headers, body: JSON.stringify(body)
-      }).then(function (res) {
-        if (!res || !res.ok) throw new Error('AI HTTP ' + (res ? res.status : 'unknown'));
-        return res.json();
-      }).then(function (data) {
-        var msg = data && data.choices && data.choices[0] && data.choices[0].message;
-        return msg && msg.content ? msg.content : data;
-      });
-    }
-    return {
-      name: 'fetch',
-      generate: function (prompt) {
-        return call([
-          { role: 'system', content: opts.system || '你是封面设计 JSON 生成器，只输出 JSON。' },
-          { role: 'user', content: prompt }
-        ], Number.isFinite(opts.temperature) ? opts.temperature : 0.4);
-      },
-      repair: function (json, errors) {
-        return call([
-          { role: 'system', content: '你是 JSON 修复器。只输出修复后的 JSON，不要解释。' },
-          { role: 'user', content: '原始 JSON：\n' + JSON.stringify(json) + '\n\n校验错误：\n' + JSON.stringify(errors) + '\n\n请只修复这些错误，不要改原文。' }
-        ], 0);
-      }
-    };
+  function createFetchProvider() {
+    throw new Error('已禁用浏览器直连 AI Provider。请使用 AiSources，通过本机安全服务调用 DeepSeek。');
   }
 
   w.AiV2Orchestrator = Object.freeze({

@@ -1275,31 +1275,39 @@ const AiImportUI = (function () {
         el.style.color = kind === 'error' ? '#f85149' : (kind === 'warn' ? '#f1e05a' : (kind === 'ok' ? '#7ee787' : '#6e7681'));
     }
 
-    function refreshApiUi() {
+    async function refreshApiUi() {
         if (!window.AiSources) {
             setApiStatus('AI 来源模块未加载', 'error');
             return;
         }
-        const cfg = AiSources.loadApiConfig();
         const keyEl = document.getElementById('ai-api-key');
         const modelEl = document.getElementById('ai-api-model');
         const customEl = document.getElementById('ai-api-model-custom');
         const maxOutEl = document.getElementById('ai-api-max-output');
+        if (keyEl) keyEl.value = '';
+        setApiStatus('正在检查本机加密配置…', '');
+        const state = await AiSources.getApiConfig();
+        const cfg = state.config || AiSources.loadApiConfig();
         const known = ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'];
-        if (keyEl) keyEl.value = cfg.apiKey || '';
-        if (modelEl) {
-            modelEl.value = known.indexOf(cfg.model) >= 0 ? cfg.model : '__custom';
-        }
+        if (modelEl) modelEl.value = known.indexOf(cfg.model) >= 0 ? cfg.model : '__custom';
         if (customEl) {
             customEl.value = known.indexOf(cfg.model) >= 0 ? '' : (cfg.model || '');
             customEl.style.display = modelEl && modelEl.value === '__custom' ? 'block' : 'none';
         }
         if (maxOutEl) maxOutEl.value = cfg.maxOutputTokens || 32768;
-        setApiStatus(cfg.apiKey ? '已保存 Key（' + cfg.model + ' / ' + cfg.maxOutputTokens + ' tokens）' : '未保存 API Key', cfg.apiKey ? 'ok' : '');
+        if (!state.ok) {
+            setApiStatus('本机安全服务不可用：' + (state.reason || '请重新启动设计器'), 'error');
+        } else if (state.legacyPending) {
+            setApiStatus('检测到旧版浏览器密钥；为避免覆盖本机新密钥，暂未自动迁移。请先确认本机配置。', 'warn');
+        } else {
+            setApiStatus(cfg.configured
+                ? '已由 Windows DPAPI 加密保存在本机（' + cfg.model + ' / ' + cfg.maxOutputTokens + ' tokens）；页面不会读取密钥'
+                : '尚未配置 API Key', cfg.configured ? 'ok' : '');
+        }
         if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
     }
 
-    function saveApiKey() {
+    async function saveApiKey() {
         if (!window.AiSources) return;
         const keyEl = document.getElementById('ai-api-key');
         const modelEl = document.getElementById('ai-api-model');
@@ -1308,37 +1316,50 @@ const AiImportUI = (function () {
         const model = (modelEl && modelEl.value === '__custom')
             ? (customEl ? customEl.value : '')
             : (modelEl ? modelEl.value : 'deepseek-flash');
-        const r = AiSources.saveApiConfig(
-            keyEl ? keyEl.value : '',
-            model || 'deepseek-flash',
-            maxOutEl ? maxOutEl.value : 32768
-        );
-        if (!r.ok) {
-            setApiStatus(r.reason || '保存失败', 'error');
-            return;
+        const saveBtn = document.getElementById('ai-api-save');
+        if (saveBtn) saveBtn.disabled = true;
+        setApiStatus('正在交由本机服务加密保存…', '');
+        try {
+            const r = await AiSources.saveApiConfig(
+                keyEl ? keyEl.value : '',
+                model || 'deepseek-flash',
+                maxOutEl ? maxOutEl.value : 32768
+            );
+            if (!r.ok) {
+                setApiStatus(r.reason || '保存失败；原有配置未删除', 'error');
+                return;
+            }
+            if (keyEl) keyEl.value = '';
+            await refreshApiUi();
+            showResult('✅ API Key 已由 Windows DPAPI 加密保存在本机；网页无法读取密钥', 'ok');
+        } finally {
+            if (saveBtn) saveBtn.disabled = false;
         }
-        refreshApiUi();
-        showResult('✅ DeepSeek API Key 已保存到本机', 'ok');
     }
 
     async function testApiKey() {
         if (!window.AiSources) return;
-        setApiStatus('正在测试 API Key…', '');
+        setApiStatus('正在通过本机安全服务测试 API…', '');
         const r = await AiSources.testApiKey();
         if (r.ok) {
             setApiStatus('✅ API Key 可用', 'ok');
-            showResult('✅ DeepSeek API Key 测试通过', 'ok');
+            showResult('✅ DeepSeek API 测试通过', 'ok');
         } else {
             setApiStatus('❌ ' + (r.reason || '测试失败'), 'error');
-            showResult('❌ API Key 测试失败：' + (r.reason || '未知错误'), 'error');
+            showResult('❌ API 测试失败：' + (r.reason || '未知错误'), 'error');
         }
     }
 
-    function deleteApiKey() {
+    async function deleteApiKey() {
         if (!window.AiSources) return;
-        AiSources.clearApiConfig();
-        refreshApiUi();
-        showResult('✅ 已删除本机 API Key', 'ok');
+        if (!window.confirm('确定删除本机加密保存的 DeepSeek API Key？此操作不会影响项目和素材。')) return;
+        const r = await AiSources.clearApiConfig();
+        if (!r.ok) {
+            setApiStatus(r.reason || '删除失败', 'error');
+            return;
+        }
+        await refreshApiUi();
+        showResult('✅ 已删除本机加密 API Key', 'ok');
     }
 
     function showManualCopy(text) {
@@ -1528,9 +1549,10 @@ const AiImportUI = (function () {
             showResult('❌ AI 来源模块未加载', 'error');
             return;
         }
-        if (!AiSources.hasApiKey()) {
-            showResult('❌ 请先在高级选项保存 DeepSeek API Key', 'error');
-            setApiStatus('未保存 API Key', 'error');
+        const configState = await AiSources.getApiConfig();
+        if (!configState.ok || !configState.config.configured) {
+            showResult('❌ 本机尚未配置 API Key，或安全服务不可用', 'error');
+            setApiStatus(configState.reason || '未保存 API Key', 'error');
             return;
         }
         if (typeof buildDeepSeekPrompt !== 'function') {

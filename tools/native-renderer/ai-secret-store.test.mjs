@@ -36,7 +36,7 @@ test('AI secret store encrypts before writing and never exposes the key in statu
 test('invalid replacement key does not overwrite the existing encrypted record', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
-  const store = createAiSecretStore({ filePath, transform: async (_mode, data) => Buffer.concat([Buffer.from('x'.repeat(20)), data]) });
+  const store = createAiSecretStore({ filePath, transform: async (mode, data) => mode === 'protect'\n      ? Buffer.concat([Buffer.from('x'.repeat(20)), data])\n      : data.subarray(20) });
   try {
     await store.save('preserved-secret', 'deepseek-chat', 4096);
     const before = await readFile(filePath, 'utf8');

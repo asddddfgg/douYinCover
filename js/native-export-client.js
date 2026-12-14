@@ -110,7 +110,8 @@
     exportBundle,
     buildBundle,
     base64ToBlob,
-    readConfig
+    readConfig,
+    request
   };
   // 页面加载时立即把启动参数转入 sessionStorage，并从地址栏移除随机 Token。
   readConfig();

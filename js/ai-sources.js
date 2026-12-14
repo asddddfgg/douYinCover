@@ -130,142 +130,154 @@
     return loadWebState();
   }
 
+  var cachedApi = {
+    configured: false,
+    model: DEFAULT_API.model,
+    maxOutputTokens: DEFAULT_API.maxOutputTokens
+  };
+
   function loadApiConfig() {
-    var saved = safeRead(API_CONFIG_KEY);
-    var cfg = saved && saved.version === VERSION ? saved : {};
-    var key = '';
-    try { key = w.localStorage.getItem(API_SECRET_KEY) || ''; } catch (e) { }
-    var maxOut = Number(cfg.maxOutputTokens);
-    if (!Number.isFinite(maxOut) || maxOut < 1024) maxOut = DEFAULT_API.maxOutputTokens;
-    var savedModel = String(cfg.model || '');
-    // 旧版本默认值是 deepseek-chat 且没有输出预算；迁移到 deepseek-flash。
-    var model = (!savedModel || (savedModel === 'deepseek-chat' && !cfg.maxOutputTokens))
-      ? DEFAULT_API.model
-      : savedModel;
     return {
       version: VERSION,
       endpoint: DEFAULT_API.endpoint,
-      model: model,
-      maxOutputTokens: maxOut,
-      apiKey: String(key)
+      model: cachedApi.model || DEFAULT_API.model,
+      maxOutputTokens: cachedApi.maxOutputTokens || DEFAULT_API.maxOutputTokens,
+      configured: !!cachedApi.configured
     };
   }
-  function saveApiConfig(apiKey, model, maxOutputTokens) {
+
+  function nativeRequest(path, options) {
+    if (!w.NativeExport || typeof w.NativeExport.request !== 'function' ||
+        !w.NativeExport.isConfigured()) {
+      return Promise.reject(new Error('本机安全服务未连接，请关闭页面并双击“打开设计器.vbs”重新启动'));
+    }
+    return w.NativeExport.request(path, options || {});
+  }
+
+  async function getApiConfig() {
+    try {
+      var remote = await nativeRequest('/ai/config', { timeout: 8000 });
+      cachedApi = {
+        configured: !!remote.configured,
+        model: remote.model || DEFAULT_API.model,
+        maxOutputTokens: Number(remote.maxOutputTokens) || DEFAULT_API.maxOutputTokens
+      };
+      // 兼容旧版：仅当后端尚无密钥时迁移；必须等 DPAPI 保存成功才清除旧值。
+      if (!cachedApi.configured) {
+        var legacyKey = '';
+        try { legacyKey = w.localStorage.getItem(API_SECRET_KEY) || ''; } catch (e) {}
+        if (legacyKey) {
+          var oldCfg = safeRead(API_CONFIG_KEY) || {};
+          var migrated = await nativeRequest('/ai/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              apiKey: legacyKey,
+              model: oldCfg.model || DEFAULT_API.model,
+              maxOutputTokens: oldCfg.maxOutputTokens || DEFAULT_API.maxOutputTokens
+            }),
+            timeout: 15000
+          });
+          cachedApi = {
+            configured: !!migrated.configured,
+            model: migrated.model || DEFAULT_API.model,
+            maxOutputTokens: Number(migrated.maxOutputTokens) || DEFAULT_API.maxOutputTokens
+          };
+          if (cachedApi.configured) safeRemove(API_SECRET_KEY);
+        }
+      } else {
+        // 上次迁移若在服务保存成功后被意外中断，不覆盖现有服务端密钥。
+        // 保留旧值以避免未经确认地丢弃用户数据。
+      }
+      safeWrite(API_CONFIG_KEY, {
+        version: VERSION,
+        model: cachedApi.model,
+        maxOutputTokens: cachedApi.maxOutputTokens
+      });
+      return { ok: true, config: loadApiConfig(), legacyPending: !!safeReadLegacyKey() };
+    } catch (error) {
+      return { ok: false, reason: String(error && error.message || '本机 AI 服务不可用'), config: loadApiConfig() };
+    }
+  }
+
+  function safeReadLegacyKey() {
+    try { return w.localStorage.getItem(API_SECRET_KEY) || ''; } catch (e) { return ''; }
+  }
+
+  async function saveApiConfig(apiKey, model, maxOutputTokens) {
     var key = String(apiKey || '').trim();
+    if (!key) return { ok: false, reason: '请先输入 API Key' };
     var cleanModel = String(model || DEFAULT_API.model).trim() || DEFAULT_API.model;
     var maxOut = Number(maxOutputTokens);
     if (!Number.isFinite(maxOut) || maxOut < 1024) maxOut = DEFAULT_API.maxOutputTokens;
     maxOut = Math.min(131072, Math.floor(maxOut));
-    if (!key) return { ok: false, reason: 'API Key 不能为空' };
-    var wroteConfig = safeWrite(API_CONFIG_KEY, {
-      version: VERSION,
-      endpoint: DEFAULT_API.endpoint,
-      model: cleanModel,
-      maxOutputTokens: maxOut
-    });
-    var wroteKey = false;
     try {
-      // 密钥按原始字符串保存，不能 JSON.stringify，否则 Authorization 会带引号。
-      w.localStorage.setItem(API_SECRET_KEY, key);
-      wroteKey = true;
-    } catch (e) {
-      wroteKey = false;
+      var saved = await nativeRequest('/ai/config', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: key, model: cleanModel, maxOutputTokens: maxOut }),
+        timeout: 15000
+      });
+      cachedApi = {
+        configured: !!saved.configured,
+        model: saved.model || cleanModel,
+        maxOutputTokens: Number(saved.maxOutputTokens) || maxOut
+      };
+      safeWrite(API_CONFIG_KEY, {
+        version: VERSION, model: cachedApi.model, maxOutputTokens: cachedApi.maxOutputTokens
+      });
+      // 仅在 DPAPI 保存成功后删除兼容旧版本遗留的浏览器密钥。
+      safeRemove(API_SECRET_KEY);
+      return { ok: true, config: loadApiConfig() };
+    } catch (error) {
+      return { ok: false, reason: String(error && error.message || '本机加密保存失败') };
     }
-    return {
-      ok: wroteConfig && wroteKey,
-      reason: wroteConfig && wroteKey ? '' : '浏览器本地存储不可用',
-      config: loadApiConfig()
-    };
-  }
-  function clearApiConfig() {
-    safeRemove(API_CONFIG_KEY);
-    safeRemove(API_SECRET_KEY);
-    return loadApiConfig();
-  }
-  function hasApiKey() {
-    return !!loadApiConfig().apiKey;
   }
 
-  function callApi(options) {
-    options = options || {};
-    var cfg = loadApiConfig();
-    if (!cfg.apiKey) return Promise.resolve({ ok: false, code: 'NO_KEY', reason: '未配置 DeepSeek API Key' });
-    if (typeof w.fetch !== 'function') return Promise.resolve({ ok: false, code: 'NO_FETCH', reason: '当前环境没有 fetch' });
-    var controller = null;
-    var timer = null;
-    // 三套完整 spec 的输出可能很慢；90 秒会过早 abort。
-    var timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 300000;
+  async function clearApiConfig() {
     try {
-      if (typeof w.AbortController === 'function') {
-        controller = new w.AbortController();
-        timer = setTimeout(function () { try { controller.abort(); } catch (e) { } }, timeoutMs);
-      }
-    } catch (e) { }
-    var body = {
-      model: String(options.model || cfg.model || DEFAULT_API.model),
-      messages: options.messages || [
-        { role: 'system', content: String(options.system || '') },
-        { role: 'user', content: String(options.user || '') }
-      ],
-      temperature: Number.isFinite(Number(options.temperature)) ? Number(options.temperature) : 0.35,
-      max_tokens: Number.isFinite(Number(options.maxTokens))
-        ? Number(options.maxTokens)
-        : (Number.isFinite(Number(cfg.maxOutputTokens)) ? Number(cfg.maxOutputTokens) : DEFAULT_API.maxOutputTokens),
-      stream: false
-    };
-    var request = {
-      method: 'POST',
-      mode: 'cors',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + cfg.apiKey
-      },
-      body: JSON.stringify(body)
-    };
-    if (controller) request.signal = controller.signal;
-    return w.fetch(DEFAULT_API.endpoint, request).then(function (res) {
-      return res.text().then(function (text) {
-        var data = null;
-        try { data = text ? JSON.parse(text) : null; } catch (e) { }
-        if (!res.ok) {
-          var message = (data && data.error && (data.error.message || data.error.type)) || text || ('HTTP ' + res.status);
-          return { ok: false, code: 'HTTP_' + res.status, status: res.status, reason: String(message).slice(0, 500) };
-        }
-        var choice = data && data.choices && data.choices[0] || {};
-        var content = choice && choice.message ? choice.message.content : '';
-        if (Array.isArray(content)) {
-          content = content.map(function (part) { return part && part.text ? part.text : ''; }).join('');
-        }
-        var finishReason = choice && choice.finish_reason ? String(choice.finish_reason) : '';
-        if (!content) {
-          return {
-            ok: false, code: 'EMPTY', reason: 'API 返回为空',
-            finishReason: finishReason, usage: data && data.usage
-          };
-        }
-        return {
-          ok: true,
-          content: String(content),
-          usage: data && data.usage,
-          model: body.model,
-          finishReason: finishReason,
-          truncated: finishReason === 'length'
-        };
+      await nativeRequest('/ai/config', { method: 'DELETE', timeout: 8000 });
+      cachedApi = { configured: false, model: DEFAULT_API.model, maxOutputTokens: DEFAULT_API.maxOutputTokens };
+      safeRemove(API_CONFIG_KEY);
+      safeRemove(API_SECRET_KEY);
+      return { ok: true, config: loadApiConfig() };
+    } catch (error) {
+      return { ok: false, reason: String(error && error.message || '删除失败') };
+    }
+  }
+
+  function hasApiKey() {
+    return !!cachedApi.configured;
+  }
+
+  async function callApi(options) {
+    options = options || {};
+    var messages = options.messages || [
+      { role: 'system', content: String(options.system || '') },
+      { role: 'user', content: String(options.user || '') }
+    ];
+    try {
+      var result = await nativeRequest('/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: messages,
+          maxTokens: options.maxTokens,
+          temperature: options.temperature,
+          timeoutMs: options.timeoutMs
+        }),
+        timeout: Math.max(15000, Math.min(310000, Number(options.timeoutMs) || 310000))
       });
-    }).catch(function (err) {
-      var raw = String(err && err.message ? err.message : err);
-      var aborted = !!(err && err.name === 'AbortError') || /aborted|abort/i.test(raw);
+      return Object.assign({ ok: true }, result);
+    } catch (error) {
+      var code = error && error.code || 'AI_REQUEST_FAILED';
       return {
         ok: false,
-        code: aborted ? 'TIMEOUT' : 'NETWORK',
-        reason: aborted
-          ? '请求被中止（超时/网络/浏览器中断）；本次超时设置为 ' + Math.round(timeoutMs / 1000) + ' 秒。'
-          : '请求失败（可能是 CORS/网络）：' + raw
+        code: code,
+        status: error && error.status,
+        reason: String(error && error.message || 'AI 请求失败')
       };
-    }).then(function (result) {
-      if (timer) clearTimeout(timer);
-      return result;
-    });
+    }
   }
 
   function testApiKey() {
@@ -295,6 +307,7 @@
     resetWeb: resetWeb,
     validHttpUrl: validHttpUrl,
     loadApiConfig: loadApiConfig,
+    getApiConfig: getApiConfig,
     saveApiConfig: saveApiConfig,
     clearApiConfig: clearApiConfig,
     hasApiKey: hasApiKey,
