@@ -19,7 +19,8 @@ test('project switching offers save, explicit discard, or cancel; cancel stays i
   const switchAt = openProject.indexOf('suspendAutosave = true;');
   assert.ok(firstConfirm >= 0 && secondConfirm > firstConfirm && switchAt > secondConfirm);
   assert.match(openProject, /if \(!discard\)[\s\S]*?return false/);
-  assert.match(openProject, /保存失败，已取消切换/);
+  assert.match(openProject, /const saved = await save\(true\)/);
+  assert.match(openProject, /if \(saved !== true\)[\s\S]*?return false/);
   assert.match(openProject, /保存未能确认完成，已取消切换/);
 });
 
