@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createAiSecretStore } from './ai-secret-store.mjs';
+
+test('AI secret store encrypts before writing and never exposes the key in status', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const calls = [];
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => {
+      calls.push(mode);
+      return mode === 'protect'
+        ? Buffer.concat([Buffer.from('encrypted:'), data])
+        : data.subarray(Buffer.byteLength('encrypted:'))
+    }
+  });
+  try {
+    const saved = await store.save('test-secret-not-for-browser', 'deepseek-flash', 8192);
+    assert.equal(saved.configured, true);
+    assert.equal(await store.getKey(), 'test-secret-not-for-browser');
+    const status = await store.status();
+    assert.deepEqual(status, { configured: true, model: 'deepseek-flash', maxOutputTokens: 8192 });
+    assert.equal(JSON.stringify(status).includes('test-secret-not-for-browser'), false);
+    const disk = await readFile(filePath, 'utf8');
+    assert.equal(disk.includes('test-secret-not-for-browser'), false);
+    assert.deepEqual(calls, ['protect', 'unprotect']);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('invalid replacement key does not overwrite the existing encrypted record', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const store = createAiSecretStore({ filePath, transform: async (_mode, data) => Buffer.concat([Buffer.from('x'.repeat(20)), data]) });
+  try {
+    await store.save('preserved-secret', 'deepseek-chat', 4096);
+    const before = await readFile(filePath, 'utf8');
+    await assert.rejects(store.save('', 'deepseek-flash', 8192), /不能为空|格式无效/);
+    assert.equal(await readFile(filePath, 'utf8'), before);
+    assert.equal(await store.getKey(), 'preserved-secret');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('corrupt encrypted record fails closed without silently replacing it', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(filePath, '{"version":99,"ciphertext":"bad"}');
+  const store = createAiSecretStore({ filePath, transform: async (_mode, data) => data });
+  try {
+    await assert.rejects(store.status(), /格式无效/);
+    assert.equal((await readFile(filePath, 'utf8')).includes('"version":99'), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

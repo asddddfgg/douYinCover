@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { createAiSecretStore } from './ai-secret-store.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -22,6 +23,8 @@ let browser;
 let closing = false;
 let lastClientHeartbeat = Date.now();
 const IDLE_SHUTDOWN_MS = 180000;
+const AI_BODY_MAX = 2 * 1024 * 1024;
+const aiSecrets = createAiSecretStore();
 
 function sanitizeDiagnostic(value) {
   return String(value || '渲染失败')
@@ -63,12 +66,12 @@ function authorized(req) {
   const b = Buffer.from(TOKEN);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
-async function readJson(req) {
+async function readJson(req, maxBytes = MAX_BODY) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error('request too large'), { status: 413 });
+    if (size > maxBytes) throw Object.assign(new Error('request too large'), { status: 413 });
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -490,6 +493,101 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/auth-check') {
     if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
     send(res, 200, { authenticated: true }, cors(req)); return;
+  }
+  if (url.pathname === '/ai/config') {
+    if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    try {
+      if (req.method === 'GET') {
+        send(res, 200, await aiSecrets.status(), cors(req)); return;
+      }
+      if (req.method === 'PUT') {
+        const body = await readJson(req, 8192);
+        const result = await aiSecrets.save(body.apiKey, body.model, body.maxOutputTokens);
+        send(res, 200, result, cors(req)); return;
+      }
+      if (req.method === 'DELETE') {
+        await aiSecrets.clear();
+        send(res, 200, { configured: false }, cors(req)); return;
+      }
+      res.writeHead(405, { Allow: 'GET, PUT, DELETE' }); res.end(); return;
+    } catch (error) {
+      send(res, error.status || 400, {
+        code: 'AI_CONFIG_FAILED',
+        reason: sanitizeDiagnostic(error.message || 'AI 配置操作失败')
+      }, cors(req)); return;
+    }
+  }
+  if (url.pathname === '/ai/chat' && req.method === 'POST') {
+    if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    let timer;
+    try {
+      const body = await readJson(req, AI_BODY_MAX);
+      if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 4 ||
+          body.messages.some(message => !message || !['system', 'user'].includes(message.role) ||
+            typeof message.content !== 'string' || message.content.length > 300000)) {
+        throw Object.assign(new Error('AI 请求内容格式无效或超出限制'), { status: 400 });
+      }
+      const config = await aiSecrets.status();
+      if (!config.configured) throw Object.assign(new Error('尚未配置 DeepSeek API Key'), { status: 409 });
+      const apiKey = await aiSecrets.getKey();
+      const maxTokens = Math.max(1, Math.min(config.maxOutputTokens,
+        Math.floor(Number(body.maxTokens) || config.maxOutputTokens)));
+      const temperature = Number.isFinite(Number(body.temperature))
+        ? Math.max(0, Math.min(2, Number(body.temperature))) : 0.35;
+      const controller = new AbortController();
+      const timeoutMs = Math.max(10000, Math.min(300000, Number(body.timeoutMs) || 300000));
+      timer = setTimeout(() => controller.abort(), timeoutMs);
+      const upstream = await fetch('https://api.deepseek.com/chat/completions', {
+        method: 'POST',
+        redirect: 'error',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + apiKey
+        },
+        body: JSON.stringify({
+          model: config.model,
+          messages: body.messages,
+          temperature,
+          max_tokens: maxTokens,
+          stream: false
+        })
+      });
+      const raw = await upstream.text();
+      let data = null;
+      try { data = raw ? JSON.parse(raw) : null; } catch {}
+      if (!upstream.ok) {
+        send(res, 502, {
+          code: 'AI_UPSTREAM_ERROR',
+          upstreamStatus: upstream.status,
+          reason: 'DeepSeek API 请求失败（HTTP ' + upstream.status + '）；请检查余额、Key 和模型配置。'
+        }, cors(req)); return;
+      }
+      const choice = data && data.choices && data.choices[0] || {};
+      let content = choice.message && choice.message.content || '';
+      if (Array.isArray(content)) {
+        content = content.map(part => part && part.text ? part.text : '').join('');
+      }
+      if (!content) {
+        send(res, 502, { code: 'AI_EMPTY_RESPONSE', reason: 'DeepSeek API 返回为空' }, cors(req)); return;
+      }
+      send(res, 200, {
+        content: String(content),
+        usage: data.usage || null,
+        model: config.model,
+        finishReason: choice.finish_reason || '',
+        truncated: choice.finish_reason === 'length'
+      }, cors(req));
+    } catch (error) {
+      const timeout = error && error.name === 'AbortError';
+      send(res, error.status || (timeout ? 504 : 502), {
+        code: timeout ? 'AI_TIMEOUT' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED'),
+        reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : sanitizeDiagnostic(error.message || 'AI 请求失败')
+      }, cors(req));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    return;
   }
   if (url.pathname === '/export' && req.method === 'POST') {
     if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
