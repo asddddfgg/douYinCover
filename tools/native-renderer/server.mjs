@@ -524,9 +524,9 @@ const server = http.createServer(async (req, res) => {
             typeof message.content !== 'string' || message.content.length > 300000)) {
         throw Object.assign(new Error('AI 请求内容格式无效或超出限制'), { status: 400 });
       }
-      const config = await aiSecrets.status();
+      const config = await aiSecrets.getCredentials();
       if (!config.configured) throw Object.assign(new Error('尚未配置 DeepSeek API Key'), { status: 409 });
-      apiKey = await aiSecrets.getKey();
+      apiKey = config.apiKey;
       const maxTokens = Math.max(1, Math.min(config.maxOutputTokens,
         Math.floor(Number(body.maxTokens) || config.maxOutputTokens)));
       const temperature = Number.isFinite(Number(body.temperature))
