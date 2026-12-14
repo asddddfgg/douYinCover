@@ -61,3 +61,15 @@ test('autosave only clears dirty state after the IndexedDB write and unchanged r
   assert.match(dataOnly, /dirtyRevision === revision/);
   assert.match(source, /自动保存失败[\s\S]*?正在等待重试/);
 });
+
+test('manual save and project transitions wait for an active autosave before taking new snapshots', () => {
+  const saveStart = source.indexOf('    async function save(silent = false) {');
+  const saveAsStart = source.indexOf('    async function saveAs() {');
+  const newProjectStart = source.indexOf('    async function newProject() {');
+  const openStart = source.indexOf('    async function openProject(id) {');
+  assert.match(source.slice(saveStart, saveAsStart), /if \(saveInFlight\)[\s\S]*?await saveInFlight/);
+  assert.match(source.slice(saveAsStart, newProjectStart), /const revision = dirtyRevision/);
+  assert.match(source.slice(saveAsStart, newProjectStart), /isDirty = dirtyRevision !== revision/);
+  assert.match(source.slice(newProjectStart, openStart), /if \(saveInFlight\)[\s\S]*?await saveInFlight/);
+  assert.match(source.slice(openStart), /if \(saveInFlight\)[\s\S]*?await saveInFlight/);
+});

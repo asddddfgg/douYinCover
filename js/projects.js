@@ -168,6 +168,7 @@ const ProjectManager = (function () {
 
     async function save(silent = false) {
         if (!state) return false;
+        if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
         const targetId = currentProjectId || ('proj-' + Date.now());
         const revision = dirtyRevision;
         let data;
@@ -203,11 +204,14 @@ const ProjectManager = (function () {
     }
 
     async function saveAs() {
+        if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
         const rawName = prompt('请输入新项目名称：', currentProjectName + ' 副本');
         if (rawName == null || !rawName.trim()) return false;
         const name = rawName.trim();
         const newId = 'proj-' + Date.now();
+        const revision = dirtyRevision;
         try {
+            const data = serializeState();
             const thumb = await captureThumbnail();
             const now = Date.now();
             const record = {
@@ -216,7 +220,7 @@ const ProjectManager = (function () {
                 thumbnail: thumb,
                 updatedAt: now,
                 createdAt: now,
-                data: serializeState()
+                data: data
             };
             // 先完整写入新记录；写入失败时当前项目 ID/名称完全不变。
             await ProjectDB.put(record);
@@ -226,7 +230,8 @@ const ProjectManager = (function () {
         }
         currentProjectId = newId;
         currentProjectName = name;
-        isDirty = false;
+        isDirty = dirtyRevision !== revision;
+        if (isDirty) scheduleAutosave();
         try {
             localStorage.setItem(AUTOSAVE_KEY, newId);
         } catch (storageError) {
@@ -238,6 +243,7 @@ const ProjectManager = (function () {
     }
 
     async function newProject() {
+        if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
         const ok = confirm('新建项目会先保存当前项目，然后清空画布开始新项目。是否继续？');
         if (!ok) return false;
         if (isDirty) {
@@ -288,6 +294,7 @@ const ProjectManager = (function () {
     async function openProject(id) {
         const proj = await ProjectDB.get(id);
         if (!proj) return false;
+        if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
         if (isDirty) {
             const saveFirst = confirm('当前项目有未保存修改。\n确定：先保存并切换。\n取消：进入下一步，选择是否放弃修改。');
             if (saveFirst) {
