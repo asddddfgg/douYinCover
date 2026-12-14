@@ -31,7 +31,10 @@ function encodePowerShell(script) {
 }
 
 function runDpapi(mode, input, options = {}) {
-  const executable = options.executable || 'powershell.exe';
+  const executable = options.executable || path.join(
+    process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows',
+    'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'
+  );
   const script = encodePowerShell(PS_SCRIPT.replace("$mode = $args[0]", "$mode = '" + mode + "'"));
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [
