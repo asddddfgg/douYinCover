@@ -109,6 +109,25 @@ export function createAiSecretStore(options = {}) {
         maxOutputTokens: record.maxOutputTokens
       } : { configured: false, model: 'deepseek-flash', maxOutputTokens: 32768 };
     },
+    // Read metadata and decrypt the key from one immutable file snapshot. A concurrent
+    // rotation may proceed, but this request cannot mix the old model with the new key.
+    async getCredentials() {
+      const record = await readRecord();
+      if (!record) return { configured: false, model: 'deepseek-flash', maxOutputTokens: 32768, apiKey: '' };
+      try {
+        const clear = await transform('unprotect', Buffer.from(record.ciphertext, 'base64'));
+        const apiKey = clear.toString('utf8');
+        if (!apiKey || apiKey.length > 512 || /[\\r\\n]/.test(apiKey)) throw new Error('invalid');
+        return {
+          configured: true,
+          model: record.model,
+          maxOutputTokens: record.maxOutputTokens,
+          apiKey
+        };
+      } catch {
+        throw new Error('无法使用当前 Windows 用户解密 AI 密钥；原文件已保留');
+      }
+    },
     async save(apiKey, model, maxOutputTokens) {
       return serializeMutation(async () => {
       const key = String(apiKey || '').trim();
