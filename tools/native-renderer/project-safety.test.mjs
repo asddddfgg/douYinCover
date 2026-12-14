@@ -153,5 +153,10 @@ test('startup auto-restore waits for resource modules and preflights the saved p
   assert.match(restore, /原项目数据未删除/);
   assert.match(restore, /state\.pages = rollback\.pages/);
   assert.match(restore, /currentProjectId = rollback\.currentProjectId/);
+  assert.match(restore, /selectedLayerId: state\.selectedLayerId/);
+  assert.match(restore, /selectedLayerIds: JSON\.parse\(JSON\.stringify\(state\.selectedLayerIds/);
+  assert.match(restore, /state\.selectedLayerId = rollback\.selectedLayerId/);
+  assert.match(restore, /state\.selectedLayerIds = rollback\.selectedLayerIds/);
+  assert.match(restore, /isDirty = rollback\.isDirty/);
   assert.match(restore, /finally \{\s*suspendAutosave = false/);
 });
