@@ -33,6 +33,48 @@ test('AI secret store encrypts before writing and never exposes the key in statu
   }
 });
 
+test('credential reads keep model metadata and decrypted key from the same record during rotation', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const prefix = Buffer.from('encrypted:');
+  let releaseDecrypt;
+  let signalDecrypt;
+  const decryptStarted = new Promise(resolve => { signalDecrypt = resolve; });
+  const decryptGate = new Promise(resolve => { releaseDecrypt = resolve; });
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => {
+      if (mode === 'protect') return Buffer.concat([prefix, data]);
+      signalDecrypt();
+      await decryptGate;
+      return data.subarray(prefix.length);
+    }
+  });
+  try {
+    await store.save('old-key-value', 'deepseek-chat', 4096);
+    const reading = store.getCredentials();
+    await decryptStarted;
+    await store.save('new-key-value', 'deepseek-flash', 8192);
+    releaseDecrypt();
+    const credentials = await reading;
+    assert.deepEqual({
+      configured: credentials.configured,
+      model: credentials.model,
+      maxOutputTokens: credentials.maxOutputTokens,
+      apiKey: credentials.apiKey
+    }, {
+      configured: true,
+      model: 'deepseek-chat',
+      maxOutputTokens: 4096,
+      apiKey: 'old-key-value'
+    });
+    assert.equal((await store.getCredentials()).apiKey, 'new-key-value');
+  } finally {
+    releaseDecrypt?.();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('invalid replacement key does not overwrite the existing encrypted record', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
