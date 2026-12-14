@@ -267,7 +267,6 @@
     incoming.forEach(item => {
       if (typeof item.fontName !== 'string' || !item.fontName || item.fontName.length > 120 || /[<>"'&\\;\u0000-\u001f]/.test(item.fontName) || /\u0060/.test(item.fontName) ||
           typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 120 || /[<>"'&\\;\u0000-\u001f]/.test(item.displayName) || /\u0060/.test(item.displayName)) {
-          typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 120 || /[<>\"'`\\\\;\\x00-\\x1f]/.test(item.displayName)) {
         throw new Error('备份字体名称无效，拒绝恢复。');
       }
       const sameFamily = merged.find(x => x && x.fontName === item.fontName);
