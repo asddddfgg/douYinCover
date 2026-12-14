@@ -128,7 +128,8 @@ const AiImportUI = (function () {
             '        <button id="ai-api-test" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">测试</button>',
             '        <button id="ai-api-delete" class="btn" style="flex:1;justify-content:center;font-size:10px;height:24px;">删除</button>',
             '      </div>',
-            '      <div id="ai-api-status" style="font-size:10px;color:#6e7681;line-height:1.4;">未保存 API Key</div>',\n            '      <button id="ai-api-clear-legacy" class="btn" style="display:none;width:100%;justify-content:center;font-size:10px;height:24px;margin-top:5px;">清除旧版浏览器明文 Key</button>',
+            '      <div id="ai-api-status" style="font-size:10px;color:#6e7681;line-height:1.4;">未保存 API Key</div>',
+            '      <button id="ai-api-clear-legacy" class="btn" style="display:none;width:100%;justify-content:center;font-size:10px;height:24px;margin-top:5px;">清除旧版浏览器明文 Key</button>',
             '    </div>',
             '    <label style="display:flex;align-items:center;gap:6px;font-size:11px;color:#8b949e;cursor:pointer;margin-bottom:6px;">',
             '      <input type="checkbox" id="ai-append-mode" style="accent-color:#ff2442;cursor:pointer;"> 加到现有封面后面（不覆盖）',
@@ -2034,7 +2035,8 @@ const AiImportUI = (function () {
         bind('ai-web-reset', resetWebSources);
         bind('ai-api-save', saveApiKey);
         bind('ai-api-test', testApiKey);
-        bind('ai-api-delete', deleteApiKey);\n        bind('ai-api-clear-legacy', clearLegacyBrowserApiKey);
+        bind('ai-api-delete', deleteApiKey);
+        bind('ai-api-clear-legacy', clearLegacyBrowserApiKey);
         const modelSelect = document.getElementById('ai-api-model');
         const customModel = document.getElementById('ai-api-model-custom');
         if (modelSelect && customModel && !modelSelect.dataset.bound) {
