@@ -74,6 +74,13 @@ export function createAiSecretStore(options = {}) {
     'DouyinCover', 'secrets', 'deepseek.dpapi.json'
   );
   const transform = options.transform || ((mode, data) => runDpapi(mode, data, options));
+  // Serialize mutations so a clear requested after a save cannot be undone by a late rename.
+  let mutationQueue = Promise.resolve();
+  function serializeMutation(operation) {
+    const result = mutationQueue.then(operation, operation);
+    mutationQueue = result.catch(() => {});
+    return result;
+  }
 
   async function readRecord() {
     let record;
@@ -103,6 +110,7 @@ export function createAiSecretStore(options = {}) {
       } : { configured: false, model: 'deepseek-flash', maxOutputTokens: 32768 };
     },
     async save(apiKey, model, maxOutputTokens) {
+      return serializeMutation(async () => {
       const key = String(apiKey || '').trim();
       if (!key || key.length > 512 || /[\r\n]/.test(key)) throw new Error('API Key 格式无效');
       const cleanModel = String(model || 'deepseek-flash').trim();
@@ -127,6 +135,7 @@ export function createAiSecretStore(options = {}) {
         throw new Error('本机密钥保存失败，原有配置未主动删除');
       }
       return { configured: true, model: cleanModel, maxOutputTokens: max };
+      });
     },
     async getKey() {
       const record = await readRecord();
@@ -141,8 +150,10 @@ export function createAiSecretStore(options = {}) {
       }
     },
     async clear() {
-      await rm(filePath, { force: true });
-      return { configured: false };
+      return serializeMutation(async () => {
+        await rm(filePath, { force: true });
+        return { configured: false };
+      });
     },
     filePath
   });
