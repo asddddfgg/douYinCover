@@ -44,9 +44,9 @@ test('restore never overwrites an existing project and restores resources before
   assert.match(importFn, /AssetRegistry\.restoreExact/);
   assert.match(importFn, /BackdropDB\.restoreBackdrop/);
   assert.match(importFn, /CustomBackdropStyleDB\.put/);
-  assert.match(importFn, /EffectsDB\.putEffect/);
+  assert.match(importFn, /EffectsDB\.restoreEffect/);
   const resourceWrite = importFn.indexOf('AssetRegistry.restoreExact');
-  const projectWrite = importFn.indexOf('await ProjectDB.put({');
+  const projectWrite = importFn.indexOf('await ProjectDB.add({');
   assert.ok(projectWrite > resourceWrite);
   assert.match(importFn, /proj-restore-/);
   assert.match(importFn, /ProjectDB\.remove\(newProjectId\)/);
@@ -83,4 +83,62 @@ test('project panel exposes backup and restore controls', () => {
 
 test('project manager exposes dirty state so backups cannot silently capture a stale snapshot', () => {
   assert.match(projects, /isDirty: \(\) => isDirty/);
+});
+
+test('restore preserves the active global Brand Kit instead of overwriting unrelated projects', () => {
+  assert.match(importFn, /不覆盖现有项目或当前品牌包/);
+  assert.doesNotMatch(importFn, /localStorage\.setItem\('douyin_brand_kit_v2'/);
+  assert.doesNotMatch(importFn, /BrandManager\.data = clone\(payload\.resources\.brandSnapshot\)/);
+  assert.match(exportFn, /brandSnapshot/);
+});
+
+test('backup includes a fallback lookup for custom fonts stored in AssetRegistry', () => {
+  assert.match(bundle, /AssetRegistry\.list\(\{ type: 'font' \}\)/);
+  assert.match(bundle, /allFontAssets\.find/);
+});
+
+test('restored custom CSS styles and SVG assets are screened before they are installed', () => {
+  assert.match(backup, /validateRestoredBackdropStyle/);
+  assert.match(backup, /validateRestoredAsset/);
+  assert.match(backup, /<foreignObject/);
+  assert.match(importFn, /未通过本机安全校验/);
+});
+
+test('project and custom-effect restores use IndexedDB add semantics to prevent overwrites', async () => {
+  const [db, projectDb] = await Promise.all([
+    readFile(new URL('../../js/db.js', import.meta.url), 'utf8'),
+    readFile(new URL('../../js/projects.js', import.meta.url), 'utf8')
+  ]);
+  assert.match(db, /async function restoreEffect\(effect\)/);
+  assert.match(db, /objectStore\(STORE\)\.add\(effect\)/);
+  assert.match(projectDb, /async function add\(project\)/);
+  assert.match(projectDb, /objectStore\(STORE\)\.add\(project\)/);
+  assert.match(importFn, /EffectsDB\.restoreEffect/);
+  assert.match(importFn, /ProjectDB\.add/);
+});
+
+test('restore merges only project-used font metadata and refuses same-family file conflicts', () => {
+  assert.match(backup, /prepareFontMetadata\(payload\)/);
+  assert.match(backup, /const sameFamily = merged\.find/);
+  assert.match(backup, /字体名称冲突，拒绝覆盖现有字体/);
+  assert.match(importFn, /localStorage\.setItem\('douyin_cover_custom_fonts', JSON\.stringify\(mergedFontMetadata\)\)/);
+  assert.match(importFn, /TXT\.loadCachedCustomFonts/);
+});
+
+test('untrusted backup text, names, SVG, CSS, and effects are validated before import', () => {
+  assert.match(backup, /validateProjectContent/);
+  assert.match(backup, /sanitizeProjectName/);
+  assert.match(backup, /validateSvgDataUri/);
+  assert.match(backup, /validateRestoredAsset/);
+  assert.match(backup, /validateRestoredBackdropStyle/);
+  assert.match(backup, /validateRestoredEffect/);
+  assert.match(backup, /项目内容包含不允许的脚本/);
+});
+
+test('project restore sanitizes imported names and rejects active HTML or external asset URLs', () => {
+  assert.match(backup, /sanitizeProjectName/);
+  assert.match(backup, /validateProjectContent/);
+  assert.match(backup, /<style\\b|<link\\b|<meta\\b/);
+  assert.match(backup, /https\?:\|javascript:/);
+  assert.match(backup, /备份素材名称无效/);
 });

@@ -23,6 +23,16 @@ const ProjectDB = (function () {
         return dbPromise;
     }
 
+    async function add(project) {
+        const db = await open();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            tx.objectStore(STORE).add(project);
+            tx.oncomplete = () => resolve();
+            tx.onerror = (e) => reject(e);
+            tx.onabort = (e) => reject(e);
+        });
+    }
     async function put(project) {
         const db = await open();
         return new Promise((resolve, reject) => {
@@ -59,7 +69,7 @@ const ProjectDB = (function () {
             tx.onerror = (e) => reject(e);
         });
     }
-    return { put, getAll, get, remove };
+    return { add, put, getAll, get, remove };
 })();
 
 const ProjectManager = (function () {

@@ -47,31 +47,73 @@
       }
     });
   }
+  function validateSvgDataUri(value) {
+    const match = String(value || '').match(/data:image\/svg\+xml[^,]*,([^"'\s)]+)/i);
+    if (!match) return;
+    let raw = match[1];
+    try {
+      if (/^data:image\/svg\+xml[^,]*;base64,/i.test(value)) raw = w.atob(raw);
+      else raw = decodeURIComponent(raw);
+    } catch (e) {
+      throw new Error('备份中的 SVG 图片无法解码。');
+    }
+    if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript\s*:|url\s*\(|(?:href|xlink:href)\s*=\s*['"]?https?:/i.test(raw)) {
+      throw new Error('备份 SVG 含有脚本、事件处理器或外部资源引用。');
+    }
+  }
   function validateRestoredAsset(asset) {
-    if (!asset || typeof asset.id !== 'string' || !asset.id ||
+    if (!asset || typeof asset.id !== 'string' || !/^[A-Za-z0-9._:-]{1,160}$/.test(asset.id) ||
         typeof asset.type !== 'string' || typeof asset.data !== 'string' ||
         asset.data.length > 200 * 1024 * 1024 ||
-        /^(?:javascript:|blob:|file:|data:text\/html)/i.test(asset.data)) {
+        /^(?:https?:|javascript:|blob:|file:|data:text\/html)/i.test(asset.data) || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(asset.data)) {
       throw new Error('备份包含无效或不安全的素材记录。');
     }
-    if (asset.type === 'svg') {
+    if (asset.name != null && (typeof asset.name !== 'string' || asset.name.length > 160 || /[<>\"'`\\;\\x00-\\x1f]/.test(asset.name))) throw new Error('备份素材名称无效。');
+    if (Array.isArray(asset.tags) && asset.tags.some(tag => typeof tag !== 'string' || tag.length > 100 || /[<>\"'`]/.test(tag))) throw new Error('备份素材标签无效。');
+    if (asset.type === 'svg' || /^data:image\/svg\+xml/i.test(asset.data)) {
       let raw = asset.data;
       if (raw.startsWith('data:image/svg+xml')) {
         const comma = raw.indexOf(',');
         try { raw = decodeURIComponent(raw.slice(comma + 1)); } catch (e) { raw = raw.slice(comma + 1); }
       }
-      if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript\s*:/i.test(raw)) {
+      if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|javascript\s*:|url\s*\(|(?:href|xlink:href)\s*=\s*['\"]?https?:/i.test(raw)) {
         throw new Error('备份 SVG 含有不允许的脚本或事件处理器：' + asset.id);
       }
     }
   }
+  function validateRestoredBackdropStyle(item) {
+    if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
+        typeof item.css !== 'string' || item.css.length > 5000 ||
+        (item.name != null && (typeof item.name !== 'string' || item.name.length > 120 || /[<>\"'`]/.test(item.name))) ||
+        String(item.before || '').length > 5000 || String(item.after || '').length > 5000 ||
+        /@import|url\s*\(|expression\s*\(|javascript\s*:/i.test(item.css + String(item.before || '') + String(item.after || ''))) {
+      throw new Error('备份自定义底衬格式无效或包含外部资源引用。');
+    }
+  }
   function validateRestoredEffect(effect) {
     if (!effect || typeof effect.id !== 'string' || !effect.id ||
+        (effect.name != null && (typeof effect.name !== 'string' || effect.name.length > 120 || /[<>\"'`]/.test(effect.name))) ||
         typeof effect.template !== 'string' || effect.template.length > 50000 ||
         typeof effect.css !== 'string' || effect.css.length > 50000 ||
         /<script\b|javascript\s*:|@import|url\s*\(|expression\s*\(/i.test(effect.template + '\n' + effect.css)) {
       throw new Error('备份包含无效或不安全的特效定义。');
     }
+  }
+
+  function validateProjectContent(value) {
+    if (typeof value === 'string') {
+      validateSvgDataUri(value);
+      if (/<script\b|<iframe\b|<object\b|<embed\b|<style\b|<link\b|<meta\b|<base\b|\son[a-z]+\s*=|javascript\s*:|data:text\/html/i.test(value) ||
+          /url\s*\(\s*['"]?(?:https?:|file:|blob:|javascript:)/i.test(value)) {
+        throw new Error('项目内容包含不允许的脚本、事件处理器或外部活动资源，拒绝恢复。');
+      }
+      return;
+    }
+    if (Array.isArray(value)) { value.forEach(validateProjectContent); return; }
+    if (value && typeof value === 'object') Object.keys(value).forEach(key => validateProjectContent(value[key]));
+  }
+  function sanitizeProjectName(value) {
+    return String(value || '恢复项目').replace(/[<>"'&\\/:*?\u0000-\u001f]/g, '').replace(/\u0060/g, '').trim().slice(0, 80) || '恢复项目';
   }
 
   function validatePayload(payload) {
@@ -80,6 +122,12 @@
     }
     if (!payload.project || !payload.project.data || !Array.isArray(payload.project.data.pages) ||
         !payload.project.data.background) throw new Error('备份中的项目数据不完整。');
+    payload.project.name = sanitizeProjectName(payload.project.name);
+    if (payload.project.thumbnail && (typeof payload.project.thumbnail !== 'string' ||
+        payload.project.thumbnail.length > 12 * 1024 * 1024 || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(payload.project.thumbnail))) {
+      throw new Error('项目缩略图格式无效，拒绝恢复。');
+    }
+    validateProjectContent(payload.project.data);
     const r = payload.resources;
     if (!r || !Array.isArray(r.assets) || !Array.isArray(r.fonts) ||
         !Array.isArray(r.backdrops) || !Array.isArray(r.customBackdropStyles) ||
@@ -125,10 +173,13 @@
         bundle.missing.map(x => (x.kind || '资源') + '：' + (x.family || x.assetId || x.customId || x.styleId || x.effectId || '') + ' — ' + x.reason).join('\n'));
     }
 
+    bundle.effects.forEach(validateRestoredEffect);
+    bundle.customBackdropStyles.forEach(validateRestoredBackdropStyle);
     const assets = [];
     for (const item of bundle.assets) {
       const full = await w.AssetRegistry.get(item.id);
       if (!full || !full.data) throw new Error('图片/贴纸资产在打包期间丢失：' + item.id);
+      validateRestoredAsset(full);
       if (/^(?:https?:|blob:|file:)/i.test(full.data)) throw new Error('素材不是本地可封装数据，无法生成完整备份：' + item.id);
       assets.push(clone(full));
     }
@@ -136,6 +187,7 @@
     for (const item of bundle.fonts) {
       const full = await w.AssetRegistry.get(item.assetId);
       if (!full || !full.data) throw new Error('字体资产在打包期间丢失：' + item.assetId);
+      validateRestoredAsset(full);
       if (/^(?:https?:|blob:|file:)/i.test(full.data)) throw new Error('字体不是本地可封装数据，无法生成完整备份：' + item.assetId);
       fonts.push({ family: item.family, aliases: clone(item.aliases || []), asset: clone(full) });
     }
@@ -155,6 +207,7 @@
       project: {
         sourceId: record.id,
         name: record.name || '未命名项目',
+        thumbnail: record.thumbnail || '',
         createdAt: record.createdAt || Date.now(),
         updatedAt: record.updatedAt || Date.now(),
         data: {
@@ -184,6 +237,7 @@
       checksum: { algorithm: 'SHA-256', value: checksum }
     }), null, 2);
     const blob = new Blob([fileContent], { type: 'application/json;charset=utf-8' });
+    if (blob.size > MAX_FILE_BYTES) throw new Error('项目备份超过 512 MB 限制，请先减少项目资源后再备份。');
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -193,6 +247,36 @@
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     return { name: link.download, bytes: blob.size };
+  }
+
+  function prepareFontMetadata(payload) {
+    const current = parseLocalJson('douyin_cover_custom_fonts', []);
+    if (!Array.isArray(current)) throw new Error('本机自定义字体索引格式无效，拒绝恢复。');
+    const incoming = [];
+    const resources = payload.resources;
+    (resources.fonts || []).forEach(font => {
+      if (!font || !font.asset || !font.asset.id || !font.family) throw new Error('备份字体元数据不完整。');
+      const custom = (resources.customFonts || []).find(x => x && x.assetId === font.asset.id);
+      const brand = resources.brandSnapshot && Array.isArray(resources.brandSnapshot.fonts)
+        ? resources.brandSnapshot.fonts.find(x => x && x.assetId === font.asset.id) : null;
+      const fontName = (custom && custom.fontName) || font.family;
+      const displayName = (custom && custom.displayName) || (brand && brand.name) || font.family;
+      incoming.push({ fontName, displayName, assetId: font.asset.id });
+    });
+    const merged = current.slice();
+    incoming.forEach(item => {
+      if (typeof item.fontName !== 'string' || !item.fontName || item.fontName.length > 120 || /[<>"'&\\;\u0000-\u001f]/.test(item.fontName) || /\u0060/.test(item.fontName) ||
+          typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 120 || /[<>"'&\\;\u0000-\u001f]/.test(item.displayName) || /\u0060/.test(item.displayName)) {
+          typeof item.displayName !== 'string' || !item.displayName || item.displayName.length > 120 || /[<>\"'`\\\\;\\x00-\\x1f]/.test(item.displayName)) {
+        throw new Error('备份字体名称无效，拒绝恢复。');
+      }
+      const sameFamily = merged.find(x => x && x.fontName === item.fontName);
+      if (sameFamily && sameFamily.assetId !== item.assetId) {
+        throw new Error('字体名称冲突，拒绝覆盖现有字体：' + item.fontName);
+      }
+      if (!sameFamily) merged.push(item);
+    });
+    return merged;
   }
 
   async function preflight(payload, assets) {
@@ -218,10 +302,17 @@
     const effects = await w.EffectsDB.getAllEffects();
     const master = typeof w.getAllEffectsMaster === 'function' ? w.getAllEffectsMaster() : [];
     for (const item of payload.resources.effects) {
+      const masterItem = master.find(x => x && x.id === item.id);
       if (!item.isCustom) {
-        if (!master.some(x => x && x.id === item.id)) throw new Error('当前软件版本缺少备份引用的内置特效：' + item.id);
+        if (!masterItem) throw new Error('当前软件版本缺少备份引用的内置特效：' + item.id);
+        if (masterItem.isCustom) throw new Error('备份中的内置特效 ID 与本机自定义特效冲突：' + item.id);
+        if (masterItem.template !== item.template || masterItem.css !== item.css ||
+            JSON.stringify(masterItem.params || {}) !== JSON.stringify(item.params || {})) {
+          throw new Error('内置特效版本不一致，无法保证项目外观：' + item.id);
+        }
         continue;
       }
+      if (masterItem && !masterItem.isCustom) throw new Error('自定义特效 ID 与当前内置特效冲突：' + item.id);
       const existing = effects.find(x => x.id === item.id);
       if (existing && (existing.name !== item.name || existing.template !== item.template ||
           existing.css !== item.css || JSON.stringify(existing.params || {}) !== JSON.stringify(item.params || {}))) {
@@ -231,7 +322,7 @@
   }
 
   async function importBackupFile(file) {
-    if (!file || !file.size || file.size > MAX_FILE_BYTES) throw new Error('备份文件为空或超过 1 GB 限制。');
+    if (!file || !file.size || file.size > MAX_FILE_BYTES) throw new Error('备份文件为空或超过 512 MB 限制。');
     const doc = JSON.parse(await file.text());
     const checksum = doc && doc.checksum;
     if (!checksum || checksum.algorithm !== 'SHA-256' || typeof checksum.value !== 'string') {
@@ -248,21 +339,18 @@
     );
     payload.resources.effects.forEach(validateRestoredEffect);
     payload.resources.backdrops.forEach(item => {
-      if (!item || !Number.isInteger(Number(item.customId)) || typeof item.dataUrl !== 'string' || !item.dataUrl.startsWith('data:image/')) {
+      if (!item || !Number.isInteger(Number(item.customId)) || typeof item.dataUrl !== 'string' || !item.dataUrl.startsWith('data:image/') || (item.name != null && /[<>\"'`]/.test(String(item.name)))) {
         throw new Error('备份图片底衬记录无效。');
       }
+      validateSvgDataUri(item.dataUrl);
     });
     payload.resources.backgroundImages.forEach(item => {
       if (!item || typeof item.dataUrl !== 'string' || !item.dataUrl.startsWith('data:image/')) {
         throw new Error('备份背景图片记录无效。');
       }
+      validateSvgDataUri(item.dataUrl);
     });
-    payload.resources.customBackdropStyles.forEach(item => {
-      if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
-          typeof item.css !== 'string' || item.css.length > 5000 || /@import|url\\s*\\(|expression\\s*\\(|javascript\\s*:/i.test(item.css + String(item.before || '') + String(item.after || ''))) {
-        throw new Error('备份自定义底衬格式无效或包含外部资源引用。');
-      }
-    });
+    payload.resources.customBackdropStyles.forEach(validateRestoredBackdropStyle);
     const seen = new Map();
     assetRecords.forEach(asset => {
       validateRestoredAsset(asset);
@@ -272,10 +360,8 @@
       seen.set(asset.id, asset);
     });
 
-    const hasBrand = !!payload.resources.brandSnapshot;
-    const warning = hasBrand
-      ? '恢复将创建一个新项目，不覆盖现有项目；同时会把当前全局品牌包、品牌模板和自定义字体列表替换为备份版本。'
-      : '恢复将创建一个新项目，不覆盖现有项目。';
+    const mergedFontMetadata = prepareFontMetadata(payload);
+    const warning = '恢复将创建一个新项目，不覆盖现有项目或当前品牌包；项目使用的字体会合并到字体库，遇到同名不同文件时会停止恢复。';
     if (!confirm(warning + '\n确定继续吗？')) return { cancelled: true };
 
     await preflight(payload, Array.from(seen.values()));
@@ -285,15 +371,8 @@
     const addedBackdrops = [];
     const addedStyles = [];
     const addedEffects = [];
-    let projectAdded = false;
-    const oldBrandRaw = localStorage.getItem('douyin_brand_kit_v2');
-    const oldBrandLegacy = localStorage.getItem('douyin_brand_kit_v1');
-    const oldTemplatesRaw = localStorage.getItem('douyin_brand_templates_v1');
     const oldFontsRaw = localStorage.getItem('douyin_cover_custom_fonts');
-    const oldBrandData = w.BrandManager && w.BrandManager.data ? clone(w.BrandManager.data) : null;
-    const oldBrandTemplates = w.BrandManager && Array.isArray(w.BrandManager.templates) ? clone(w.BrandManager.templates) : null;
-    const newBackgroundAssets = [];
-
+    let projectAdded = false;
     try {
       for (const asset of seen.values()) {
         const restored = await w.AssetRegistry.restoreExact(Object.assign({}, asset, { source: 'restored' }));
@@ -316,7 +395,7 @@
         if (item.isCustom && !existingEffects.some(x => x.id === item.id)) {
           const effectToStore = clone(item);
           delete effectToStore.isCustom;
-          await w.EffectsDB.putEffect(effectToStore);
+          await w.EffectsDB.restoreEffect(effectToStore);
           addedEffects.push(item.id);
         }
       }
@@ -329,40 +408,26 @@
         };
         await w.AssetRegistry.restoreExact(asset);
         addedAssets.push(id);
-        newBackgroundAssets.push({ oldId: item.customImageId, newId: id, dataUrl: item.dataUrl });
         replaceBackgroundImageReferences(projectData, item.customImageId, id, item.dataUrl);
       }
 
       const now = Date.now();
-      await ProjectDB.put({
+      await ProjectDB.add({
         id: newProjectId,
         name: (payload.project.name || '恢复项目') + '（恢复）',
-        thumbnail: '',
+        thumbnail: payload.project.thumbnail || '',
         createdAt: now,
         updatedAt: now,
         data: projectData
       });
       projectAdded = true;
+      localStorage.setItem('douyin_cover_custom_fonts', JSON.stringify(mergedFontMetadata));
 
-      if (hasBrand) {
-        localStorage.setItem('douyin_brand_kit_v2', JSON.stringify(payload.resources.brandSnapshot));
-        localStorage.removeItem('douyin_brand_kit_v1');
-        if (Array.isArray(payload.resources.brandTemplates)) {
-          localStorage.setItem('douyin_brand_templates_v1', JSON.stringify(payload.resources.brandTemplates));
-        }
-        if (Array.isArray(payload.resources.customFonts)) {
-          localStorage.setItem('douyin_cover_custom_fonts', JSON.stringify(payload.resources.customFonts));
-        }
-        if (w.BrandManager) {
-          w.BrandManager.data = clone(payload.resources.brandSnapshot);
-          if (Array.isArray(payload.resources.brandTemplates)) w.BrandManager.templates = clone(payload.resources.brandTemplates);
-          w.BrandManager.render();
-          w.BrandManager.injectBrandColorsToControls();
-          w.BrandManager.injectBrandFontsToSelect();
-        }
-      }
       if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.load === 'function') {
-        await w.CustomBackdropWorkshop.load();
+        const loadedStyles = await w.CustomBackdropWorkshop.load();
+        for (const item of payload.resources.customBackdropStyles) {
+          if (!loadedStyles.some(x => x.id === item.id)) throw new Error('自定义 CSS 底衬未通过本机安全校验：' + item.id);
+        }
       }
       if (w.EffectsDB) {
         w.__effectsCustomListCache = await w.EffectsDB.getAllEffects();
@@ -378,23 +443,8 @@
       if (projectAdded) {
         try { await ProjectDB.remove(newProjectId); } catch (e) {}
       }
-      try {
-        if (oldBrandRaw == null) localStorage.removeItem('douyin_brand_kit_v2');
-        else localStorage.setItem('douyin_brand_kit_v2', oldBrandRaw);
-        if (oldBrandLegacy == null) localStorage.removeItem('douyin_brand_kit_v1');
-        else localStorage.setItem('douyin_brand_kit_v1', oldBrandLegacy);
-        if (oldTemplatesRaw == null) localStorage.removeItem('douyin_brand_templates_v1');
-        else localStorage.setItem('douyin_brand_templates_v1', oldTemplatesRaw);
-        if (oldFontsRaw == null) localStorage.removeItem('douyin_cover_custom_fonts');
-        else localStorage.setItem('douyin_cover_custom_fonts', oldFontsRaw);
-        if (w.BrandManager && oldBrandData) {
-          w.BrandManager.data = oldBrandData;
-          if (oldBrandTemplates) w.BrandManager.templates = oldBrandTemplates;
-          w.BrandManager.render();
-          w.BrandManager.injectBrandColorsToControls();
-          w.BrandManager.injectBrandFontsToSelect();
-        }
-      } catch (rollbackBrandError) {}
+      if (oldFontsRaw == null) localStorage.removeItem('douyin_cover_custom_fonts');
+      else { try { localStorage.setItem('douyin_cover_custom_fonts', oldFontsRaw); } catch (e) {} }
       for (const id of addedEffects) { try { await w.EffectsDB.deleteEffect(id); } catch (e) {} }
       for (const id of addedStyles) { try { await w.CustomBackdropStyleDB.delete(id); } catch (e) {} }
       for (const id of addedBackdrops) { try { await w.BackdropDB.deleteBackdrop(id); } catch (e) {} }

@@ -86,9 +86,11 @@
     }
     const fontMeta = getFontMetaList();
     const brandFonts = (typeof BrandManager !== 'undefined' && BrandManager.data && Array.isArray(BrandManager.data.fonts)) ? BrandManager.data.fonts : [];
+    const allFontAssets = w.AssetRegistry && typeof w.AssetRegistry.list === 'function' ? await w.AssetRegistry.list({ type: 'font' }) : [];
     const fontEntries = new Map();
     for (const family of usedFamilies) {
-      const meta = findFontMeta(family, fontMeta) || brandFonts.find(x => x && x.name && cleanFamily(x.name) === cleanFamily(family)) || null;
+      const meta = findFontMeta(family, fontMeta) || brandFonts.find(x => x && x.name && cleanFamily(x.name) === cleanFamily(family)) ||
+        (() => { const asset = allFontAssets.find(x => x && cleanFamily(x.name) === cleanFamily(family)); return asset ? { assetId: asset.id, displayName: asset.name, fontName: asset.name } : null; })();
       if (!meta || !meta.assetId) {
         if (w.__loadedCustomFonts && w.__loadedCustomFonts[family]) {
           missing.push({ kind: 'font', family, reason: '字体已在页面加载，但找不到可传输的 assetId' });
@@ -219,6 +221,7 @@
       ...(typeof DEFAULT_ART_EFFECTS !== 'undefined' ? DEFAULT_ART_EFFECTS : []),
       ...(Array.isArray(w.__effectsCustomListCache) ? w.__effectsCustomListCache : [])
     ];
+    const customEffectIds = new Set((Array.isArray(w.__effectsCustomListCache) ? w.__effectsCustomListCache : []).map(x => x && x.id).filter(Boolean));
     const effects = [];
     for (const id of usedEffectIds) {
       if (!id) continue;
@@ -233,6 +236,7 @@
         template: eff.template || '',
         css: eff.css || '',
         params: cloneJson(eff.params || {}),
+        isCustom: !!eff.isCustom || customEffectIds.has(id),
         isCustom: !!eff.isCustom
       });
     }

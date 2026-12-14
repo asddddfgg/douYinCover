@@ -164,6 +164,17 @@ const EffectsDB = (function () {
         });
     }
 
+    async function restoreEffect(effect) {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            tx.objectStore(STORE).add(effect);
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('特效 ID 冲突或恢复失败：' + effect.id));
+            tx.onabort = () => reject(tx.error || new Error('特效恢复事务中止：' + effect.id));
+        });
+    }
+
     async function putEffect(effect) {
         const db = await openDB();
         return new Promise((resolve, reject) => {
@@ -194,7 +205,7 @@ const EffectsDB = (function () {
         });
     }
 
-    return { getAllEffects, putEffect, deleteEffect, clearAll };
+    return { getAllEffects, putEffect, restoreEffect, deleteEffect, clearAll };
 })();
 window.EffectsDB = EffectsDB;
 
