@@ -581,7 +581,7 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       const timeout = error && error.name === 'AbortError';
       send(res, error.status || (timeout ? 504 : 502), {
-        code: timeout ? 'AI_TIMEOUT' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED'),
+        code: timeout ? 'AI_TIMEOUT' : (error.status === 409 ? 'AI_NOT_CONFIGURED' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED')),
         reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : sanitizeDiagnostic(error.message || 'AI 请求失败')
       }, cors(req));
     } finally {
