@@ -125,6 +125,40 @@ test('clear removes only the dedicated key record and leaves sibling files intac
   }
 });
 
+test('clear requested during encryption wins after the in-flight save completes', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  let signalStarted;
+  let releaseTransform;
+  const started = new Promise(resolve => { signalStarted = resolve; });
+  const gate = new Promise(resolve => { releaseTransform = resolve; });
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => {
+      if (mode === 'protect') {
+        signalStarted();
+        await gate;
+        return Buffer.concat([Buffer.from('encrypted:'), data]);
+      }
+      return data.subarray(10);
+    }
+  });
+  try {
+    const saving = store.save('race-test-secret', 'deepseek-flash', 4096);
+    await started;
+    const clearing = store.clear();
+    releaseTransform();
+    await Promise.all([saving, clearing]);
+    assert.deepEqual(await store.status(), {
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+    });
+    await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
+  } finally {
+    releaseTransform?.();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('corrupt encrypted record fails closed without silently replacing it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
