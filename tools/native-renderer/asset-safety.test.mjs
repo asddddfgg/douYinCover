@@ -7,6 +7,9 @@ const brand = await readFile(new URL('../../js/brand-manager.js', import.meta.ur
 const start = stickers.indexOf('  async function collectAllReferencedAssetIds() {');
 const end = stickers.indexOf('  // 清理孤儿资产', start);
 const scan = stickers.slice(start, end);
+const projectRefsStart = stickers.indexOf('function addProjectReferences(project, refs) {');
+const projectRefsEnd = stickers.indexOf('\n  function addBrandReferences', projectRefsStart);
+const projectRefs = stickers.slice(projectRefsStart, projectRefsEnd);
 const removeStart = stickers.indexOf('  async function remove(id) {', stickers.indexOf('const AssetRegistry'));
 const removeEnd = stickers.indexOf('function toSrc', removeStart);
 const remove = stickers.slice(removeStart, removeEnd);
@@ -27,7 +30,7 @@ test('asset reference scan covers all saved projects, active canvas, brand kit, 
 
 test('unknown project or brand state fails closed instead of returning a partial reference set', () => {
   assert.match(scan, /无法安全检查素材引用；已停止清理/);
-  assert.match(scan, /发现结构不完整的已保存项目/);
+  assert.match(projectRefs, /发现结构不完整的已保存项目/);
   assert.match(scan, /品牌资产状态不可用/);
 });
 
