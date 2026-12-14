@@ -758,49 +758,78 @@
             return false;
         }
 
-        // 如果在点击应用前，画布上有其他方案的未保存修改，先存一下
+        // 先保存方案缓存，但在用户确认前绝不改动当前画布。
         saveCurrentCanvasToCache();
+        var plan = state.result.plans && state.result.plans[state.activePlan];
+        if (!plan || !Array.isArray(plan.pages) || !plan.pages.length) {
+            setStatus('当前方案数据无效，未修改画布。', 'err');
+            return false;
+        }
 
-        var plan = state.result.plans[state.activePlan];
         var pages;
-        
-        // ✅ 核心：优先读取该方案的专属修改缓存
-        if (state.appliedCache[state.activePlan]) {
-            pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
-        } else {
-            // 首次应用，从模板生成
-            try {
+        try {
+            if (state.appliedCache[state.activePlan]) {
+                pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
+            } else {
                 pages = JSON.parse(JSON.stringify(plan.pages));
-            } catch (e) {
-                setStatus('方案数据异常：' + e.message, 'err');
-                return false;
-            }
-            var stamp = Date.now().toString(36);
-            pages.forEach(function (pg, i) {
-                pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
-                pg.title = '第 ' + (i + 1) + ' 页';
-                (pg.layers || []).forEach(function (l) {
-                    l.id = l.id + '-' + stamp;
+                var stamp = Date.now().toString(36);
+                pages.forEach(function (pg, i) {
+                    pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
+                    pg.title = '第 ' + (i + 1) + ' 页';
+                    (pg.layers || []).forEach(function (l) {
+                        l.id = l.id + '-' + stamp;
+                    });
                 });
-            });
+            }
+        } catch (e) {
+            setStatus('方案数据异常：' + (e && e.message ? e.message : e) + '；当前画布未修改。', 'err');
+            return false;
+        }
+        if (!Array.isArray(pages) || !pages.length) {
+            setStatus('方案没有可应用的页面，当前画布未修改。', 'err');
+            return false;
+        }
+
+        var confirmed = typeof w.confirm === 'function'
+            ? w.confirm('即将用 AI 方案替换当前画布的全部页面。当前画布内容会被替换；建议先保存项目。确定继续吗？')
+            : false;
+        if (!confirmed) {
+            setStatus('已取消应用，当前画布保持不变。', 'warn');
+            return false;
+        }
+
+        // 事务快照：若渲染、校正或后续步骤失败，恢复画布和历史栈到应用前状态。
+        var rollback;
+        try {
+            rollback = {
+                background: JSON.parse(JSON.stringify(st.background)),
+                pages: JSON.parse(JSON.stringify(st.pages)),
+                currentPageId: st.currentPageId,
+                selectedLayerId: st.selectedLayerId,
+                selectedLayerIds: JSON.parse(JSON.stringify(st.selectedLayerIds || [])),
+                editingLayerId: st.editingLayerId,
+                historyStack: st.history ? JSON.parse(JSON.stringify(st.history.stack || [])) : null,
+                historyPointer: st.history ? st.history.pointer : null,
+                currentPlanId: state.currentPlanId,
+                appliedCache: JSON.parse(JSON.stringify(state.appliedCache || {}))
+            };
+        } catch (e) {
+            setStatus('无法建立安全回滚快照，已取消应用：' + (e && e.message ? e.message : e), 'err');
+            return false;
         }
 
         state.busy = true;
         try {
             st.pages = pages;
-            if (pages.length > 0) {
-                st.currentPageId = pages[0].id;
-            }
-            // 应用后不预选图层：让画布呈现干净的成品视图，点击即可编辑
+            st.currentPageId = pages[0].id;
             st.selectedLayerId = null;
             st.selectedLayerIds = [];
             st.editingLayerId = null;
             if (st.saveState) st.saveState();
-            
-            // 记录当前生效的方案 ID，并立刻初始化一份缓存
+
             state.currentPlanId = state.activePlan;
             state.appliedCache[state.activePlan] = JSON.parse(JSON.stringify(st.pages));
-            
+
             if (typeof w.renderAll === 'function') w.renderAll();
             else if (typeof w.renderCanvas === 'function') w.renderCanvas();
 
@@ -811,8 +840,28 @@
             }
             return true;
         } catch (e) {
-            console.error('[AutoDesign] 应用失败', e);
-            setStatus('应用失败：' + (e && e.message ? e.message : e), 'err');
+            console.error('[AutoDesign] 应用失败，正在恢复原画布', e);
+            if (rollback) {
+                st.background = rollback.background;
+                st.pages = rollback.pages;
+                st.currentPageId = rollback.currentPageId;
+                st.selectedLayerId = rollback.selectedLayerId;
+                st.selectedLayerIds = rollback.selectedLayerIds;
+                st.editingLayerId = rollback.editingLayerId;
+                if (st.history && Array.isArray(rollback.historyStack)) {
+                    st.history.stack = rollback.historyStack;
+                    st.history.pointer = rollback.historyPointer;
+                }
+                state.currentPlanId = rollback.currentPlanId;
+                state.appliedCache = rollback.appliedCache;
+                try {
+                    if (typeof w.renderAll === 'function') w.renderAll();
+                    else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+                } catch (renderError) {
+                    console.error('[AutoDesign] 原画布已恢复，但重绘失败', renderError);
+                }
+            }
+            setStatus('应用失败，已恢复应用前的画布与历史记录：' + (e && e.message ? e.message : e), 'err');
             return false;
         } finally {
             state.busy = false;
