@@ -293,16 +293,23 @@ const AssetRegistry = (function () {
       };
       req.onsuccess = async (e) => {
         db = e.target.result;
-        try { await loadAllIntoCache(); } catch (err) {}
-        resolve();
+        try {
+          await loadAllIntoCache();
+          resolve();
+        } catch (err) {
+          try { db.close(); } catch (closeError) {}
+          db = null;
+          initPromise = null;
+          reject(err);
+        }
       };
-      req.onerror = (e) => reject(e.error);
+      req.onerror = (e) => { initPromise = null; reject(e.error || new Error('素材库打开失败')); };
     });
     return initPromise;
   }
 
   function loadAllIntoCache() {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readonly');
       const req = tx.objectStore(STORE).getAll();
       req.onsuccess = () => {
@@ -310,7 +317,8 @@ const AssetRegistry = (function () {
         (req.result || []).forEach(item => memoryCache.set(item.id, item));
         resolve();
       };
-      req.onerror = () => resolve();
+      req.onerror = () => reject(req.error || new Error('素材库读取失败'));
+      tx.onabort = () => reject(tx.error || new Error('素材库读取事务中止'));
     });
   }
 
@@ -395,13 +403,25 @@ const AssetRegistry = (function () {
   }
 
   async function remove(id) {
-    memoryCache.delete(id);
     await openDB();
+    const asset = memoryCache.get(id) || await get(id);
+    if (!asset) return false;
+    if (asset.source === 'builtin' || asset.source === 'api') {
+      throw new Error('内置或系统素材受保护，不能删除。');
+    }
+    const refs = await collectAllReferencedAssetIds();
+    if (refs.ids.has(id) || (asset.type === 'font' && refs.fontNames.has(asset.name))) {
+      throw new Error('该素材仍被当前画布、已保存项目或品牌模板引用，已拒绝删除。');
+    }
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
-      const req = tx.objectStore(STORE).delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      tx.objectStore(STORE).delete(id);
+      tx.oncomplete = () => {
+        memoryCache.delete(id);
+        resolve(true);
+      };
+      tx.onerror = () => reject(tx.error || new Error('素材删除失败'));
+      tx.onabort = () => reject(tx.error || new Error('素材删除事务中止'));
     });
   }
 
@@ -517,6 +537,101 @@ const AssetRegistry = (function () {
     return live;
   }
 
+  function addAssetReferences(value, refs) {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      value.forEach(item => addAssetReferences(item, refs));
+      return;
+    }
+    if (typeof value.assetId === 'string' && value.assetId) refs.ids.add(value.assetId);
+    if (typeof value.fontFamily === 'string' && value.fontFamily) refs.fontNames.add(value.fontFamily);
+    Object.keys(value).forEach(key => addAssetReferences(value[key], refs));
+  }
+
+  function addProjectReferences(project, refs) {
+    if (!project || !project.data || !Array.isArray(project.data.pages)) {
+      throw new Error('发现结构不完整的已保存项目，无法确认素材引用；已停止清理。');
+    }
+    addAssetReferences(project.data, refs);
+    const background = project.data.background;
+    if (background && background.customImageId != null) {
+      const key = String(background.customImageId);
+      if (key.startsWith('bgImage-')) refs.ids.add(key);
+      else {
+        const map = JSON.parse(localStorage.getItem('douyin_bgimage_asset_map') || '{}');
+        if (map[key]) refs.ids.add(map[key]);
+      }
+    }
+    (project.data.pages || []).forEach(page => {
+      (page.layers || []).forEach(layer => {
+        if (layer && layer.backdrop && layer.backdrop.customId != null) {
+          const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
+          const mapped = map[String(layer.backdrop.customId)];
+          if (mapped) refs.ids.add(mapped);
+        }
+      });
+    });
+  }
+
+  function addBrandReferences(brand, refs) {
+    if (!brand || typeof brand !== 'object') return;
+    (Array.isArray(brand.fonts) ? brand.fonts : []).forEach(font => {
+      if (font && font.assetId) refs.ids.add(font.assetId);
+      if (font && font.name) refs.fontNames.add(font.name);
+    });
+    (Array.isArray(brand.logos) ? brand.logos : []).forEach(logo => {
+      if (logo && logo.id && String(logo.id).startsWith('image-')) refs.ids.add(logo.id);
+      if (logo && logo.assetId) refs.ids.add(logo.assetId);
+    });
+    addAssetReferences(brand, refs);
+  }
+
+  async function collectAllReferencedAssetIds() {
+    const refs = { ids: new Set(), fontNames: new Set() };
+    if (typeof ProjectDB === 'undefined' || typeof ProjectDB.getAll !== 'function') {
+      throw new Error('项目数据库不可用，无法安全检查素材引用；已停止清理。');
+    }
+    const projects = await ProjectDB.getAll();
+    if (!Array.isArray(projects)) throw new Error('项目列表读取结果无效；已停止清理。');
+    projects.forEach(project => addProjectReferences(project, refs));
+
+    if (!window.state || !Array.isArray(state.pages)) {
+      throw new Error('当前画布状态不可用，无法安全检查素材引用；已停止清理。');
+    }
+    addAssetReferences({
+      pages: state.pages,
+      background: state.background
+    }, refs);
+    if (state.background && state.background.customImageId != null) {
+      const key = String(state.background.customImageId);
+      if (key.startsWith('bgImage-')) refs.ids.add(key);
+      else {
+        const map = JSON.parse(localStorage.getItem('douyin_bgimage_asset_map') || '{}');
+        if (map[key]) refs.ids.add(map[key]);
+      }
+    }
+    (state.pages || []).forEach(page => (page.layers || []).forEach(layer => {
+      if (layer && layer.backdrop && layer.backdrop.customId != null) {
+        const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
+        const mapped = map[String(layer.backdrop.customId)];
+        if (mapped) refs.ids.add(mapped);
+      }
+    }));
+
+    const brandRaw = localStorage.getItem('douyin_brand_kit_v2');
+    if (brandRaw) addBrandReferences(JSON.parse(brandRaw), refs);
+    const legacyBrandRaw = localStorage.getItem('douyin_brand_kit_v1');
+    if (legacyBrandRaw) addBrandReferences(JSON.parse(legacyBrandRaw), refs);
+    if (!window.BrandManager || !BrandManager.data) {
+      throw new Error('品牌资产状态不可用，无法安全检查品牌引用；已停止清理。');
+    }
+    addBrandReferences(BrandManager.data, refs);
+    const templateRaw = localStorage.getItem('douyin_brand_templates_v1');
+    if (templateRaw) addBrandReferences(JSON.parse(templateRaw), refs);
+
+    return refs;
+  }
+
   // 清理孤儿资产：默认只清 source=user/migrated 且超过 7 天没被引用的
   // 返回 { removed, keptBuiltin, keptRecent, keptLive, totalBytes }，不实际删（dryRun=true）
   async function cleanupUnused(opts) {
@@ -528,7 +643,8 @@ const AssetRegistry = (function () {
 
     await openDB();
     const all = Array.from(memoryCache.values());
-    const live = collectLiveAssetIds();
+    const references = await collectAllReferencedAssetIds();
+    const live = references.ids;
     const toRemove = [];
     let keptBuiltin = 0;
     let keptRecent = 0;
@@ -539,7 +655,7 @@ const AssetRegistry = (function () {
       // 内置素材永久保留
       if (a.source === 'builtin' || a.source === 'api') { keptBuiltin++; continue; }
       // 还在用
-      if (live.has(a.id)) { keptLive++; continue; }
+      if (live.has(a.id) || (a.type === 'font' && references.fontNames.has(a.name))) { keptLive++; continue; }
       // 太新（最近 minAgeDays 天新增的），先不删，防止误删
       const createdAt = a.createdAt || 0;
       if (now - createdAt < minAgeMs) { keptRecent++; continue; }
@@ -549,29 +665,28 @@ const AssetRegistry = (function () {
       toRemove.push(a);
     }
 
+    let removedCount = 0;
+    let removedBytes = 0;
     if (!dryRun) {
       for (const a of toRemove) {
         try {
-          memoryCache.delete(a.id);
-          await new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).delete(a.id);
-            req.onsuccess = () => resolve();
-            req.onerror = () => reject(req.error);
-          });
+          await remove(a.id);
+          removedCount++;
+          removedBytes += (a.data && typeof a.data === 'string') ? a.data.length * 2 : 0;
         } catch (e) {
-          if (window.Utils && Utils.log) Utils.log.warn('[AssetRegistry] 删除孤儿资产失败', a.id, e);
+          if (window.Utils && Utils.log) Utils.log.warn('[AssetRegistry] 删除候选资产失败，已保留', a.id, e);
         }
       }
     }
 
     return {
       dryRun,
-      removed: toRemove.length,
+      removed: dryRun ? toRemove.length : removedCount,
+      candidates: toRemove.length,
       keptBuiltin,
       keptRecent,
       keptLive,
-      totalBytes,
+      totalBytes: dryRun ? totalBytes : removedBytes,
       items: toRemove.map(a => ({
         id: a.id, type: a.type, name: a.name || '',
         bytes: (a.data && typeof a.data === 'string') ? a.data.length * 2 : 0
@@ -584,7 +699,7 @@ const AssetRegistry = (function () {
   return {
     init: openDB,
     register, registerBatch, get, list, remove, toSrc,
-    collectLiveAssetIds, cleanupUnused,
+    collectLiveAssetIds, collectAllReferencedAssetIds, cleanupUnused,
     isReady: () => !!db
   };
 })();
@@ -1091,7 +1206,12 @@ async function saveUploadedSticker(file) {
 }
 
 async function deleteUploadedSticker(assetId) {
-    await AssetRegistry.remove(assetId);
+    try {
+        await AssetRegistry.remove(assetId);
+    } catch (error) {
+        alert('该贴纸仍被当前画布或已保存项目引用，已拒绝删除。\n' + (error && error.message ? error.message : ''));
+        return false;
+    }
     let recent = getRecentStickerIds().filter(x => x !== assetId);
     try { localStorage.setItem(STICKER_RECENT_KEY, JSON.stringify(recent)); } catch (e) {}
     const freq = getStickerFreq();

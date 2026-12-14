@@ -422,14 +422,8 @@ const BrandManager = {
                         return;
                     }
 
-                    // 2) 清旧 IndexedDB 资产
-                    const oldEntry = this.data.fonts.find(f => f.name === fontName);
-                    if (oldEntry && oldEntry.assetId && window.AssetRegistry && AssetRegistry.remove) {
-                        try { await AssetRegistry.remove(oldEntry.assetId); } catch (err) {
-                            if (window.Utils && Utils.log) Utils.log.warn('[Brand] 移除同名旧字体资产失败', oldEntry.assetId, err);
-                        }
-                    }
-
+                    // 旧字体资产不在替换流程中直接删除：已保存项目可能仍使用同名字体。
+                    // 由全项目引用扫描确认无引用后，才允许后续清理。
                     // 3) 清旧 FontFace
                     if (document.fonts && document.fonts.forEach) {
                         const toDelete = [];
@@ -1353,11 +1347,9 @@ const BrandManager = {
 
     // ===== 删除字体 =====
     async removeBrandFont(f) {
-        if (f.assetId && window.AssetRegistry && AssetRegistry.remove) {
-            try { await AssetRegistry.remove(f.assetId); } catch (err) {
-                if (window.Utils && Utils.log) Utils.log.warn('[Brand] 移除品牌字体资产失败', f.assetId, err);
-            }
-        }
+        // 先移除当前品牌元数据并更新当前画布，再由 AssetRegistry 做全项目引用检查。
+        this.data.fonts = this.data.fonts.filter(x => x.name !== f.name);
+        this.save();
         if (document.fonts && document.fonts.forEach) {
             const toDelete = [];
             document.fonts.forEach(face => {
@@ -1368,10 +1360,6 @@ const BrandManager = {
                 if (window.Utils && Utils.log) Utils.log.warn('[Brand] 删除品牌字体 FontFace 失败', err);
             } });
         }
-        this.data.fonts = this.data.fonts.filter(x => x.name !== f.name);
-        this.save();
-        this.render();
-        this.injectBrandFontsToSelect();
         if (window.state && state.pages) {
             state.pages.forEach(p => p.layers.forEach(l => {
                 if (l.fontFamily === f.name) l.fontFamily = 'sans-serif';
@@ -1379,19 +1367,26 @@ const BrandManager = {
             if (typeof state.saveState === 'function') state.saveState();
             if (typeof renderCanvas === 'function') renderCanvas();
         }
-        if (typeof showBgToast === 'function') showBgToast('已移除品牌字体 ' + f.name);
+        if (f.assetId && window.AssetRegistry && AssetRegistry.remove) {
+            try { await AssetRegistry.remove(f.assetId); } catch (err) {
+                if (window.Utils && Utils.log) Utils.log.warn('[Brand] 字体资产仍被项目引用，已保留', f.assetId, err);
+            }
+        }
+        this.render();
+        this.injectBrandFontsToSelect();
+        if (typeof showBgToast === 'function') showBgToast('已从当前品牌移除字体；仍被旧项目引用的字体文件会保留');
     },
 
     async removeBrandLogo(logo) {
-        if (logo.id && window.AssetRegistry && AssetRegistry.remove && String(logo.id).startsWith('image-')) {
-            try { await AssetRegistry.remove(logo.id); } catch (err) {
-                if (window.Utils && Utils.log) Utils.log.warn('[Brand] 移除品牌 Logo 资产失败', logo.id, err);
-            }
-        }
         this.data.logos = this.data.logos.filter(l => l.id !== logo.id);
         this.save();
         this.render();
-        if (typeof showBgToast === 'function') showBgToast('已移除品牌 Logo');
+        if (logo.id && window.AssetRegistry && AssetRegistry.remove && String(logo.id).startsWith('image-')) {
+            try { await AssetRegistry.remove(logo.id); } catch (err) {
+                if (window.Utils && Utils.log) Utils.log.warn('[Brand] Logo 仍被项目引用，资产已保留', logo.id, err);
+            }
+        }
+        if (typeof showBgToast === 'function') showBgToast('已从当前品牌移除 Logo；仍被项目引用的文件会保留');
     },
 
     // ===== 快捷色条注入 =====
