@@ -6,7 +6,11 @@ import path from 'node:path';
 
 const PS_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
+if ($PSVersionTable.PSEdition -eq 'Core') {
+  Add-Type -AssemblyName System.Security.Cryptography.ProtectedData
+} else {
+  Add-Type -AssemblyName System.Security
+}
 $inputText = [Console]::In.ReadToEnd()
 $payload = [Convert]::FromBase64String($inputText.Trim())
 $mode = $args[0]
