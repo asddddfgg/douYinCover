@@ -662,10 +662,14 @@ const ProjectManager = (function () {
                 currentPageId: state.currentPageId,
                 guides: JSON.parse(JSON.stringify(state.guides || [])),
                 snapEnabled: state.snapEnabled,
+                selectedLayerId: state.selectedLayerId,
+                selectedLayerIds: JSON.parse(JSON.stringify(state.selectedLayerIds || [])),
+                editingLayerId: state.editingLayerId,
                 historyStack: JSON.parse(JSON.stringify(state.history.stack || [])),
                 historyPointer: state.history.pointer,
                 currentProjectId,
-                currentProjectName
+                currentProjectName,
+                isDirty
             };
             suspendAutosave = true;
             try {
@@ -691,10 +695,14 @@ const ProjectManager = (function () {
                 state.currentPageId = rollback.currentPageId;
                 state.guides = rollback.guides;
                 state.snapEnabled = rollback.snapEnabled;
+                state.selectedLayerId = rollback.selectedLayerId;
+                state.selectedLayerIds = rollback.selectedLayerIds;
+                state.editingLayerId = rollback.editingLayerId;
                 state.history.stack = rollback.historyStack;
                 state.history.pointer = rollback.historyPointer;
                 currentProjectId = rollback.currentProjectId;
                 currentProjectName = rollback.currentProjectName;
+                isDirty = rollback.isDirty;
                 try {
                     if (typeof renderAll === 'function') renderAll();
                     if (window.Guides) Guides.renderGuides();
