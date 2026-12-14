@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const backup = await readFile(new URL('../../js/project-backup.js', import.meta.url), 'utf8');
 const bundle = await readFile(new URL('../../js/native-export-bundle.js', import.meta.url), 'utf8');
@@ -14,6 +16,12 @@ const importStart = backup.indexOf('async function importBackupFile(file)');
 const initStart = backup.indexOf('function init()');
 const exportFn = backup.slice(exportStart, importStart);
 const importFn = backup.slice(importStart, initStart);
+
+test('project backup module passes Node syntax validation', () => {
+  const backupPath = fileURLToPath(new URL('../../js/project-backup.js', import.meta.url));
+  const result = spawnSync(process.execPath, ['--check', backupPath], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'project-backup.js syntax check failed');
+});
 
 test('backup exports the saved project and collects resources from that exact snapshot', () => {
   assert.match(exportFn, /await w\.ProjectManager\.save\(true\)/);
