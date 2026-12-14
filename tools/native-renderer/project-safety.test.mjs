@@ -36,3 +36,28 @@ test('Save As writes the new record before changing the active project identity'
   assert.ok(putAt >= 0 && idAt > putAt && nameAt > putAt);
   assert.match(saveAs, /另存失败，当前项目未切换/);
 });
+
+test('autosave persists project data during runtime without waiting for page unload or thumbnail capture', () => {
+  const dataOnlyStart = source.indexOf('    async function saveDataOnly() {');
+  const dataOnlyEnd = source.indexOf('    async function save(silent = false)', dataOnlyStart);
+  const dataOnly = source.slice(dataOnlyStart, dataOnlyEnd);
+  assert.ok(dataOnlyStart >= 0 && dataOnlyEnd > dataOnlyStart);
+  assert.match(dataOnly, /serializeState\(\)/);
+  assert.match(dataOnly, /await ProjectDB\.put\(/);
+  assert.doesNotMatch(dataOnly, /captureThumbnail\(/);
+  assert.match(source, /document\.addEventListener\('visibilitychange'/);
+  assert.match(source, /window\.addEventListener\('pagehide'/);
+  assert.match(source, /window\.addEventListener\('beforeunload'/);
+  assert.doesNotMatch(source, /function saveSync\(/);
+});
+
+test('autosave only clears dirty state after the IndexedDB write and unchanged revision', () => {
+  const dataOnlyStart = source.indexOf('    async function saveDataOnly() {');
+  const dataOnlyEnd = source.indexOf('    async function save(silent = false)', dataOnlyStart);
+  const dataOnly = source.slice(dataOnlyStart, dataOnlyEnd);
+  const putAt = dataOnly.indexOf('await ProjectDB.put(');
+  const clearDirtyAt = dataOnly.indexOf('isDirty = false');
+  assert.ok(putAt >= 0 && clearDirtyAt > putAt);
+  assert.match(dataOnly, /dirtyRevision === revision/);
+  assert.match(source, /自动保存失败[\s\S]*?正在等待重试/);
+});

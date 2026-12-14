@@ -69,6 +69,8 @@ const ProjectManager = (function () {
     let autosaveTimer = null;
     let isDirty = false;
     let suspendAutosave = false;
+    let dirtyRevision = 0;
+    let saveInFlight = null;
 
     function serializeState() {
         return {
@@ -122,69 +124,82 @@ const ProjectManager = (function () {
     }
 
 
-    // ✅ 关闭页面/刷新专用：纯数据写入，不截图，能赶在 beforeunload 前完成
-    function saveSync() {
-        if (!state) return;
-        const now = Date.now();
-        if (!currentProjectId) currentProjectId = 'proj-' + now;
-        // 复用已有缩略图（避免关页面时再跑 html2canvas 被杀掉）
-        ProjectDB.get(currentProjectId).then(existing => {
-            const record = {
-                id: currentProjectId,
-                name: currentProjectName,
-                thumbnail: existing?.thumbnail || '',
+    // 运行期间持续保存纯项目数据；不依赖卸载阶段的异步任务。
+    async function saveDataOnly() {
+        if (!state) return false;
+        if (saveInFlight) return saveInFlight;
+        const projectId = currentProjectId || ('proj-' + Date.now());
+        const projectName = currentProjectName;
+        const revision = dirtyRevision;
+        let data;
+        try {
+            data = serializeState();
+        } catch (error) {
+            throw new Error('项目数据快照失败：' + (error && error.message ? error.message : error));
+        }
+        const task = (async () => {
+            const existing = await ProjectDB.get(projectId);
+            const now = Date.now();
+            await ProjectDB.put({
+                id: projectId,
+                name: projectName,
+                thumbnail: existing && existing.thumbnail || '',
                 updatedAt: now,
-                createdAt: existing?.createdAt || now,
-                data: serializeState()
-            };
-            // 不 await，但 IndexedDB 的 put 事务在页面卸载前通常会完成
-            ProjectDB.put(record).catch(() => {});
-            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
-            isDirty = false;
-        }).catch(() => {
-            // 读不到旧记录也照样存
-            const record = {
-                id: currentProjectId,
-                name: currentProjectName,
-                thumbnail: '',
-                updatedAt: now,
-                createdAt: now,
-                data: serializeState()
-            };
-            ProjectDB.put(record).catch(() => {});
-            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
-            isDirty = false;
-        });
+                createdAt: existing && existing.createdAt || now,
+                data: data
+            });
+            if (!currentProjectId) currentProjectId = projectId;
+            if (currentProjectId === projectId && dirtyRevision === revision) isDirty = false;
+            try {
+                localStorage.setItem(AUTOSAVE_KEY, projectId);
+            } catch (storageError) {
+                showProjectToast('项目数据已保存，但自动恢复标记写入失败。');
+            }
+            updateProjectTitleUI();
+            return true;
+        })();
+        saveInFlight = task;
+        try {
+            return await task;
+        } finally {
+            if (saveInFlight === task) saveInFlight = null;
+        }
     }
-
-
-
-
 
     async function save(silent = false) {
         if (!state) return false;
-        const thumb = await captureThumbnail();
-        const now = Date.now();
-        if (!currentProjectId) currentProjectId = 'proj-' + now;
-        const existing = await ProjectDB.get(currentProjectId);
-        const record = {
-            id: currentProjectId,
-            name: currentProjectName,
-            thumbnail: thumb,
-            updatedAt: now,
-            createdAt: existing?.createdAt || now,
-            data: serializeState()
-        };
-        await ProjectDB.put(record);
-        isDirty = false;
+        const targetId = currentProjectId || ('proj-' + Date.now());
+        const revision = dirtyRevision;
+        let data;
         try {
-            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
-        } catch (storageError) {
-            showProjectToast('项目数据已保存，但自动恢复标记写入失败；请稍后另存备份。');
+            data = serializeState();
+            const thumb = await captureThumbnail();
+            const now = Date.now();
+            const existing = await ProjectDB.get(targetId);
+            await ProjectDB.put({
+                id: targetId,
+                name: currentProjectName,
+                thumbnail: thumb || (existing && existing.thumbnail) || '',
+                updatedAt: now,
+                createdAt: existing && existing.createdAt || now,
+                data: data
+            });
+            if (!currentProjectId) currentProjectId = targetId;
+            if (currentProjectId === targetId && dirtyRevision === revision) isDirty = false;
+            try {
+                localStorage.setItem(AUTOSAVE_KEY, targetId);
+            } catch (storageError) {
+                showProjectToast('项目数据已保存，但自动恢复标记写入失败。');
+            }
+            updateProjectTitleUI();
+            if (!silent) showProjectToast('项目已保存 ✓');
+            return true;
+        } catch (error) {
+            showProjectToast('保存失败，项目数据未确认写入：' + (error && error.message ? error.message : error));
+            const hint = document.getElementById('autosave-hint');
+            if (hint) hint.textContent = '保存失败，请重试';
+            return false;
         }
-        updateProjectTitleUI();
-        if (!silent) showProjectToast('项目已保存 ✓');
-        return true;
     }
 
     async function saveAs() {
@@ -372,16 +387,26 @@ const ProjectManager = (function () {
         renderProjectList();
     }
 
-    function markDirty() { isDirty = true; }
+    function markDirty() {
+        isDirty = true;
+        dirtyRevision++;
+        scheduleAutosave();
+    }
 
     function scheduleAutosave() {
         if (suspendAutosave) return;
         if (autosaveTimer) clearTimeout(autosaveTimer);
         autosaveTimer = setTimeout(async () => {
-            if (isDirty) {
-                await save(true);
-                const hint = document.getElementById('autosave-hint');
-                if (hint) hint.textContent = '已自动保存 ' + new Date().toLocaleTimeString();
+            if (!isDirty || suspendAutosave) return;
+            const hint = document.getElementById('autosave-hint');
+            try {
+                await saveDataOnly();
+                if (hint && !isDirty) hint.textContent = '已自动保存 ' + new Date().toLocaleTimeString();
+                if (isDirty) scheduleAutosave();
+            } catch (error) {
+                if (hint) hint.textContent = '自动保存失败：' + (error && error.message ? error.message : error);
+                showProjectToast('自动保存失败，修改仍保留在当前页面；正在等待重试。');
+                scheduleAutosave();
             }
         }, 5000);
     }
@@ -532,11 +557,26 @@ const ProjectManager = (function () {
         }
         updateProjectTitleUI();
 
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && isDirty && !suspendAutosave) {
+                saveDataOnly().catch(error => {
+                    const hint = document.getElementById('autosave-hint');
+                    if (hint) hint.textContent = '后台保存失败：' + (error && error.message ? error.message : error);
+                });
+            }
+        });
+
+        window.addEventListener('pagehide', () => {
+            if (isDirty && !suspendAutosave) {
+                // 最后一次尽力保存；可靠性由运行期间持续自动保存保障，而非依赖卸载事件。
+                saveDataOnly().catch(() => {});
+            }
+        });
+
         window.addEventListener('beforeunload', (e) => {
             if (isDirty && !suspendAutosave) {
-                // ✅ 关页面/刷新：走同步纯数据保存（不截图），避免 html2canvas 被杀掉导致丢数据
-                saveSync();
-                // 不弹确认框，直接让浏览器正常卸载（数据已尽量同步写入）
+                e.preventDefault();
+                e.returnValue = '';
             }
         });
     }
@@ -544,7 +584,7 @@ const ProjectManager = (function () {
     return {
         init,
         save,
-        saveSync,
+        saveDataOnly,
         saveAs,
         newProject,
         openPanel: openProjectPanel,
