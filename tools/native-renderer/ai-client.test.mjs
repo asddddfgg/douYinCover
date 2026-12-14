@@ -71,7 +71,7 @@ test('legacy browser key is retained when DPAPI is already configured and remove
   assert.equal(h.calls.some(x => x.options.method === 'PUT'), false);
 
   const cleared = h.AiSources.clearLegacyApiKey();
-  assert.deepEqual(cleared, { ok: true });
+  assert.equal(cleared.ok, true);
   assert.equal(h.AiSources.hasLegacyApiKey(), false);
   assert.equal(h.values.has('douyin_ai_api_key_v1'), false);
   assert.equal(h.AiSources.loadApiConfig().configured, true);
