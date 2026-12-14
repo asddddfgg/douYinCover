@@ -30,7 +30,7 @@ test('new project is blocked when saving the current project fails', () => {
 });
 
 test('Save As writes the new record before changing the active project identity', () => {
-  const putAt = saveAs.indexOf('await ProjectDB.put(record)');
+  const putAt = saveAs.indexOf('await ProjectDB.add({');
   const idAt = saveAs.indexOf('currentProjectId = newId');
   const nameAt = saveAs.indexOf('currentProjectName = name');
   assert.ok(putAt >= 0 && idAt > putAt && nameAt > putAt);
@@ -72,4 +72,29 @@ test('manual save and project transitions wait for an active autosave before tak
   assert.match(source.slice(saveAsStart, newProjectStart), /isDirty = dirtyRevision !== revision/);
   assert.match(source.slice(newProjectStart, openStart), /if \(saveInFlight\)[\s\S]*?await saveInFlight/);
   assert.match(source.slice(openStart), /if \(saveInFlight\)[\s\S]*?await saveInFlight/);
+});
+
+test('project open restores the prior canvas and history if rendering or loading fails', () => {
+  assert.match(openProject, /historyStack: JSON\.parse\(JSON\.stringify\(state\.history\.stack/);
+  assert.match(openProject, /state\.pages = rollback\.pages/);
+  assert.match(openProject, /state\.background = rollback\.background/);
+  assert.match(openProject, /state\.history\.stack = rollback\.historyStack/);
+  assert.match(openProject, /已恢复切换前的画布/);
+});
+
+test('manual saves, autosaves, and Save As are serialized; new project is automatically saved', () => {
+  const saveStart = source.indexOf('    async function save(silent = false) {');
+  const saveAsStart = source.indexOf('    async function saveAs() {');
+  const save = source.slice(saveStart, saveAsStart);
+  assert.match(save, /saveInFlight = task/);
+  assert.match(saveAs, /saveInFlight = task/);
+  assert.match(saveAs, /await ProjectDB\.add\(/);
+  assert.match(newProject, /isDirty = true;[\s\S]*?dirtyRevision\+\+;[\s\S]*?scheduleAutosave\(\)/);
+});
+
+test('new project IDs are checked for uniqueness and newly created records use add semantics', () => {
+  assert.match(source, /async function createUniqueProjectId/);
+  assert.match(source, /if \(isNewProject\) await ProjectDB\.add\(record\)/);
+  assert.match(saveAs, /await ProjectDB\.add\(/);
+  assert.match(source, /await ProjectDB\.add\(copy\)/);
 });

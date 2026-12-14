@@ -82,6 +82,14 @@ const ProjectManager = (function () {
     let dirtyRevision = 0;
     let saveInFlight = null;
 
+    async function createUniqueProjectId(prefix = 'proj') {
+        let id;
+        do {
+            id = prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+        } while (await ProjectDB.get(id));
+        return id;
+    }
+
     function serializeState() {
         return {
             background: JSON.parse(JSON.stringify(state.background)),
@@ -138,118 +146,114 @@ const ProjectManager = (function () {
     async function saveDataOnly() {
         if (!state) return false;
         if (saveInFlight) return saveInFlight;
-        const projectId = currentProjectId || ('proj-' + Date.now());
         const projectName = currentProjectName;
         const revision = dirtyRevision;
         let data;
-        try {
-            data = serializeState();
-        } catch (error) {
-            throw new Error('项目数据快照失败：' + (error && error.message ? error.message : error));
-        }
+        try { data = serializeState(); }
+        catch (error) { throw new Error('项目数据快照失败：' + (error && error.message ? error.message : error)); }
         const task = (async () => {
-            const existing = await ProjectDB.get(projectId);
+            const isNewProject = !currentProjectId;
+            const projectId = currentProjectId || await createUniqueProjectId();
+            const existing = isNewProject ? null : await ProjectDB.get(projectId);
             const now = Date.now();
-            await ProjectDB.put({
-                id: projectId,
-                name: projectName,
+            const record = {
+                id: projectId, name: projectName,
                 thumbnail: existing && existing.thumbnail || '',
-                updatedAt: now,
-                createdAt: existing && existing.createdAt || now,
+                updatedAt: now, createdAt: existing && existing.createdAt || now,
                 data: data
-            });
+            };
+            if (isNewProject) await ProjectDB.add(record);
+            else await ProjectDB.put(record);
             if (!currentProjectId) currentProjectId = projectId;
             if (currentProjectId === projectId && dirtyRevision === revision) isDirty = false;
-            try {
-                localStorage.setItem(AUTOSAVE_KEY, projectId);
-            } catch (storageError) {
-                showProjectToast('项目数据已保存，但自动恢复标记写入失败。');
+            if (currentProjectId === projectId) {
+                try { localStorage.setItem(AUTOSAVE_KEY, projectId); }
+                catch (storageError) { showProjectToast('项目数据已保存，但自动恢复标记写入失败。'); }
+                updateProjectTitleUI();
             }
-            updateProjectTitleUI();
             return true;
         })();
         saveInFlight = task;
-        try {
-            return await task;
-        } finally {
-            if (saveInFlight === task) saveInFlight = null;
-        }
+        try { return await task; }
+        finally { if (saveInFlight === task) saveInFlight = null; }
     }
 
     async function save(silent = false) {
         if (!state) return false;
         if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
-        const targetId = currentProjectId || ('proj-' + Date.now());
-        const revision = dirtyRevision;
-        let data;
-        try {
-            data = serializeState();
-            const thumb = await captureThumbnail();
-            const now = Date.now();
-            const existing = await ProjectDB.get(targetId);
-            await ProjectDB.put({
-                id: targetId,
-                name: currentProjectName,
-                thumbnail: thumb || (existing && existing.thumbnail) || '',
-                updatedAt: now,
-                createdAt: existing && existing.createdAt || now,
-                data: data
-            });
-            if (!currentProjectId) currentProjectId = targetId;
-            if (currentProjectId === targetId && dirtyRevision === revision) isDirty = false;
+        const task = (async () => {
+            const isNewProject = !currentProjectId;
+            const targetId = currentProjectId || await createUniqueProjectId();
+            const revision = dirtyRevision;
             try {
-                localStorage.setItem(AUTOSAVE_KEY, targetId);
-            } catch (storageError) {
-                showProjectToast('项目数据已保存，但自动恢复标记写入失败。');
+                const data = serializeState();
+                const thumb = await captureThumbnail();
+                const now = Date.now();
+                const existing = isNewProject ? null : await ProjectDB.get(targetId);
+                const record = {
+                    id: targetId, name: currentProjectName,
+                    thumbnail: thumb || (existing && existing.thumbnail) || '',
+                    updatedAt: now, createdAt: existing && existing.createdAt || now,
+                    data: data
+                };
+                if (isNewProject) await ProjectDB.add(record);
+                else await ProjectDB.put(record);
+                if (!currentProjectId) currentProjectId = targetId;
+                if (currentProjectId === targetId && dirtyRevision === revision) isDirty = false;
+                if (currentProjectId === targetId) {
+                    try { localStorage.setItem(AUTOSAVE_KEY, targetId); }
+                    catch (storageError) { showProjectToast('项目数据已保存，但自动恢复标记写入失败。'); }
+                    updateProjectTitleUI();
+                }
+                if (!silent) showProjectToast('项目已保存 ✓');
+                return true;
+            } catch (error) {
+                showProjectToast('保存失败，项目数据未确认写入：' + (error && error.message ? error.message : error));
+                const hint = document.getElementById('autosave-hint');
+                if (hint) hint.textContent = '保存失败，请重试';
+                return false;
             }
-            updateProjectTitleUI();
-            if (!silent) showProjectToast('项目已保存 ✓');
-            return true;
-        } catch (error) {
-            showProjectToast('保存失败，项目数据未确认写入：' + (error && error.message ? error.message : error));
-            const hint = document.getElementById('autosave-hint');
-            if (hint) hint.textContent = '保存失败，请重试';
-            return false;
-        }
+        })();
+        saveInFlight = task;
+        try { return await task; }
+        finally { if (saveInFlight === task) saveInFlight = null; }
     }
 
     async function saveAs() {
         if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
-        const rawName = prompt('请输入新项目名称：', currentProjectName + ' 副本');
-        if (rawName == null || !rawName.trim()) return false;
-        const name = rawName.trim();
-        const newId = 'proj-' + Date.now();
-        const revision = dirtyRevision;
-        try {
-            const data = serializeState();
-            const thumb = await captureThumbnail();
-            const now = Date.now();
-            const record = {
-                id: newId,
-                name: name,
-                thumbnail: thumb,
-                updatedAt: now,
-                createdAt: now,
-                data: data
-            };
-            // 先完整写入新记录；写入失败时当前项目 ID/名称完全不变。
-            await ProjectDB.put(record);
-        } catch (error) {
-            showProjectToast('另存失败，当前项目未切换：' + (error && error.message ? error.message : error));
-            return false;
-        }
-        currentProjectId = newId;
-        currentProjectName = name;
-        isDirty = dirtyRevision !== revision;
-        if (isDirty) scheduleAutosave();
-        try {
-            localStorage.setItem(AUTOSAVE_KEY, newId);
-        } catch (storageError) {
-            showProjectToast('副本已保存，但自动恢复标记写入失败；请从项目列表打开副本。');
-        }
-        updateProjectTitleUI();
-        showProjectToast('已另存为新项目 ✓');
-        return true;
+        const task = (async () => {
+            const rawName = prompt('请输入新项目名称：', currentProjectName + ' 副本');
+            if (rawName == null || !rawName.trim()) return false;
+            const name = rawName.trim();
+            const revision = dirtyRevision;
+            let data;
+            try { data = serializeState(); }
+            catch (error) { showProjectToast('另存失败，当前项目未切换：' + (error && error.message ? error.message : error)); return false; }
+            const newId = await createUniqueProjectId();
+            try {
+                const thumb = await captureThumbnail();
+                const now = Date.now();
+                await ProjectDB.add({
+                    id: newId, name: name, thumbnail: thumb,
+                    updatedAt: now, createdAt: now, data: data
+                });
+            } catch (error) {
+                showProjectToast('另存失败，当前项目未切换：' + (error && error.message ? error.message : error));
+                return false;
+            }
+            currentProjectId = newId;
+            currentProjectName = name;
+            isDirty = dirtyRevision !== revision;
+            if (isDirty) scheduleAutosave();
+            try { localStorage.setItem(AUTOSAVE_KEY, newId); }
+            catch (storageError) { showProjectToast('副本已保存，但自动恢复标记写入失败；请从项目列表打开副本。'); }
+            updateProjectTitleUI();
+            showProjectToast('已另存为新项目 ✓');
+            return true;
+        })();
+        saveInFlight = task;
+        try { return await task; }
+        finally { if (saveInFlight === task) saveInFlight = null; }
     }
 
     async function newProject() {
@@ -296,6 +300,9 @@ const ProjectManager = (function () {
         state.history.record();
 
         if (typeof renderAll === 'function') renderAll();
+        isDirty = true;
+        dirtyRevision++;
+        scheduleAutosave();
         updateProjectTitleUI();
         showProjectToast('已新建项目');
         return true;
@@ -308,14 +315,9 @@ const ProjectManager = (function () {
         if (isDirty) {
             const saveFirst = confirm('当前项目有未保存修改。\n确定：先保存并切换。\n取消：进入下一步，选择是否放弃修改。');
             if (saveFirst) {
-                try {
-                    const saved = await save(true);
-                    if (saved !== true) {
-                        showProjectToast('保存未能确认完成，已取消切换；当前项目保持不变。');
-                        return false;
-                    }
-                } catch (error) {
-                    showProjectToast('保存失败，已取消切换；当前项目保持不变：' + (error && error.message ? error.message : error));
+                const saved = await save(true);
+                if (saved !== true) {
+                    showProjectToast('保存未能确认完成，已取消切换；当前项目保持不变。');
                     return false;
                 }
             } else {
@@ -326,12 +328,39 @@ const ProjectManager = (function () {
                 }
             }
         }
+
+        let rollback;
+        try {
+            rollback = {
+                background: JSON.parse(JSON.stringify(state.background)),
+                pages: JSON.parse(JSON.stringify(state.pages)),
+                currentPageId: state.currentPageId,
+                guides: JSON.parse(JSON.stringify(state.guides || [])),
+                snapEnabled: state.snapEnabled,
+                selectedLayerId: state.selectedLayerId,
+                selectedLayerIds: JSON.parse(JSON.stringify(state.selectedLayerIds || [])),
+                editingLayerId: state.editingLayerId,
+                historyStack: JSON.parse(JSON.stringify(state.history.stack || [])),
+                historyPointer: state.history.pointer,
+                currentProjectId: currentProjectId,
+                currentProjectName: currentProjectName,
+                isDirty: isDirty
+            };
+        } catch (error) {
+            showProjectToast('无法建立项目切换回滚快照，已取消切换。');
+            return false;
+        }
+
         suspendAutosave = true;
         try {
-            state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-            state.pages = JSON.parse(JSON.stringify(proj.data.pages));
-            state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
-            state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
+            const nextPages = JSON.parse(JSON.stringify(proj.data.pages));
+            if (!Array.isArray(nextPages) || !nextPages.length) throw new Error('项目页面数据为空或无效');
+            const nextBackground = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
+            const nextGuides = JSON.parse(JSON.stringify(proj.data.guides || []));
+            state.background = nextBackground;
+            state.pages = nextPages;
+            state.currentPageId = proj.data.currentPageId || state.pages[0].id;
+            state.guides = nextGuides;
             state.snapEnabled = proj.data.snapEnabled !== false;
             state.selectedLayerIds = [];
             state.selectedLayerId = null;
@@ -340,23 +369,43 @@ const ProjectManager = (function () {
             state.history.pointer = -1;
             state.history.record();
 
+            if (typeof renderAll === 'function') renderAll();
+            if (window.Guides) Guides.renderGuides();
+
             currentProjectId = proj.id;
             currentProjectName = proj.name;
             isDirty = false;
+            closeProjectPanel();
+            updateProjectTitleUI();
             try { localStorage.setItem(AUTOSAVE_KEY, proj.id); } catch (storageError) {
                 showProjectToast('项目已打开，但自动恢复标记写入失败。');
             }
-
-            if (typeof renderAll === 'function') renderAll();
-            if (window.Guides) Guides.renderGuides();
-            closeProjectPanel();
-            updateProjectTitleUI();
+            suspendAutosave = false;
             showProjectToast('已打开「' + proj.name + '」');
-            setTimeout(() => { suspendAutosave = false; }, 500);
             return true;
         } catch (error) {
+            state.background = rollback.background;
+            state.pages = rollback.pages;
+            state.currentPageId = rollback.currentPageId;
+            state.guides = rollback.guides;
+            state.snapEnabled = rollback.snapEnabled;
+            state.selectedLayerId = rollback.selectedLayerId;
+            state.selectedLayerIds = rollback.selectedLayerIds;
+            state.editingLayerId = rollback.editingLayerId;
+            state.history.stack = rollback.historyStack;
+            state.history.pointer = rollback.historyPointer;
+            currentProjectId = rollback.currentProjectId;
+            currentProjectName = rollback.currentProjectName;
+            isDirty = rollback.isDirty;
             suspendAutosave = false;
-            showProjectToast('打开项目失败，当前画布未能切换：' + (error && error.message ? error.message : error));
+            try {
+                if (typeof renderAll === 'function') renderAll();
+                if (window.Guides) Guides.renderGuides();
+            } catch (renderError) {
+                if (window.Utils && Utils.log) Utils.log.error('[Projects] 回滚后重绘失败', renderError);
+            }
+            if (isDirty) scheduleAutosave();
+            showProjectToast('打开项目失败，已恢复切换前的画布：' + (error && error.message ? error.message : error));
             return false;
         }
     }
@@ -366,12 +415,12 @@ const ProjectManager = (function () {
         if (!proj) return;
         const copy = {
             ...proj,
-            id: 'proj-' + Date.now(),
+            id: await createUniqueProjectId(),
             name: proj.name + ' 副本',
             createdAt: Date.now(),
             updatedAt: Date.now()
         };
-        await ProjectDB.put(copy);
+        await ProjectDB.add(copy);
         renderProjectList();
         showProjectToast('项目已复制');
     }
