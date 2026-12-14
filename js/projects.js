@@ -656,6 +656,17 @@ const ProjectManager = (function () {
                 return;
             }
 
+            const rollback = {
+                background: JSON.parse(JSON.stringify(state.background)),
+                pages: JSON.parse(JSON.stringify(state.pages)),
+                currentPageId: state.currentPageId,
+                guides: JSON.parse(JSON.stringify(state.guides || [])),
+                snapEnabled: state.snapEnabled,
+                historyStack: JSON.parse(JSON.stringify(state.history.stack || [])),
+                historyPointer: state.history.pointer,
+                currentProjectId,
+                currentProjectName
+            };
             suspendAutosave = true;
             try {
                 state.background = normalizeBackground(snapshot.background);
@@ -674,6 +685,23 @@ const ProjectManager = (function () {
                 currentProjectId = proj.id;
                 currentProjectName = proj.name;
                 updateProjectTitleUI();
+            } catch (loadError) {
+                state.background = rollback.background;
+                state.pages = rollback.pages;
+                state.currentPageId = rollback.currentPageId;
+                state.guides = rollback.guides;
+                state.snapEnabled = rollback.snapEnabled;
+                state.history.stack = rollback.historyStack;
+                state.history.pointer = rollback.historyPointer;
+                currentProjectId = rollback.currentProjectId;
+                currentProjectName = rollback.currentProjectName;
+                try {
+                    if (typeof renderAll === 'function') renderAll();
+                    if (window.Guides) Guides.renderGuides();
+                } catch (renderError) {
+                    console.warn('启动恢复回滚重绘失败：', renderError);
+                }
+                throw loadError;
             } finally {
                 suspendAutosave = false;
             }
