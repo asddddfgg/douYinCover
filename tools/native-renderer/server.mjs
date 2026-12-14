@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createAiSecretStore } from './ai-secret-store.mjs';
+import { sanitizeDiagnostic } from './diagnostic-sanitizer.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -25,13 +26,6 @@ let lastClientHeartbeat = Date.now();
 const IDLE_SHUTDOWN_MS = 180000;
 const AI_BODY_MAX = 2 * 1024 * 1024;
 const aiSecrets = createAiSecretStore();
-
-function sanitizeDiagnostic(value) {
-  return String(value || '渲染失败')
-    .replace(/data:[^,]+,[^"' )]+/gi, 'data:[redacted]')
-    .replace(/blob:[^"' )]+/gi, 'blob:[redacted]')
-    .slice(0, 2000);
-}
 
 function send(res, status, value, headers = {}) {
   const body = Buffer.from(JSON.stringify(value));
@@ -496,12 +490,14 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/ai/config') {
     if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
+    let submittedApiKey = '';
     try {
       if (req.method === 'GET') {
         send(res, 200, await aiSecrets.status(), cors(req)); return;
       }
       if (req.method === 'PUT') {
         const body = await readJson(req, 8192);
+        submittedApiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
         const result = await aiSecrets.save(body.apiKey, body.model, body.maxOutputTokens);
         send(res, 200, result, cors(req)); return;
       }
@@ -513,13 +509,14 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       send(res, error.status || 400, {
         code: 'AI_CONFIG_FAILED',
-        reason: sanitizeDiagnostic(error.message || 'AI 配置操作失败')
+        reason: sanitizeDiagnostic(error.message || 'AI 配置操作失败', [submittedApiKey])
       }, cors(req)); return;
     }
   }
   if (url.pathname === '/ai/chat' && req.method === 'POST') {
     if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
     let timer;
+    let apiKey = '';
     try {
       const body = await readJson(req, AI_BODY_MAX);
       if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 4 ||
@@ -529,7 +526,7 @@ const server = http.createServer(async (req, res) => {
       }
       const config = await aiSecrets.status();
       if (!config.configured) throw Object.assign(new Error('尚未配置 DeepSeek API Key'), { status: 409 });
-      const apiKey = await aiSecrets.getKey();
+      apiKey = await aiSecrets.getKey();
       const maxTokens = Math.max(1, Math.min(config.maxOutputTokens,
         Math.floor(Number(body.maxTokens) || config.maxOutputTokens)));
       const temperature = Number.isFinite(Number(body.temperature))
@@ -582,7 +579,7 @@ const server = http.createServer(async (req, res) => {
       const timeout = error && error.name === 'AbortError';
       send(res, error.status || (timeout ? 504 : 502), {
         code: timeout ? 'AI_TIMEOUT' : (error.status === 409 ? 'AI_NOT_CONFIGURED' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED')),
-        reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : sanitizeDiagnostic(error.message || 'AI 请求失败')
+        reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : sanitizeDiagnostic(error.message || 'AI 请求失败', [apiKey])
       }, cors(req));
     } finally {
       if (timer) clearTimeout(timer);
