@@ -6,6 +6,10 @@ on:
       - feat/phase1-data-safety
   workflow_dispatch:
 
+concurrency:
+  group: phase1-safety-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
