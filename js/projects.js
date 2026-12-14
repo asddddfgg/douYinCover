@@ -599,7 +599,8 @@ const ProjectManager = (function () {
         markDirty,
         scheduleAutosave,
         getCurrentId: () => currentProjectId,
-        getName: () => currentProjectName
+        getName: () => currentProjectName,
+        isDirty: () => isDirty
     };
 })();
 

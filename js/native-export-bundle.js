@@ -52,7 +52,7 @@
   async function buildNativeExportBundle(options) {
     options = options || {};
     const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
-    const appState = (typeof state !== 'undefined') ? state : w.state;
+    const appState = options.stateSnapshot || ((typeof state !== 'undefined') ? state : w.state);
     const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
     const pages = cloneJson(pageIds ? pageIds.map(id => allPages.find(p => p && p.id === id)).filter(Boolean) : allPages);
     const background = cloneJson(appState && appState.background ? appState.background : {});
@@ -232,16 +232,17 @@
         name: eff.name || '',
         template: eff.template || '',
         css: eff.css || '',
-        params: cloneJson(eff.params || {})
+        params: cloneJson(eff.params || {}),
+        isCustom: !!eff.isCustom
       });
     }
 
     return {
       version: VERSION,
       createdAt: new Date().toISOString(),
-      projectId: (w.ProjectManager && w.ProjectManager.getCurrentId) ? w.ProjectManager.getCurrentId() : null,
-      projectName: (w.ProjectManager && w.ProjectManager.getName) ? w.ProjectManager.getName() : '未命名项目',
-      brand: (typeof BrandManager !== 'undefined' && BrandManager && BrandManager.data) ? cloneJson(BrandManager.data) : null,
+      projectId: options.projectId || ((w.ProjectManager && w.ProjectManager.getCurrentId) ? w.ProjectManager.getCurrentId() : null),
+      projectName: options.projectName || ((w.ProjectManager && w.ProjectManager.getName) ? w.ProjectManager.getName() : '未命名项目'),
+      brand: options.brandSnapshot ? cloneJson(options.brandSnapshot) : ((typeof BrandManager !== 'undefined' && BrandManager && BrandManager.data) ? cloneJson(BrandManager.data) : null),
       pageIds: pages.map(p => p.id),
       background,
       pages,

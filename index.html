@@ -561,10 +561,13 @@
             <div class="project-panel-header">
                 <h3><i class="fa-solid fa-folder-open"></i> 我的项目</h3>
                 <div class="flex-row">
+                    <button id="btn-backup-project" class="btn" style="font-size:10px;">备份</button>
+                    <button id="btn-restore-project" class="btn" style="font-size:10px;">恢复</button>
                     <button id="btn-new-project" class="btn btn-primary" style="font-size:11px;"><i class="fa-solid fa-plus"></i> 新建</button>
                     <button id="project-panel-close" class="tool-btn"><i class="fa-solid fa-xmark"></i></button>
                 </div>
             </div>
+            <input id="project-backup-file" type="file" accept=".json,application/json" style="display:none;">
             <div id="project-list" class="project-list"></div>
             <div class="autosave-hint-wrap"><span id="autosave-hint"></span></div>
         </div>
@@ -702,5 +705,6 @@
 <script src="js/style-pack-ui.js"></script>
 <script src="js/layer-inspector.js"></script>
 <script src="js/auto-design-ui.js"></script>
+<script src="js/project-backup.js"></script>
 </body>
 </html>

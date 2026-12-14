@@ -37,6 +37,29 @@ const BackdropDB = (function () {
     });
 }
 
+    async function restoreBackdrop(item) {
+        if (!item || !Number.isInteger(Number(item.id)) || Number(item.id) < 1 ||
+            typeof item.dataUrl !== 'string' || !item.dataUrl) {
+            throw new Error('备份中的图片底衬记录无效');
+        }
+        const existing = await getBackdropById(Number(item.id));
+        if (existing) {
+            if (existing.dataUrl === item.dataUrl && existing.name === item.name && !!existing.isMask === !!item.isMask) return false;
+            throw new Error('底衬 ID 冲突，拒绝覆盖现有底衬：' + item.id);
+        }
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('backdrops', 'readwrite');
+            const req = tx.objectStore('backdrops').add({
+                id: Number(item.id), name: item.name || '', dataUrl: item.dataUrl,
+                isMask: !!item.isMask, createdAt: Number(item.createdAt) || Date.now()
+            });
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('恢复图片底衬失败：' + item.id));
+            tx.onabort = () => reject(tx.error || new Error('恢复图片底衬事务中止：' + item.id));
+        });
+    }
+
     async function getAllBackdrops() {
         const db = await openDB();
         return new Promise((resolve, reject) => {
@@ -101,8 +124,9 @@ const BackdropDB = (function () {
 
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropById, deleteBackdrop, upsertBackdropByName };
+        return { addBackdrop, getAllBackdrops, getBackdropById, deleteBackdrop, upsertBackdropByName, restoreBackdrop };
 })();
+window.BackdropDB = BackdropDB;
 
 
 

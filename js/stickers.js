@@ -425,6 +425,29 @@ const AssetRegistry = (function () {
     });
   }
 
+  async function restoreExact(asset) {
+    if (!asset || typeof asset.id !== 'string' || !asset.id ||
+        typeof asset.type !== 'string' || typeof asset.data !== 'string' || !asset.data) {
+      throw new Error('备份中的素材记录无效');
+    }
+    await openDB();
+    const existing = memoryCache.get(asset.id) || await get(asset.id);
+    if (existing) {
+      if (existing.type === asset.type && existing.data === asset.data) return false;
+      throw new Error('素材 ID 冲突，拒绝覆盖现有素材：' + asset.id);
+    }
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const req = tx.objectStore(STORE).add(asset);
+      tx.oncomplete = () => {
+        memoryCache.set(asset.id, asset);
+        resolve(true);
+      };
+      tx.onerror = () => reject(tx.error || new Error('恢复素材失败：' + asset.id));
+      tx.onabort = () => reject(tx.error || new Error('恢复素材事务中止：' + asset.id));
+    });
+  }
+
     function toSrc(asset, color) {
     if (!asset) return '';
     if (asset.type === 'svg') {
@@ -709,7 +732,7 @@ const AssetRegistry = (function () {
   return {
     init: openDB,
     register, registerBatch, get, list, remove, toSrc,
-    collectLiveAssetIds, collectAllReferencedAssetIds, cleanupUnused,
+    collectLiveAssetIds, collectAllReferencedAssetIds, cleanupUnused, restoreExact,
     isReady: () => !!db
   };
 })();
