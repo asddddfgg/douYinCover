@@ -7,7 +7,7 @@ const source = await readFile(new URL('../../js/ai-sources.js', import.meta.url)
 const orchestrator = await readFile(new URL('../../js/ai-v2-orchestrator.js', import.meta.url), 'utf8');
 const client = await readFile(new URL('../../js/native-export-client.js', import.meta.url), 'utf8');
 
-function makeHarness(initial = {}) {
+function makeHarness(initial = {}, options = {}) {
   const values = new Map(Object.entries(initial));
   const calls = [];
   const storage = {
@@ -15,7 +15,7 @@ function makeHarness(initial = {}) {
     setItem: (key, value) => values.set(key, String(value)),
     removeItem: key => values.delete(key)
   };
-  let configured = false;
+  let configured = !!options.configured;
   const native = {
     isConfigured: () => true,
     request: async (pathname, options = {}) => {
@@ -56,7 +56,28 @@ test('legacy browser key migrates only after local DPAPI service acknowledges sa
   assert.equal(Object.prototype.hasOwnProperty.call(h.AiSources.loadApiConfig(), 'apiKey'), false);
 });
 
-test('new key is sent only to authenticated localhost config route and never written to browser storage', async () => {
+
+test('legacy browser key is retained when DPAPI is already configured and removed only by explicit cleanup', async () => {
+  const h = makeHarness({
+    douyin_ai_api_key_v1: 'legacy-secret-value',
+    douyin_ai_api_config_v1: JSON.stringify({ version: 1, model: 'deepseek-chat', maxOutputTokens: 8192 })
+  }, { configured: true });
+  const state = await h.AiSources.getApiConfig();
+  assert.equal(state.ok, true);
+  assert.equal(state.config.configured, true);
+  assert.equal(state.legacyPending, true);
+  assert.equal(h.AiSources.hasLegacyApiKey(), true);
+  assert.equal(h.values.get('douyin_ai_api_key_v1'), 'legacy-secret-value');
+  assert.equal(h.calls.some(x => x.options.method === 'PUT'), false);
+
+  const cleared = h.AiSources.clearLegacyApiKey();
+  assert.deepEqual(cleared, { ok: true });
+  assert.equal(h.AiSources.hasLegacyApiKey(), false);
+  assert.equal(h.values.has('douyin_ai_api_key_v1'), false);
+  assert.equal(h.AiSources.loadApiConfig().configured, true);
+  assert.equal(h.calls.some(x => x.options.method === 'DELETE'), false);
+});
+\ntest('new key is sent only to authenticated localhost config route and never written to browser storage', async () => {
   const h = makeHarness();
   const result = await h.AiSources.saveApiConfig('new-secret-value', 'deepseek-flash', 16384);
   assert.equal(result.ok, true);
