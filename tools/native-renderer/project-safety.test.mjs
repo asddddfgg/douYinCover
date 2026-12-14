@@ -98,3 +98,39 @@ test('new project IDs are checked for uniqueness and newly created records use a
   assert.match(saveAs, /await ProjectDB\.add\(/);
   assert.match(source, /await ProjectDB\.add\(copy\)/);
 });
+
+test('project open restores the prior canvas and history if rendering or loading fails', () => {
+  assert.match(openProject, /historyStack: JSON\.parse\(JSON\.stringify\(state\.history\.stack/);
+  assert.match(openProject, /state\.pages = rollback\.pages/);
+  assert.match(openProject, /state\.background = rollback\.background/);
+  assert.match(openProject, /state\.history\.stack = rollback\.historyStack/);
+  assert.match(openProject, /已恢复切换前的画布/);
+});
+
+test('manual saves, autosaves, and Save As are serialized; new project is automatically saved', () => {
+  const saveStart = source.indexOf('    async function save(silent = false) {');
+  const saveAsStart = source.indexOf('    async function saveAs() {');
+  const save = source.slice(saveStart, saveAsStart);
+  assert.match(save, /saveInFlight = task/);
+  assert.match(saveAs, /saveInFlight = task/);
+  assert.match(saveAs, /await ProjectDB\.add\(/);
+  assert.match(newProject, /isDirty = true;[\s\S]*?dirtyRevision\+\+;[\s\S]*?scheduleAutosave\(\)/);
+});
+
+test('new project IDs are checked for uniqueness and new records use add semantics', () => {
+  assert.match(source, /async function createUniqueProjectId/);
+  assert.match(source, /if \(isNewProject\) await ProjectDB\.add\(record\)/);
+  assert.match(saveAs, /await ProjectDB\.add\(/);
+  assert.match(source, /await ProjectDB\.add\(copy\)/);
+});
+
+test('opening a project checks all referenced resources before prompting or mutating the canvas', () => {
+  const resourceCheckAt = openProject.indexOf('window.buildNativeExportBundle');
+  const missingBlockAt = openProject.indexOf('if (resourceCheck.missing.length)');
+  const promptAt = openProject.indexOf('const saveFirst = confirm(');
+  const mutationAt = openProject.indexOf('state.pages = nextPages;');
+  assert.ok(resourceCheckAt >= 0 && missingBlockAt > resourceCheckAt);
+  assert.ok(promptAt > missingBlockAt && mutationAt > promptAt);
+  assert.match(openProject, /目标项目存在缺失素材或字体/);
+  assert.match(openProject, /资源检查失败，已阻止切换/);
+});

@@ -309,8 +309,45 @@ const ProjectManager = (function () {
     }
 
     async function openProject(id) {
-        const proj = await ProjectDB.get(id);
+        let proj;
+        try {
+            proj = await ProjectDB.get(id);
+        } catch (error) {
+            showProjectToast('项目数据库读取失败，当前画布未切换：' + (error && error.message ? error.message : error));
+            return false;
+        }
         if (!proj) return false;
+        try {
+            if (!proj.data || !Array.isArray(proj.data.pages) || !proj.data.background) {
+                throw new Error('项目数据结构不完整');
+            }
+            if (typeof window.buildNativeExportBundle !== 'function') throw new Error('资源完整性检查模块未就绪');
+            const resourceCheck = await window.buildNativeExportBundle({
+                stateSnapshot: {
+                    pages: JSON.parse(JSON.stringify(proj.data.pages)),
+                    background: JSON.parse(JSON.stringify(proj.data.background)),
+                    currentPageId: proj.data.currentPageId,
+                    guides: JSON.parse(JSON.stringify(proj.data.guides || [])),
+                    snapEnabled: proj.data.snapEnabled !== false
+                },
+                projectId: proj.id,
+                projectName: proj.name,
+                brandSnapshot: window.BrandManager && BrandManager.data ? JSON.parse(JSON.stringify(BrandManager.data)) : null
+            });
+            if (!resourceCheck || !Array.isArray(resourceCheck.missing)) throw new Error('资源完整性检查未返回有效结果');
+            if (resourceCheck.missing.length) {
+                const details = resourceCheck.missing.slice(0, 8).map(item =>
+                    (item.kind || '资源') + '：' + (item.family || item.assetId || item.customId || item.styleId || item.effectId || '') +
+                    (item.reason ? '（' + item.reason + '）' : '')
+                ).join('\n');
+                const more = resourceCheck.missing.length > 8 ? '\n……另有 ' + (resourceCheck.missing.length - 8) + ' 项' : '';
+                alert('目标项目存在缺失素材或字体，已阻止切换；当前画布保持不变。\n\n' + details + more);
+                return false;
+            }
+        } catch (error) {
+            showProjectToast('项目资源检查失败，已阻止切换；当前画布保持不变：' + (error && error.message ? error.message : error));
+            return false;
+        }
         if (saveInFlight) { try { await saveInFlight; } catch (pendingError) {} }
         if (isDirty) {
             const saveFirst = confirm('当前项目有未保存修改。\n确定：先保存并切换。\n取消：进入下一步，选择是否放弃修改。');
@@ -377,11 +414,11 @@ const ProjectManager = (function () {
             isDirty = false;
             closeProjectPanel();
             updateProjectTitleUI();
+            suspendAutosave = false;
             try { localStorage.setItem(AUTOSAVE_KEY, proj.id); } catch (storageError) {
                 showProjectToast('项目已打开，但自动恢复标记写入失败。');
             }
-            suspendAutosave = false;
-            showProjectToast('已打开「' + proj.name + '」');
+            try { showProjectToast('已打开「' + proj.name + '」'); } catch (toastError) {}
             return true;
         } catch (error) {
             state.background = rollback.background;
