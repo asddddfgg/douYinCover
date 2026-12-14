@@ -17,10 +17,28 @@ const initStart = backup.indexOf('function init()');
 const exportFn = backup.slice(exportStart, importStart);
 const importFn = backup.slice(importStart, initStart);
 
-test('project backup module passes Node syntax validation', () => {
-  const backupPath = fileURLToPath(new URL('../../js/project-backup.js', import.meta.url));
-  const result = spawnSync(process.execPath, ['--check', backupPath], { encoding: 'utf8' });
-  assert.equal(result.status, 0, result.stderr || result.stdout || 'project-backup.js syntax check failed');
+test('all changed browser and renderer JavaScript files pass Node syntax validation', () => {
+  const files = [
+    '../../js/ai-import-ui.js',
+    '../../js/ai-sources.js',
+    '../../js/ai-v2-orchestrator.js',
+    '../../js/auto-design-ui.js',
+    '../../js/brand-manager.js',
+    '../../js/db.js',
+    '../../js/font-manager.js',
+    '../../js/native-export-bundle.js',
+    '../../js/native-export-client.js',
+    '../../js/project-backup.js',
+    '../../js/projects.js',
+    '../../js/stickers.js',
+    './ai-secret-store.mjs',
+    './server.mjs'
+  ];
+  for (const relativePath of files) {
+    const sourcePath = fileURLToPath(new URL(relativePath, import.meta.url));
+    const result = spawnSync(process.execPath, ['--check', sourcePath], { encoding: 'utf8' });
+    assert.equal(result.status, 0, relativePath + ': ' + (result.stderr || result.stdout || 'syntax check failed'));
+  }
 });
 
 test('backup exports the saved project and collects resources from that exact snapshot', () => {
