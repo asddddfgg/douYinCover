@@ -234,6 +234,15 @@
     }
   }
 
+  function hasLegacyApiKey() {
+    return !!safeReadLegacyKey();
+  }
+
+  function clearLegacyApiKey() {
+    safeRemove(API_SECRET_KEY);
+    return { ok: !safeReadLegacyKey() };
+  }
+
   async function clearApiConfig() {
     try {
       await nativeRequest('/ai/config', { method: 'DELETE', timeout: 8000 });
@@ -309,7 +318,7 @@
     loadApiConfig: loadApiConfig,
     getApiConfig: getApiConfig,
     saveApiConfig: saveApiConfig,
-    clearApiConfig: clearApiConfig,
+    clearApiConfig: clearApiConfig,\n    hasLegacyApiKey: hasLegacyApiKey,\n    clearLegacyApiKey: clearLegacyApiKey,
     hasApiKey: hasApiKey,
     callApi: callApi,
     testApiKey: testApiKey
