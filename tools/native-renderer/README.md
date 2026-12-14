@@ -69,3 +69,19 @@ Pop-Location
 - 恢复总是创建一个新项目，使用 IndexedDB add 语义写入，不覆盖已有项目或资源；失败时会尝试回滚本次新增的项目和资源。
 - 项目所用字体元数据会合并进当前字体库；同名不同字体文件会停止恢复。当前全局品牌包不会被覆盖，品牌快照仍保存在备份文件中。
 - 备份文件最大 512 MB。浏览器不支持 Web Crypto SHA-256 时会停止操作，不会降级成弱校验。
+
+
+## 安全回归测试
+
+在项目根目录执行：
+
+```powershell
+cd tools/native-renderer
+npm install --no-audit --no-fund
+npx playwright install chromium
+npm test
+```
+
+测试覆盖本地渲染器、AI 密钥存储、项目切换、素材引用保护、项目备份/恢复和修改过的 JavaScript 文件语法。Windows DPAPI 实际加解密测试只会在 Windows 环境执行；非 Windows CI 会跳过该项。
+
+独立分支 `feat/phase1-data-safety` 配置了 GitHub Actions 回归工作流，不会对 `main` 执行部署或写入。
