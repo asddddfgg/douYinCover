@@ -146,7 +146,7 @@ test('startup auto-restore waits for resource modules and preflights the saved p
   assert.match(restore, /window\.__fontManagerReady/);
   assert.match(restore, /window\.__brandManagerReady/);
   assert.match(restore, /await Promise\.all\(readiness\)/);
-  assert.match(source, /if \\(lastId\\) setTimeout\\(\\(\\) => restoreLastProject\\(lastId\\), 0\\)/);
+  assert.ok(source.includes('if (lastId) setTimeout(() => restoreLastProject(lastId), 0);'));
   assert.match(restore, /window\.buildNativeExportBundle/);
   assert.match(restore, /if \(resourceCheck\.missing\.length\)/);
   assert.ok(restore.indexOf('window.buildNativeExportBundle') < restore.indexOf('state.background = normalizeBackground(snapshot.background)'));
