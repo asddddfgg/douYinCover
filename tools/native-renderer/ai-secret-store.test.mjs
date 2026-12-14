@@ -77,6 +77,54 @@ test('valid key rotation atomically replaces the encrypted record', async () => 
   }
 });
 
+test('failed encryption preserves the previous encrypted key', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  let failProtect = false;
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => {
+      if (mode === 'protect' && failProtect) throw new Error('simulated DPAPI failure');
+      return mode === 'protect' ? Buffer.concat([Buffer.from('encrypted:'), data]) : data.subarray(10);
+    }
+  });
+  try {
+    await store.save('existing-secret-value', 'deepseek-chat', 4096);
+    const before = await readFile(filePath, 'utf8');
+    failProtect = true;
+    await assert.rejects(store.save('replacement-secret-value', 'deepseek-flash', 8192), /simulated DPAPI failure/);
+    assert.equal(await readFile(filePath, 'utf8'), before);
+    assert.equal(await store.getKey(), 'existing-secret-value');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('clear removes only the dedicated key record and leaves sibling files intact', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const siblingPath = path.join(dir, 'user-data.txt');
+  const { writeFile } = await import('node:fs/promises');
+  await writeFile(siblingPath, 'keep this file');
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => mode === 'protect'
+      ? Buffer.concat([Buffer.from('encrypted:'), data])
+      : data.subarray(10)
+  });
+  try {
+    await store.save('secret-to-clear', 'deepseek-flash', 4096);
+    await store.clear();
+    assert.deepEqual(await store.status(), {
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+    });
+    assert.equal(await readFile(siblingPath, 'utf8'), 'keep this file');
+    await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('corrupt encrypted record fails closed without silently replacing it', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
@@ -112,11 +160,18 @@ test('Windows DPAPI CurrentUser encrypt/decrypt round trip', { skip: process.pla
   const filePath = path.join(dir, 'temporary-secret.dpapi.json');
   const store = createAiSecretStore({ filePath });
   try {
-    await store.save('temporary-dpapi-roundtrip-test-key', 'deepseek-flash', 4096);
+    await store.save('temporary-dpapi-old-test-key', 'deepseek-chat', 4096);
+    const oldDisk = await readFile(filePath, 'utf8');
+    await store.save('temporary-dpapi-new-test-key', 'deepseek-flash', 8192);
     assert.equal((await store.status()).configured, true);
-    assert.equal(await store.getKey(), 'temporary-dpapi-roundtrip-test-key');
+    assert.equal(await store.getKey(), 'temporary-dpapi-new-test-key');
+    assert.deepEqual(await store.status(), {
+      configured: true, model: 'deepseek-flash', maxOutputTokens: 8192
+    });
     const disk = await readFile(filePath, 'utf8');
-    assert.equal(disk.includes('temporary-dpapi-roundtrip-test-key'), false);
+    assert.notEqual(disk, oldDisk);
+    assert.equal(disk.includes('temporary-dpapi-old-test-key'), false);
+    assert.equal(disk.includes('temporary-dpapi-new-test-key'), false);
   } finally {
     await store.clear();
     await rm(dir, { recursive: true, force: true });
