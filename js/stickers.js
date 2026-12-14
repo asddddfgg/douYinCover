@@ -626,6 +626,16 @@ const AssetRegistry = (function () {
       throw new Error('品牌资产状态不可用，无法安全检查品牌引用；已停止清理。');
     }
     addBrandReferences(BrandManager.data, refs);
+    const customFontsRaw = localStorage.getItem('douyin_cover_custom_fonts');
+    if (customFontsRaw) {
+      const customFonts = JSON.parse(customFontsRaw);
+      if (!Array.isArray(customFonts)) throw new Error('自定义字体索引格式无效；已停止清理。');
+      customFonts.forEach(font => {
+        if (font && font.assetId) refs.ids.add(font.assetId);
+        if (font && font.displayName) refs.fontNames.add(font.displayName);
+        if (font && font.fontName) refs.fontNames.add(font.fontName);
+      });
+    }
     const templateRaw = localStorage.getItem('douyin_brand_templates_v1');
     if (templateRaw) addBrandReferences(JSON.parse(templateRaw), refs);
 

@@ -60,3 +60,20 @@ test('brand font and logo removal updates metadata before guarded asset deletion
   assert.ok(logo.indexOf('this.data.logos = this.data.logos.filter') < logo.indexOf('await AssetRegistry.remove'));
   assert.match(brand, /旧字体资产不在替换流程中直接删除/);
 });
+
+test('custom font metadata and family names are part of the reference scan', () => {
+  assert.match(scan, /douyin_cover_custom_fonts/);
+  assert.match(scan, /font\.assetId/);
+  assert.match(scan, /font\.displayName/);
+  assert.match(scan, /font\.fontName/);
+});
+
+test('font manager updates the active canvas before asking AssetRegistry to delete the font', async () => {
+  const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
+  const start = fontManager.indexOf('async function deleteCustomFont(family, fontName, assetId)');
+  const end = fontManager.indexOf('\n}\nwindow.openFontManagerModal', start);
+  const fn = fontManager.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.ok(fn.indexOf('l.fontFamily = \'sans-serif\'') < fn.indexOf('await AssetRegistry.remove'));
+  assert.match(fn, /仍被已保存项目引用的字体文件会保留/);
+});

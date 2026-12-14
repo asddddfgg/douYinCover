@@ -238,17 +238,14 @@ function openFontManagerModal() {
 
 // ✅ 删除一个自定义字体：下拉 option / localStorage / IndexedDB / document.fonts 全清
 async function deleteCustomFont(family, fontName, assetId) {
-    // 1) 从下拉框移除
+    // 先从当前可见 UI 和元数据移除，再检查剩余项目是否仍引用二进制文件。
     const fontSelect = document.getElementById('tb-font');
     if (fontSelect) {
         Array.from(fontSelect.options).forEach(opt => {
-            if (opt.value === family || opt.value === fontName) {
-                opt.remove();
-            }
+            if (opt.value === family || opt.value === fontName) opt.remove();
         });
     }
 
-    // 2) 从 localStorage 移除（按 displayName / fontName 匹配）
     let savedFonts = [];
     try { savedFonts = JSON.parse(localStorage.getItem('douyin_cover_custom_fonts') || '[]'); }
     catch (e) { savedFonts = []; }
@@ -258,12 +255,6 @@ async function deleteCustomFont(family, fontName, assetId) {
     });
     try { localStorage.setItem('douyin_cover_custom_fonts', JSON.stringify(savedFonts)); } catch (e) {}
 
-    // 3) 从 IndexedDB（AssetRegistry）移除
-    if (assetId && window.AssetRegistry) {
-        try { await AssetRegistry.remove(assetId); } catch (e) {}
-    }
-
-    // 4) 尝试从 document.fonts 里移除对应 FontFace（FontFaceSet.delete 支持）
     try {
         if (document.fonts && document.fonts.forEach) {
             const toDelete = [];
@@ -271,31 +262,42 @@ async function deleteCustomFont(family, fontName, assetId) {
                 const ffFam = (ff.family || '').replace(/^["']|["']$/g, '');
                 if (ffFam === family || ffFam === fontName) toDelete.push(ff);
             });
-            toDelete.forEach(ff => { try { document.fonts.delete(ff); } catch (e) { if (window.Utils && Utils.log) Utils.log.warn('[Font] document.fonts.delete 失败', e); } });
+            toDelete.forEach(ff => { try { document.fonts.delete(ff); } catch (e) {
+                if (window.Utils && Utils.log) Utils.log.warn('[Font] document.fonts.delete 失败', e);
+            } });
         }
     } catch (e) {
         if (window.Utils && Utils.log) Utils.log.warn('[Font] 清理 document.fonts 失败', e);
     }
 
-    // 5) 清理 window.__loadedCustomFonts
     if (window.__loadedCustomFonts) {
         delete window.__loadedCustomFonts[family];
         delete window.__loadedCustomFonts[fontName];
     }
 
-    // 6) 凡是图层里还引用了这个字体的，回退到 sans-serif
     if (window.state && state.pages) {
         state.pages.forEach(p => p.layers.forEach(l => {
-            if (l.fontFamily === family || l.fontFamily === fontName) {
-                l.fontFamily = 'sans-serif';
-            }
+            if (l.fontFamily === family || l.fontFamily === fontName) l.fontFamily = 'sans-serif';
         }));
+        if (typeof state.saveState === 'function') state.saveState();
     }
 
-    // 7) 刷新画布
+    let assetRemoved = false;
+    if (assetId && window.AssetRegistry) {
+        try {
+            assetRemoved = await AssetRegistry.remove(assetId);
+        } catch (e) {
+            if (window.Utils && Utils.log) Utils.log.warn('[Font] 字体资产仍被已保存项目引用，已保留', assetId, e);
+        }
+    }
+
     if (typeof renderCanvas === 'function') renderCanvas();
     if (typeof renderLayerList === 'function') renderLayerList();
-    if (typeof showBgToast === 'function') showBgToast(`已删除字体「${family}」`);
+    if (typeof showBgToast === 'function') {
+        showBgToast(assetRemoved === false && assetId
+            ? '字体已从当前编辑器移除；仍被已保存项目引用的字体文件会保留'
+            : '已删除字体「' + family + '」');
+    }
 }
 window.openFontManagerModal = openFontManagerModal;
 window.deleteCustomFont = deleteCustomFont;
