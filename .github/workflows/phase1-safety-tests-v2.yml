@@ -1,0 +1,31 @@
+name: Phase 1 safety tests
+
+on:
+  push:
+    branches:
+      - feat/phase1-data-safety
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-renderer-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out safety branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install renderer dependencies
+        working-directory: tools/native-renderer
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium for Playwright tests
+        working-directory: tools/native-renderer
+        run: npx playwright install --with-deps chromium
+      - name: Run safety and renderer tests
+        working-directory: tools/native-renderer
+        run: npm test
