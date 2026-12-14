@@ -77,7 +77,7 @@ test('legacy browser key is retained when DPAPI is already configured and remove
   assert.equal(h.AiSources.loadApiConfig().configured, true);
   assert.equal(h.calls.some(x => x.options.method === 'DELETE'), false);
 });
-\ntest('new key is sent only to authenticated localhost config route and never written to browser storage', async () => {
+test('new key is sent only to authenticated localhost config route and never written to browser storage', async () => {
   const h = makeHarness();
   const result = await h.AiSources.saveApiConfig('new-secret-value', 'deepseek-flash', 16384);
   assert.equal(result.ok, true);
