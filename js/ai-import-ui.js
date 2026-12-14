@@ -1296,10 +1296,15 @@ const AiImportUI = (function () {
             customEl.style.display = modelEl && modelEl.value === '__custom' ? 'block' : 'none';
         }
         if (maxOutEl) maxOutEl.value = cfg.maxOutputTokens || 32768;
+        const legacyClearBtn = document.getElementById('ai-api-clear-legacy');
+        if (legacyClearBtn) legacyClearBtn.style.display =
+            state.ok && cfg.configured && state.legacyPending ? 'flex' : 'none';
         if (!state.ok) {
             setApiStatus('本机安全服务不可用：' + (state.reason || '请重新启动设计器'), 'error');
+        } else if (state.legacyPending && cfg.configured) {
+            setApiStatus('检测到旧版浏览器明文 Key；本机已有加密配置。确认本机配置可用后，可手动清除旧版明文 Key。', 'warn');
         } else if (state.legacyPending) {
-            setApiStatus('检测到旧版浏览器密钥；为避免覆盖本机新密钥，暂未自动迁移。请先确认本机配置。', 'warn');
+            setApiStatus('检测到旧版浏览器明文 Key；本机加密迁移尚未成功，已保留旧 Key，避免丢失。', 'warn');
         } else {
             setApiStatus(cfg.configured
                 ? '已由 Windows DPAPI 加密保存在本机（' + cfg.model + ' / ' + cfg.maxOutputTokens + ' tokens）；页面不会读取密钥'
