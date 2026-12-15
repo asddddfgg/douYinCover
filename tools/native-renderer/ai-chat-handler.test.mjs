@@ -113,6 +113,30 @@ test('probe reports reasoning-only response metadata without returning reasoning
   });
 });
 
+test('normal generation returns usable message content and metadata', async () => {
+  await withHandler(async () => jsonResponse(200, {
+    choices: [{ message: { content: '{"ideas":[]}' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 }
+  }), ({ response, data }) => {
+    assert.equal(response.status, 200);
+    assert.equal(data.content, '{"ideas":[]}');
+    assert.equal(data.finishReason, 'stop');
+    assert.equal(data.diagnostics.contentLength, 12);
+  }, config, { probe: false });
+});
+
+test('normal generation distinguishes reasoning-only output and never returns reasoning text', async () => {
+  await withHandler(async () => jsonResponse(200, {
+    choices: [{ message: { content: '', reasoning_content: 'private reasoning text' }, finish_reason: 'stop' }]
+  }), ({ response, data }) => {
+    assert.equal(response.status, 502);
+    assert.equal(data.code, 'AI_EMPTY_RESPONSE');
+    assert.match(data.reason, /只返回了推理内容/);
+    assert.equal(data.diagnostics.reasoningContentLength, 22);
+    assert.equal(JSON.stringify(data).includes('private reasoning text'), false);
+  }, config, { probe: false });
+});
+
 test('unconfigured secret store fails without attempting upstream request', async () => {
   await withHandler(async () => { throw new Error('upstream must not be called'); }, ({ response, data }) => {
     assert.equal(response.status, 409);
