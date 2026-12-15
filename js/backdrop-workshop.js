@@ -380,6 +380,7 @@
         });
         modal.querySelector('[data-sample]').addEventListener('click', () => { code.value = sample; statusText('样例已载入，点击“解析并预览”。'); });
         let pendingItems = [];
+        let validationErrors = [];
         function renderBatchList(errors) {
             const list = modal.querySelector('[data-batch-list]');
             list.replaceChildren();
@@ -403,7 +404,8 @@
         }
         function acceptBatch(result, sourceLabel) {
             pendingItems = pendingItems.concat(result.valid.map(entry => entry.item));
-            renderBatchList(result.invalid);
+            validationErrors = result.invalid.slice();
+            renderBatchList(validationErrors);
             if (pendingItems.length) {
                 draft = pendingItems[0];
                 previewItem(draft);
@@ -417,6 +419,7 @@
         modal.querySelector('[data-parse]').addEventListener('click', () => {
             try {
                 pendingItems = [];
+                validationErrors = [];
                 const result = parsePayloadPartial(code.value);
                 acceptBatch(result, '粘贴内容校验完成');
             } catch (e) {
@@ -426,6 +429,7 @@
         });
         modal.querySelector('[data-files]').addEventListener('change', async event => {
             pendingItems = [];
+            validationErrors = [];
             const files = Array.from(event.target.files || []);
             const errors = [];
             let total = 0;
@@ -443,7 +447,8 @@
                     errors.push({ index: 1, name: file.name, error: error.message });
                 }
             }
-            renderBatchList(errors);
+            validationErrors = errors.slice();
+            renderBatchList(validationErrors);
             if (pendingItems.length) {
                 draft = pendingItems[0];
                 previewItem(draft);
@@ -461,14 +466,17 @@
                 try { await save(item); success++; }
                 catch (error) { failed.push(item.name + '：' + error.message); }
             }
-            statusText('批量导入完成：成功 ' + success + ' 款，跳过/失败 ' + failed.length + ' 款。' +
-                (failed.length ? ' ' + failed.join('；') : ''));
+            const allFailures = validationErrors.concat(failed.map((message, index) => ({
+                index: index + 1, name: '导入失败', error: message
+            })));
+            statusText('批量导入完成：成功 ' + success + ' 款，跳过/失败 ' + allFailures.length + ' 款。' +
+                (allFailures.length ? ' ' + allFailures.map(entry => '第 ' + entry.index + ' 款「' + entry.name + '」：' + entry.error).join('；') : ''));
             pendingItems = pendingItems.filter(item => !selected.includes(item));
-            renderBatchList(failed.map((message, index) => ({ index: index + 1, name: '导入失败', error: message })));
+            renderBatchList(allFailures);
             draft = pendingItems[0] || null;
         });
         modal.querySelector('[data-discard]').addEventListener('click', () => {
-            draft = null; pendingItems = []; code.value = ''; modal.querySelector('[data-files]').value = ''; saveBtn.disabled = true;
+            draft = null; pendingItems = []; validationErrors = []; code.value = ''; modal.querySelector('[data-files]').value = ''; saveBtn.disabled = true;
             shape.removeAttribute('style'); shape.removeAttribute('data-custom-backdrop-style');
             const old = modal.querySelector('#backdrop-workshop-preview-style'); if (old) old.remove();
             modal.querySelector('[data-batch-list]').replaceChildren();
