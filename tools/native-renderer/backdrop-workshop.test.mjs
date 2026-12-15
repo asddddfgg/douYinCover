@@ -73,6 +73,8 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     assert.match(result.rejected[6], /属性重复/);
     assert.match(result.prompt, /【css 主体允许属性】/);
     assert.match(result.prompt, /【禁止】/);
+    assert.match(result.prompt, /background-position-x/);
+    assert.match(result.prompt, /background-repeat-y/);
     assert.match(result.prompt, /只输出一个合法 JSON 对象/);
     assert.ok(result.prompt.includes('\\n') === false, '提示词必须使用真实换行而不是字面量反斜杠 n');
     assert.ok(result.prompt.includes('\n'), '提示词必须分行，方便直接复制给 AI');
