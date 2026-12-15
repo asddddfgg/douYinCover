@@ -124,7 +124,7 @@
             if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
             if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
             list = data.backdrops;
-        } else list = [data];
+        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
         if (!list.length || list.length > 20) throw new Error('每次最多导入 20 款底衬');
         return list.map(normalizeItem);
     }
