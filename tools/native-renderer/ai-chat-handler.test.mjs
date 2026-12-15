@@ -86,7 +86,7 @@ test('structured design requests disable reasoning and ask DeepSeek for valid JS
     assert.equal(response.status, 200);
     assert.equal(data.truncated, false);
     assert.equal(JSON.parse(data.content).plans.length, 3);
-  }, config, { probe: false, structuredOutput: true });
+  }, config, { probe: false, structuredOutput: true, maxTokens: 32768 });
 });
 
 test('normal generation rejects empty content and distinguishes output-budget exhaustion', async () => {
