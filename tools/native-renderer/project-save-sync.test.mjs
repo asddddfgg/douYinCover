@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { createServer } from 'node:http';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const helperPath = path.resolve(here, '../../js/project-save-sync.js');
@@ -72,14 +73,16 @@ test('all project snapshots synchronize the live editor before cloning state', a
 
 test('end-to-end: Ctrl+S saves text while the contenteditable editor still has focus', async () => {
     const { chromium } = await import('playwright');
+    const server = createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body><div class="canvas-layer" data-id="layer-1"><div class="text-content-editable" contenteditable="true"><p>旧文字</p></div></div></body></html>');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const port = server.address().port;
     const browser = await chromium.launch({ headless: true });
     try {
         const page = await browser.newPage();
-        await page.setContent(`
-            <div class="canvas-layer" data-id="layer-1">
-                <div class="text-content-editable" contenteditable="true"><p>旧文字</p></div>
-            </div>
-        `);
+        await page.goto(`http://127.0.0.1:${port}/`);
         await page.addScriptTag({ path: helperPath });
         await page.evaluate(() => {
             window.state = {
@@ -135,5 +138,6 @@ test('end-to-end: Ctrl+S saves text while the contenteditable editor still has f
         await page.close();
     } finally {
         await browser.close();
+        await new Promise(resolve => server.close(resolve));
     }
 });
