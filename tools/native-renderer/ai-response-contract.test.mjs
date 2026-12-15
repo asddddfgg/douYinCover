@@ -28,3 +28,17 @@ test('rejects plans missing required title or page layers', () => {
   const badPage = spec('B'); badPage.pages[0].layers = [];
   assert.match(validate(envelope([spec('A'), badPage, spec('C')])).reason, /结构不完整/);
 });
+
+test('modified browser scripts remain syntactically valid JavaScript', async () => {
+  const paths = [
+    '../../js/ai-sources.js',
+    '../../js/ai-spec-generator.js',
+    '../../js/ai-spec.js',
+    '../../js/ai-import-ui.js',
+    '../../js/ai-response-contract.js'
+  ];
+  for (const relativePath of paths) {
+    const code = await readFile(new URL(relativePath, import.meta.url), 'utf8');
+    assert.doesNotThrow(() => new vm.Script(code), relativePath);
+  }
+});
