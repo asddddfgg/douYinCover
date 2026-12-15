@@ -271,6 +271,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: messages,
+          probe: options.probe === true,
           maxTokens: options.maxTokens,
           temperature: options.temperature,
           timeoutMs: options.timeoutMs
