@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/phase1-data-safety
+      - fix/deepseek-api-config-cors
   workflow_dispatch:
 
 concurrency:
