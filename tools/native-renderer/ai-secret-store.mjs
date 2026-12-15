@@ -107,13 +107,13 @@ export function createAiSecretStore(options = {}) {
         configured: true,
         model: record.model,
         maxOutputTokens: record.maxOutputTokens
-      } : { configured: false, model: 'deepseek-flash', maxOutputTokens: 32768 };
+      } : { configured: false, model: 'deepseek-flash', maxOutputTokens: 65536 };
     },
     // Read metadata and decrypt the key from one immutable file snapshot. A concurrent
     // rotation may proceed, but this request cannot mix the old model with the new key.
     async getCredentials() {
       const record = await readRecord();
-      if (!record) return { configured: false, model: 'deepseek-flash', maxOutputTokens: 32768, apiKey: '' };
+      if (!record) return { configured: false, model: 'deepseek-flash', maxOutputTokens: 65536, apiKey: '' };
       try {
         const clear = await transform('unprotect', Buffer.from(record.ciphertext, 'base64'));
         const apiKey = clear.toString('utf8');
@@ -154,6 +154,33 @@ export function createAiSecretStore(options = {}) {
         throw new Error('本机密钥保存失败，原有配置未主动删除');
       }
       return { configured: true, model: cleanModel, maxOutputTokens: max };
+      });
+    },
+    async updateSettings(model, maxOutputTokens) {
+      return serializeMutation(async () => {
+        const existing = await readRecord();
+        if (!existing) throw new Error('尚未配置 API Key，无法单独更新模型设置');
+        const cleanModel = String(model || existing.model).trim();
+        if (!/^[A-Za-z0-9._:-]{1,100}$/.test(cleanModel)) throw new Error('模型名称格式无效');
+        const max = Math.max(1024, Math.min(131072,
+          Math.floor(Number(maxOutputTokens) || existing.maxOutputTokens)));
+        const nextRecord = JSON.stringify({
+          version: existing.version,
+          protection: existing.protection,
+          ciphertext: existing.ciphertext,
+          model: cleanModel,
+          maxOutputTokens: max
+        });
+        await mkdir(path.dirname(filePath), { recursive: true });
+        const tempPath = filePath + '.' + randomBytes(8).toString('hex') + '.tmp';
+        try {
+          await writeFile(tempPath, nextRecord, { flag: 'wx', mode: 0o600 });
+          await rename(tempPath, filePath);
+        } catch {
+          await rm(tempPath, { force: true }).catch(() => {});
+          throw new Error('本机 AI 设置更新失败；原有密钥与配置已保留');
+        }
+        return { configured: true, model: cleanModel, maxOutputTokens: max };
       });
     },
     async getKey() {
