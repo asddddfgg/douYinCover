@@ -6,6 +6,7 @@ on:
       - feat/phase1-data-safety
       - fix/deepseek-api-config-cors
       - fix/deepseek-api-test-token-limit
+      - fix/deepseek-three-plan-generation
   workflow_dispatch:
 
 concurrency:
