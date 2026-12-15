@@ -131,7 +131,7 @@
     function parsePayloadPartial(raw) {
         if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
         let source = raw.trim();
-        const fenced = source.match(/^\x60\x60\x60(?:json)?\\s*([\\s\\S]*?)\\s*\x60\x60\x60$/i);
+        const fenced = source.match(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i);
         if (fenced) source = fenced[1].trim();
         let data;
         try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message); }
