@@ -197,7 +197,7 @@ test('clear removes only the dedicated key record and leaves sibling files intac
     await store.save('secret-to-clear', 'deepseek-flash', 4096);
     await store.clear();
     assert.deepEqual(await store.status(), {
-      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 65536
     });
     assert.equal(await readFile(siblingPath, 'utf8'), 'keep this file');
     await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
@@ -231,7 +231,7 @@ test('clear requested during encryption wins after the in-flight save completes'
     releaseTransform();
     await Promise.all([saving, clearing]);
     assert.deepEqual(await store.status(), {
-      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 65536
     });
     await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
   } finally {
