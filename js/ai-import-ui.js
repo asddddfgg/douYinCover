@@ -1352,8 +1352,11 @@ const AiImportUI = (function () {
             showResult('✅ DeepSeek API 测试通过', 'ok');
         } else {
             const d = r.diagnostics || {};
+            const upstreamStatus = r.upstreamStatus || d.upstreamStatus;
             const detail = [
-                r.upstreamStatus ? '上游 HTTP ' + r.upstreamStatus : '',
+                upstreamStatus ? 'DeepSeek HTTP ' + upstreamStatus : '',
+                d.model ? '模型 ' + d.model : '',
+                Number.isFinite(d.requestedMaxTokens) ? 'max_tokens ' + d.requestedMaxTokens : '',
                 d.finishReason ? 'finish_reason=' + d.finishReason : '',
                 Number.isFinite(d.contentLength) ? '正文长度 ' + d.contentLength : '',
                 Number.isFinite(d.reasoningContentLength) ? '推理字段长度 ' + d.reasoningContentLength : ''
