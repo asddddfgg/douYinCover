@@ -65,7 +65,7 @@
         if (typeof raw !== 'string' || raw.length > 5000) throw new Error('CSS 声明必须是 5000 字符以内的文本');
         if (!raw.trim()) throw new Error(pseudo ? '伪元素样式不能为空' : '主样式不能为空');
         if (/[{}<>]/.test(raw) || raw.includes('\\') || /\/\*|\*\//.test(raw) ||
-            /@import|url\s*\(|image-set\s*\(|-webkit-image-set\s*\(|expression\s*\(|javascript\s*:|behavior\s*:|var\s*\(|element\s*\(|paint\s*\(/i.test(raw)) {
+            /@import|url\s*\(|image-set\s*\(|-webkit-image-set\s*\(|expression\s*\(|javascript\s*:|behavior\s*:|var\s*\(|env\s*\(|element\s*\(|paint\s*\(/i.test(raw)) {
             throw new Error('检测到不允许的 CSS 语法、脚本或外部资源引用；只允许纯 CSS 声明和渐变等内联效果');
         }
         const allowed = pseudo ? PSEUDO_PROPS : MAIN_PROPS;
