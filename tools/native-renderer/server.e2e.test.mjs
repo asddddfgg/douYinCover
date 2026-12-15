@@ -39,8 +39,8 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(aiConfigPreflight.status, 204);
     assert.equal(aiConfigPreflight.headers.get('access-control-allow-origin'), 'null');
     const allowedAiConfigMethods = aiConfigPreflight.headers.get('access-control-allow-methods') || '';
-    assert.match(allowedAiConfigMethods, /\\bPUT\\b/, 'browser preflight must allow saving the API key');
-    assert.match(allowedAiConfigMethods, /\\bDELETE\\b/, 'browser preflight must allow deleting the API key');
+    assert.match(allowedAiConfigMethods, /\bPUT\b/, 'browser preflight must allow saving the API key');
+    assert.match(allowedAiConfigMethods, /\bDELETE\b/, 'browser preflight must allow deleting the API key');
 
     // Exercise the exact browser handoff used by open-designer.ps1: preserve the editor's file://
     // storage origin, pass credentials in the URL fragment, and authenticate to the loopback API.
