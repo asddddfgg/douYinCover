@@ -125,8 +125,8 @@
 - `js/projects.js` 的统一 `serializeState()` 入口先执行同步；若内容发生变化则标记 dirty。保存与自动保存的 revision 在快照生成后读取，避免同步产生的新 revision 被旧快照误清除。
 - `js/app.js`：文字编辑 input 事件立即标记项目 dirty，不再依赖 blur 才触发自动保存。
 - `index.html`：在 `projects.js` 前加载同步模块。
-- 新增 `tools/native-renderer/project-save-sync.test.mjs`，覆盖活动编辑器同步、无变化/无效编辑器安全处理、脚本加载顺序，以及 Chromium 中保持编辑框焦点按 Ctrl+S 后直接读取 IndexedDB 的持久化验证。
-- 当前验证提交（代码与测试）：`b3add7e19fcbfc3f4b7870bd664a92eb8c0b3e2e`。
-- GitHub Actions：Run `49451475825`，Windows DPAPI job success；Chromium/native-renderer job success；测试总计 93，92 pass、0 fail、1 skipped（平台专属测试由 Windows job 单独执行）。
+- 新增 `tools/native-renderer/project-save-sync.test.mjs`，覆盖活动编辑器同步、无变化/无效编辑器安全处理、脚本加载顺序，以及 Chromium 中保持编辑框焦点按 Ctrl+S、直接读取 IndexedDB、刷新页面后通过项目管理器重新打开项目并核对文字恢复的完整验证。
+- 当前代码与测试提交：`a82163d636aa7274a1d21e94744053d07a9499d4`。
+- GitHub Actions：Run `49452030121`，Windows DPAPI job success；Chromium/native-renderer job success；测试总计 93，92 pass、0 fail、1 skipped（平台专属测试由 Windows job 单独执行）。
 - **尚未提供 ZIP**：任何后续修改都会要求在最终交付提交上重新跑完整 CI；通过后才允许生成该提交对应的 ZIP。
 - 仍需注意：自动化验证证明 IndexedDB 持久化记录包含最新文字；用户本机独立副本上的完整 UI 验收仍待用户确认。不得将两者混为一谈。
