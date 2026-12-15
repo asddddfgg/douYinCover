@@ -135,6 +135,40 @@ test('end-to-end: Ctrl+S saves text while the contenteditable editor still has f
         assert.equal(persisted.stillFocused, true, 'test must save before blur');
         assert.equal(persisted.content, '<p>Ctrl+S 新文字</p>',
             'the IndexedDB project record must contain the live edited text');
+
+        // Reload the page and open the saved project through the real project manager.
+        await page.reload();
+        await page.addScriptTag({ path: helperPath });
+        await page.evaluate(() => {
+            window.state = {
+                editingLayerId: null,
+                background: { color: '#000' },
+                pages: [{ id: 'placeholder', layers: [] }],
+                currentPageId: 'placeholder',
+                guides: [],
+                snapEnabled: true,
+                selectedLayerId: null,
+                selectedLayerIds: [],
+                history: {
+                    stack: [], pointer: -1,
+                    record() { this.stack.push('snapshot'); this.pointer = this.stack.length - 1; }
+                }
+            };
+            window.normalizeBackground = value => value;
+            window.renderAll = () => {};
+            window.buildNativeExportBundle = async () => ({ missing: [] });
+        });
+        await page.addScriptTag({ path: projectsPath });
+        const reopened = await page.evaluate(async id => {
+            const opened = await ProjectManager.openProject(id);
+            return {
+                opened,
+                content: state.pages[0].layers[0].content
+            };
+        }, persisted.id);
+        assert.equal(reopened.opened, true, 'the saved project must reopen successfully');
+        assert.equal(reopened.content, '<p>Ctrl+S 新文字</p>',
+            'reopening the project must restore the latest edited text');
         await page.close();
     } finally {
         await browser.close();
