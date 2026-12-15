@@ -221,18 +221,51 @@
         ensureStyleTag();
         renderCards();
     }
+    function detachStyleFromPages(pages, id) {
+        let count = 0;
+        (pages || []).forEach(page => (page && Array.isArray(page.layers) ? page.layers : []).forEach(layer => {
+            if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' &&
+                layer.backdrop.customStyleId === id) {
+                // 只移除底衬配置，不触碰文字图层的任何其他属性。
+                delete layer.backdrop;
+                count++;
+            }
+        }));
+        return count;
+    }
+    function detachStyleFromHistory(id) {
+        const history = w.state && w.state.history;
+        if (!history || !Array.isArray(history.stack)) return;
+        history.stack.forEach(snapshot => detachStyleFromPages(snapshot && snapshot.pages, id));
+    }
     async function remove(id) {
         const item = records.find(x => x.id === id);
         if (!item) return;
-        if (await isUsed(id)) {
-            alert('这款底衬正在项目图层中使用。请先移除项目中的引用，再删除底衬，避免项目重开后丢失效果。');
-            return;
+        if (!confirm('确定删除自定义底衬「' + item.name + '」吗？所有已保存项目中使用它的文字将恢复为无底衬；文字及其他样式不会改变。')) return;
+        if (typeof ProjectDB === 'undefined' || typeof ProjectDB.detachBackdropStyle !== 'function') {
+            throw new Error('项目数据安全清理接口尚未就绪，未删除底衬。');
         }
-        if (!confirm('确定删除自定义底衬「' + item.name + '」吗？此操作不会影响内置底衬和图片底衬。')) return;
+        // 先在单个 IndexedDB 事务中清理所有已保存项目；失败时不会删除底衬库记录。
+        const savedCount = await ProjectDB.detachBackdropStyle(id);
+        const currentCount = w.state ? detachStyleFromPages(state.pages, id) : 0;
+        detachStyleFromHistory(id);
+        if (currentCount && w.state) {
+            state.saveState();
+            if (typeof renderCanvas === 'function') renderCanvas();
+            const layer = state.getSelectedLayer && state.getSelectedLayer();
+            if (layer && typeof syncBackdropPanelToLayer === 'function') syncBackdropPanelToLayer(layer);
+        }
+        if (w.ProjectManager && typeof ProjectManager.markDirty === 'function' && currentCount) {
+            ProjectManager.markDirty();
+            if (typeof ProjectManager.save === 'function') await ProjectManager.save(true);
+        }
         await CustomBackdropStyleDB.delete(id);
         records = records.filter(x => x.id !== id);
         ensureStyleTag();
         renderCards();
+        if (savedCount || currentCount) {
+            alert('底衬已删除。已清除 ' + (savedCount + currentCount) + ' 个已保存/当前图层引用，相关文字已恢复为无底衬。');
+        }
     }
     function apply(id) {
         const layer = w.state && state.getSelectedLayer ? state.getSelectedLayer() : null;
