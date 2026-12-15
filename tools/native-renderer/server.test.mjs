@@ -87,6 +87,12 @@ test('all export entry points direct users to the one-click launcher, never manu
   assert.match(launcherCmd, /open-designer\.ps1/);
 });
 
+test('native client preserves only structured non-secret AI diagnostics on request errors', () => {
+  assert.ok(client.includes('err.upstreamStatus = data && data.upstreamStatus'));
+  assert.ok(client.includes('err.diagnostics = data && data.diagnostics || null'));
+  assert.ok(client.includes('err.code = data && data.code ||'));
+});
+
 test('native client removes its one-time bearer token from the URL on startup', () => {
   assert.ok(client.includes('q.delete(\'nativeExportToken\')'));
   assert.ok(client.includes('readConfig();'));
