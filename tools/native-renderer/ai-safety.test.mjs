@@ -36,9 +36,10 @@ test('AI apply rejects invalid or empty plans before touching the current canvas
 
 const aiSources = await readFile(new URL('../../js/ai-sources.js', import.meta.url), 'utf8');
 
-test('DeepSeek API key test allows enough output tokens for a short confirmation reply', () => {
-  const testApiKey = aiSources.match(/function testApiKey\(\) \{[\s\S]*?\n  \}/);
+test('DeepSeek API key test uses connectivity-probe mode and does not require generated text', () => {
+  const testApiKey = aiSources.match(/function testApiKey\\(\\) \\{[\\s\\S]*?\\n  \\}/);
   assert.ok(testApiKey, 'testApiKey implementation should exist');
-  assert.match(testApiKey[0], /maxTokens:\s*16\b/,
-    'a one-token limit can truncate the confirmation response and falsely report an empty response');
+  assert.match(testApiKey[0], /probe:\\s*true/);
+  assert.match(aiSources, /probe:\\s*options\\.probe === true/);
+  assert.match(aiSources, /diagnostics:\\s*error && error\\.diagnostics/);
 });
