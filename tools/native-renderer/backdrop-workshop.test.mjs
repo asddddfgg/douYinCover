@@ -103,8 +103,7 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
       window.renderCanvas = () => {};
     });
     await page.addScriptTag({ content: source });
-    await page.evaluate(() => document.dispatchEvent(new Event('DOMContentLoaded')));
-    await page.waitForFunction(() => window.__backdropWorkshopReady === true);
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
     await page.locator('#btn-backdrop-workshop').click();
     const batch = {
       format: 'douyin-custom-backdrop', version: 1,
