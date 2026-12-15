@@ -91,6 +91,11 @@ const ProjectManager = (function () {
     }
 
     function serializeState() {
+        // Persist text currently being edited even when the editor has not blurred yet.
+        if (window.ProjectSaveSync &&
+            window.ProjectSaveSync.syncActiveTextEditor(state, document)) {
+            markDirty();
+        }
         return {
             background: JSON.parse(JSON.stringify(state.background)),
             pages: JSON.parse(JSON.stringify(state.pages)),
@@ -147,10 +152,10 @@ const ProjectManager = (function () {
         if (!state) return false;
         if (saveInFlight) return saveInFlight;
         const projectName = currentProjectName;
-        const revision = dirtyRevision;
         let data;
         try { data = serializeState(); }
         catch (error) { throw new Error('项目数据快照失败：' + (error && error.message ? error.message : error)); }
+        const revision = dirtyRevision;
         const task = (async () => {
             const isNewProject = !currentProjectId;
             const projectId = currentProjectId || await createUniqueProjectId();
@@ -184,9 +189,9 @@ const ProjectManager = (function () {
         const task = (async () => {
             const isNewProject = !currentProjectId;
             const targetId = currentProjectId || await createUniqueProjectId();
-            const revision = dirtyRevision;
             try {
                 const data = serializeState();
+                const revision = dirtyRevision;
                 const thumb = await captureThumbnail();
                 const now = Date.now();
                 const existing = isNewProject ? null : await ProjectDB.get(targetId);
@@ -225,10 +230,10 @@ const ProjectManager = (function () {
             const rawName = prompt('请输入新项目名称：', currentProjectName + ' 副本');
             if (rawName == null || !rawName.trim()) return false;
             const name = rawName.trim();
-            const revision = dirtyRevision;
             let data;
             try { data = serializeState(); }
             catch (error) { showProjectToast('另存失败，当前项目未切换：' + (error && error.message ? error.message : error)); return false; }
+            const revision = dirtyRevision;
             const newId = await createUniqueProjectId();
             try {
                 const thumb = await captureThumbnail();
