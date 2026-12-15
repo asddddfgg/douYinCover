@@ -47,6 +47,7 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
         '{"format":"douyin-custom-backdrop","version":1,"name":"外链","css":"background-image:url(https://example.com/a.png)"}',
         '{"format":"douyin-custom-backdrop","version":1,"name":"image-set","css":"background-image:image-set(\\"https://example.com/a.png\\" 1x)"}',
         '{"format":"douyin-custom-backdrop","version":1,"name":"自定义属性","css":"--x:red;background:red"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"env 函数","css":"background:env(safe-area-inset-top)"}',
         '{"format":"douyin-custom-backdrop","version":1,"name":"未知字段","css":"background:red","html":"<b>x</b>"}',
         '{"format":"douyin-custom-backdrop","version":1,"name":"无效值","css":"background:not-a-real-color"}',
         '{"format":"douyin-custom-backdrop","version":1,"name":"重复属性","css":"background:red;background:blue"}'
@@ -68,9 +69,10 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     assert.match(result.rejected[1], /不允许的 CSS 语法/);
     assert.match(result.rejected[2], /不允许的 CSS 语法/);
     assert.match(result.rejected[3], /不允许的 CSS 属性/);
-    assert.match(result.rejected[4], /不支持的字段：html/);
-    assert.match(result.rejected[5], /CSS 属性值无效/);
-    assert.match(result.rejected[6], /属性重复/);
+    assert.match(result.rejected[4], /不允许的 CSS 语法/);
+    assert.match(result.rejected[5], /不支持的字段：html/);
+    assert.match(result.rejected[6], /CSS 属性值无效/);
+    assert.match(result.rejected[7], /属性重复/);
     assert.match(result.prompt, /【css 主体允许属性】/);
     assert.match(result.prompt, /【禁止】/);
     assert.match(result.prompt, /background-position-x/);
