@@ -499,7 +499,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PUT') {
         const body = await readJson(req, 8192);
         submittedApiKey = typeof body.apiKey === 'string' ? body.apiKey.trim() : '';
-        const result = await aiSecrets.save(body.apiKey, body.model, body.maxOutputTokens);
+        const result = body.updateSettings === true
+          ? await aiSecrets.updateSettings(body.model, body.maxOutputTokens)
+          : await aiSecrets.save(body.apiKey, body.model, body.maxOutputTokens);
         send(res, 200, result, cors(req)); return;
       }
       if (req.method === 'DELETE') {
