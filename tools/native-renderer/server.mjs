@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createAiSecretStore } from './ai-secret-store.mjs';
 import { sanitizeDiagnostic } from './diagnostic-sanitizer.mjs';
+import { handleAiChat } from './ai-chat-handler.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '../..');
@@ -515,75 +516,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/ai/chat' && req.method === 'POST') {
     if (!authorized(req)) { send(res, 401, { code: 'UNAUTHORIZED' }, cors(req)); return; }
-    let timer;
-    let apiKey = '';
-    try {
-      const body = await readJson(req, AI_BODY_MAX);
-      if (!Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 4 ||
-          body.messages.some(message => !message || !['system', 'user'].includes(message.role) ||
-            typeof message.content !== 'string' || message.content.length > 300000)) {
-        throw Object.assign(new Error('AI 请求内容格式无效或超出限制'), { status: 400 });
-      }
-      const config = await aiSecrets.getCredentials();
-      if (!config.configured) throw Object.assign(new Error('尚未配置 DeepSeek API Key'), { status: 409 });
-      apiKey = config.apiKey;
-      const maxTokens = Math.max(1, Math.min(config.maxOutputTokens,
-        Math.floor(Number(body.maxTokens) || config.maxOutputTokens)));
-      const temperature = Number.isFinite(Number(body.temperature))
-        ? Math.max(0, Math.min(2, Number(body.temperature))) : 0.35;
-      const controller = new AbortController();
-      const timeoutMs = Math.max(10000, Math.min(300000, Number(body.timeoutMs) || 300000));
-      timer = setTimeout(() => controller.abort(), timeoutMs);
-      const upstream = await fetch('https://api.deepseek.com/chat/completions', {
-        method: 'POST',
-        redirect: 'error',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + apiKey
-        },
-        body: JSON.stringify({
-          model: config.model,
-          messages: body.messages,
-          temperature,
-          max_tokens: maxTokens,
-          stream: false
-        })
-      });
-      const raw = await upstream.text();
-      let data = null;
-      try { data = raw ? JSON.parse(raw) : null; } catch {}
-      if (!upstream.ok) {
-        send(res, 502, {
-          code: 'AI_UPSTREAM_ERROR',
-          upstreamStatus: upstream.status,
-          reason: 'DeepSeek API 请求失败（HTTP ' + upstream.status + '）；请检查余额、Key 和模型配置。'
-        }, cors(req)); return;
-      }
-      const choice = data && data.choices && data.choices[0] || {};
-      let content = choice.message && choice.message.content || '';
-      if (Array.isArray(content)) {
-        content = content.map(part => part && part.text ? part.text : '').join('');
-      }
-      if (!content) {
-        send(res, 502, { code: 'AI_EMPTY_RESPONSE', reason: 'DeepSeek API 返回为空' }, cors(req)); return;
-      }
-      send(res, 200, {
-        content: String(content),
-        usage: data.usage || null,
-        model: config.model,
-        finishReason: choice.finish_reason || '',
-        truncated: choice.finish_reason === 'length'
-      }, cors(req));
-    } catch (error) {
-      const timeout = error && error.name === 'AbortError';
-      send(res, error.status || (timeout ? 504 : 502), {
-        code: timeout ? 'AI_TIMEOUT' : (error.status === 409 ? 'AI_NOT_CONFIGURED' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED')),
-        reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : sanitizeDiagnostic(error.message || 'AI 请求失败', [apiKey])
-      }, cors(req));
-    } finally {
-      if (timer) clearTimeout(timer);
-    }
+    await handleAiChat(req, res, { aiSecrets, send, cors, readJson });
     return;
   }
   if (url.pathname === '/export' && req.method === 'POST') {
