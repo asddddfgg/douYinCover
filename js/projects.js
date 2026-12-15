@@ -734,6 +734,19 @@ const ProjectManager = (function () {
             });
         }
 
+        // Ctrl+S / Cmd+S：复用项目管理器现有 save()，不另造保存链路。
+        // 即使焦点位于文本编辑区，也允许用户主动保存整个项目。
+        if (!window.__projectSaveShortcutBound) {
+            window.__projectSaveShortcutBound = true;
+            document.addEventListener('keydown', (e) => {
+                if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey ||
+                    String(e.key).toLowerCase() !== 's') return;
+                e.preventDefault();
+                if (e.repeat) return;
+                save();
+            });
+        }
+
         const btnSave = document.getElementById('btn-save-project');
         if (btnSave) btnSave.addEventListener('click', () => save());
         const btnSaveAs = document.getElementById('btn-saveas-project');
