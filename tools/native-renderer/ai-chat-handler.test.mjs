@@ -137,6 +137,27 @@ test('normal generation distinguishes reasoning-only output and never returns re
   }, config, { probe: false });
 });
 
+test('probe rejects malformed JSON from an HTTP 200 response', async () => {
+  await withHandler(async () => ({ ok: true, status: 200, text: async () => 'not-json' }), ({ response, data }) => {
+    assert.equal(response.status, 502);
+    assert.equal(data.code, 'AI_INVALID_RESPONSE');
+    assert.equal(data.diagnostics.choicesPresent, false);
+  });
+});
+
+test('upstream timeout is classified without exposing request or credential data', async () => {
+  await withHandler(async () => {
+    const error = new Error('aborted');
+    error.name = 'AbortError';
+    throw error;
+  }, ({ response, data }) => {
+    assert.equal(response.status, 504);
+    assert.equal(data.code, 'AI_TIMEOUT');
+    assert.equal(JSON.stringify(data).includes(API_KEY), false);
+    assert.equal(JSON.stringify(data).includes('test prompt must not be returned'), false);
+  });
+});
+
 test('unconfigured secret store fails without attempting upstream request', async () => {
   await withHandler(async () => { throw new Error('upstream must not be called'); }, ({ response, data }) => {
     assert.equal(response.status, 409);
