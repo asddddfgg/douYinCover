@@ -185,8 +185,7 @@ function generateAiSpecMarkdown() {
     lines.push('- 三套方案必须在视觉上明显不同，不得复制同一方案只改 notes；');
     lines.push('- 只输出 JSON，不得输出 Markdown 代码围栏、解释、前言或总结；');
     lines.push('');
-    lines.push('示例形状（省略号仅用于说明，不可在真实输出中使用）：');
-    lines.push('{"plans":[{"format":"douyin-cover-spec","version":1,"titleCandidates":["A1","A2","A3"],"pages":[...]},{"format":"douyin-cover-spec","version":1,"titleCandidates":["B1","B2","B3"],"pages":[...]},{"format":"douyin-cover-spec","version":1,"titleCandidates":["C1","C2","C3"],"pages":[...]}]}');
+    lines.push('示例只说明外层结构；plans 数组中每一项都必须按第 1 节完整模板填写，禁止省略字段。');
     lines.push('');
     lines.push('> 本工具会从 plans 数组提取 3 套方案，逐套校验后再进入预览；不完整的结果不会替换原 JSON。');
     lines.push('');
