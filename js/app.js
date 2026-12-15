@@ -1313,6 +1313,10 @@ if (bgBoxEffectId) {
                     textInner.addEventListener('input', () => {
                         if (syncTimer) clearTimeout(syncTimer);
                         syncTimer = setTimeout(syncAutoHeight, 80);
+                        // Text edits must mark the project dirty even before blur.
+                        if (window.ProjectManager && typeof ProjectManager.markDirty === 'function') {
+                            ProjectManager.markDirty();
+                        }
                     });
                     if (document.fonts && document.fonts.ready) {
                         Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))])
