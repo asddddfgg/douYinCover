@@ -38,7 +38,7 @@ const aiSources = await readFile(new URL('../../js/ai-sources.js', import.meta.u
 
 test('DeepSeek API key test uses connectivity-probe mode and does not require generated text', () => {
   const start = aiSources.indexOf('function testApiKey() {');
-  const end = aiSources.indexOf('\\n  }', start);
+  const end = aiSources.indexOf(String.fromCharCode(10) + '  }', start);
   assert.ok(start >= 0 && end > start, 'testApiKey implementation should exist');
   const testApiKey = aiSources.slice(start, end);
   assert.ok(testApiKey.includes('probe: true'));
