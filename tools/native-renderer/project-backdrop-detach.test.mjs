@@ -9,7 +9,12 @@ test('删除自定义底衬会清理所有已保存项目引用且不改动文�
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body></body></html>');
+    await page.route('http://127.0.0.1:4173/**', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+    await page.goto('http://127.0.0.1:4173/test.html');
     await page.addScriptTag({ content: source });
     const result = await page.evaluate(async () => {
       const styleId = 'bcs-test-style-0001';
