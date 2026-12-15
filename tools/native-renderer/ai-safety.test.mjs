@@ -33,3 +33,12 @@ test('AI apply rejects invalid or empty plans before touching the current canvas
   assert.ok(invalidPlanAt >= 0 && confirmAt > invalidPlanAt && mutationAt > confirmAt);
   assert.match(apply, /方案没有可应用的页面/);
 });
+
+const aiSources = await readFile(new URL('../../js/ai-sources.js', import.meta.url), 'utf8');
+
+test('DeepSeek API key test allows enough output tokens for a short confirmation reply', () => {
+  const testApiKey = aiSources.match(/function testApiKey\(\) \{[\s\S]*?\n  \}/);
+  assert.ok(testApiKey, 'testApiKey implementation should exist');
+  assert.match(testApiKey[0], /maxTokens:\s*16\b/,
+    'a one-token limit can truncate the confirmation response and falsely report an empty response');
+});
