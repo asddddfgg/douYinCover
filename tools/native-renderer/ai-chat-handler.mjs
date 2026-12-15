@@ -20,6 +20,17 @@ export async function handleAiChat(req, res, dependencies) {
     const controller = new AbortController();
     const timeoutMs = Math.max(10000, Math.min(300000, Number(body.timeoutMs) || 300000));
     timer = setTimeout(() => controller.abort(), timeoutMs);
+    const upstreamPayload = {
+      model: config.model,
+      messages: body.messages,
+      temperature,
+      max_tokens: maxTokens,
+      stream: false
+    };
+    if (body.structuredOutput === true && body.probe !== true) {
+      upstreamPayload.thinking = { type: 'disabled' };
+      upstreamPayload.response_format = { type: 'json_object' };
+    }
     const upstream = await fetchImpl('https://api.deepseek.com/chat/completions', {
       method: 'POST',
       redirect: 'error',
@@ -28,13 +39,7 @@ export async function handleAiChat(req, res, dependencies) {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + apiKey
       },
-      body: JSON.stringify({
-        model: config.model,
-        messages: body.messages,
-        temperature,
-        max_tokens: maxTokens,
-        stream: false
-      })
+      body: JSON.stringify(upstreamPayload)
     });
     const raw = await upstream.text();
     let data = null;
