@@ -23,7 +23,7 @@
   var DEFAULT_API = {
     endpoint: 'https://api.deepseek.com/chat/completions',
     model: 'deepseek-flash',
-    maxOutputTokens: 32768
+    maxOutputTokens: 65536
   };
 
   function safeRead(key) {
@@ -206,7 +206,11 @@
 
   async function saveApiConfig(apiKey, model, maxOutputTokens) {
     var key = String(apiKey || '').trim();
-    if (!key) return { ok: false, reason: '请先输入 API Key' };
+    var updateOnly = !key;
+    if (updateOnly) {
+      var current = await getApiConfig();
+      if (!current.ok || !current.config.configured) return { ok: false, reason: '尚未配置 API Key；请先输入 Key 完成首次保存' };
+    }
     var cleanModel = String(model || DEFAULT_API.model).trim() || DEFAULT_API.model;
     var maxOut = Number(maxOutputTokens);
     if (!Number.isFinite(maxOut) || maxOut < 1024) maxOut = DEFAULT_API.maxOutputTokens;
@@ -215,7 +219,9 @@
       var saved = await nativeRequest('/ai/config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apiKey: key, model: cleanModel, maxOutputTokens: maxOut }),
+        body: JSON.stringify(updateOnly
+          ? { updateSettings: true, model: cleanModel, maxOutputTokens: maxOut }
+          : { apiKey: key, model: cleanModel, maxOutputTokens: maxOut }),
         timeout: 15000
       });
       cachedApi = {
@@ -227,8 +233,8 @@
         version: VERSION, model: cachedApi.model, maxOutputTokens: cachedApi.maxOutputTokens
       });
       // 仅在 DPAPI 保存成功后删除兼容旧版本遗留的浏览器密钥。
-      safeRemove(API_SECRET_KEY);
-      return { ok: true, config: loadApiConfig() };
+      if (!updateOnly) safeRemove(API_SECRET_KEY);
+      return { ok: true, config: loadApiConfig(), settingsOnly: updateOnly };
     } catch (error) {
       return { ok: false, reason: String(error && error.message || '本机加密保存失败') };
     }
@@ -272,6 +278,7 @@
         body: JSON.stringify({
           messages: messages,
           probe: options.probe === true,
+          structuredOutput: options.structuredOutput === true,
           maxTokens: options.maxTokens,
           temperature: options.temperature,
           timeoutMs: options.timeoutMs
