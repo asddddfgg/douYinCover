@@ -116,3 +116,17 @@
 - 测试失败、未执行、只通过静态检查或无法验证关键用户流程时，不得提供 ZIP，不得宣称修复完成。
 - ZIP 必须从已通过测试的同一提交生成；提交 SHA、测试工作流结果和 ZIP 来源必须一致。
 - 涉及保存功能时，必须覆盖“编辑框仍有焦点、尚未触发 blur 即保存”的场景，并验证重新读取持久化数据后内容仍是新内容。
+
+
+## P1：Ctrl+S / 活动文字编辑保存修复（2026-12-15）
+
+- 根因：文字图层编辑期间，DOM 的 `.text-content-editable` 内容直到 `blur` 才写入 `layer.content`；项目保存/自动保存可能先序列化旧的 `state.pages`。
+- 新增 `js/project-save-sync.js`：在生成项目快照前，将当前 `editingLayerId` 对应且仍处于 contenteditable 状态的 DOM 内容同步到对应图层。
+- `js/projects.js` 的统一 `serializeState()` 入口先执行同步；若内容发生变化则标记 dirty。保存与自动保存的 revision 在快照生成后读取，避免同步产生的新 revision 被旧快照误清除。
+- `js/app.js`：文字编辑 input 事件立即标记项目 dirty，不再依赖 blur 才触发自动保存。
+- `index.html`：在 `projects.js` 前加载同步模块。
+- 新增 `tools/native-renderer/project-save-sync.test.mjs`，覆盖活动编辑器同步、无变化/无效编辑器安全处理、脚本加载顺序，以及 Chromium 中保持编辑框焦点按 Ctrl+S 后直接读取 IndexedDB 的持久化验证。
+- 当前验证提交（代码与测试）：`b3add7e19fcbfc3f4b7870bd664a92eb8c0b3e2e`。
+- GitHub Actions：Run `49451475825`，Windows DPAPI job success；Chromium/native-renderer job success；测试总计 93，92 pass、0 fail、1 skipped（平台专属测试由 Windows job 单独执行）。
+- **尚未提供 ZIP**：任何后续修改都会要求在最终交付提交上重新跑完整 CI；通过后才允许生成该提交对应的 ZIP。
+- 仍需注意：自动化验证证明 IndexedDB 持久化记录包含最新文字；用户本机独立副本上的完整 UI 验收仍待用户确认。不得将两者混为一谈。
