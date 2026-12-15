@@ -355,7 +355,7 @@
             tag.textContent = ruleFor(item, selector);
             modal.querySelector('.backdrop-workshop-preview-wrap').appendChild(tag);
             shape.className = 'backdrop-workshop-preview-shape';
-            shape.style.cssText = 'position:absolute;inset:18px;';
+            shape.style.cssText = 'position:absolute;inset:18px;pointer-events:none;';
             shape.dataset.customBackdropStyle = item.id;
         }
         modal.querySelector('[data-close]').addEventListener('click', () => { modal.remove(); modal = null; });
