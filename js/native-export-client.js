@@ -58,6 +58,8 @@
         const err = new Error(data && (data.reason || data.code) || ('HTTP ' + res.status));
         err.code = data && data.code || 'HTTP_ERROR';
         err.status = res.status;
+        err.upstreamStatus = data && data.upstreamStatus;
+        err.diagnostics = data && data.diagnostics || null;
         err.missing = data && data.missing;
         throw err;
       }
