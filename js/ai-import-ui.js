@@ -116,11 +116,10 @@ const AiImportUI = (function () {
             '      <div style="display:flex;gap:4px;margin-bottom:4px;">',
             '        <select id="ai-api-model" style="flex:1;min-width:0;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
             '          <option value="deepseek-flash">deepseek-flash</option>',
-            '          <option value="deepseek-chat">deepseek-chat</option>',
-            '          <option value="deepseek-reasoner">deepseek-reasoner</option>',
+            '          <option value="deepseek-v4-pro">deepseek-v4-pro</option>',
             '          <option value="__custom">自定义模型…</option>',
             '        </select>',
-            '        <input id="ai-api-max-output" type="number" min="1024" max="131072" step="1024" value="32768" title="最大输出 tokens" style="width:76px;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
+            '        <input id="ai-api-max-output" type="number" min="1024" max="131072" step="1024" value="65536" title="最大输出 tokens" style="width:76px;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;">',
             '      </div>',
             '      <input id="ai-api-model-custom" placeholder="自定义模型名" style="display:none;width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;color:#c9d1d9;padding:3px 5px;border-radius:4px;font-size:10px;margin-bottom:4px;">',
             '      <div style="display:flex;gap:4px;margin-bottom:4px;">',
@@ -1289,13 +1288,13 @@ const AiImportUI = (function () {
         setApiStatus('正在检查本机加密配置…', '');
         const state = await AiSources.getApiConfig();
         const cfg = state.config || AiSources.loadApiConfig();
-        const known = ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'];
+        const known = ['deepseek-flash', 'deepseek-v4-pro'];
         if (modelEl) modelEl.value = known.indexOf(cfg.model) >= 0 ? cfg.model : '__custom';
         if (customEl) {
             customEl.value = known.indexOf(cfg.model) >= 0 ? '' : (cfg.model || '');
             customEl.style.display = modelEl && modelEl.value === '__custom' ? 'block' : 'none';
         }
-        if (maxOutEl) maxOutEl.value = cfg.maxOutputTokens || 32768;
+        if (maxOutEl) maxOutEl.value = cfg.maxOutputTokens || 65536;
         const legacyClearBtn = document.getElementById('ai-api-clear-legacy');
         if (legacyClearBtn) legacyClearBtn.style.display =
             state.ok && cfg.configured && state.legacyPending ? 'flex' : 'none';
@@ -1329,7 +1328,7 @@ const AiImportUI = (function () {
             const r = await AiSources.saveApiConfig(
                 keyEl ? keyEl.value : '',
                 model || 'deepseek-flash',
-                maxOutEl ? maxOutEl.value : 32768
+                maxOutEl ? maxOutEl.value : 65536
             );
             if (!r.ok) {
                 setApiStatus(r.reason || '保存失败；原有配置未删除', 'error');
@@ -1337,7 +1336,9 @@ const AiImportUI = (function () {
             }
             if (keyEl) keyEl.value = '';
             await refreshApiUi();
-            showResult('✅ API Key 已由 Windows DPAPI 加密保存在本机；网页无法读取密钥', 'ok');
+            showResult(r.settingsOnly
+                ? '✅ API 设置已更新；原有 Windows DPAPI Key 保持不变'
+                : '✅ API Key 已由 Windows DPAPI 加密保存在本机；网页无法读取密钥', 'ok');
         } finally {
             if (saveBtn) saveBtn.disabled = false;
         }
@@ -1598,7 +1599,9 @@ const AiImportUI = (function () {
         try {
             result = await AiSources.callApi({
                 system: p.system,
-                user: p.user
+                user: p.user,
+                structuredOutput: true,
+                temperature: 0.2
             });
         } catch (e) {
             result = { ok: false, reason: String(e && e.message ? e.message : e) };
@@ -1611,12 +1614,37 @@ const AiImportUI = (function () {
             if (btn) btn.disabled = false;
             return;
         }
-        if (result.truncated) {
-            const ui = result.usage || {};
-            const msg = 'API 输出被截断（finish_reason=length，输出 ' +
-                (ui.completion_tokens || '?') + ' tokens），没有完整的 3 套方案；请提高“最大输出 tokens”或换模型。';
+        const usage = result.usage || {};
+        const completionTokens = Number.isFinite(Number(usage.completionTokens))
+            ? Number(usage.completionTokens)
+            : (Number.isFinite(Number(usage.completion_tokens)) ? Number(usage.completion_tokens) : null);
+        const promptTokens = Number.isFinite(Number(usage.promptTokens))
+            ? Number(usage.promptTokens)
+            : (Number.isFinite(Number(usage.prompt_tokens)) ? Number(usage.prompt_tokens) : null);
+        if (result.truncated || result.finishReason === 'length' ||
+            (result.diagnostics && result.diagnostics.finishReason === 'length')) {
+            const requested = result.diagnostics && result.diagnostics.requestedMaxTokens;
+            const msg = 'API 输出被截断（finish_reason=length；实际输出 ' +
+                (completionTokens == null ? '未知' : completionTokens) + ' tokens；本次上限 ' +
+                (requested || configState.config.maxOutputTokens || '未知') +
+                '），没有完整的 3 套方案。本次没有替换④，也没有自动应用。';
             setApiStatus(msg, 'error');
-            showResult('❌ ' + msg + '\n本次没有替换 ④ 的 JSON，也没有自动应用。', 'error');
+            showResult('❌ ' + msg, 'error');
+            showReplyNotice(msg, 'error');
+            if (btn) btn.disabled = false;
+            return;
+        }
+        const envelopeCheck = window.AiResponseContract &&
+            window.AiResponseContract.validateThreePlanEnvelope(result.content);
+        const parsedSpecs = (typeof splitRawSpecs === 'function') ? splitRawSpecs(result.content) : [];
+        if (!envelopeCheck || !envelopeCheck.ok || parsedSpecs.length !== 3) {
+            const reason = envelopeCheck && envelopeCheck.reason
+                ? envelopeCheck.reason
+                : ('只解析出 ' + parsedSpecs.length + ' 套完整方案，需要恰好 3 套');
+            const msg = 'API 已响应，但三套方案完整性检查未通过：' + reason +
+                '。④ 中原有 JSON 保持不变，未自动应用。';
+            setApiStatus(msg, 'error');
+            showResult('❌ ' + msg, 'error');
             showReplyNotice(msg, 'error');
             if (btn) btn.disabled = false;
             return;
@@ -1624,12 +1652,11 @@ const AiImportUI = (function () {
         window.__aiApiCalled = true;
         window.__aiCopied = true;
         if (typeof saveChunkDraft === 'function') saveChunkDraft(raw);
-        const usage = result.usage || {};
-        setApiStatus('API 成功；输入 ' + (usage.prompt_tokens || '?') + ' / 输出 ' +
-            (usage.completion_tokens || '?') + ' tokens', 'ok');
-        showResult('✅ API 已返回，正在走 AI 回复通道…', 'ok');
+        setApiStatus('API 成功；3 套 JSON 完整；输入 ' +
+            (promptTokens == null ? '?' : promptTokens) + ' / 输出 ' +
+            (completionTokens == null ? '?' : completionTokens) + ' tokens', 'ok');
+        showResult('✅ API 已返回 3 套完整 JSON，正在进入方案预览…', 'ok');
         if (btn) btn.disabled = false;
-        // API 只负责回填；解析/三套方案/切换/应用全部走与手动粘贴相同的入口。
         await acceptAiReply(result.content, 'api');
     }
 
