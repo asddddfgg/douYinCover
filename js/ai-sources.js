@@ -284,6 +284,8 @@
         ok: false,
         code: code,
         status: error && error.status,
+        upstreamStatus: error && error.upstreamStatus,
+        diagnostics: error && error.diagnostics || null,
         reason: String(error && error.message || 'AI 请求失败')
       };
     }
@@ -292,15 +294,21 @@
   function testApiKey() {
     return callApi({
       messages: [
-        { role: 'system', content: '只回复 OK。' },
-        { role: 'user', content: 'OK' }
+        { role: 'system', content: '连接测试。无需生成任何内容。' },
+        { role: 'user', content: '请确认收到。' }
       ],
+      probe: true,
       maxTokens: 16,
       temperature: 0,
       timeoutMs: 30000
     }).then(function (res) {
-      if (res.ok) return { ok: true, reason: 'API Key 可用', usage: res.usage };
-      return { ok: false, code: res.code, status: res.status, reason: res.reason };
+      if (res.ok) return { ok: true, reason: 'DeepSeek API 连接正常', usage: res.usage, diagnostics: res.diagnostics };
+      return {
+        ok: false, code: res.code, status: res.status,
+        upstreamStatus: res.upstreamStatus,
+        diagnostics: res.diagnostics,
+        reason: res.reason
+      };
     });
   }
 
