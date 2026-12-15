@@ -80,7 +80,7 @@ export async function handleAiChat(req, res, dependencies) {
       }
     };
     if (body.probe === true) {
-      if (!data || typeof data !== 'object' || !choices) {
+      if (!data || typeof data !== 'object' || !choices || !choices.length || !message) {
         send(res, 502, {
           code: 'AI_INVALID_RESPONSE',
           reason: 'DeepSeek 已响应，但返回的数据结构无法识别',
@@ -122,7 +122,9 @@ export async function handleAiChat(req, res, dependencies) {
     const timeout = error && error.name === 'AbortError';
     send(res, error.status || (timeout ? 504 : 502), {
       code: timeout ? 'AI_TIMEOUT' : (error.status === 409 ? 'AI_NOT_CONFIGURED' : (error.status ? 'AI_REQUEST_INVALID' : 'AI_REQUEST_FAILED')),
-      reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : String(error.message || 'AI 请求失败').split(apiKey).join('[redacted]'),
+      reason: timeout ? 'DeepSeek 请求超时，请稍后重试' : (apiKey
+        ? String(error.message || 'AI 请求失败').split(apiKey).join('[redacted]')
+        : String(error.message || 'AI 请求失败')),
       ...(diagnostics ? { diagnostics } : {})
     }, cors(req));
   } finally {
