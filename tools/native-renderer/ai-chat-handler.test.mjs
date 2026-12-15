@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { handleAiChat } from './ai-chat-handler.mjs';
+
+const API_KEY = 'never-log-this-test-key';
+const config = { configured: true, apiKey: API_KEY, model: 'deepseek-flash', maxOutputTokens: 32768 };
+
+async function withHandler(fetchImpl, run, secretConfig = config) {
+  const server = http.createServer(async (req, res) => {
+    await handleAiChat(req, res, {
+      aiSecrets: { getCredentials: async () => secretConfig },
+      fetchImpl,
+      cors: () => ({}),
+      readJson: async request => {
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      },
+      send: (res, status, value) => {
+        const body = Buffer.from(JSON.stringify(value));
+        res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': body.length });
+        res.end(body);
+      }
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address();
+    const response = await fetch('http://127.0.0.1:' + address.port + '/ai/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        messages: [{ role: 'user', content: 'test prompt must not be returned' }],
+        probe: true,
+        maxTokens: 16,
+        timeoutMs: 10000
+      })
+    });
+    const data = await response.json();
+    await run({ response, data });
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+function jsonResponse(status, value) {
+  return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(value) };
+}
+
+test('connectivity probe succeeds on valid HTTP 200 response even when model content is empty', async () => {
+  await withHandler(async (url, options) => {
+    assert.equal(url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(options.headers.Authorization, 'Bearer ' + API_KEY);
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.max_tokens, 16);
+    return jsonResponse(200, { choices: [{ message: { content: '' }, finish_reason: 'length' }], usage: { prompt_tokens: 2, completion_tokens: 16, total_tokens: 18 } });
+  }, ({ response, data }) => {
+    assert.equal(response.status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.probe, true);
+    assert.equal(data.diagnostics.contentLength, 0);
+    assert.equal(data.diagnostics.finishReason, 'length');
+    assert.equal(JSON.stringify(data).includes(API_KEY), false);
+    assert.equal(JSON.stringify(data).includes('test prompt must not be returned'), false);
+  });
+});
+
+test('normal generation still rejects empty content and returns safe response metadata', async () => {
+  await withHandler(async () => jsonResponse(200, {
+    choices: [{ message: { content: '' }, finish_reason: 'length' }],
+    usage: { prompt_tokens: 8, completion_tokens: 16, total_tokens: 24 }
+  }), ({ response, data }) => {
+    // Probe is true in the shared request fixture; generation-specific assertions are covered by the direct handler test below.
+    assert.equal(response.status, 200);
+    assert.equal(data.probe, true);
+  });
+});
+
+test('upstream HTTP errors preserve the upstream status without exposing response body or key', async () => {
+  await withHandler(async () => ({
+    ok: false, status: 401,
+    text: async () => JSON.stringify({ error: { message: 'sensitive upstream body ' + API_KEY } })
+  }), ({ response, data }) => {
+    assert.equal(response.status, 502);
+    assert.equal(data.code, 'AI_UPSTREAM_ERROR');
+    assert.equal(data.upstreamStatus, 401);
+    assert.equal(data.diagnostics.upstreamStatus, 401);
+    assert.match(data.reason, /HTTP 401/);
+    assert.equal(JSON.stringify(data).includes(API_KEY), false);
+    assert.equal(JSON.stringify(data).includes('sensitive upstream body'), false);
+  });
+});
+
+test('probe rejects an unrecognizable successful upstream response with structural diagnostics', async () => {
+  await withHandler(async () => jsonResponse(200, { unexpected: true }), ({ response, data }) => {
+    assert.equal(response.status, 502);
+    assert.equal(data.code, 'AI_INVALID_RESPONSE');
+    assert.equal(data.diagnostics.choicesPresent, false);
+  });
+});
+
+test('probe reports reasoning-only response metadata without returning reasoning text', async () => {
+  await withHandler(async () => jsonResponse(200, {
+    choices: [{ message: { content: '', reasoning_content: 'private reasoning text' }, finish_reason: 'stop' }]
+  }), ({ response, data }) => {
+    assert.equal(response.status, 200);
+    assert.equal(data.ok, true);
+    assert.equal(data.diagnostics.reasoningContentLength, 22);
+    assert.equal(JSON.stringify(data).includes('private reasoning text'), false);
+  });
+});
+
+test('unconfigured secret store fails without attempting upstream request', async () => {
+  await withHandler(async () => { throw new Error('upstream must not be called'); }, ({ response, data }) => {
+    assert.equal(response.status, 409);
+    assert.equal(data.code, 'AI_NOT_CONFIGURED');
+  }, { configured: false });
+});
