@@ -5,6 +5,45 @@ import os from 'node:os';
 import path from 'node:path';
 import { createAiSecretStore } from './ai-secret-store.mjs';
 
+test('settings-only update preserves DPAPI ciphertext without decrypting or replacing the key', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const calls = [];
+  const store = createAiSecretStore({
+    filePath,
+    transform: async (mode, data) => {
+      calls.push(mode);
+      return mode === 'protect'
+        ? Buffer.concat([Buffer.from('encrypted:'), data])
+        : data.subarray(Buffer.byteLength('encrypted:'));
+    }
+  });
+  try {
+    await store.save('preserve-this-key', 'deepseek-flash', 32768);
+    const before = JSON.parse(await readFile(filePath, 'utf8'));
+    const updated = await store.updateSettings('deepseek-flash', 65536);
+    const after = JSON.parse(await readFile(filePath, 'utf8'));
+    assert.equal(updated.maxOutputTokens, 65536);
+    assert.equal(after.maxOutputTokens, 65536);
+    assert.equal(after.ciphertext, before.ciphertext);
+    assert.deepEqual(calls, ['protect']);
+    assert.equal(await store.getKey(), 'preserve-this-key');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('settings-only update refuses to create a credential record when none exists', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
+  const filePath = path.join(dir, 'deepseek.dpapi.json');
+  const store = createAiSecretStore({ filePath, transform: async (_mode, data) => data });
+  try {
+    await assert.rejects(store.updateSettings('deepseek-flash', 65536), /尚未配置 API Key/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('AI secret store encrypts before writing and never exposes the key in status', async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'douyin-ai-secret-'));
   const filePath = path.join(dir, 'deepseek.dpapi.json');
@@ -158,7 +197,7 @@ test('clear removes only the dedicated key record and leaves sibling files intac
     await store.save('secret-to-clear', 'deepseek-flash', 4096);
     await store.clear();
     assert.deepEqual(await store.status(), {
-      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 65536
     });
     assert.equal(await readFile(siblingPath, 'utf8'), 'keep this file');
     await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
@@ -192,7 +231,7 @@ test('clear requested during encryption wins after the in-flight save completes'
     releaseTransform();
     await Promise.all([saving, clearing]);
     assert.deepEqual(await store.status(), {
-      configured: false, model: 'deepseek-flash', maxOutputTokens: 32768
+      configured: false, model: 'deepseek-flash', maxOutputTokens: 65536
     });
     await assert.rejects(readFile(filePath, 'utf8'), error => error.code === 'ENOENT');
   } finally {
