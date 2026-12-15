@@ -6,7 +6,7 @@ import { handleAiChat } from './ai-chat-handler.mjs';
 const API_KEY = 'never-log-this-test-key';
 const config = { configured: true, apiKey: API_KEY, model: 'deepseek-flash', maxOutputTokens: 32768 };
 
-async function withHandler(fetchImpl, run, secretConfig = config) {
+async function withHandler(fetchImpl, run, secretConfig = config, requestOverrides = {}) {
   const server = http.createServer(async (req, res) => {
     await handleAiChat(req, res, {
       aiSecrets: { getCredentials: async () => secretConfig },
@@ -66,15 +66,17 @@ test('connectivity probe succeeds on valid HTTP 200 response even when model con
   });
 });
 
-test('normal generation still rejects empty content and returns safe response metadata', async () => {
+test('normal generation rejects empty content and distinguishes output-budget exhaustion', async () => {
   await withHandler(async () => jsonResponse(200, {
     choices: [{ message: { content: '' }, finish_reason: 'length' }],
     usage: { prompt_tokens: 8, completion_tokens: 16, total_tokens: 24 }
   }), ({ response, data }) => {
-    // Probe is true in the shared request fixture; generation-specific assertions are covered by the direct handler test below.
-    assert.equal(response.status, 200);
-    assert.equal(data.probe, true);
-  });
+    assert.equal(response.status, 502);
+    assert.equal(data.code, 'AI_EMPTY_RESPONSE');
+    assert.match(data.reason, /输出预算耗尽/);
+    assert.equal(data.diagnostics.finishReason, 'length');
+    assert.equal(data.diagnostics.contentLength, 0);
+  }, config, { probe: false });
 });
 
 test('upstream HTTP errors preserve the upstream status without exposing response body or key', async () => {
