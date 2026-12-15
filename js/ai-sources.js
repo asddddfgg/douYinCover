@@ -295,7 +295,7 @@
         { role: 'system', content: '只回复 OK。' },
         { role: 'user', content: 'OK' }
       ],
-      maxTokens: 1,
+      maxTokens: 16,
       temperature: 0,
       timeoutMs: 30000
     }).then(function (res) {
