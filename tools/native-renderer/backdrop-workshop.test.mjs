@@ -29,7 +29,7 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
         JSON.stringify({
           format: 'douyin-custom-backdrop', version: 1, name: '伪元素装饰',
           css: 'background:#202a44;border-radius:16px',
-          after: 'content:"";position:absolute;inset:4px;border:1px solid rgba(255,255,255,.35);border-radius:12px;opacity:.8'
+          after: 'content:"";inset:4px;border:1px solid rgba(255,255,255,.35);border-radius:12px;opacity:.8'
         })
       ];
       const batch = JSON.stringify({
@@ -40,7 +40,7 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
         ]
       });
       const accepted = valid.map(value => workshop.validatePayload(value));
-      const fenced = workshop.validatePayload('```json\\n' + valid[1] + '\\n```');
+      const fenced = workshop.validatePayload('```json\n' + valid[1] + '\n```');
       const batchResult = workshop.validatePayload(batch);
       const rejected = [
         '{"format":"douyin-custom-backdrop","version":1,"name":"未知属性","css":"position:absolute;background:red"}',
@@ -74,7 +74,7 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     assert.match(result.prompt, /【css 主体允许属性】/);
     assert.match(result.prompt, /【禁止】/);
     assert.match(result.prompt, /只输出一个合法 JSON 对象/);
-    assert.equal(result.normalizedSample[0].name, '自然撕边牛皮纸');
+    assert.equal(result.normalizedSample.name, '自然撕边牛皮纸');
   } finally {
     await browser.close();
   }
