@@ -128,6 +128,32 @@
         if (!list.length || list.length > 20) throw new Error('每次最多导入 20 款底衬');
         return list.map(normalizeItem);
     }
+    function parsePayloadPartial(raw) {
+        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
+        let source = raw.trim();
+        const fenced = source.match(/^\x60\x60\x60(?:json)?\\s*([\\s\\S]*?)\\s*\x60\x60\x60$/i);
+        if (fenced) source = fenced[1].trim();
+        let data;
+        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message); }
+        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
+            throw new Error('顶层必须包含正确的 format 和 version:1');
+        }
+        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
+        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
+        let list;
+        if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
+            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
+            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
+            list = data.backdrops;
+        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
+        if (!list.length || list.length > 100) throw new Error('每批最多校验 100 款底衬');
+        const valid = [], invalid = [];
+        list.forEach((item, index) => {
+            try { valid.push({ index: index + 1, item: normalizeItem(item) }); }
+            catch (error) { invalid.push({ index: index + 1, name: item && item.name ? String(item.name).slice(0, 40) : '未命名底衬', error: error.message }); }
+        });
+        return { valid, invalid, total: list.length };
+    }
     function ruleFor(item, selector) {
         let css = selector + '{' + item.css + '}';
         if (item.before) css += selector + '::before{position:absolute;pointer-events:none;content:"";' + item.before + '}';
@@ -187,6 +213,9 @@
     async function save(item) {
         const existing = records.find(x => x.id === item.id);
         if (existing) throw new Error('ID 冲突，未覆盖已有底衬');
+        if (records.some(x => x.name.toLocaleLowerCase() === item.name.toLocaleLowerCase())) {
+            throw new Error('已有同名底衬「' + item.name + '」，为保护旧数据，本次跳过且不覆盖');
+        }
         await CustomBackdropStyleDB.put(item);
         records.push(item);
         ensureStyleTag();
@@ -300,10 +329,12 @@
             '<div class="backdrop-workshop-head"><strong>底衬工坊</strong><button type="button" data-close>×</button></div>' +
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
             '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button></div>' +
-            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴 AI 生成的底衬 JSON…"></textarea>' +
-            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
-            '<div class="backdrop-workshop-status" role="status">仅接受受限 CSS 属性；脚本、选择器、外链和 @规则会被拒绝。</div>' +
-            '<div class="backdrop-workshop-footer"><button type="button" data-parse>解析并预览</button><button type="button" data-save disabled>收藏到底衬库</button><button type="button" data-discard>清空草稿</button></div>' +
+            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款 JSON，或包含 backdrops 数组的批量 JSON…"></textarea>' +
+            '<label class="backdrop-workshop-file-label">或一次选择多个 JSON 文件 <input type="file" data-files accept=".json,application/json" multiple></label>' +
+            '<div class="backdrop-workshop-batch-list" data-batch-list></div>' +
+            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">首款隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
+            '<div class="backdrop-workshop-status" role="status">支持批量粘贴或多文件选择；逐款校验，合格项可勾选导入。单批最多 100 款。</div>' +
+            '<div class="backdrop-workshop-footer"><button type="button" data-parse>校验并预览</button><button type="button" data-save disabled>批量导入已选底衬</button><button type="button" data-discard>清空草稿</button></div>' +
             '</div>';
         document.body.appendChild(modal);
         const code = modal.querySelector('.backdrop-workshop-code');
@@ -348,36 +379,95 @@
             }
         });
         modal.querySelector('[data-sample]').addEventListener('click', () => { code.value = sample; statusText('样例已载入，点击“解析并预览”。'); });
+        let pendingItems = [];
+        function renderBatchList(errors) {
+            const list = modal.querySelector('[data-batch-list]');
+            list.replaceChildren();
+            pendingItems.forEach((item, index) => {
+                const row = document.createElement('label');
+                row.className = 'backdrop-workshop-batch-row';
+                const check = document.createElement('input');
+                check.type = 'checkbox'; check.checked = true; check.dataset.batchIndex = String(index);
+                const title = document.createElement('span');
+                title.textContent = '✓ ' + item.name;
+                row.append(check, title);
+                list.appendChild(row);
+            });
+            (errors || []).forEach(entry => {
+                const row = document.createElement('div');
+                row.className = 'backdrop-workshop-batch-row is-error';
+                row.textContent = '× 第 ' + entry.index + ' 款「' + entry.name + '」：' + entry.error;
+                list.appendChild(row);
+            });
+            saveBtn.disabled = pendingItems.length === 0;
+        }
+        function acceptBatch(result, sourceLabel) {
+            pendingItems = pendingItems.concat(result.valid.map(entry => entry.item));
+            renderBatchList(result.invalid);
+            if (pendingItems.length) {
+                draft = pendingItems[0];
+                previewItem(draft);
+            }
+            const duplicateNames = pendingItems.map(x => x.name.toLocaleLowerCase()).filter((name, i, all) => all.indexOf(name) !== i);
+            const duplicateCount = new Set(duplicateNames).size;
+            statusText(sourceLabel + '：共 ' + result.total + ' 款，合格 ' + result.valid.length + ' 款，失败 ' + result.invalid.length +
+                ' 款。当前待导入 ' + pendingItems.length + ' 款。' +
+                (duplicateCount ? ' 注意：批次内有同名项目，保存时会安全跳过重复名称。' : ''));
+        }
         modal.querySelector('[data-parse]').addEventListener('click', () => {
             try {
-                const items = parsePayload(code.value);
-                if (items.length !== 1) throw new Error('工坊预览一次只接受一款底衬，请每次导入一个项目');
-                draft = items[0];
-                previewItem(draft);
-                saveBtn.disabled = false;
-                statusText('预览成功：「' + draft.name + '」。满意后点击“收藏到底衬库”。');
+                pendingItems = [];
+                const result = parsePayloadPartial(code.value);
+                acceptBatch(result, '粘贴内容校验完成');
             } catch (e) {
-                draft = null; saveBtn.disabled = true;
+                pendingItems = []; draft = null; renderBatchList([]);
                 statusText(e.message, true);
             }
         });
-        saveBtn.addEventListener('click', async () => {
-            if (!draft) return;
-            saveBtn.disabled = true;
-            try {
-                await save(draft);
-                statusText('已收藏「' + draft.name + '」，可在“自定义”底衬分类中使用。');
-                draft = null;
-                code.value = '';
-            } catch (e) {
-                statusText('收藏失败：' + e.message, true);
-                saveBtn.disabled = false;
+        modal.querySelector('[data-files]').addEventListener('change', async event => {
+            pendingItems = [];
+            const files = Array.from(event.target.files || []);
+            const errors = [];
+            let total = 0;
+            for (const file of files) {
+                try {
+                    const result = parsePayloadPartial(await file.text());
+                    total += result.total;
+                    pendingItems.push(...result.valid.map(entry => entry.item));
+                    errors.push(...result.invalid.map(entry => ({ ...entry, name: file.name + ' / ' + entry.name })));
+                } catch (error) {
+                    errors.push({ index: 1, name: file.name, error: error.message });
+                }
             }
+            renderBatchList(errors);
+            if (pendingItems.length) {
+                draft = pendingItems[0];
+                previewItem(draft);
+            } else draft = null;
+            statusText('文件校验完成：选择 ' + files.length + ' 个文件，共 ' + total + ' 款；合格 ' +
+                pendingItems.length + ' 款，失败 ' + errors.length + ' 款。');
+        });
+        saveBtn.addEventListener('click', async () => {
+            const selected = Array.from(modal.querySelectorAll('[data-batch-index]:checked'))
+                .map(input => pendingItems[Number(input.dataset.batchIndex)]).filter(Boolean);
+            if (!selected.length) { statusText('请至少勾选一款合格底衬。', true); return; }
+            saveBtn.disabled = true;
+            let success = 0, failed = [];
+            for (const item of selected) {
+                try { await save(item); success++; }
+                catch (error) { failed.push(item.name + '：' + error.message); }
+            }
+            statusText('批量导入完成：成功 ' + success + ' 款，跳过/失败 ' + failed.length + ' 款。' +
+                (failed.length ? ' ' + failed.join('；') : ''));
+            pendingItems = pendingItems.filter(item => !selected.includes(item));
+            renderBatchList(failed.map((message, index) => ({ index: index + 1, name: '导入失败', error: message })));
+            draft = pendingItems[0] || null;
         });
         modal.querySelector('[data-discard]').addEventListener('click', () => {
-            draft = null; code.value = ''; saveBtn.disabled = true;
+            draft = null; pendingItems = []; code.value = ''; modal.querySelector('[data-files]').value = ''; saveBtn.disabled = true;
             shape.removeAttribute('style'); shape.removeAttribute('data-custom-backdrop-style');
             const old = modal.querySelector('#backdrop-workshop-preview-style'); if (old) old.remove();
+            modal.querySelector('[data-batch-list]').replaceChildren();
             statusText('草稿已清空，未保存任何内容。');
         });
     }
