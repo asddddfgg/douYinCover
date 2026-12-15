@@ -33,47 +33,98 @@
         if (!name) throw new Error('请填写底衬名称');
         return name;
     }
+    function splitDeclarations(raw) {
+        const parts = [];
+        let start = 0, depth = 0, quote = '';
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (quote) { if (ch === quote) quote = ''; continue; }
+            if (ch === '"' || ch === "'") { quote = ch; continue; }
+            if (ch === '(') depth++;
+            else if (ch === ')') { depth--; if (depth < 0) throw new Error('CSS 括号不匹配'); }
+            else if (ch === ';' && depth === 0) { parts.push(raw.slice(start, i)); start = i + 1; }
+        }
+        if (quote) throw new Error('CSS 引号未闭合');
+        if (depth !== 0) throw new Error('CSS 括号不匹配');
+        parts.push(raw.slice(start));
+        return parts;
+    }
+    function declarationColon(part) {
+        let depth = 0, quote = '';
+        for (let i = 0; i < part.length; i++) {
+            const ch = part[i];
+            if (quote) { if (ch === quote) quote = ''; continue; }
+            if (ch === '"' || ch === "'") quote = ch;
+            else if (ch === '(') depth++;
+            else if (ch === ')') depth--;
+            else if (ch === ':' && depth === 0) return i;
+        }
+        return -1;
+    }
     function normalizeDeclarations(raw, pseudo) {
         if (typeof raw !== 'string' || raw.length > 5000) throw new Error('CSS 声明必须是 5000 字符以内的文本');
-        if (/[{}<>\\]/.test(raw) || /@import|url\s*\(|expression\s*\(|javascript\s*:|behavior\s*:|var\s*\(/i.test(raw)) {
-            throw new Error('检测到不允许的 CSS 语法、脚本或外部资源引用');
+        if (!raw.trim()) throw new Error(pseudo ? '伪元素样式不能为空' : '主样式不能为空');
+        if (/[{}<>\\\\]/.test(raw) || /\\/\\*|\\*\\//.test(raw) ||
+            /@import|url\\s*\\(|image-set\\s*\\(|-webkit-image-set\\s*\\(|expression\\s*\\(|javascript\\s*:|behavior\\s*:|var\\s*\\(|element\\s*\\(|paint\\s*\\(/i.test(raw)) {
+            throw new Error('检测到不允许的 CSS 语法、脚本或外部资源引用；只允许纯 CSS 声明和渐变等内联效果');
         }
-        const el = document.createElement('div');
-        el.style.cssText = raw;
         const allowed = pseudo ? PSEUDO_PROPS : MAIN_PROPS;
-        const out = [];
-        for (let i = 0; i < el.style.length; i++) {
-            const prop = el.style[i].toLowerCase();
-            const value = el.style.getPropertyValue(prop).trim();
-            if (!allowed.has(prop)) throw new Error('不允许的 CSS 属性：' + prop);
-            if (!value || !CSS.supports(prop, value)) throw new Error('CSS 属性值无效：' + prop);
-            if (prop === 'content' && !/^(?:"[^"<>]*"|'[^'<>]*'|none|normal)$/i.test(value)) {
-                throw new Error('伪元素 content 只允许普通短文本或空内容');
+        const out = [], seen = new Set();
+        for (const part of splitDeclarations(raw)) {
+            if (!part.trim()) continue;
+            const colon = declarationColon(part);
+            if (colon <= 0) throw new Error('CSS 声明格式错误：每项必须是 属性:值');
+            const prop = part.slice(0, colon).trim().toLowerCase();
+            const value = part.slice(colon + 1).trim();
+            if (!/^[a-z][a-z0-9-]*$/.test(prop)) throw new Error('CSS 属性名称无效：' + prop);
+            if (!allowed.has(prop)) throw new Error('不允许的 CSS 属性：' + prop + '。请只使用工坊提示词列出的属性');
+            if (seen.has(prop)) throw new Error('CSS 属性重复：' + prop + '。每个属性只写一次');
+            if (!value) throw new Error('CSS 属性值不能为空：' + prop);
+            if (prop === 'content' && !/^(?:"[^"<>\\\\{}]*"|'[^'<>\\\\{}]*'|none|normal)$/i.test(value)) {
+                throw new Error('伪元素 content 只允许普通短文本、none 或 normal');
             }
+            if (!CSS.supports(prop, value)) throw new Error('CSS 属性值无效或当前浏览器不支持：' + prop + ':' + value);
+            seen.add(prop);
             out.push(prop + ':' + value);
         }
         if (!out.length) throw new Error(pseudo ? '伪元素样式不能为空' : '主样式不能为空');
         return out.join(';');
     }
     function normalizeItem(item) {
-        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('底衬项目格式无效');
+        if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('底衬项目格式无效：每款必须是 JSON 对象');
+        const allowed = new Set(['name', 'css', 'before', 'after']);
+        Object.keys(item).forEach(key => { if (!allowed.has(key)) throw new Error('底衬项目出现不支持的字段：' + key); });
         const name = cleanName(item.name);
         const css = normalizeDeclarations(item.css, false);
+        if (item.before != null && typeof item.before !== 'string') throw new Error('before 必须是 CSS 字符串；没有伪元素时请省略该字段');
+        if (item.after != null && typeof item.after !== 'string') throw new Error('after 必须是 CSS 字符串；没有伪元素时请省略该字段');
         const before = item.before ? normalizeDeclarations(item.before, true) : '';
         const after = item.after ? normalizeDeclarations(item.after, true) : '';
+        const now = Date.now();
         return {
-            id: 'bcs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 9),
+            id: 'bcs-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 9),
             format: FORMAT, version: VERSION, name, css, before, after,
-            createdAt: Date.now(), updatedAt: Date.now()
+            createdAt: now, updatedAt: now
         };
     }
     function parsePayload(raw) {
+        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
+        let source = raw.trim();
+        const fenced = source.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+        if (fenced) source = fenced[1].trim();
         let data;
-        try { data = JSON.parse(raw); } catch (e) { throw new Error('JSON 解析失败：' + e.message); }
-        if (!data || data.format !== FORMAT || data.version !== VERSION) {
-            throw new Error('格式不匹配。请使用底衬工坊提供的样例格式。');
+        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message + '。请让 AI 只输出合法 JSON，不要添加说明文字。'); }
+        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
+            throw new Error('顶层必须包含 format:"' + FORMAT + '" 和 version:1。请使用工坊样例格式。');
         }
-        const list = Array.isArray(data.backdrops) ? data.backdrops : [data];
+        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
+        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
+        let list;
+        if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
+            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
+            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
+            list = data.backdrops;
+        } else list = [data];
         if (!list.length || list.length > 20) throw new Error('每次最多导入 20 款底衬');
         return list.map(normalizeItem);
     }
@@ -224,15 +275,31 @@
             before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)'
         };
     }
-    function show() {
-        if (modal) modal.remove();
+    function makeAiPrompt() {
+        return [
+            '你是 DouYinCover 底衬工坊的 CSS 底衬设计器。根据我给出的视觉要求设计一款可导入底衬。',
+            '【输出】只输出一个合法 JSON 对象；禁止 Markdown 代码围栏、解释文字、注释、尾随逗号和额外字段。',
+            '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略"}',
+            '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串。禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
+            '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-repeat、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
+            '【before/after 允许属性】content、background、background-color、background-image、background-size、background-position、background-repeat、background-attachment、background-origin、background-clip、inset、top、right、bottom、left、width、height、border、border-color、border-width、border-style、border-radius、box-shadow、clip-path、opacity、transform、transform-origin。',
+            '【允许值】颜色 HEX/RGB/RGBA/HSL；linear-gradient、radial-gradient、repeating-linear-gradient、repeating-radial-gradient；box-shadow；border-radius；clip-path polygon/circle/ellipse/inset；filter blur/brightness/contrast/saturate/grayscale/sepia/hue-rotate/drop-shadow；transform rotate/scale/translate/skew；mix-blend-mode 标准关键字。',
+            '【禁止】未列出的属性；选择器、大括号、@规则、@import；url()、image-set()、-webkit-image-set()；var()、env()、expression()、javascript:、behavior:；外部图片/字体/网络地址；CSS 自定义属性；HTML、SVG、JavaScript、React 或完整样式表。',
+            '【语法】只写纯 CSS 声明，不写选择器或花括号；每条声明用分号分隔，属性名小写；同一属性只写一次；函数括号和引号配对；不使用反斜杠转义。content 仅允许普通短文本、none 或 normal。',
+            '【设计】底衬显示在文字后方，主体必须有可见背景或形状；before/after 只增加纹理或装饰；避免过度复杂的滤镜和裁切。',
+            '【样例】',
+            JSON.stringify(makeSample(), null, 2),
+            '【我的视觉要求】在这里填写具体主题、颜色、形状、材质、风格和氛围。'
+        ].join('\\n');
+    }
+    function show() {        if (modal) modal.remove();
         const sample = JSON.stringify(makeSample(), null, 2);
         modal = document.createElement('div');
         modal.className = 'backdrop-workshop-modal';
         modal.innerHTML = '<div class="backdrop-workshop-dialog">' +
             '<div class="backdrop-workshop-head"><strong>底衬工坊</strong><button type="button" data-close>×</button></div>' +
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
-            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 AI 样例</button><button type="button" data-sample>载入样例</button></div>' +
+            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button></div>' +
             '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴 AI 生成的底衬 JSON…"></textarea>' +
             '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
             '<div class="backdrop-workshop-status" role="status">仅接受受限 CSS 属性；脚本、选择器、外链和 @规则会被拒绝。</div>' +
@@ -267,6 +334,18 @@
                 await navigator.clipboard.writeText(JSON.stringify(makeSample(), null, 2));
                 statusText('样例已复制。把样例和你的视觉要求一起发给 AI。');
             } catch (e) { code.value = sample; code.focus(); code.select(); statusText('浏览器未授权剪贴板，已将样例放入编辑框，请手动复制。'); }
+        });
+        modal.querySelector('[data-prompt]').addEventListener('click', async () => {
+            const prompt = makeAiPrompt();
+            try {
+                await navigator.clipboard.writeText(prompt);
+                statusText('AI 提示词已复制。把提示词和具体设计要求一起发给 AI。');
+            } catch (e) {
+                code.value = prompt;
+                code.focus();
+                code.select();
+                statusText('剪贴板不可用，提示词已放入编辑框；请复制后再粘贴 AI 返回的 JSON。');
+            }
         });
         modal.querySelector('[data-sample]').addEventListener('click', () => { code.value = sample; statusText('样例已载入，点击“解析并预览”。'); });
         modal.querySelector('[data-parse]').addEventListener('click', () => {
@@ -317,6 +396,9 @@
     w.CustomBackdropWorkshop = {
         init, load, renderCards, getAll: () => records.slice(),
         has: id => records.some(x => x.id === id),
+        getSample: () => JSON.stringify(makeSample(), null, 2),
+        getAiPrompt: makeAiPrompt,
+        validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after })),
         buildExportCss: ids => records.filter(x => ids.includes(x.id)).map(x => ({
             id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
         })),
