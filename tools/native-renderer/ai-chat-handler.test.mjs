@@ -67,6 +67,28 @@ test('connectivity probe succeeds on valid HTTP 200 response even when model con
   });
 });
 
+test('structured design requests disable reasoning and ask DeepSeek for valid JSON output', async () => {
+  await withHandler(async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.model, 'deepseek-flash');
+    assert.equal(payload.thinking.type, 'disabled');
+    assert.deepEqual(payload.response_format, { type: 'json_object' });
+    assert.equal(payload.max_tokens, 32768);
+    return jsonResponse(200, {
+      choices: [{ message: { content: JSON.stringify({ plans: [
+        { format: 'douyin-cover-spec', version: 1, titleCandidates: ['A1', 'A2', 'A3'], pages: [{ layers: [{ type: 'text' }] }] },
+        { format: 'douyin-cover-spec', version: 1, titleCandidates: ['B1', 'B2', 'B3'], pages: [{ layers: [{ type: 'text' }] }] },
+        { format: 'douyin-cover-spec', version: 1, titleCandidates: ['C1', 'C2', 'C3'], pages: [{ layers: [{ type: 'text' }] }] }
+      ] }) }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 12, completion_tokens: 80, total_tokens: 92 }
+    });
+  }, ({ response, data }) => {
+    assert.equal(response.status, 200);
+    assert.equal(data.truncated, false);
+    assert.equal(JSON.parse(data.content).plans.length, 3);
+  }, config, { probe: false, structuredOutput: true, maxTokens: 32768 });
+});
+
 test('normal generation rejects empty content and distinguishes output-budget exhaustion', async () => {
   await withHandler(async () => jsonResponse(200, {
     choices: [{ message: { content: '' }, finish_reason: 'length' }],
