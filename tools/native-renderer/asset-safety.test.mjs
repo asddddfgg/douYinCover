@@ -72,7 +72,7 @@ test('custom font metadata and family names are part of the reference scan', () 
 });
 
 test('font manager updates the active canvas before asking AssetRegistry to delete the font', async () => {
-  const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
+  const fontManager = (await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
   const start = fontManager.indexOf('async function deleteCustomFont(family, fontName, assetId)');
   const end = fontManager.indexOf('\n}\nwindow.openFontManagerModal', start);
   const fn = fontManager.slice(start, end);
