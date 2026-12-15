@@ -125,7 +125,7 @@
             if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
             list = data.backdrops;
         } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
-        if (!list.length || list.length > 20) throw new Error('每次最多导入 20 款底衬');
+        if (!list.length || list.length > 100) throw new Error('每批最多导入 100 款底衬');
         return list.map(normalizeItem);
     }
     function parsePayloadPartial(raw) {
@@ -433,6 +433,10 @@
                 try {
                     const result = parsePayloadPartial(await file.text());
                     total += result.total;
+                    if (pendingItems.length + result.valid.length > 100) {
+                        errors.push({ index: 1, name: file.name, error: '本次多文件导入超过 100 款上限，后续文件未加入' });
+                        break;
+                    }
                     pendingItems.push(...result.valid.map(entry => entry.item));
                     errors.push(...result.invalid.map(entry => ({ ...entry, name: file.name + ' / ' + entry.name })));
                 } catch (error) {
