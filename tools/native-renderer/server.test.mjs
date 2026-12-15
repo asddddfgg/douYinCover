@@ -298,6 +298,8 @@ test('AI chat handler reads its model settings and API key from one secret-store
 
 test('AI API routes are authenticated, bounded, and use only the fixed DeepSeek endpoint', () => {
   assert.ok(source.includes("url.pathname === '/ai/config'"));
+  assert.ok(source.includes("body.updateSettings === true"));
+  assert.ok(source.includes("aiSecrets.updateSettings(body.model, body.maxOutputTokens)"));
   assert.ok(source.includes("url.pathname === '/ai/chat'"));
   assert.ok(source.includes('handleAiChat(req, res, { aiSecrets, send, cors, readJson })'));
   assert.ok(aiChatHandler.includes('readJson(req, 2 * 1024 * 1024)'));
