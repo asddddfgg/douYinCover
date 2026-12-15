@@ -793,6 +793,7 @@ const ProjectManager = (function () {
         saveDataOnly,
         saveAs,
         newProject,
+        openProject,
         openPanel: openProjectPanel,
         closePanel: closeProjectPanel,
         markDirty,
