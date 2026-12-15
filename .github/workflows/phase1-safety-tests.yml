@@ -5,6 +5,7 @@ on:
     branches:
       - feat/phase1-data-safety
       - fix/deepseek-api-config-cors
+      - fix/deepseek-api-test-token-limit
   workflow_dispatch:
 
 concurrency:
