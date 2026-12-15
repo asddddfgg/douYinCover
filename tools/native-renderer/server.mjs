@@ -470,7 +470,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      ...cors(req), 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      ...cors(req), 'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
       'Access-Control-Max-Age': '300'
     }); res.end(); return;
