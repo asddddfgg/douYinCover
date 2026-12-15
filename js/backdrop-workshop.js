@@ -76,7 +76,7 @@
             if (colon <= 0) throw new Error('CSS 声明格式错误：每项必须是 属性:值');
             const prop = part.slice(0, colon).trim().toLowerCase();
             const value = part.slice(colon + 1).trim();
-            if (!/^[a-z][a-z0-9-]*$/.test(prop)) throw new Error('CSS 属性名称无效：' + prop);
+            if (!/^(?:--)?[a-z][a-z0-9-]*$/.test(prop)) throw new Error('CSS 属性名称无效：' + prop);
             if (!allowed.has(prop)) throw new Error('不允许的 CSS 属性：' + prop + '。请只使用工坊提示词列出的属性');
             if (seen.has(prop)) throw new Error('CSS 属性重复：' + prop + '。每个属性只写一次');
             if (!value) throw new Error('CSS 属性值不能为空：' + prop);
@@ -281,7 +281,7 @@
             '【输出】只输出一个合法 JSON 对象；禁止 Markdown 代码围栏、解释文字、注释、尾随逗号和额外字段。',
             '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略"}',
             '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串。禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
-            '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-repeat、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
+            '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
             '【before/after 允许属性】content、background、background-color、background-image、background-size、background-position、background-repeat、background-attachment、background-origin、background-clip、inset、top、right、bottom、left、width、height、border、border-color、border-width、border-style、border-radius、box-shadow、clip-path、opacity、transform、transform-origin。',
             '【允许值】颜色 HEX/RGB/RGBA/HSL；linear-gradient、radial-gradient、repeating-linear-gradient、repeating-radial-gradient；box-shadow；border-radius；clip-path polygon/circle/ellipse/inset；filter blur/brightness/contrast/saturate/grayscale/sepia/hue-rotate/drop-shadow；transform rotate/scale/translate/skew；mix-blend-mode 标准关键字。',
             '【禁止】未列出的属性；选择器、大括号、@规则、@import；url()、image-set()、-webkit-image-set()；var()、env()、expression()、javascript:、behavior:；外部图片/字体/网络地址；CSS 自定义属性；HTML、SVG、JavaScript、React 或完整样式表。',
