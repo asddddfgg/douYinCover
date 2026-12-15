@@ -290,7 +290,7 @@
             '【样例】',
             JSON.stringify(makeSample(), null, 2),
             '【我的视觉要求】在这里填写具体主题、颜色、形状、材质、风格和氛围。'
-        ].join('\\n');
+        ].join('\n');
     }
     function show() {        if (modal) modal.remove();
         const sample = JSON.stringify(makeSample(), null, 2);
