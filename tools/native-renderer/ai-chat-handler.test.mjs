@@ -34,7 +34,8 @@ async function withHandler(fetchImpl, run, secretConfig = config, requestOverrid
         messages: [{ role: 'user', content: 'test prompt must not be returned' }],
         probe: true,
         maxTokens: 16,
-        timeoutMs: 10000
+        timeoutMs: 10000,
+        ...requestOverrides
       })
     });
     const data = await response.json();
