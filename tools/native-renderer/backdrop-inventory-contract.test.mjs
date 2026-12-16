@@ -18,7 +18,7 @@ test('all phase-zero buttons bind their click handlers', () => {
   assert.match(helper, /onclick:\s*action/);
   assert.match(source, /const launcher = button\('底衬安全备份',\s*\(\)\s*=>\s*\{\s*panel\.style\.display\s*=\s*'block'/);
   assert.match(source, /const scanButton = button\('只读盘点',\s*scan/);
-  assert.match(source, /const backupButton = button\('生成分块备份文件',\s*beginBackup/);
+  assert.match(source, /const backupButton = button\('选择分块备份保存位置',\s*beginBackup/);
   assert.match(source, /key\.startsWith\('on'\).*addEventListener/);
 });
 
@@ -40,7 +40,7 @@ test('scan retains only inventory metadata, never record arrays', () => {
 });
 
 test('streamed backup, verification and isolated restore are the only enabled archive paths', () => {
-  assert.match(source, /button\('生成分块备份文件',\s*beginBackup/);
+  assert.match(source, /button\('选择分块备份保存位置',\s*beginBackup/);
   assert.match(source, /button\('验证归档文件',\s*\(\)\s*=>\s*chooseArchive\('verify'\)\)/);
   assert.match(source, /button\('隔离恢复演练',\s*\(\)\s*=>\s*chooseArchive\('restore'\)(?:,\s*true)?\)/);
   assert.match(source, /verifyButton\.disabled\s*=\s*value/);
