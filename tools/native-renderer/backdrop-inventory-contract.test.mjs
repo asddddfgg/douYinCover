@@ -13,6 +13,15 @@ function section(start, end) {
   return source.slice(from, to);
 }
 
+test('all phase-zero buttons bind their click handlers', () => {
+  const helper = section('const button = (label, action, primary = false)', 'const panel = el(');
+  assert.match(helper, /onclick:\s*action/);
+  assert.match(source, /const launcher = button\('底衬安全备份',\s*\(\)\s*=>\s*\{\s*panel\.style\.display\s*=\s*'block'/);
+  assert.match(source, /const scanButton = button\('只读盘点',\s*scan/);
+  assert.match(source, /const backupButton = button\('生成分块备份文件',\s*beginBackup/);
+  assert.match(source, /key\.startsWith\('on'\).*addEventListener/);
+});
+
 test('phase-zero inventory reads metadata and counts only', () => {
   const inspect = section('async function inspectDatabase(name)', 'async function scan()');
   assert.match(inspect, /store\.count\(\)/);

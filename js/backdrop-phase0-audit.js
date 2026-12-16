@@ -24,7 +24,7 @@
   };
 
   const button = (label, action, primary = false) =>
-    el('button', { type: 'button', style: 'padding:9px 13px;border:1px solid #64748b;border-radius:7px;background:' +
+    el('button', { type: 'button', onclick: action, style: 'padding:9px 13px;border:1px solid #64748b;border-radius:7px;background:' +
       (primary ? '#1d4ed8;color:white' : '#fff;color:#172033') + ';cursor:pointer;font-size:13px;' }, label);
 
   const panel = el('section', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '底衬阶段0安全盘点与备份',
