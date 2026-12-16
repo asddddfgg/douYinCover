@@ -231,7 +231,7 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
   }
 });
 
-test('archive exporter records the exact failing phase and aborts without overwriting an existing backup', { timeout: 60000 }, async () => {
+test('archive exporter writes the archive header before the first cursor batch and aborts without overwriting an existing backup', { timeout: 60000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-failure-'));
   const html = path.join(root, 'failure.html');
   const archivePath = path.join(root, 'existing-backup.dycbak');
@@ -269,25 +269,27 @@ test('archive exporter records the exact failing phase and aborts without overwr
         tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       });
       db.close();
+      let bytesWritten = 0;
       const sink = {
-        async write(bytes) { await globalThis.__phase0FailureWrite(Array.from(bytes)); },
+        async write(bytes) { bytesWritten += bytes.byteLength; await globalThis.__phase0FailureWrite(Array.from(bytes)); },
         async close() { await globalThis.__phase0FailureClose(); },
         async abort() { await globalThis.__phase0FailureAbort(); }
       };
       try {
         await BackdropPhase0ArchiveExporter.exportTo(sink, {
           onProgress(progress) {
-            if (progress.stage === '编码记录') throw new Error('injected encoder-stage failure');
+            if (progress.stage === '读取记录批次') throw new Error('injected first-batch failure');
           }
         });
-        return { succeeded: true };
+        return { succeeded: true, bytesWritten };
       } catch (error) {
-        return { succeeded: false, phase: error.phase, message: error.message };
+        return { succeeded: false, phase: error.phase, message: error.message, bytesWritten };
       }
     }, dbName);
     assert.equal(outcome.succeeded, false);
-    assert.equal(outcome.phase, '编码记录');
-    assert.match(outcome.message, /injected encoder-stage failure/);
+    assert.equal(outcome.phase, '读取记录批次');
+    assert.match(outcome.message, /injected first-batch failure/);
+    assert.ok(outcome.bytesWritten > 0, 'Magic and Header must already have been written before the first cursor read');
     const retainedBytes = await readFile(archivePath);
     assert.deepEqual(retainedBytes, originalBytes, 'failure must not overwrite the existing backup');
     await assert.rejects(stat(pendingPath), { code: 'ENOENT' });
