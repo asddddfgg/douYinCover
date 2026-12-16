@@ -91,7 +91,9 @@
           if (seg.partIndex !== 0) fail('分段逻辑记录缺少首段或段序号乱序。');
           pending = {
             storeId, databaseName: chunk.header.databaseName, storeName: chunk.header.storeName,
-            keyDescriptor: keyValue, parts: [], totalBytes: 0, nextPartIndex: 0,
+            keyDescriptor: keyValue,
+            buffer: new Uint8Array(Math.min(archiveHeader.limits.segmentedRecordMaxBytes, Math.max(seg.partBytes, archiveHeader.limits.recordSegmentBytes * 2))),
+            totalBytes: 0, nextPartIndex: 0,
             manifestChain: '0'.repeat(64)
           };
         } else if (pending.storeId !== storeId || pending.databaseName !== chunk.header.databaseName ||
@@ -111,7 +113,13 @@
         const recordLimit = archiveHeader.limits.segmentedRecordMaxBytes;
         const worksetLimit = archiveHeader.limits.restoreWorkingSetBytes;
         if (nextTotal > recordLimit || nextTotal * 4 > worksetLimit) fail('分段逻辑记录超过恢复工作集安全预算。');
-        pending.parts.push(chunk.payload);
+        if (nextTotal > pending.buffer.byteLength) {
+          const capacity = Math.min(recordLimit, Math.max(nextTotal, pending.buffer.byteLength * 2));
+          const expanded = new Uint8Array(capacity);
+          expanded.set(pending.buffer.subarray(0, pending.totalBytes));
+          pending.buffer = expanded;
+        }
+        pending.buffer.set(chunk.payload, pending.totalBytes);
         pending.totalBytes = nextTotal;
         pending.nextPartIndex += 1;
         pending.manifestChain = nextManifest;
@@ -119,10 +127,8 @@
 
         if (seg.partCount !== pending.nextPartIndex || seg.totalBytes !== pending.totalBytes ||
             seg.manifestSha256 !== pending.manifestChain) fail('分段最终总长、段数或整条清单摘要不匹配。');
-        const encoded = new Uint8Array(pending.totalBytes);
-        let offset = 0;
-        for (const part of pending.parts) { encoded.set(part, offset); offset += part.byteLength; }
-        if (offset !== encoded.byteLength) fail('分段重组总长度不匹配。');
+        if (pending.totalBytes > pending.buffer.byteLength) fail('分段重组缓冲区长度不匹配。');
+        const encoded = pending.buffer.subarray(0, pending.totalBytes);
         const key = keyFromDescriptor(pending.keyDescriptor);
         const completedStoreId = pending.storeId;
         pending.parts.length = 0;

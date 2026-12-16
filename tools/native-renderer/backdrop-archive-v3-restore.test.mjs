@@ -56,6 +56,41 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
           });
         }
       };
+      const archiveBytes = new Uint8Array(output.reduce((sum, part) => sum + part.byteLength, 0));
+      let archiveOffset = 0;
+      for (const part of output) { archiveBytes.set(part, archiveOffset); archiveOffset += part.byteLength; }
+      const damagedBytes = archiveBytes.slice();
+      const headerLength = new DataView(damagedBytes.buffer).getUint32(9, false);
+      const firstChunkOffset = 13 + headerLength;
+      const firstMetaLength = new DataView(damagedBytes.buffer).getUint32(firstChunkOffset + 5, false);
+      const firstPayloadOffset = firstChunkOffset + 9 + firstMetaLength;
+      damagedBytes[firstPayloadOffset] ^= 1;
+      let damageError = null;
+      try {
+        await BackdropPhase0ArchiveRestore.restore({
+          stream() { return new ReadableStream({ start(controller) { controller.enqueue(damagedBytes); controller.close(); } }); }
+        }, { confirm: async () => true });
+      } catch (error) { damageError = error; }
+      const incomplete = damageError?.restoreDatabases?.[0];
+      let incompleteCount = -1;
+      if (incomplete) {
+        const incompleteDb = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(incomplete.name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        incompleteCount = await new Promise((resolve, reject) => {
+          const tx = incompleteDb.transaction('assets', 'readonly');
+          const request = tx.objectStore('assets').count();
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        incompleteDb.close();
+        await new Promise(resolve => {
+          const request = indexedDB.deleteDatabase(incomplete.name);
+          request.onsuccess = request.onerror = request.onblocked = () => resolve();
+        });
+      }
       const verified = await BackdropPhase0ArchiveRestore.verify(file);
       const restored = await BackdropPhase0ArchiveRestore.restore(file, { confirm: async () => true });
       const restoredDbName = restored.databases[0].name;
@@ -84,6 +119,7 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
         suffix: restoredValue?.data?.slice(-16) || '',
         export: { records: exported.totalRecords, chunks: exported.chunkCount, consistency: exported.consistency },
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, version: verified.header.formatVersion },
+        damagedRestore: { rejected: Boolean(damageError), incomplete: incomplete?.complete === false, incompleteCount },
         restored: { records: restored.recordCount, complete: restored.databases[0].complete }
       };
     });
@@ -97,6 +133,9 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
     assert.equal(result.verified.version, 3);
     assert.equal(result.verified.records, 1);
     assert.equal(result.verified.chunks, result.export.chunks);
+    assert.equal(result.damagedRestore.rejected, true);
+    assert.equal(result.damagedRestore.incomplete, true);
+    assert.equal(result.damagedRestore.incompleteCount, 0, 'corrupt segment must never be written into the quarantine database');
     assert.equal(result.restored.records, 1);
     assert.equal(result.restored.complete, true);
   } finally {
