@@ -7,6 +7,8 @@
 
   const BACKUP_FORMAT = 'douyin-backdrop-phase0-backup';
   const BACKUP_VERSION = 1;
+  // Temporary fail-closed ceiling until backup is converted to streamed, multi-part files.
+  const MAX_BINARY_PAYLOAD_BYTES = 48 * 1024 * 1024;
   const LOCAL_STORAGE_ALLOWLIST = [
     'douyin_backdrop_asset_map',
     'douyin_bgimage_asset_map',
@@ -201,7 +203,7 @@
     return btoa(binary);
   }
 
-  async function encodeValue(value, seen = new WeakSet()) {
+  async function encodeValue(value, seen = new WeakSet(), budget = null) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
     if (typeof value === 'number') {
       if (Number.isNaN(value)) return { __type: 'Number', value: 'NaN' };
@@ -215,25 +217,41 @@
     seen.add(value);
     try {
       if (value instanceof Blob) {
+        if (budget) {
+          budget.binaryBytes += value.size;
+          if (budget.binaryBytes > MAX_BINARY_PAYLOAD_BYTES) {
+            throw new Error('备份二进制素材超过48MiB安全上限，已停止；原数据未修改。请等待分包/流式备份版本。');
+          }
+        }
         return { __type: value instanceof File ? 'File' : 'Blob', mime: value.type,
           name: value instanceof File ? value.name : undefined,
           lastModified: value instanceof File ? value.lastModified : undefined,
           data: toBase64(await value.arrayBuffer()) };
       }
-      if (value instanceof ArrayBuffer) return { __type: 'ArrayBuffer', data: toBase64(value) };
+      if (value instanceof ArrayBuffer) {
+        if (budget) {
+          budget.binaryBytes += value.byteLength;
+          if (budget.binaryBytes > MAX_BINARY_PAYLOAD_BYTES) throw new Error('备份二进制素材超过48MiB安全上限，已停止；原数据未修改。');
+        }
+        return { __type: 'ArrayBuffer', data: toBase64(value) };
+      }
       if (ArrayBuffer.isView(value)) {
+        if (budget) {
+          budget.binaryBytes += value.byteLength;
+          if (budget.binaryBytes > MAX_BINARY_PAYLOAD_BYTES) throw new Error('备份二进制素材超过48MiB安全上限，已停止；原数据未修改。');
+        }
         return { __type: 'TypedArray', ctor: value.constructor.name,
           data: toBase64(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)) };
       }
       if (value instanceof Date) return { __type: 'Date', value: value.toISOString() };
       if (value instanceof Map) {
         const entries = [];
-        for (const [key, item] of value) entries.push([await encodeValue(key, seen), await encodeValue(item, seen)]);
+        for (const [key, item] of value) entries.push([await encodeValue(key, seen, budget), await encodeValue(item, seen, budget)]);
         return { __type: 'Map', entries };
       }
       if (value instanceof Set) {
         const values = [];
-        for (const item of value) values.push(await encodeValue(item, seen));
+        for (const item of value) values.push(await encodeValue(item, seen, budget));
         return { __type: 'Set', values };
       }
       if (!Array.isArray(value)) {
@@ -248,7 +266,7 @@
         return values;
       }
       const entries = [];
-      for (const key of Object.keys(value)) entries.push([key, await encodeValue(value[key], seen)]);
+      for (const key of Object.keys(value)) entries.push([key, await encodeValue(value[key], seen, budget)]);
       // Escape ordinary objects with a reserved marker so user data containing
       // a "__type" property can never be mistaken for a backup type envelope.
       return Object.prototype.hasOwnProperty.call(value, '__type')
@@ -546,13 +564,14 @@
     setBusy(true);
     try {
       const databases = [];
+      const budget = { binaryBytes: 0 };
       for (const db of state.databases) {
         const encodedStores = [];
         for (const store of db.stores) {
           const records = [];
           for (let i = 0; i < store.values.length; i++) {
-            const key = await encodeValue(store.keys[i]);
-            const value = await encodeValue(store.values[i]);
+            const key = await encodeValue(store.keys[i], new WeakSet(), budget);
+            const value = await encodeValue(store.values[i], new WeakSet(), budget);
             records.push({ key, value, sha256: await sha256({ key, value }) });
           }
           encodedStores.push({
@@ -575,7 +594,12 @@
         databases
       };
       archive.archiveSha256 = await sha256(archive);
-      const blob = new Blob([JSON.stringify(archive)], { type: 'application/json' });
+      const serialized = JSON.stringify(archive);
+      // Avoid creating a second oversized Blob after JSON expansion.
+      if (serialized.length > 80 * 1024 * 1024) {
+        throw new Error('备份JSON超过80MiB安全上限，已停止下载；原数据未修改。请等待分包/流式备份版本。');
+      }
+      const blob = new Blob([serialized], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const anchor = el('a', { href: url, download: 'douyin-backdrop-phase0-' +
         new Date().toISOString().replace(/[:.]/g, '-') + '.json' });
