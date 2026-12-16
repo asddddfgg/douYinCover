@@ -50,18 +50,21 @@ test('large-record diagnosis UI displays safe type composition and never exposes
     assert.match(text, /string/);
     assert.match(text, /约 .* 字节/);
     assert.doesNotMatch(text, /private-payload-sentinel|private-field-value-sentinel|private-primary-key-sentinel/);
-    const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open(dbName);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    const count = await new Promise((resolve, reject) => {
-      const tx = db.transaction('assets', 'readonly');
-      const req = tx.objectStore('assets').count();
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    db.close();
+    const count = await page.evaluate(async name => {
+      const request = indexedDB.open(name);
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const count = await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readonly');
+        const req = tx.objectStore('assets').count();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return count;
+    }, dbName);
     assert.equal(count, 1, 'diagnostic must not mutate the source record');
   } finally {
     await browser.close();
