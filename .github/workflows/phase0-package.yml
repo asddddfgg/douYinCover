@@ -1,0 +1,25 @@
+name: Package phase-zero project ZIP
+
+on:
+  push:
+    branches:
+      - "fix/backdrop-ai-json-contract-clean"
+    paths:
+      - "js/backdrop-phase0-audit.js"
+      - "底衬开发雷区.md"
+      - "改前必看.md"
+      - ".github/workflows/phase0-package.yml"
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create full project archive
+        run: git archive --format=zip --output=douYinCover-phase0.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: douYinCover-phase0-project
+          path: douYinCover-phase0.zip
+          if-no-files-found: error
+          retention-days: 7
