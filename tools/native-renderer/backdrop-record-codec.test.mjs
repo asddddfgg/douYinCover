@@ -89,3 +89,71 @@ test('record codec round-trips structured-clone values and rejects encoded overs
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('incremental record JSON encoder preserves values and emits bounded chunks for a record larger than 16 MiB', { timeout: 60000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-record-stream-'));
+  const html = path.join(root, 'stream.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>record stream</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-phase0-record-codec.js') });
+    const result = await page.evaluate(async () => {
+      const small = { text: 'prefix-' + '😀'.repeat(200) + '-suffix', nested: { quote: '"\\\\', control: '\\u0000\\n', values: [1, true, null] } };
+      const legacy = await BackdropPhase0RecordCodec.encodeRecord(small, 'small-key');
+      const pieces = [];
+      let totalBytes = 0, maxChunkBytes = 0;
+      for await (const part of BackdropPhase0RecordCodec.encodeRecordStream(small, 'small-key', { maxRecordBytes: 1024 * 1024, stringChunkChars: 256 })) {
+        pieces.push(part);
+        totalBytes += part.byteLength;
+        maxChunkBytes = Math.max(maxChunkBytes, part.byteLength);
+      }
+      const streamedSmall = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of pieces) { streamedSmall.set(part, offset); offset += part.byteLength; }
+      const smallDecoded = BackdropPhase0RecordCodec.decodeRecord(streamedSmall, { maxRecordBytes: 1024 * 1024 });
+
+      const largeText = 'L'.repeat(18 * 1024 * 1024 - 37) + '😀' + 'R'.repeat(36);
+      const largeParts = [];
+      let largeBytes = 0, largestChunk = 0;
+      for await (const part of BackdropPhase0RecordCodec.encodeRecordStream({ data: largeText, marker: 'synthetic-only' }, 'large-key', {
+        maxRecordBytes: 24 * 1024 * 1024, stringChunkChars: 8192
+      })) {
+        largeParts.push(part);
+        largeBytes += part.byteLength;
+        largestChunk = Math.max(largestChunk, part.byteLength);
+      }
+      const encoded = new Uint8Array(largeBytes);
+      offset = 0;
+      for (const part of largeParts) { encoded.set(part, offset); offset += part.byteLength; }
+      const decoded = BackdropPhase0RecordCodec.decodeRecord(encoded, { maxRecordBytes: 24 * 1024 * 1024 });
+      let limitRejected = false;
+      try {
+        for await (const _ of BackdropPhase0RecordCodec.encodeRecordStream({ data: 'x'.repeat(4096) }, 'limit', {
+          maxRecordBytes: 1024, stringChunkChars: 256
+        })) {}
+      } catch (error) { limitRejected = /流式编码后超过配置的字节上限/.test(error.message); }
+      return {
+        smallEqual: JSON.stringify(smallDecoded.value) === JSON.stringify(small),
+        legacySmallBytes: legacy.byteLength, streamedSmallBytes: streamedSmall.byteLength,
+        smallMaxChunkBytes: maxChunkBytes, largeBytes, largestChunk,
+        largeLength: decoded.value.data.length,
+        largeSuffix: decoded.value.data.slice(-36),
+        limitRejected
+      };
+    });
+    assert.equal(result.smallEqual, true);
+    assert.equal(result.legacySmallBytes, result.streamedSmallBytes);
+    assert.ok(result.smallMaxChunkBytes <= 1024);
+    assert.ok(result.largeBytes > 16 * 1024 * 1024);
+    assert.ok(result.largestChunk <= 8192 * 6);
+    assert.equal(result.largeLength, 18 * 1024 * 1024 - 37 + 2 + 36);
+    assert.equal(result.largeSuffix, 'R'.repeat(36));
+    assert.equal(result.limitRejected, true);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
