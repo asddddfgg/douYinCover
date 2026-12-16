@@ -393,3 +393,136 @@ test('archive exporter never reports success when the real sink close fails', { 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('filesystem directory handles are diagnosed and restored as explicit reselection markers', { timeout: 60000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-fs-handle-'));
+  const html = path.join(root, 'fs-handle.html');
+  const browser = await chromium.launch({ headless: true });
+  const dbName = 'phase0-fs-handle-' + Date.now();
+  let page;
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-exporter.js',
+      'backdrop-phase0-archive-restore.js'
+    ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+
+    const outcome = await page.evaluate(async name => {
+      const mockNativeHandle = {
+        kind: 'directory', name: 'private-export-folder',
+        queryPermission: async () => 'granted',
+        requestPermission: async () => 'granted'
+      };
+      const encodedNative = await BackdropPhase0RecordCodec.encodeRecord({
+        id: 'exportDirectoryHandle', handle: mockNativeHandle, name: 'private-export-folder', savedAt: 123
+      }, 'exportDirectoryHandle');
+      const decodedNative = BackdropPhase0RecordCodec.decodeRecord(encodedNative);
+      const marker = decodedNative.value.handle;
+      const markerReencoded = await BackdropPhase0RecordCodec.encodeRecord(decodedNative.value, 'exportDirectoryHandle');
+
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('prefs', { keyPath: 'id' });
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('prefs', 'readwrite');
+        tx.objectStore('prefs').put(decodedNative.value);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+
+      const diagnostic = await BackdropPhase0CursorReader.inspectLargestRecords({
+        databaseName: name, storeName: 'prefs', maxRecordBytes: 16 * 1024 * 1024
+      });
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: name, storeName: 'prefs', maxBatchBytes: 1024 * 1024, maxRecordBytes: 16 * 1024 * 1024
+      });
+      const parts = [];
+      const sink = {
+        async write(bytes) { parts.push(bytes.slice()); },
+        async close() {},
+        async abort() {}
+      };
+      const exported = await BackdropPhase0ArchiveExporter.exportTo(sink);
+      const totalBytes = parts.reduce((n, part) => n + part.byteLength, 0);
+      const archiveBytes = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of parts) { archiveBytes.set(part, offset); offset += part.byteLength; }
+      const archive = new File([archiveBytes], 'fs-handle.dycbak', { type: 'application/octet-stream' });
+      const verified = await BackdropPhase0ArchiveRestore.verify(archive);
+      const restored = await BackdropPhase0ArchiveRestore.restore(archive, { confirm: async () => true });
+      const restoredDbName = restored.databases.find(item => item.sourceName === name).name;
+      const restoredDb = await new Promise((resolve, reject) => {
+        const req = indexedDB.open(restoredDbName);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const restoredValue = await new Promise((resolve, reject) => {
+        const tx = restoredDb.transaction('prefs', 'readonly');
+        const req = tx.objectStore('prefs').get('exportDirectoryHandle');
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      restoredDb.close();
+      return {
+        markerKind: marker.kind,
+        markerName: marker.name,
+        requiresReselection: marker.requiresReselection,
+        markerHasPermissionMethod: typeof marker.requestPermission === 'function',
+        codecRoundTripStable: Array.from(encodedNative).join(',') === Array.from(markerReencoded).join(','),
+        diagnosticScanned: diagnostic.scanned,
+        diagnosticOversized: diagnostic.oversizedCount,
+        diagnosticKeyType: diagnostic.largest[0].keyType,
+        batchRows: batch.rows.length,
+        archivePolicy: verified.nonPortableValuePolicy,
+        restorePolicy: restored.nonPortableValuePolicy,
+        restoredHandleKind: restoredValue.handle.kind,
+        restoredHandleName: restoredValue.handle.name,
+        restoredRequiresReselection: restoredValue.handle.requiresReselection,
+        restoredHandleHasPermissionMethod: typeof restoredValue.handle.requestPermission === 'function',
+        totalRecords: exported.totalRecords,
+        restoredDbName
+      };
+    }, dbName);
+
+    assert.equal(outcome.markerKind, 'directory');
+    assert.equal(outcome.markerName, 'private-export-folder');
+    assert.equal(outcome.requiresReselection, true);
+    assert.equal(outcome.markerHasPermissionMethod, false);
+    assert.equal(outcome.codecRoundTripStable, true);
+    assert.equal(outcome.diagnosticScanned, 1);
+    assert.equal(outcome.diagnosticOversized, 0);
+    assert.equal(outcome.diagnosticKeyType, 'string');
+    assert.equal(outcome.batchRows, 1);
+    assert.equal(outcome.archivePolicy.fileSystemHandles, 'restore-as-reselection-marker');
+    assert.equal(outcome.restorePolicy.fileSystemHandles, 'restore-as-reselection-marker');
+    assert.equal(outcome.restoredHandleKind, 'directory');
+    assert.equal(outcome.restoredHandleName, 'private-export-folder');
+    assert.equal(outcome.restoredRequiresReselection, true);
+    assert.equal(outcome.restoredHandleHasPermissionMethod, false);
+    assert.equal(outcome.totalRecords, 1);
+  } finally {
+    try {
+      await page?.evaluate(async name => {
+        const all = await indexedDB.databases();
+        const targets = all.filter(item => item.name === name || item.name?.startsWith('__phase0_restore__'));
+        for (const item of targets) await new Promise(resolve => {
+          const req = indexedDB.deleteDatabase(item.name);
+          req.onsuccess = req.onerror = req.onblocked = () => resolve();
+        });
+      }, dbName);
+    } catch (_) {}
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
