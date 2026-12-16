@@ -74,6 +74,7 @@ test('save picker is invoked synchronously before any modal or async boundary', 
   assert.match(source, /const backupButton = button\\('选择分块备份保存位置',\\s*beginBackup/);
   assert.match(source, /const confirmBackupButton = button\\('确认并开始备份',\\s*startBackup/);
   assert.match(source, /const cancelBackupButton = button\\('取消本次备份',\\s*cancelPendingBackup/);
+  assert.match(source, /const closeButton = button\\('关闭',\\s*\\(\\)\\s*=>\\s*\\{\\s*cancelPendingBackup\\(\\);\\s*panel\\.style\\.display\\s*=\\s*'none'/);
 });
 
 test('write permission is requested only after a second explicit click and before async work', () => {
