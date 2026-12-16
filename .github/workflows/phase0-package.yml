@@ -6,6 +6,10 @@ on:
       - "fix/backdrop-ai-json-contract-clean"
     paths:
       - "js/backdrop-phase0-audit.js"
+      - "js/backdrop-phase0-cursor-reader.js"
+      - "index.html"
+      - ".github/workflows/native-renderer.yml"
+      - "tools/native-renderer/backdrop-bounded-reader.test.mjs"
       - "tools/native-renderer/backdrop-archive-capabilities.test.mjs"
       - "tools/native-renderer/backdrop-inventory-contract.test.mjs"
       - "tools/native-renderer/backdrop-cursor-pagination.test.mjs"
