@@ -28,6 +28,13 @@
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return bytes;
   }
+  const HANDLE_MARKER = '__douyinBackdropArchiveNonPortableHandleV1__';
+  function handleInfo(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (value[HANDLE_MARKER] === true && ['directory', 'file'].includes(value.kind) && typeof value.name === 'string') return { kind: value.kind, name: value.name };
+    if (['directory', 'file'].includes(value.kind) && typeof value.name === 'string' && typeof value.queryPermission === 'function' && typeof value.requestPermission === 'function') return { kind: value.kind, name: value.name };
+    return null;
+  }
   function isArrayIndex(key, length) {
     if (!/^(0|[1-9]\d*)$/.test(key)) return false;
     const n = Number(key);
@@ -58,7 +65,10 @@
       seen.set(input, id);
       const node = { id, type: '', data: null };
       nodes.push(node);
-      if (input instanceof Date) {
+      const fileSystemHandle = handleInfo(input);
+      if (fileSystemHandle) {
+        node.type = 'FileSystemHandlePlaceholder'; node.data = fileSystemHandle;
+      } else if (input instanceof Date) {
         node.type = 'Date'; node.data = Number.isNaN(input.getTime()) ? null : input.toISOString();
       } else if (input instanceof File) {
         node.type = 'File';
@@ -146,6 +156,10 @@
       const node = parsed.nodes[i];
       if (!node || node.id !== i) throw new Error('记录节点ID缺失、重复或乱序。');
       switch (node.type) {
+        case 'FileSystemHandlePlaceholder':
+          if (!node.data || !['directory', 'file'].includes(node.data.kind) || typeof node.data.name !== 'string') throw new Error('文件系统句柄占位描述无效。');
+          shells[i] = { [HANDLE_MARKER]: true, kind: node.data.kind, name: node.data.name, requiresReselection: true };
+          break;
         case 'Date': shells[i] = node.data === null ? new Date(NaN) : new Date(node.data); break;
         case 'File': {
           const b = decodeBase64(node.data.bytes);
