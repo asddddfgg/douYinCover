@@ -24,12 +24,12 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
       }).then(() => '', error => error.message);
       return { diagnostic, batchError };
     }, dbName);
-    const result = outcome.diagnostic;
-    assert.equal(result.scanned, 1);
-    assert.equal(result.oversizedCount, 1);
-    assert.equal(result.largest[0].keyType, 'string');
-    assert.ok(result.largest[0].estimatedBytes > 16 * 1024 * 1024);
-    assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
+    const diagnosticResult = outcome.diagnostic;
+    assert.equal(diagnosticResult.scanned, 1);
+    assert.equal(diagnosticResult.oversizedCount, 1);
+    assert.equal(diagnosticResult.largest[0].keyType, 'string');
+    assert.ok(diagnosticResult.largest[0].estimatedBytes > 16 * 1024 * 1024);
+    assert.equal(JSON.stringify(diagnosticResult).includes('must-not-be-returned'), false);
     assert.match(outcome.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();
