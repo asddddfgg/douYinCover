@@ -1,0 +1,296 @@
+/* Phase 0: read-only local storage inventory and lossless backup.
+ * Loaded only by the original index.html so it shares the editor's file:// storage origin.
+ * It never creates, upgrades, writes, deletes, or clears any source database.
+ */
+(() => {
+  'use strict';
+
+  const BACKUP_FORMAT = 'douyin-backdrop-phase0-backup';
+  const BACKUP_VERSION = 1;
+  const LOCAL_STORAGE_ALLOWLIST = [
+    'douyin_backdrop_asset_map',
+    'douyin_bgimage_asset_map',
+    'douyin_autosave_project_id'
+  ];
+  const state = { databases: [], inventory: null, busy: false };
+
+  const el = (tag, attrs = {}, text = '') => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      if (key === 'style') node.style.cssText = value;
+      else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, String(value));
+    }
+    if (text) node.textContent = text;
+    return node;
+  };
+
+  const button = (label, action, primary = false) =>
+    el('button', { type: 'button', style: 'padding:9px 13px;border:1px solid #64748b;border-radius:7px;background:' +
+      (primary ? '#1d4ed8;color:white' : '#fff;color:#172033') + ';cursor:pointer;font-size:13px;' }, label);
+
+  const panel = el('section', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '底衬阶段0安全盘点与备份',
+    style: 'display:none;position:fixed;z-index:2147483000;inset:5vh 4vw;background:#fff;color:#172033;border:1px solid #94a3b8;border-radius:12px;box-shadow:0 18px 60px #0006;padding:18px;overflow:auto;font:14px/1.5 system-ui,sans-serif;' });
+  const heading = el('h2', { style: 'margin:0 0 8px;font-size:20px;' }, '底衬安全盘点与备份（阶段0）');
+  const warning = el('p', { style: 'padding:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;' },
+    '只读取当前设计器原有本地存储。不会创建、升级、修改或删除原数据库。备份文件包含项目与素材数据，请妥善保存在本机，不要上传或公开分享。');
+  const status = el('p', { role: 'status', style: 'white-space:pre-wrap;overflow-wrap:anywhere;' }, '尚未盘点。');
+  const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
+  const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
+  const scanButton = button('只读盘点', scan, true);
+  const backupButton = button('生成完整备份', createBackup);
+  const closeButton = button('关闭', () => { panel.style.display = 'none'; });
+  actions.append(scanButton, backupButton, closeButton);
+  panel.append(heading, warning, actions, status, report);
+  document.addEventListener('DOMContentLoaded', () => {
+    const launcher = button('底衬安全备份', () => { panel.style.display = 'block'; });
+    launcher.style.cssText += 'position:fixed;right:16px;bottom:16px;z-index:2147482999;box-shadow:0 3px 12px #0003;';
+    document.body.append(launcher, panel);
+  });
+
+  function setBusy(value) {
+    state.busy = value;
+    scanButton.disabled = value;
+    backupButton.disabled = value;
+    scanButton.style.opacity = backupButton.style.opacity = value ? '.55' : '1';
+  }
+
+  function requestResult(request) {
+    return new Promise((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('IndexedDB读取失败'));
+    });
+  }
+
+  async function openExistingDatabase(name) {
+    return new Promise((resolve, reject) => {
+      let createdOrUpgraded = false;
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = event => {
+        createdOrUpgraded = true;
+        try { event.target.transaction.abort(); } catch (_) {}
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (createdOrUpgraded) {
+          db.close();
+          reject(new Error('数据库在盘点期间发生变化，已拒绝打开：' + name));
+          return;
+        }
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error || new Error('无法只读打开数据库：' + name));
+      request.onblocked = () => reject(new Error('数据库正被其他页面占用，无法安全盘点：' + name));
+    });
+  }
+
+  async function inspectDatabase(name) {
+    const db = await openExistingDatabase(name);
+    try {
+      const stores = [];
+      for (const storeName of Array.from(db.objectStoreNames)) {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const keys = await requestResult(store.getAllKeys());
+        const values = await requestResult(store.getAll());
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('读取事务失败'));
+          tx.onabort = () => reject(tx.error || new Error('读取事务中止'));
+        });
+        stores.push({
+          name: storeName,
+          keyPath: store.keyPath,
+          autoIncrement: store.autoIncrement,
+          indexes: Array.from(store.indexNames, indexName => {
+            const index = store.index(indexName);
+            return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
+          }),
+          count: values.length,
+          keys,
+          values
+        });
+      }
+      return { name: db.name, version: db.version, stores };
+    } finally {
+      db.close();
+    }
+  }
+
+  async function scan() {
+    if (state.busy) return;
+    setBusy(true);
+    report.replaceChildren();
+    try {
+      if (typeof indexedDB.databases !== 'function') {
+        throw new Error('当前浏览器不支持安全枚举IndexedDB数据库。为避免漏库，已停止盘点。请使用最新版Chrome或Edge。');
+      }
+      const listed = await indexedDB.databases();
+      const names = listed.map(item => item.name).filter(Boolean).sort();
+      const found = [];
+      for (const name of names) found.push(await inspectDatabase(name));
+      state.databases = found;
+      state.inventory = {
+        capturedAt: new Date().toISOString(),
+        databaseCount: found.length,
+        databases: found.map(db => ({
+          name: db.name, version: db.version,
+          stores: db.stores.map(store => ({ name: store.name, count: store.count, keyPath: store.keyPath, autoIncrement: store.autoIncrement, indexes: store.indexes }))
+        })),
+        localStorageKeys: Object.keys(localStorage).sort(),
+        backedUpLocalStorageKeys: LOCAL_STORAGE_ALLOWLIST.filter(key => localStorage.getItem(key) !== null)
+      };
+      renderInventory(state.inventory);
+      status.textContent = '只读盘点完成：发现 ' + found.length + ' 个数据库。已列出全部数据库、对象仓库、记录数和localStorage键名。原数据未修改。';
+    } catch (error) {
+      state.databases = [];
+      state.inventory = null;
+      status.textContent = '盘点失败，未生成备份：' + (error && error.message ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderInventory(inventory) {
+    const table = el('table', { style: 'border-collapse:collapse;width:100%;font-size:13px;' });
+    const head = el('tr');
+    for (const label of ['数据库', '版本', '对象仓库', '记录数']) {
+      head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
+    }
+    table.append(head);
+    for (const db of inventory.databases) {
+      for (const store of db.stores) {
+        const row = el('tr');
+        [db.name, String(db.version), store.name, String(store.count)].forEach(value =>
+          row.append(el('td', { style: 'padding:7px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;' }, value)));
+        table.append(row);
+      }
+    }
+    const local = el('p', {}, 'localStorage键名（仅盘点，不会全部导出）：' + (inventory.localStorageKeys.join('、') || '无'));
+    const included = el('p', {}, '备份白名单：' + (inventory.backedUpLocalStorageKeys.join('、') || '无'));
+    report.replaceChildren(table, local, included);
+  }
+
+  function toBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length)));
+    }
+    return btoa(binary);
+  }
+
+  async function encodeValue(value, seen = new WeakSet()) {
+    if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+    if (typeof value === 'number') {
+      if (Number.isNaN(value)) return { __type: 'Number', value: 'NaN' };
+      if (!Number.isFinite(value)) return { __type: 'Number', value: String(value) };
+      return value;
+    }
+    if (typeof value === 'undefined') return { __type: 'Undefined' };
+    if (typeof value === 'bigint') return { __type: 'BigInt', value: String(value) };
+    if (typeof value !== 'object') throw new Error('发现不支持的数据类型：' + typeof value);
+    if (seen.has(value)) throw new Error('发现循环引用数据，已停止备份以避免生成不完整文件。');
+    seen.add(value);
+    try {
+      if (value instanceof Blob) {
+        return { __type: value instanceof File ? 'File' : 'Blob', mime: value.type,
+          name: value instanceof File ? value.name : undefined,
+          lastModified: value instanceof File ? value.lastModified : undefined,
+          data: toBase64(await value.arrayBuffer()) };
+      }
+      if (value instanceof ArrayBuffer) return { __type: 'ArrayBuffer', data: toBase64(value) };
+      if (ArrayBuffer.isView(value)) {
+        return { __type: 'TypedArray', ctor: value.constructor.name,
+          data: toBase64(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)) };
+      }
+      if (value instanceof Date) return { __type: 'Date', value: value.toISOString() };
+      if (value instanceof Map) {
+        const entries = [];
+        for (const [key, item] of value) entries.push([await encodeValue(key, seen), await encodeValue(item, seen)]);
+        return { __type: 'Map', entries };
+      }
+      if (value instanceof Set) {
+        const values = [];
+        for (const item of value) values.push(await encodeValue(item, seen));
+        return { __type: 'Set', values };
+      }
+      if (Array.isArray(value)) {
+        const values = [];
+        for (const item of value) values.push(await encodeValue(item, seen));
+        return values;
+      }
+      const output = {};
+      for (const key of Object.keys(value)) output[key] = await encodeValue(value[key], seen);
+      return output;
+    } finally {
+      seen.delete(value);
+    }
+  }
+
+  async function sha256(value) {
+    if (!crypto || !crypto.subtle) throw new Error('浏览器不支持SHA-256安全摘要，已停止备份。');
+    const bytes = new TextEncoder().encode(JSON.stringify(value));
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function createBackup() {
+    if (state.busy) return;
+    if (!state.inventory || !state.databases.length) {
+      status.textContent = '请先完成只读盘点；若数据库数量为0，也必须先确认这确实是空环境。';
+      return;
+    }
+    if (!window.confirm('即将读取并打包全部已发现IndexedDB数据库的记录，以及白名单中的少量localStorage键值。文件可能包含你的作品、图片和个人内容。只保存在本机，不会上传。继续吗？')) return;
+    setBusy(true);
+    try {
+      const databases = [];
+      for (const db of state.databases) {
+        const encodedStores = [];
+        for (const store of db.stores) {
+          const records = [];
+          for (let i = 0; i < store.values.length; i++) {
+            const key = await encodeValue(store.keys[i]);
+            const value = await encodeValue(store.values[i]);
+            records.push({ key, value, sha256: await sha256({ key, value }) });
+          }
+          encodedStores.push({
+            name: store.name, keyPath: store.keyPath, autoIncrement: store.autoIncrement,
+            indexes: store.indexes, records
+          });
+        }
+        databases.push({ name: db.name, version: db.version, stores: encodedStores });
+      }
+      const localStorageValues = {};
+      for (const key of LOCAL_STORAGE_ALLOWLIST) {
+        const value = localStorage.getItem(key);
+        if (value !== null) localStorageValues[key] = value;
+      }
+      const archive = {
+        format: BACKUP_FORMAT, version: BACKUP_VERSION,
+        createdAt: new Date().toISOString(),
+        inventory: state.inventory,
+        localStorage: localStorageValues,
+        databases
+      };
+      archive.archiveSha256 = await sha256(archive);
+      const blob = new Blob([JSON.stringify(archive)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = el('a', { href: url, download: 'douyin-backdrop-phase0-' +
+        new Date().toISOString().replace(/[:.]/g, '-') + '.json' });
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      status.textContent = '备份文件已生成并交给浏览器下载。数据库数：' + databases.length +
+        '；记录数：' + databases.reduce((sum, db) => sum + db.stores.reduce((n, store) => n + store.records.length, 0), 0) +
+        '。注意：这只是备份生成，不代表恢复验证已通过。请勿删除或清理原数据。';
+    } catch (error) {
+      status.textContent = '备份失败，未能确认完整性：' + (error && error.message ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+})();
