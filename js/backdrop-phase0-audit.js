@@ -92,13 +92,15 @@
       for (const storeName of Array.from(db.objectStoreNames)) {
         const tx = db.transaction(storeName, 'readonly');
         const store = tx.objectStore(storeName);
-        const keys = await requestResult(store.getAllKeys());
-        const values = await requestResult(store.getAll());
-        await new Promise((resolve, reject) => {
+        const txDone = new Promise((resolve, reject) => {
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error || new Error('读取事务失败'));
           tx.onabort = () => reject(tx.error || new Error('读取事务中止'));
         });
+        const keysRequest = store.getAllKeys();
+        const valuesRequest = store.getAll();
+        const [keys, values] = await Promise.all([requestResult(keysRequest), requestResult(valuesRequest)]);
+        await txDone;
         stores.push({
           name: storeName,
           keyPath: store.keyPath,
