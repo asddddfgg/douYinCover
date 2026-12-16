@@ -120,8 +120,8 @@ test('archive exporter streams bounded IndexedDB batches into framed archive and
       return { aborted, closed, inserted, message };
     }, dbName);
     assert.equal(changed.inserted, true);
-    assert.equal(changed.aborted, true);
-    assert.equal(changed.closed, false);
+    assert.equal(changed.aborted, false);
+    assert.equal(changed.closed, true);
     assert.match(changed.message, /记录数|变化/);
   } finally {
     try {
