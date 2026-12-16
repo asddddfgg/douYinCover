@@ -72,6 +72,7 @@
   }
   function validateHeader(header) {
     if (!Array.isArray(header.databases)) fail('归档数据库清单无效。');
+    if (header.nonPortableValuePolicy !== undefined && (!header.nonPortableValuePolicy || header.nonPortableValuePolicy.version !== 1 || header.nonPortableValuePolicy.fileSystemHandles !== 'restore-as-reselection-marker')) fail('归档不可移植对象策略无效或不受支持。');
     const dbs = new Set();
     for (const db of header.databases) {
       if (!db || typeof db.name !== 'string' || !db.name || dbs.has(db.name) ||
@@ -115,7 +116,7 @@
       stores = header.databases.reduce((n, db) => n + db.stores.length, 0);
     });
     if (records !== result.totalRecords) fail('归档总记录数与实际解码记录数不一致。');
-    return Object.freeze({ valid: true, databaseCount: databases, storeCount: stores, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, header: result.header, footer: result.footer });
+    return Object.freeze({ valid: true, databaseCount: databases, storeCount: stores, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, header: result.header, footer: result.footer, nonPortableValuePolicy: result.header.nonPortableValuePolicy || null });
   }
   function transactionDone(tx, label) {
     return new Promise((resolve, reject) => {
@@ -243,7 +244,7 @@
         item.complete = true;
       }
       for (const db of dbHandles.values()) db.close();
-      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header });
+      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header, nonPortableValuePolicy: result.header.nonPortableValuePolicy || null });
     } catch (error) {
       for (const db of dbHandles.values()) try { db.close(); } catch (_) {}
       const failure = new Error(error && error.message ? error.message : String(error));
