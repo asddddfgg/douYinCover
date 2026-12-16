@@ -36,6 +36,7 @@
   const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
+  const diagnoseButton = button('只读大记录诊断', diagnoseLargeRecords);
   const backupButton = button('选择分块备份保存位置', beginBackup, true);
   const confirmBackupButton = button('确认并开始备份', startBackup, true);
   confirmBackupButton.hidden = true;
@@ -44,7 +45,7 @@
   const verifyButton = button('验证归档文件', () => chooseArchive('verify'));
   const restoreButton = button('隔离恢复演练', () => chooseArchive('restore'), true);
   const closeButton = button('关闭', () => { cancelPendingBackup(); panel.style.display = 'none'; });
-  actions.append(scanButton, backupButton, confirmBackupButton, cancelBackupButton, verifyButton, restoreButton, closeButton);
+  actions.append(scanButton, diagnoseButton, backupButton, confirmBackupButton, cancelBackupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
   document.addEventListener('DOMContentLoaded', () => {
     const launcher = button('底衬安全备份', () => { panel.style.display = 'block'; });
@@ -55,6 +56,7 @@
   function setBusy(value) {
     state.busy = value;
     scanButton.disabled = value;
+    diagnoseButton.disabled = value || !state.databases.length;
     backupButton.disabled = value;
     confirmBackupButton.disabled = value;
     cancelBackupButton.disabled = value;
@@ -85,6 +87,7 @@
     confirmBackupButton.hidden = true;
     cancelBackupButton.hidden = true;
     scanButton.disabled = state.busy;
+    diagnoseButton.disabled = state.busy || !state.databases.length;
     backupButton.disabled = state.busy;
     verifyButton.disabled = state.busy;
     restoreButton.disabled = state.busy;
@@ -123,6 +126,7 @@
       pendingBackupHandle = handle;
       backupButton.disabled = true;
       scanButton.disabled = true;
+      diagnoseButton.disabled = true;
       verifyButton.disabled = true;
       restoreButton.disabled = true;
       confirmBackupButton.hidden = false;
@@ -342,6 +346,7 @@
       const found = [];
       for (const name of names) found.push(await inspectDatabase(name));
       state.databases = found;
+      diagnoseButton.disabled = false;
       state.inventory = {
         capturedAt: new Date().toISOString(),
         databaseCount: found.length,
@@ -356,11 +361,51 @@
       status.textContent = '只读盘点完成：发现 ' + found.length + ' 个数据库。已列出全部数据库、对象仓库、记录数和localStorage键名。原数据未修改。';
     } catch (error) {
       state.databases = [];
+      diagnoseButton.disabled = true;
       state.inventory = null;
       status.textContent = '盘点失败，未生成备份：' + (error && error.message ? error.message : String(error));
     } finally {
       setBusy(false);
     }
+  }
+
+  async function diagnoseLargeRecords() {
+    if (state.busy || !state.databases.length) return;
+    setBusy(true);
+    report.replaceChildren();
+    const findings = [];
+    try {
+      let checkedStores = 0;
+      const totalStores = state.databases.reduce((sum, db) => sum + db.stores.length, 0);
+      for (const db of state.databases) {
+        for (const store of db.stores) {
+          status.textContent = '正在只读检查记录尺寸：' + db.name + ' / ' + store.name +
+            '（' + (++checkedStores) + '/' + totalStores + '）。不会导出、修改或删除记录。';
+          const result = await globalThis.BackdropPhase0CursorReader.inspectLargestRecords({
+            databaseName: db.name, storeName: store.name, maxRecordBytes: 16 * 1024 * 1024, maxResults: 5
+          });
+          for (const item of result.largest) findings.push({ ...item, databaseName: db.name, storeName: store.name, oversized: item.estimatedBytes > result.maxRecordBytes });
+        }
+      }
+      findings.sort((x, y) => y.estimatedBytes - x.estimatedBytes);
+      const table = el('table', { style: 'border-collapse:collapse;width:100%;font-size:13px;' });
+      const head = el('tr');
+      for (const label of ['数据库', '对象仓库', '估算大小', '主键类型', '是否超过16MiB']) head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
+      table.append(head);
+      for (const item of findings.slice(0, 20)) {
+        const row = el('tr');
+        [item.databaseName, item.storeName, item.estimatedBytes.toLocaleString() + ' 字节', item.keyType, item.oversized ? '是' : '否']
+          .forEach(value => row.append(el('td', { style: 'padding:7px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;' }, value)));
+        table.append(row);
+      }
+      report.replaceChildren(table);
+      const oversized = findings.filter(item => item.oversized);
+      status.textContent = oversized.length
+        ? '只读诊断完成：发现超过16MiB上限的记录。已按数据库/对象仓库和估算大小列出；没有读取或显示记录内容，没有修改任何数据。'
+        : '只读诊断完成：未发现超过16MiB上限的记录。请保留诊断结果，不要反复尝试备份。';
+    } catch (error) {
+      status.textContent = '只读大记录诊断失败：' + (error && error.message ? error.message : String(error)) + '。原数据库未修改。';
+    } finally { setBusy(false); }
   }
 
   function renderInventory(inventory) {
