@@ -44,6 +44,7 @@
   }
   function equalKey(a, b) { try { return indexedDB.cmp(a, b) === 0; } catch (_) { return false; } }
   function parseChunk(chunk, previousKeys) {
+    if (chunk.header.recordSegment) fail('分段逻辑记录必须通过分段状态机处理。');
     const payload = chunk.payload, view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const rows = [];
     let offset = 0, lastKey;
@@ -54,14 +55,11 @@
       const encoded = payload.slice(offset, offset + length); offset += length;
       const record = globalThis.BackdropPhase0RecordCodec.decodeRecord(encoded, { maxRecordBytes: MAX_RECORD });
       const key = record.primaryKey;
-      // IndexedDB validates the key domain and comparator semantics.
       try { indexedDB.cmp(key, key); } catch (_) { fail('归档记录主键无效。'); }
       if (lastKey !== undefined && indexedDB.cmp(lastKey, key) >= 0) fail('Chunk内记录主键重复或乱序。');
-      if (previousKeys.has(chunk.header.databaseName + '\u0000' + chunk.header.storeName)) {
-        const previous = previousKeys.get(chunk.header.databaseName + '\u0000' + chunk.header.storeName);
-        if (indexedDB.cmp(previous, key) >= 0) fail('跨Chunk记录主键重复或乱序。');
-      }
-      previousKeys.set(chunk.header.databaseName + '\u0000' + chunk.header.storeName, key);
+      const storeId = chunk.header.databaseName + '\\u0000' + chunk.header.storeName;
+      if (previousKeys.has(storeId) && indexedDB.cmp(previousKeys.get(storeId), key) >= 0) fail('跨Chunk记录主键重复或乱序。');
+      previousKeys.set(storeId, key);
       lastKey = key;
       rows.push({ key, value: record.value, encoded });
     }
@@ -69,6 +67,82 @@
     if (!rows.length || !equalKey(rows[0].key, keyFromDescriptor(chunk.header.firstKey)) ||
         !equalKey(rows[rows.length - 1].key, keyFromDescriptor(chunk.header.lastKey))) fail('Chunk首末主键与实际记录不一致。');
     return rows;
+  }
+
+  async function sha256(bytes) {
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  function createChunkProcessor(previousKeys) {
+    let archiveHeader = null, pending = null;
+    const encoder = new TextEncoder();
+    return Object.freeze({
+      setHeader(header) { archiveHeader = header; },
+      async parse(chunk) {
+        const seg = chunk.header.recordSegment;
+        if (!seg) {
+          if (pending) fail('分段逻辑记录尚未结束，禁止插入普通记录Chunk。');
+          return parseChunk(chunk, previousKeys);
+        }
+        if (!archiveHeader || archiveHeader.formatVersion !== 3) fail('非v3归档包含分段记录。');
+        const storeId = chunk.header.databaseName + '\\u0000' + chunk.header.storeName;
+        const keyValue = chunk.header.firstKey;
+        if (!pending) {
+          if (seg.partIndex !== 0) fail('分段逻辑记录缺少首段或段序号乱序。');
+          pending = {
+            storeId, databaseName: chunk.header.databaseName, storeName: chunk.header.storeName,
+            keyDescriptor: keyValue, parts: [], totalBytes: 0, nextPartIndex: 0,
+            manifestChain: '0'.repeat(64)
+          };
+        } else if (pending.storeId !== storeId || pending.databaseName !== chunk.header.databaseName ||
+                   pending.storeName !== chunk.header.storeName || stable(pending.keyDescriptor) !== stable(keyValue)) {
+          fail('分段逻辑记录中途切换了数据库、仓库或主键。');
+        }
+        if (seg.partIndex !== pending.nextPartIndex) fail('分段逻辑记录缺片、重复或乱序。');
+        if (seg.partBytes !== chunk.payload.byteLength) fail('分段长度与实际载荷不一致。');
+        const actualPartHash = await sha256(chunk.payload);
+        if (actualPartHash !== seg.partSha256) fail('分段载荷摘要不匹配。');
+        const nextManifest = await sha256(encoder.encode(JSON.stringify({
+          previous: pending.manifestChain, partIndex: seg.partIndex,
+          partBytes: seg.partBytes, partSha256: actualPartHash
+        })));
+        if (nextManifest !== seg.manifestChain) fail('分段清单链摘要或顺序不匹配。');
+        const nextTotal = pending.totalBytes + chunk.payload.byteLength;
+        const recordLimit = archiveHeader.limits.segmentedRecordMaxBytes;
+        const worksetLimit = archiveHeader.limits.restoreWorkingSetBytes;
+        if (nextTotal > recordLimit || nextTotal * 4 > worksetLimit) fail('分段逻辑记录超过恢复工作集安全预算。');
+        pending.parts.push(chunk.payload);
+        pending.totalBytes = nextTotal;
+        pending.nextPartIndex += 1;
+        pending.manifestChain = nextManifest;
+        if (!seg.final) return [];
+
+        if (seg.partCount !== pending.nextPartIndex || seg.totalBytes !== pending.totalBytes ||
+            seg.manifestSha256 !== pending.manifestChain) fail('分段最终总长、段数或整条清单摘要不匹配。');
+        const encoded = new Uint8Array(pending.totalBytes);
+        let offset = 0;
+        for (const part of pending.parts) { encoded.set(part, offset); offset += part.byteLength; }
+        if (offset !== encoded.byteLength) fail('分段重组总长度不匹配。');
+        const key = keyFromDescriptor(pending.keyDescriptor);
+        const completedStoreId = pending.storeId;
+        pending.parts.length = 0;
+        pending = null;
+
+        const record = globalThis.BackdropPhase0RecordCodec.decodeRecord(encoded, {
+          maxRecordBytes: archiveHeader.limits.segmentedRecordMaxBytes
+        });
+        if (!equalKey(record.primaryKey, key)) fail('分段记录解码后的主键与分段元数据不一致。');
+        try { indexedDB.cmp(key, key); } catch (_) { fail('分段记录主键无效。'); }
+        if (previousKeys.has(completedStoreId) && indexedDB.cmp(previousKeys.get(completedStoreId), key) >= 0) {
+          fail('分段记录与前一条记录主键重复或乱序。');
+        }
+        previousKeys.set(completedStoreId, key);
+        return [{ key, value: record.value, encoded }];
+      },
+      assertComplete() {
+        if (pending) fail('归档结束时仍有未完成的分段逻辑记录。');
+      }
+    });
   }
   function validateHeader(header) {
     if (!Array.isArray(header.databases)) fail('归档数据库清单无效。');
@@ -105,16 +179,19 @@
   }
   async function verify(file, options = {}) {
     const reader = streamReader(file), previousKeys = new Map();
+    const processor = createChunkProcessor(previousKeys);
     let records = 0, databases = 0, stores = 0;
-    const result = await readArchive(reader, chunk => {
-      const rows = parseChunk(chunk, previousKeys);
+    const result = await readArchive(reader, async chunk => {
+      const rows = await processor.parse(chunk);
       records += rows.length;
-      if (options.onProgress) options.onProgress({ databaseName: chunk.header.databaseName, storeName: chunk.header.storeName, records });
-    }, header => {
+      if (rows.length && options.onProgress) options.onProgress({ databaseName: chunk.header.databaseName, storeName: chunk.header.storeName, records });
+    }, async header => {
       validateHeader(header);
+      processor.setHeader(header);
       databases = header.databases.length;
       stores = header.databases.reduce((n, db) => n + db.stores.length, 0);
     });
+    processor.assertComplete();
     if (records !== result.totalRecords) fail('归档总记录数与实际解码记录数不一致。');
     return Object.freeze({ valid: true, databaseCount: databases, storeCount: stores, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, header: result.header, footer: result.footer, nonPortableValuePolicy: result.header.nonPortableValuePolicy || null });
   }
@@ -201,11 +278,13 @@
     }
   }
   async function restore(file, options = {}) {
-    const reader = streamReader(file), previousKeys = new Map(), created = [], dbHandles = new Map(), existing = new Set();
+    const reader = streamReader(file), previousKeys = new Map(), processor = createChunkProcessor(previousKeys);
+    const created = [], dbHandles = new Map(), existing = new Set();
     let records = 0, confirmed = false;
     try {
       const result = await readArchive(reader, async chunk => {
-        const rows = parseChunk(chunk, previousKeys);
+        const rows = await processor.parse(chunk);
+        if (!rows.length) return;
         const db = dbHandles.get(chunk.header.databaseName);
         if (!db) fail('Chunk引用的隔离数据库不存在。');
         await writeAndCheckChunk(db, chunk, rows);
@@ -213,6 +292,7 @@
         if (options.onProgress) options.onProgress({ databaseName: chunk.header.databaseName, storeName: chunk.header.storeName, records });
       }, async header => {
         validateHeader(header);
+        processor.setHeader(header);
         if (options.confirm && !(await options.confirm(header))) {
           const error = new Error('用户取消隔离恢复。'); error.name = 'AbortError'; throw error;
         }
@@ -228,6 +308,7 @@
           await assertSchema(db, source);
         }
       });
+      processor.assertComplete();
       if (!confirmed) fail('归档Header未完成确认。');
       if (records !== result.totalRecords) fail('恢复记录总数与归档Footer不一致。');
       for (const item of created) {
