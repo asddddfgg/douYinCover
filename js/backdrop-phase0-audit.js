@@ -102,7 +102,7 @@
       });
       // Queue every request before awaiting: one readonly transaction gives a
       // consistent snapshot across all stores within this database.
-      const pending = storeNames.map(storeName => {
+      const pending = storeNames.map(async storeName => {
         const store = tx.objectStore(storeName);
         const metadata = {
           name: storeName,
@@ -113,13 +113,24 @@
             return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
           })
         };
+        const count = await requestResult(store.count());
+        // Fail closed before getAll() can duplicate an unexpectedly huge store in memory.
+        if (count > 2000) throw new Error('对象仓库记录超过阶段0安全上限（2000条）：' + db.name + '/' + storeName + '；请先采用分包/流式备份方案。');
         const keysRequest = store.getAllKeys();
         const valuesRequest = store.getAll();
-        return Promise.all([requestResult(keysRequest), requestResult(valuesRequest)])
-          .then(([keys, values]) => ({ ...metadata, count: values.length, keys, values }));
+        const [keys, values] = await Promise.all([requestResult(keysRequest), requestResult(valuesRequest)]);
+        return { ...metadata, count: values.length, keys, values };
       });
-      const stores = await Promise.all(pending);
-      await txDone;
+      let stores;
+      try {
+        stores = await Promise.all(pending);
+        await txDone;
+      } catch (error) {
+        try { tx.abort(); } catch (_) {}
+        throw error;
+      }
+      const totalRecords = stores.reduce((sum, store) => sum + store.count, 0);
+      if (totalRecords > 5000) throw new Error('数据库记录总数超过阶段0安全上限（5000条）：' + db.name);
       return { name: db.name, version: db.version, stores };
     } finally {
       db.close();
@@ -453,6 +464,16 @@
               const expectedIndexes = sourceStore.indexes.map(index => index.name).sort();
               if (JSON.stringify(liveIndexes) !== JSON.stringify(expectedIndexes)) {
                 throw new Error('恢复后索引不一致：' + name + '/' + sourceStore.name);
+              }
+              if (objectStore.keyPath !== sourceStore.keyPath || objectStore.autoIncrement !== !!sourceStore.autoIncrement) {
+                throw new Error('恢复后对象仓库主键结构不一致：' + name + '/' + sourceStore.name);
+              }
+              for (const expectedIndex of sourceStore.indexes) {
+                const actualIndex = objectStore.index(expectedIndex.name);
+                if (JSON.stringify(actualIndex.keyPath) !== JSON.stringify(expectedIndex.keyPath) ||
+                    actualIndex.unique !== !!expectedIndex.unique || actualIndex.multiEntry !== !!expectedIndex.multiEntry) {
+                  throw new Error('恢复后索引定义不一致：' + name + '/' + sourceStore.name + '/' + expectedIndex.name);
+                }
               }
             }
           } finally {
