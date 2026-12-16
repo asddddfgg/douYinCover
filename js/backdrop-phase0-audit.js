@@ -262,7 +262,7 @@
       }
       if (Array.isArray(value)) {
         const values = [];
-        for (const item of value) values.push(await encodeValue(item, seen));
+        for (const item of value) values.push(await encodeValue(item, seen, budget));
         return values;
       }
       const entries = [];
