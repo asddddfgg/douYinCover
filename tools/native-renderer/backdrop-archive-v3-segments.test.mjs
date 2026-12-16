@@ -66,6 +66,32 @@ test('archive v3 writes and reads compact records plus ordered bounded segments'
         start(controller) { for (let i = 0; i < bytes.length; i += 77777) controller.enqueue(bytes.slice(i, i + 77777)); controller.close(); }
       });
       const observed = [];
+      const joinParts = parts => {
+        const length = parts.reduce((sum, part) => sum + part.length, 0);
+        const bytes = new Uint8Array(length);
+        let at = 0;
+        for (const part of parts) { bytes.set(part, at); at += part.length; }
+        return bytes;
+      };
+      const headerParts = writes.slice(0, 3);
+      const footerParts = writes.slice(3 + chunks.length * 4);
+      const chunkParts = chunks.map((_, index) => writes.slice(3 + index * 4, 3 + (index + 1) * 4));
+      const rejects = async parts => {
+        try { await BackdropPhase0ArchiveFrames.createReader(stream(joinParts(parts))).read(); return false; }
+        catch (_) { return true; }
+      };
+      const missingRejected = await rejects([
+        ...headerParts, ...chunkParts[0], ...chunkParts[1],
+        ...chunkParts.slice(3).flat(), ...footerParts
+      ]);
+      const duplicateRejected = await rejects([
+        ...headerParts, ...chunkParts[0], ...chunkParts[1], ...chunkParts[1],
+        ...chunkParts.slice(2).flat(), ...footerParts
+      ]);
+      const reorderedRejected = await rejects([
+        ...headerParts, ...chunkParts[0], ...chunkParts[2], ...chunkParts[1],
+        ...chunkParts.slice(3).flat(), ...footerParts
+      ]);
       const parsed = await BackdropPhase0ArchiveFrames.createReader(stream(archive)).read(chunk => {
         observed.push({
           count: chunk.header.recordCount,
@@ -97,7 +123,7 @@ test('archive v3 writes and reads compact records plus ordered bounded segments'
       } catch (_) { tamperedRejected = true; }
       return {
         parsed: { version: parsed.header.formatVersion, chunks: parsed.chunkCount, records: parsed.totalRecords },
-        observed, badFinalRejected, invalidHeaderRejected, tamperedRejected,
+        observed, badFinalRejected, invalidHeaderRejected, tamperedRejected, missingRejected, duplicateRejected, reorderedRejected,
         partCount: final.header.recordSegment.partCount,
         totalBytes: final.header.recordSegment.totalBytes
       };
