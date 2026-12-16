@@ -157,3 +157,49 @@ test('incremental record JSON encoder preserves values and emits bounded chunks 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('incremental JSON escaping round-trips controls, quotes, slashes, BMP, non-BMP and isolated surrogates', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-codec-escaping-'));
+  const html = path.join(root, 'escaping.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-phase0-record-codec.js') });
+    const result = await page.evaluate(async () => {
+      const text = 'quote:" slash:\\ control:\u0000\n\t\r BMP:汉字 nonBMP:😀 isolated-high:\uD800 isolated-low:\uDC00 end';
+      const parts = [];
+      let bytes = 0, largest = 0;
+      for await (const part of BackdropPhase0RecordCodec.encodeRecordStream(
+        { text }, 'escaping-key', { maxRecordBytes: 1024 * 1024, stringChunkChars: 257 }
+      )) {
+        parts.push(part);
+        bytes += part.byteLength;
+        largest = Math.max(largest, part.byteLength);
+      }
+      const encoded = new Uint8Array(bytes);
+      let offset = 0;
+      for (const part of parts) { encoded.set(part, offset); offset += part.byteLength; }
+      const decoded = BackdropPhase0RecordCodec.decodeRecord(encoded, { maxRecordBytes: 1024 * 1024 });
+      const legacy = BackdropPhase0RecordCodec.encodeRecord({ text }, 'escaping-key');
+      return {
+        equal: decoded.value.text === text,
+        encodedLength: encoded.byteLength,
+        legacyLength: legacy.byteLength,
+        largestChunk: largest,
+        hasLoneHigh: decoded.value.text.charCodeAt(decoded.value.text.indexOf('isolated-high:') + 14) === 0xD800,
+        hasLoneLow: decoded.value.text.charCodeAt(decoded.value.text.indexOf('isolated-low:') + 13) === 0xDC00
+      };
+    });
+    assert.equal(result.equal, true);
+    assert.equal(result.encodedLength, result.legacyLength);
+    assert.ok(result.largestChunk <= 257 * 6);
+    assert.equal(result.hasLoneHigh, true);
+    assert.equal(result.hasLoneLow, true);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
