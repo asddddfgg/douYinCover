@@ -381,19 +381,24 @@
           created.push(name);
           try {
             for (const sourceStore of source.stores) {
+              // Decode before opening the write transaction: Blob/File decoding is async,
+              // and awaiting inside an IndexedDB transaction would let it auto-commit.
+              const decoded = [];
+              for (const record of sourceStore.records) {
+                decoded.push({ key: await decodeValue(record.key), value: await decodeValue(record.value) });
+              }
               const tx = db.transaction(sourceStore.name, 'readwrite');
               const store = tx.objectStore(sourceStore.name);
-              for (const record of sourceStore.records) {
-                const value = await decodeValue(record.value);
-                const key = await decodeValue(record.key);
-                if (store.keyPath === null) store.put(value, key);
-                else store.put(value);
-              }
-              await new Promise((resolve, reject) => {
+              const txDone = new Promise((resolve, reject) => {
                 tx.oncomplete = resolve;
                 tx.onerror = () => reject(tx.error || new Error('隔离恢复事务失败'));
                 tx.onabort = () => reject(tx.error || new Error('隔离恢复事务中止'));
               });
+              for (const record of decoded) {
+                if (store.keyPath === null) store.put(record.value, record.key);
+                else store.put(record.value);
+              }
+              await txDone;
             }
             const expectedStores = source.stores.map(item => item.name).sort();
             const actualStores = Array.from(db.objectStoreNames).sort();
@@ -403,6 +408,11 @@
             for (const sourceStore of source.stores) {
               const tx = db.transaction(sourceStore.name, 'readonly');
               const objectStore = tx.objectStore(sourceStore.name);
+              const txDone = new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error || new Error('恢复核验事务失败'));
+                tx.onabort = () => reject(tx.error || new Error('恢复核验事务中止'));
+              });
               const [keys, values] = await Promise.all([
                 requestResult(objectStore.getAllKeys()), requestResult(objectStore.getAll())
               ]);
@@ -416,11 +426,7 @@
                   throw new Error('恢复后记录内容/哈希不一致：' + name + '/' + sourceStore.name);
                 }
               }
-              await new Promise((resolve, reject) => {
-                tx.oncomplete = resolve;
-                tx.onerror = () => reject(tx.error || new Error('恢复核验事务失败'));
-                tx.onabort = () => reject(tx.error || new Error('恢复核验事务中止'));
-              });
+              await txDone;
               const liveIndexes = Array.from(objectStore.indexNames).sort();
               const expectedIndexes = sourceStore.indexes.map(index => index.name).sort();
               if (JSON.stringify(liveIndexes) !== JSON.stringify(expectedIndexes)) {
