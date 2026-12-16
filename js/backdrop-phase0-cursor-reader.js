@@ -18,7 +18,7 @@
   }
   function estimateValueBytes(value, seen = new WeakSet()) {
     if (value === null || value === undefined) return 4;
-    if (typeof value === 'string') return new TextEncoder().encode(value).byteLength + 2;
+    if (typeof value === 'string') return utf8ByteLength(value) + 2;
     if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return 16;
     if (typeof value !== 'object') throw new Error('不支持的IndexedDB记录值类型：' + typeof value);
     if (seen.has(value)) return 0;
@@ -52,6 +52,86 @@
     }
   }
 
+  function valueKind(value) {
+    if (value === null) return 'null';
+    if (value === undefined) return 'undefined';
+    if (typeof value === 'string') return 'string';
+    if (typeof value !== 'object') return typeof value;
+    if (isFileSystemHandle(value)) return value.kind === 'directory' ? 'FileSystemDirectoryHandle' : 'FileSystemFileHandle';
+    if (typeof File !== 'undefined' && value instanceof File) return 'File';
+    if (value instanceof Blob) return 'Blob';
+    if (value instanceof ArrayBuffer) return 'ArrayBuffer';
+    if (ArrayBuffer.isView(value)) return value instanceof DataView ? 'DataView' : value.constructor.name;
+    if (value instanceof Date) return 'Date';
+    if (value instanceof Map) return 'Map';
+    if (value instanceof Set) return 'Set';
+    if (Array.isArray(value)) return 'Array';
+    return 'Object';
+  }
+
+  function utf8ByteLength(value) {
+    let bytes = 0;
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code < 0x80) bytes += 1;
+      else if (code < 0x800) bytes += 2;
+      else if (code >= 0xD800 && code <= 0xDBFF && i + 1 < value.length &&
+          value.charCodeAt(i + 1) >= 0xDC00 && value.charCodeAt(i + 1) <= 0xDFFF) {
+        bytes += 4; i++;
+      } else bytes += 3;
+    }
+    return bytes;
+  }
+
+  // Reports only value categories and byte estimates. Never returns property names,
+  // string contents, Blob contents, filenames, or primary-key values.
+  function summarizeValueShape(root, maxKinds = 8) {
+    const totals = new Map(), seen = new WeakSet();
+    const stack = [{ value: root, depth: 0 }];
+    let visited = 0, truncated = false;
+    while (stack.length) {
+      const item = stack.pop(), value = item.value;
+      if (++visited > 100000 || item.depth > 32) { truncated = true; continue; }
+      if (value && typeof value === 'object') {
+        if (seen.has(value)) continue;
+        seen.add(value);
+      }
+      const kind = valueKind(value);
+      let bytes = 0, leaf = true;
+      if (typeof value === 'string') bytes = utf8ByteLength(value);
+      else if (value instanceof Blob) bytes = value.size;
+      else if (value instanceof ArrayBuffer) bytes = value.byteLength;
+      else if (ArrayBuffer.isView(value)) bytes = value.byteLength;
+      else if (value instanceof Date || isFileSystemHandle(value) || value === null || typeof value !== 'object') bytes = 0;
+      else {
+        leaf = false;
+        if (value instanceof Map) {
+          for (const [key, entry] of value) { stack.push({ value: key, depth: item.depth + 1 }); stack.push({ value: entry, depth: item.depth + 1 }); }
+        } else if (value instanceof Set || Array.isArray(value)) {
+          for (const entry of value) stack.push({ value: entry, depth: item.depth + 1 });
+        } else {
+          const prototype = Object.getPrototypeOf(value);
+          if (prototype === Object.prototype || prototype === null) {
+            for (const entry of Object.values(value)) stack.push({ value: entry, depth: item.depth + 1 });
+          } else {
+            leaf = true;
+          }
+        }
+      }
+      if (leaf) {
+        const current = totals.get(kind) || { kind, count: 0, estimatedBytes: 0 };
+        current.count++;
+        current.estimatedBytes += bytes;
+        totals.set(kind, current);
+      }
+    }
+    return {
+      rootKind: valueKind(root),
+      components: Array.from(totals.values()).sort((a, b) => b.estimatedBytes - a.estimatedBytes).slice(0, maxKinds),
+      truncated
+    };
+  }
+
   function keyKind(key) {
     if (Array.isArray(key)) return 'array';
     if (key instanceof Date) return 'date';
@@ -81,7 +161,7 @@
           const estimatedBytes = estimateValueBytes(cursor.value) + estimateValueBytes(cursor.primaryKey);
           scanned++;
           if (estimatedBytes > maxRecordBytes) oversizedCount++;
-          largest.push({ estimatedBytes, keyType: keyKind(cursor.primaryKey) });
+          largest.push({ estimatedBytes, keyType: keyKind(cursor.primaryKey), valueShape: summarizeValueShape(cursor.value) });
           largest.sort((a, b) => b.estimatedBytes - a.estimatedBytes);
           if (largest.length > maxResults) largest.length = maxResults;
           cursor.continue();

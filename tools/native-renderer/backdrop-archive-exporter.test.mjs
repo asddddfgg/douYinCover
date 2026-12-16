@@ -14,7 +14,8 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
       const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
       await new Promise((resolve, reject) => {
         const tx = db.transaction('assets', 'readwrite');
-        tx.objectStore('assets').put({ blob: new Blob([new Uint8Array(17 * 1024 * 1024)]), secret: 'must-not-be-returned' }, 'asset-key');
+        tx.objectStore('assets').put({ blob: new Blob([new Uint8Array(17 * 1024 * 1024)]), secret: 'must-not-be-returned' }, 'a-blob-key');
+      tx.objectStore('assets').put({ data: 'x'.repeat(18 * 1024 * 1024), secret: 'also-must-not-be-returned' }, 'b-string-key');
         tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       });
       db.close();
@@ -25,10 +26,14 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
       return { diagnostic, batchError };
     }, dbName);
     const diagnosticResult = result.diagnostic;
-    assert.equal(diagnosticResult.scanned, 1);
-    assert.equal(diagnosticResult.oversizedCount, 1);
+    assert.equal(diagnosticResult.scanned, 2);
+    assert.equal(diagnosticResult.oversizedCount, 2);
     assert.equal(diagnosticResult.largest[0].keyType, 'string');
     assert.ok(diagnosticResult.largest[0].estimatedBytes > 16 * 1024 * 1024);
+    assert.equal(diagnosticResult.largest[0].valueShape.rootKind, 'Object');
+    assert.ok(diagnosticResult.largest[0].valueShape.components.some(item => item.kind === 'string' && item.estimatedBytes >= 18 * 1024 * 1024));
+    assert.ok(diagnosticResult.largest[1].valueShape.components.some(item => item.kind === 'Blob' && item.estimatedBytes === 17 * 1024 * 1024));
+    assert.equal(JSON.stringify(diagnosticResult).includes('also-must-not-be-returned'), false);
     assert.equal(JSON.stringify(diagnosticResult).includes('must-not-be-returned'), false);
     assert.match(result.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
