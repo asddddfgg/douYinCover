@@ -86,7 +86,7 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
     assert.deepEqual(result.hasMore, [true, true, false]);
     assert.deepEqual(result.indexes, [0, 1, 2, 3, 4, 5]);
     assert.deepEqual(result.types, ['number', 'date', 'string', 'binary', 'array', 'array']);
-    assert.match(result.oversizedError, /超过16MiB安全上限/);
+    assert.match(result.oversizedError, /超过配置的单条安全上限/);
   } finally {
     await browser.close();
     await rm(tempRoot, { recursive: true, force: true });
