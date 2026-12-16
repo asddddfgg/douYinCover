@@ -403,6 +403,11 @@
         const composition = ['根类型：' + shape.rootKind]
           .concat((shape.components || []).map(part => part.kind + ' × ' + part.count + '（约 ' + part.estimatedBytes.toLocaleString() + ' 字节）'));
         if (shape.truncated) composition.push('诊断达到安全扫描上限，组成不完整');
+        if (shape.stringSizes && shape.stringSizes.count) {
+          const sizes = shape.stringSizes.largestUtf8Bytes || [];
+          composition.push('字符串长度（仅UTF-8字节，不含内容/字段名）：共 ' + shape.stringSizes.count + ' 个；合计约 ' + shape.stringSizes.totalUtf8Bytes.toLocaleString() + ' 字节');
+          composition.push('最大字符串匿名排序：' + sizes.map((bytes, index) => '#' + (index + 1) + ' ' + bytes.toLocaleString() + ' 字节').join('；') + (shape.stringSizes.count > sizes.length ? '；仅显示最大的 ' + sizes.length + ' 个' : ''));
+        }
         row.append(el('td', { style: 'padding:7px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;white-space:pre-wrap;' }, composition.join('；')));
         table.append(row);
       }

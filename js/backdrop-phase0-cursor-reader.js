@@ -88,7 +88,8 @@
   function summarizeValueShape(root, maxKinds = 8) {
     const totals = new Map(), seen = new WeakSet();
     const stack = [{ value: root, depth: 0 }];
-    let visited = 0, truncated = false;
+    let visited = 0, truncated = false, stringCount = 0, totalStringUtf8Bytes = 0;
+    const largestStringUtf8Bytes = [];
     const queue = (value, depth) => {
       if (visited + stack.length >= 100000) { truncated = true; return false; }
       stack.push({ value, depth });
@@ -103,7 +104,16 @@
       }
       const kind = valueKind(value);
       let bytes = 0, leaf = true;
-      if (typeof value === 'string') bytes = utf8ByteLength(value);
+      if (typeof value === 'string') {
+        bytes = utf8ByteLength(value);
+        stringCount++;
+        totalStringUtf8Bytes += bytes;
+        if (largestStringUtf8Bytes.length < 8 || bytes > largestStringUtf8Bytes[largestStringUtf8Bytes.length - 1]) {
+          largestStringUtf8Bytes.push(bytes);
+          largestStringUtf8Bytes.sort((a, b) => b - a);
+          if (largestStringUtf8Bytes.length > 8) largestStringUtf8Bytes.length = 8;
+        }
+      }
       else if (value instanceof Blob) bytes = value.size;
       else if (value instanceof ArrayBuffer) bytes = value.byteLength;
       else if (ArrayBuffer.isView(value)) bytes = value.byteLength;
@@ -135,7 +145,8 @@
     return {
       rootKind: valueKind(root),
       components: Array.from(totals.values()).sort((a, b) => b.estimatedBytes - a.estimatedBytes).slice(0, maxKinds),
-      truncated
+      truncated,
+      stringSizes: { count: stringCount, totalUtf8Bytes: totalStringUtf8Bytes, largestUtf8Bytes: largestStringUtf8Bytes }
     };
   }
 
