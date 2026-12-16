@@ -15,7 +15,7 @@ let seen=0;const parsed=await BackdropPhase0ArchiveFrames.createReader(stream(by
 let trailing=false;try{const b=new Uint8Array(bytes.length+1);b.set(bytes);await BackdropPhase0ArchiveFrames.createReader(stream(b)).read();}catch(e){trailing=/尾随|额外/.test(e.message);}
 let truncated=false;try{await BackdropPhase0ArchiveFrames.createReader(stream(bytes.slice(0,-7))).read();}catch(e){truncated=/截断|结束/.test(e.message);}
 let tampered=false;try{const b=bytes.slice();b[b.length-20]^=255;await BackdropPhase0ArchiveFrames.createReader(stream(b)).read();}catch(e){tampered=true;}
-let wrongCount=false;try{const bad={...footer,endCounts:[{databaseName:'db',storeName:'store',count:1}]};BackdropPhase0ArchiveFrames.createWriter(sink,h).finish(bad);}catch(e){wrongCount=true;}
+let wrongCount=false;try{const bad={...footer,endCounts:[{databaseName:'db',storeName:'store',count:1}]};await BackdropPhase0ArchiveFrames.createWriter(sink,h).finish(bad);}catch(e){wrongCount=true;}
 return{seen,chunks:parsed.chunkCount,records:parsed.totalRecords,trailing,truncated,tampered,wrongCount};});
 assert.equal(out.seen,1);assert.equal(out.chunks,1);assert.equal(out.records,2);assert.equal(out.trailing,true);assert.equal(out.truncated,true);assert.equal(out.tampered,true);assert.equal(out.wrongCount,true);
 }finally{await browser.close();await rm(root,{recursive:true,force:true});}});
