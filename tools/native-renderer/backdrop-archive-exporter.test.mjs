@@ -134,3 +134,166 @@ test('archive exporter streams bounded IndexedDB batches into framed archive and
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('archive exporter writes, closes, reopens and verifies bytes on a real disk file', { timeout: 60000 }, async () => {
+  const { open, readFile, stat, rm } = await import('node:fs/promises');
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-disk-'));
+  const html = path.join(root, 'disk-roundtrip.html');
+  const archivePath = path.join(root, 'roundtrip.dycbak');
+  const browser = await chromium.launch({ headless: true });
+  let handle;
+  const dbName = 'phase0-disk-' + Date.now();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-exporter.js'
+    ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+
+    handle = await open(archivePath, 'w');
+    await page.exposeFunction('__phase0DiskWrite', async bytes => {
+      await handle.write(Buffer.from(bytes));
+    });
+    await page.exposeFunction('__phase0DiskClose', async () => {
+      await handle.sync();
+      await handle.close();
+      handle = null;
+    });
+    await page.exposeFunction('__phase0DiskAbort', async () => {
+      if (handle) { await handle.close(); handle = null; }
+    });
+
+    const result = await page.evaluate(async name => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('records', 'readwrite');
+        for (let id = 0; id < 149; id++) tx.objectStore('records').put({
+          id, title: 'disk-record-' + id, bytes: new Uint8Array([id & 255, 17, 29])
+        });
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+
+      const sink = {
+        async write(bytes) { await globalThis.__phase0DiskWrite(Array.from(bytes)); },
+        async close() { await globalThis.__phase0DiskClose(); },
+        async abort() { await globalThis.__phase0DiskAbort(); }
+      };
+      const exported = await BackdropPhase0ArchiveExporter.exportTo(sink);
+      return exported;
+    }, dbName);
+
+    const info = await stat(archivePath);
+    assert.ok(info.size > 0, 'successful archive must not be empty');
+    assert.ok(info.size > 8, 'successful archive must contain framed bytes');
+    const diskBytes = await readFile(archivePath);
+    const verified = await page.evaluate(async bytes => {
+      const input = new Uint8Array(bytes);
+      const stream = new ReadableStream({
+        start(controller) { controller.enqueue(input); controller.close(); }
+      });
+      let decoded = 0;
+      const result = await BackdropPhase0ArchiveFrames.createReader(stream).read(async chunk => {
+        let offset = 0;
+        const view = new DataView(chunk.payload.buffer, chunk.payload.byteOffset, chunk.payload.byteLength);
+        while (offset < chunk.payload.byteLength) {
+          const length = view.getUint32(offset, false); offset += 4;
+          BackdropPhase0RecordCodec.decodeRecord(chunk.payload.subarray(offset, offset + length));
+          offset += length;
+          decoded++;
+        }
+      });
+      return { records: result.totalRecords, chunks: result.chunkCount, decoded };
+    }, Array.from(diskBytes));
+
+    assert.equal(result.totalRecords, 149);
+    assert.equal(verified.records, 149);
+    assert.equal(verified.decoded, 149);
+    assert.ok(verified.chunks > 0);
+  } finally {
+    if (handle) await handle.close();
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('archive exporter records the exact failing phase and closes a diagnosable partial archive', { timeout: 60000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-failure-'));
+  const html = path.join(root, 'failure.html');
+  const archivePath = path.join(root, 'partial.dycbak');
+  const browser = await chromium.launch({ headless: true });
+  let handle;
+  const dbName = 'phase0-failure-' + Date.now();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-exporter.js'
+    ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    handle = await open(archivePath, 'w');
+    await page.exposeFunction('__phase0FailureWrite', async bytes => { await handle.write(Buffer.from(bytes)); });
+    await page.exposeFunction('__phase0FailureClose', async () => { await handle.sync(); await handle.close(); handle = null; });
+    await page.exposeFunction('__phase0FailureAbort', async () => { if (handle) { await handle.close(); handle = null; } });
+    const outcome = await page.evaluate(async name => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('records', 'readwrite');
+        tx.objectStore('records').put({ id: 1, value: 'force failure after archive header' });
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      const sink = {
+        async write(bytes) { await globalThis.__phase0FailureWrite(Array.from(bytes)); },
+        async close() { await globalThis.__phase0FailureClose(); },
+        async abort() { await globalThis.__phase0FailureAbort(); }
+      };
+      try {
+        await BackdropPhase0ArchiveExporter.exportTo(sink, {
+          onProgress(progress) {
+            if (progress.stage === '编码记录') throw new Error('injected encoder-stage failure');
+          }
+        });
+        return { succeeded: true };
+      } catch (error) {
+        return { succeeded: false, phase: error.phase, message: error.message };
+      }
+    }, dbName);
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.phase, '编码记录');
+    assert.match(outcome.message, /injected encoder-stage failure/);
+    const info = await stat(archivePath);
+    assert.ok(info.size > 0, 'failure after header must leave diagnosable non-empty bytes');
+    const bytes = await readFile(archivePath);
+    const validation = await page.evaluate(async input => {
+      const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(input)); controller.close(); } });
+      try { await BackdropPhase0ArchiveFrames.createReader(stream).read(); return 'unexpected-pass'; }
+      catch (error) { return error.message; }
+    }, Array.from(bytes));
+    assert.match(validation, /截断|意外结束/);
+  } finally {
+    if (handle) await handle.close();
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
