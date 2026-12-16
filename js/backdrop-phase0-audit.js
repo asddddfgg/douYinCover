@@ -41,10 +41,8 @@
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
   const backupButton = button('生成分块备份文件', beginBackup, true);
-  const verifyButton = button('验证功能暂不可用（等待流式归档）', () => {});
-  const restoreButton = button('隔离恢复暂不可用（等待流式归档）', () => {}, true);
-  verifyButton.disabled = true;
-  restoreButton.disabled = true;
+  const verifyButton = button('验证归档文件', () => chooseArchive('verify'));
+  const restoreButton = button('隔离恢复演练', () => chooseArchive('restore'), true);
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
   actions.append(scanButton, backupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
@@ -58,8 +56,8 @@
     state.busy = value;
     scanButton.disabled = value;
     backupButton.disabled = value;
-    verifyButton.disabled = true;
-    restoreButton.disabled = true;
+    verifyButton.disabled = value;
+    restoreButton.disabled = value;
     scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
   }
 
@@ -136,6 +134,63 @@
       setBusy(false);
       backupButton.focus();
     });
+  }
+
+  function chooseArchive(mode) {
+    if (state.busy) return;
+    const picker = el('input', { type: 'file', accept: '.dycbak,application/octet-stream', style: 'display:none;' });
+    document.body.append(picker);
+    picker.addEventListener('change', async () => {
+      const file = picker.files && picker.files[0];
+      picker.remove();
+      if (!file) return;
+      setBusy(true);
+      freezeBackground(true);
+      closeButton.disabled = true;
+      status.tabIndex = -1;
+      status.focus();
+      try {
+        if (mode === 'verify') {
+          status.textContent = '正在流式读取并验证归档；不会将整个文件载入内存。';
+          const result = await globalThis.BackdropPhase0ArchiveRestore.verify(file, {
+            onProgress(progress) {
+              status.textContent = '正在验证 ' + progress.databaseName + ' / ' + progress.storeName +
+                '；已解码 ' + progress.records + ' 条记录。';
+            }
+          });
+          status.textContent = '归档完整性验证通过。数据库 ' + result.databaseCount +
+            ' 个，对象仓库 ' + result.storeCount + ' 个，记录 ' + result.recordCount +
+            ' 条，数据块 ' + result.chunkCount + ' 个。已检查帧顺序、每块SHA-256、链式摘要、首末主键、记录编码及Footer计数。未修改任何数据库。';
+        } else {
+          status.textContent = '正在准备隔离恢复；原数据库和原localStorage不会被覆盖。';
+          const result = await globalThis.BackdropPhase0ArchiveRestore.restore(file, {
+            confirm(header) {
+              return window.confirm('归档Header已通过初步检查。即将创建全新的隔离数据库，不覆盖原数据库、不恢复或修改原localStorage。所有数据会逐块验证后写入，并逐条回读核对。若中途失败，已创建的隔离数据库会保留并标记为不完整，不自动删除。归档包含 ' +
+                header.databases.length + ' 个数据库。继续？');
+            },
+            onProgress(progress) {
+              status.textContent = '正在隔离恢复 ' + progress.databaseName + ' / ' + progress.storeName +
+                '；已写入并逐条回读核验 ' + progress.records + ' 条记录。';
+            }
+          });
+          status.textContent = '隔离恢复演练通过。原数据库和原localStorage未修改。恢复并逐条回读核验 ' +
+            result.recordCount + ' 条记录；隔离数据库 ' + result.databases.length + ' 个。\n' +
+            result.databases.map(item => item.sourceName + ' → ' + item.name).join('\n');
+        }
+      } catch (error) {
+        const incomplete = error && Array.isArray(error.restoreDatabases) ? error.restoreDatabases : [];
+        status.textContent = (error && error.name === 'AbortError' ? '已取消隔离恢复。' :
+          (mode === 'verify' ? '归档验证失败：' : '隔离恢复失败，未报告成功：') +
+          (error && error.message ? error.message : String(error))) +
+          (incomplete.length ? '\n已创建但不完整的隔离数据库（保留现场，不自动删除）：\n' +
+            incomplete.map(item => item.sourceName + ' → ' + item.name).join('\n') : '');
+      } finally {
+        closeButton.disabled = false;
+        freezeBackground(false);
+        setBusy(false);
+      }
+    }, { once: true });
+    picker.click();
   }
 
   function requestResult(request) {

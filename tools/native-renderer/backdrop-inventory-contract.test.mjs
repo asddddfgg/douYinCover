@@ -30,15 +30,25 @@ test('scan retains only inventory metadata, never record arrays', () => {
   assert.doesNotMatch(scan, /getAll\s*\(|getAllKeys\s*\(|(?:store|db)\.(?:values|keys)\b/);
 });
 
-test('legacy whole-file JSON backup stays removed while the streamed archive is the only enabled backup path', () => {
+test('streamed backup, verification and isolated restore are the only enabled archive paths', () => {
   assert.match(source, /button\('生成分块备份文件',\s*beginBackup/);
-  assert.match(source, /backupButton\.disabled\s*=\s*value/);
-  assert.match(source, /verifyButton\.disabled\s*=\s*true/);
-  assert.match(source, /restoreButton\.disabled\s*=\s*true/);
-  assert.match(source, /验证功能暂不可用（等待流式归档）/);
-  assert.match(source, /隔离恢复暂不可用（等待流式归档）/);
+  assert.match(source, /button\('验证归档文件',\s*\(\)\s*=>\s*chooseArchive\('verify'\)\)/);
+  assert.match(source, /button\('隔离恢复演练',\s*\(\)\s*=>\s*chooseArchive\('restore'\)\)/);
+  assert.match(source, /verifyButton\.disabled\s*=\s*value/);
+  assert.match(source, /restoreButton\.disabled\s*=\s*value/);
+  assert.match(source, /BackdropPhase0ArchiveRestore\.verify\(file/);
+  assert.match(source, /BackdropPhase0ArchiveRestore\.restore\(file/);
   assert.doesNotMatch(source, /async function createBackup\s*\(/);
   assert.doesNotMatch(source, /完整备份暂不可用（等待分块归档）/);
+  assert.doesNotMatch(source, /验证功能暂不可用（等待流式归档）/);
+  assert.doesNotMatch(source, /隔离恢复暂不可用（等待流式归档）/);
+});
+
+test('archive verification and restore never load a whole archive or materialize whole stores', () => {
+  const restore = section('function chooseArchive(mode)', 'function requestResult(request)');
+  assert.match(restore, /BackdropPhase0ArchiveRestore\.verify\(file/);
+  assert.match(restore, /BackdropPhase0ArchiveRestore\.restore\(file/);
+  assert.doesNotMatch(restore, /file\.text\s*\(|JSON\.parse\s*\(|getAll\s*\(|getAllKeys\s*\(/);
 });
 
 test('streamed backup requests a native file handle synchronously and never falls back to a whole-file Blob', () => {

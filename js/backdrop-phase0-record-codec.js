@@ -108,13 +108,39 @@
     return bytes;
   }
 
+  function assertJsonBudget(root, maxNodes, maxDepth) {
+    const stack = [{ value: root, depth: 0 }];
+    let visited = 0;
+    while (stack.length) {
+      const current = stack.pop();
+      if (current.depth > maxDepth) throw new Error('归档记录JSON嵌套深度超过安全上限。');
+      if (++visited > maxNodes) throw new Error('归档记录JSON节点数量超过安全上限。');
+      const value = current.value;
+      if (value && typeof value === 'object') {
+        for (const key of Object.keys(value)) stack.push({ value: value[key], depth: current.depth + 1 });
+      }
+    }
+  }
+
   function decodeRecord(bytes, options = {}) {
     const maxRecordBytes = options.maxRecordBytes ?? 16 * 1024 * 1024;
     if (!(bytes instanceof Uint8Array)) throw new TypeError('decodeRecord需要Uint8Array。');
     if (bytes.byteLength > maxRecordBytes) throw new Error('归档记录字节数超过安全上限。');
     const parsed = JSON.parse(decoder.decode(bytes));
+    const maxNodes = options.maxNodes ?? 100000;
+    const maxDepth = options.maxDepth ?? 256;
+    if (!Number.isSafeInteger(maxNodes) || maxNodes < 1 || !Number.isSafeInteger(maxDepth) || maxDepth < 1) throw new RangeError('归档记录解码资源限制无效。');
+    assertJsonBudget(parsed, maxNodes, maxDepth);
     if (parsed.format !== 'douyin-backdrop-record' || parsed.version !== VERSION ||
-        !Array.isArray(parsed.nodes) || !Array.isArray(parsed.root)) throw new Error('记录编码格式或版本不受支持。');
+        !Array.isArray(parsed.nodes) || !Array.isArray(parsed.root) || parsed.nodes.length > maxNodes) throw new Error('记录编码格式、版本或节点数量不受支持。');
+    let decodedBinaryBytes = 0;
+    function decodeBase64(value) {
+      if (typeof value !== 'string' || value.length > Math.ceil(maxRecordBytes * 4 / 3) + 8 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) throw new Error('归档二进制Base64字段无效或超过上限。');
+      const result = base64ToBytes(value);
+      decodedBinaryBytes += result.byteLength;
+      if (decodedBinaryBytes > maxRecordBytes) throw new Error('单条记录解码后的二进制总量超过安全上限。');
+      return result;
+    }
     const shells = new Array(parsed.nodes.length);
     for (let i = 0; i < parsed.nodes.length; i++) {
       const node = parsed.nodes[i];
@@ -122,16 +148,18 @@
       switch (node.type) {
         case 'Date': shells[i] = node.data === null ? new Date(NaN) : new Date(node.data); break;
         case 'File': {
-          const b = base64ToBytes(node.data.bytes);
+          const b = decodeBase64(node.data.bytes);
           shells[i] = new File([b], node.data.name, { type: node.data.mime, lastModified: node.data.lastModified });
           break;
         }
         case 'Blob': shells[i] = new Blob([base64ToBytes(node.data.bytes)], { type: node.data.mime }); break;
-        case 'ArrayBuffer': shells[i] = base64ToBytes(node.data).buffer; break;
+        case 'ArrayBuffer': shells[i] = decodeBase64(node.data).buffer; break;
         case 'DataView': shells[i] = null; break;
         case 'Map': shells[i] = new Map(); break;
         case 'Set': shells[i] = new Set(); break;
-        case 'Array': shells[i] = new Array(node.data.length); break;
+        case 'Array':
+          if (!node.data || !Number.isSafeInteger(node.data.length) || node.data.length < 0 || node.data.length > maxNodes || !Array.isArray(node.data.values) || node.data.values.length !== node.data.length || !Array.isArray(node.data.props)) throw new Error('归档数组长度或结构超过安全上限。');
+          shells[i] = new Array(node.data.length); break;
         case 'Object': shells[i] = {}; break;
         case 'NullObject': shells[i] = Object.create(null); break;
         default:
