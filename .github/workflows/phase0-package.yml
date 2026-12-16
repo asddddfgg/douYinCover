@@ -22,6 +22,7 @@ on:
       - "tools/native-renderer/backdrop-inventory-contract.test.mjs"
       - "tools/native-renderer/backdrop-cursor-pagination.test.mjs"
       - "底衬开发雷区.md"
+      - "底衬系统重构总纲.md"
       - "改前必看.md"
       - ".github/workflows/phase0-package.yml"
 
