@@ -40,7 +40,10 @@
   const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
-  const backupButton = button('生成完整备份', createBackup);
+  const backupButton = button('完整备份暂不可用（等待分块归档）', () => {
+    status.textContent = '为避免全量读取造成内存风险，旧整包备份已停用。分块归档实现并通过验证前，不提供备份下载。原数据库未修改。';
+  });
+  backupButton.disabled = true;
   const verifyButton = button('验证备份文件', verifyBackup);
   const restoreButton = button('隔离恢复演练', restoreBackup, true);
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
@@ -55,7 +58,7 @@
   function setBusy(value) {
     state.busy = value;
     scanButton.disabled = value;
-    backupButton.disabled = value;
+    backupButton.disabled = true;
     verifyButton.disabled = value;
     restoreButton.disabled = value;
     scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
@@ -102,9 +105,9 @@
         tx.onerror = () => reject(tx.error || new Error('读取事务失败'));
         tx.onabort = () => reject(tx.error || new Error('读取事务中止'));
       });
-      // Queue every request before awaiting: one readonly transaction gives a
-      // consistent snapshot across all stores within this database.
-      const pending = storeNames.map(async storeName => {
+      // Inventory is metadata-only: queue count requests synchronously and never
+      // materialize record values or primary-key arrays during a scan.
+      const pending = storeNames.map(storeName => {
         const store = tx.objectStore(storeName);
         const metadata = {
           name: storeName,
@@ -115,24 +118,17 @@
             return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
           })
         };
-        const count = await requestResult(store.count());
-        // Fail closed before getAll() can duplicate an unexpectedly huge store in memory.
-        if (count > 2000) throw new Error('对象仓库记录超过阶段0安全上限（2000条）：' + db.name + '/' + storeName + '；请先采用分包/流式备份方案。');
-        const keysRequest = store.getAllKeys();
-        const valuesRequest = store.getAll();
-        const [keys, values] = await Promise.all([requestResult(keysRequest), requestResult(valuesRequest)]);
-        return { ...metadata, count: values.length, keys, values };
+        return { metadata, countRequest: store.count() };
       });
       let stores;
       try {
-        stores = await Promise.all(pending);
+        const counts = await Promise.all(pending.map(item => requestResult(item.countRequest)));
         await txDone;
+        stores = pending.map((item, index) => ({ ...item.metadata, count: counts[index] }));
       } catch (error) {
         try { tx.abort(); } catch (_) {}
         throw error;
       }
-      const totalRecords = stores.reduce((sum, store) => sum + store.count, 0);
-      if (totalRecords > 5000) throw new Error('数据库记录总数超过阶段0安全上限（5000条）：' + db.name);
       return { name: db.name, version: db.version, stores };
     } finally {
       db.close();
@@ -554,66 +550,4 @@
     picker.click();
   }
 
-  async function createBackup() {
-    if (state.busy) return;
-    if (!state.inventory || !state.databases.length) {
-      status.textContent = '请先完成只读盘点；若数据库数量为0，也必须先确认这确实是空环境。';
-      return;
-    }
-    if (!window.confirm('即将读取并打包全部已发现IndexedDB数据库的记录，以及白名单中的少量localStorage键值。文件可能包含你的作品、图片和个人内容。只保存在本机，不会上传。继续吗？')) return;
-    setBusy(true);
-    try {
-      const databases = [];
-      const budget = { binaryBytes: 0 };
-      for (const db of state.databases) {
-        const encodedStores = [];
-        for (const store of db.stores) {
-          const records = [];
-          for (let i = 0; i < store.values.length; i++) {
-            const key = await encodeValue(store.keys[i], new WeakSet(), budget);
-            const value = await encodeValue(store.values[i], new WeakSet(), budget);
-            records.push({ key, value, sha256: await sha256({ key, value }) });
-          }
-          encodedStores.push({
-            name: store.name, keyPath: store.keyPath, autoIncrement: store.autoIncrement,
-            indexes: store.indexes, records
-          });
-        }
-        databases.push({ name: db.name, version: db.version, stores: encodedStores });
-      }
-      const localStorageValues = {};
-      for (const key of LOCAL_STORAGE_ALLOWLIST) {
-        const value = localStorage.getItem(key);
-        if (value !== null) localStorageValues[key] = value;
-      }
-      const archive = {
-        format: BACKUP_FORMAT, version: BACKUP_VERSION,
-        createdAt: new Date().toISOString(),
-        inventory: state.inventory,
-        localStorage: localStorageValues,
-        databases
-      };
-      archive.archiveSha256 = await sha256(archive);
-      const serialized = JSON.stringify(archive);
-      // Avoid creating a second oversized Blob after JSON expansion.
-      if (serialized.length > 80 * 1024 * 1024) {
-        throw new Error('备份JSON超过80MiB安全上限，已停止下载；原数据未修改。请等待分包/流式备份版本。');
-      }
-      const blob = new Blob([serialized], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = el('a', { href: url, download: 'douyin-backdrop-phase0-' +
-        new Date().toISOString().replace(/[:.]/g, '-') + '.json' });
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
-      status.textContent = '备份文件已生成并交给浏览器下载。数据库数：' + databases.length +
-        '；记录数：' + databases.reduce((sum, db) => sum + db.stores.reduce((n, store) => n + store.records.length, 0), 0) +
-        '。注意：这只是备份生成，不代表恢复验证已通过。请勿删除或清理原数据。';
-    } catch (error) {
-      status.textContent = '备份失败，未能确认完整性：' + (error && error.message ? error.message : String(error));
-    } finally {
-      setBusy(false);
-    }
-  }
 })();
