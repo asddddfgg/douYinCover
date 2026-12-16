@@ -415,11 +415,10 @@ test('filesystem directory handles are diagnosed and restored as explicit resele
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 
     const outcome = await page.evaluate(async name => {
-      const mockNativeHandle = {
-        kind: 'directory', name: 'private-export-folder',
-        queryPermission: async () => 'granted',
-        requestPermission: async () => 'granted'
-      };
+      assert.equal(typeof navigator.storage?.getDirectory, 'function', 'Chromium must expose OPFS for a real FileSystemDirectoryHandle test');
+      const opfsRoot = await navigator.storage.getDirectory();
+      const mockNativeHandle = await opfsRoot.getDirectoryHandle('private-export-folder', { create: true });
+      assert.equal(mockNativeHandle.constructor.name, 'FileSystemDirectoryHandle');
       const encodedNative = await BackdropPhase0RecordCodec.encodeRecord({
         id: 'exportDirectoryHandle', handle: mockNativeHandle, name: 'private-export-folder', savedAt: 123
       }, 'exportDirectoryHandle');
