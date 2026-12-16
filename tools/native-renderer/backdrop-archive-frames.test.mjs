@@ -14,7 +14,7 @@ const bytes=new Uint8Array(parts.reduce((n,x)=>n+x.length,0));let at=0;for(const
 let seen=0;const parsed=await BackdropPhase0ArchiveFrames.createReader(stream(bytes)).read(()=>{seen++;});
 let trailing=false;try{const b=new Uint8Array(bytes.length+1);b.set(bytes);await BackdropPhase0ArchiveFrames.createReader(stream(b)).read();}catch(e){trailing=/尾随|额外/.test(e.message);}
 let truncated=false;try{await BackdropPhase0ArchiveFrames.createReader(stream(bytes.slice(0,-7))).read();}catch(e){truncated=/截断|结束/.test(e.message);}
-let tampered=false;try{const b=bytes.slice();b[b.length-20]^=255;await BackdropPhase0ArchiveFrames.createReader(stream(b)).read();}catch(e){tampered=true;}
+let tampered=false;try{const b=bytes.slice();let pos=8;const headerLength=new DataView(b.buffer,b.byteOffset+pos+1,4).getUint32(0,false);pos+=5+headerLength;const metaLength=new DataView(b.buffer,b.byteOffset+pos+5,4).getUint32(0,false);const payloadOffset=pos+5+4+metaLength;b[payloadOffset+4]^=255;await BackdropPhase0ArchiveFrames.createReader(stream(b)).read();}catch(e){tampered=true;}
 let wrongCount=false;try{const bad={...footer,endCounts:[{databaseName:'db',storeName:'store',count:1}]};await BackdropPhase0ArchiveFrames.createWriter(sink,h).finish(bad);}catch(e){wrongCount=true;}
 return{seen,chunks:parsed.chunkCount,records:parsed.totalRecords,trailing,truncated,tampered,wrongCount};});
 assert.equal(out.seen,1);assert.equal(out.chunks,1);assert.equal(out.records,2);assert.equal(out.trailing,true);assert.equal(out.truncated,true);assert.equal(out.tampered,true);assert.equal(out.wrongCount,true);
