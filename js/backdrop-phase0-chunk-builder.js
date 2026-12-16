@@ -93,6 +93,7 @@
       databaseName, storeName,
       maxChunkBytes = DEFAULT_CHUNK_BYTES,
       maxRecordBytes = DEFAULT_RECORD_BYTES,
+      maxSegmentBytes = 256 * 1024,
       firstSequence = 0,
       previousChain = ZERO_CHAIN
     } = options;
@@ -101,6 +102,7 @@
     }
     if (!Number.isSafeInteger(maxChunkBytes) || maxChunkBytes < 1 ||
         !Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < maxChunkBytes ||
+        !Number.isSafeInteger(maxSegmentBytes) || maxSegmentBytes < 1 || maxSegmentBytes > maxChunkBytes ||
         !Number.isSafeInteger(firstSequence) || firstSequence < 0 ||
         !/^[0-9a-f]{64}$/.test(previousChain)) {
       throw new RangeError('Chunk容量、序号或前序链值无效。');
@@ -139,13 +141,115 @@
       return chunk;
     }
 
+    async function emitSegment(key, bytes, partIndex, final, totalBytes, partCount, manifestSha256) {
+      if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 || bytes.byteLength > maxSegmentBytes) {
+        throw new Error('分段载荷为空或超过单段安全上限。');
+      }
+      const payload = bytes;
+      const metadata = {
+        sequence, databaseName, storeName,
+        recordCount: final ? 1 : 0,
+        firstKey: keyDescriptor(key), lastKey: keyDescriptor(key),
+        payloadLength: payload.byteLength,
+        payloadSha256: await sha256(payload),
+        previousChain: chain,
+        recordSegment: {
+          version: 1, partIndex, partBytes: payload.byteLength,
+          partSha256: await sha256(payload),
+          manifestSha256: final ? manifestSha256 : undefined,
+          final: Boolean(final),
+          ...(final ? { totalBytes, partCount } : {})
+        }
+      };
+      const chainMaterial = encoder.encode(JSON.stringify(metadata));
+      const nextChain = await sha256(chainMaterial);
+      const chunk = Object.freeze({ header: Object.freeze({ ...metadata, chainSha256: nextChain }), payload });
+      sequence += 1;
+      chain = nextChain;
+      return chunk;
+    }
+
+    async function* pushStream(key, byteStream) {
+      if (closed) throw new Error('ChunkBuilder已结束。');
+      if (!byteStream || !(byteStream[Symbol.asyncIterator] || byteStream[Symbol.iterator])) {
+        throw new TypeError('流式记录必须提供可迭代的Uint8Array字节块。');
+      }
+      keyDescriptor(key);
+      if (hasLastKey && compareKeys(lastKey, key) >= 0) {
+        throw new Error('Chunk主键必须严格递增；检测到重复或乱序记录。');
+      }
+
+      const probe = new Uint8Array(maxSegmentBytes);
+      let probeUsed = 0, segmented = false, totalBytes = 0;
+      let segment = new Uint8Array(maxSegmentBytes), segmentUsed = 0;
+      let partIndex = 0, manifestChain = ZERO_CHAIN;
+
+      async function* emitPart(final) {
+        const bytes = segment.slice(0, segmentUsed);
+        const partSha256 = await sha256(bytes);
+        const nextManifest = await sha256(encoder.encode(JSON.stringify({
+          previous: manifestChain, partIndex, partBytes: bytes.byteLength, partSha256
+        })));
+        const chunk = await emitSegment(
+          key, bytes, partIndex, final, totalBytes, partIndex + 1, nextManifest
+        );
+        manifestChain = nextManifest;
+        partIndex += 1;
+        segmentUsed = 0;
+        yield chunk;
+      }
+
+      for await (const incoming of byteStream) {
+        if (!(incoming instanceof Uint8Array)) throw new TypeError('流式记录块必须是Uint8Array。');
+        if (!incoming.byteLength) continue;
+        totalBytes += incoming.byteLength;
+        if (totalBytes > maxRecordBytes) throw new Error('单条逻辑记录超过配置的安全上限，拒绝截断或跳过。');
+        let offset = 0;
+
+        if (!segmented) {
+          const take = Math.min(maxSegmentBytes - probeUsed, incoming.byteLength);
+          probe.set(incoming.subarray(0, take), probeUsed);
+          probeUsed += take;
+          offset += take;
+          if (offset === incoming.byteLength) continue;
+
+          // The record is now proven larger than the small-record probe.
+          // Flush preceding compact records before starting an exclusive segment run.
+          const prior = await emit();
+          if (prior) yield prior;
+          segmented = true;
+          lastKey = structuredClone(key);
+          hasLastKey = true;
+          segment.set(probe);
+          segmentUsed = probeUsed;
+          yield* emitPart(false);
+        }
+
+        while (offset < incoming.byteLength) {
+          if (segmentUsed === maxSegmentBytes) yield* emitPart(false);
+          const take = Math.min(maxSegmentBytes - segmentUsed, incoming.byteLength - offset);
+          segment.set(incoming.subarray(offset, offset + take), segmentUsed);
+          segmentUsed += take;
+          offset += take;
+        }
+      }
+
+      if (!totalBytes) throw new TypeError('编码记录流不能为空。');
+      if (!segmented) {
+        const emitted = await this.push(key, probe.slice(0, probeUsed));
+        for (const chunk of emitted) yield chunk;
+        return;
+      }
+      yield* emitPart(true);
+    }
+
     return Object.freeze({
       async push(key, encodedRecord) {
         if (closed) throw new Error('ChunkBuilder已结束。');
         if (!(encodedRecord instanceof Uint8Array) || encodedRecord.byteLength < 1) {
           throw new TypeError('编码记录必须是非空Uint8Array。');
         }
-        if (encodedRecord.byteLength > maxRecordBytes) throw new Error('单条记录超过16MiB安全上限，拒绝写入。');
+        if (encodedRecord.byteLength > maxRecordBytes) throw new Error('单条记录超过配置的安全上限，拒绝写入。');
         keyDescriptor(key);
         if (hasLastKey && compareKeys(lastKey, key) >= 0) {
           throw new Error('Chunk主键必须严格递增；检测到重复或乱序记录。');
@@ -162,6 +266,7 @@
         if (oversized) emitted.push(await emit());
         return emitted;
       },
+      pushStream,
       async finish() {
         if (closed) throw new Error('ChunkBuilder已结束。');
         closed = true;
@@ -175,7 +280,7 @@
 
   globalThis.BackdropPhase0ChunkBuilder = Object.freeze({
     create,
-    limits: Object.freeze({ maxChunkBytes: DEFAULT_CHUNK_BYTES, maxRecordBytes: DEFAULT_RECORD_BYTES }),
+    limits: Object.freeze({ maxChunkBytes: DEFAULT_CHUNK_BYTES, maxRecordBytes: DEFAULT_RECORD_BYTES, maxSegmentBytes: 256 * 1024 }),
     zeroChain: ZERO_CHAIN
   });
 })();
