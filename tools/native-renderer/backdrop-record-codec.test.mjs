@@ -183,7 +183,7 @@ test('incremental JSON escaping round-trips controls, quotes, slashes, BMP, non-
       let offset = 0;
       for (const part of parts) { encoded.set(part, offset); offset += part.byteLength; }
       const decoded = BackdropPhase0RecordCodec.decodeRecord(encoded, { maxRecordBytes: 1024 * 1024 });
-      const legacy = BackdropPhase0RecordCodec.encodeRecord({ text }, 'escaping-key');
+      const legacy = await BackdropPhase0RecordCodec.encodeRecord({ text }, 'escaping-key');
       return {
         equal: decoded.value.text === text,
         encodedLength: encoded.byteLength,
