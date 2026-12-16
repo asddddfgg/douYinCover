@@ -32,7 +32,7 @@ test('record codec round-trips structured-clone values and rejects encoded overs
         file: new File(['file-body'], 'sample.bin', { type: 'application/x-test', lastModified: 123456 }),
         map: new Map([[shared, new Set([1, 'two'])]]),
         sparse, cyclic, nullObject: Object.assign(Object.create(null), { safe: true }),
-        special: { '__proto__': 'ordinary-data', constructor: 'not-a-constructor' }
+        special: Object.assign(Object.create(null), { ['__proto__']: 'ordinary-data', constructor: 'not-a-constructor' })
       };
       const encoded = await BackdropPhase0RecordCodec.encodeRecord(source, ['key', new Date('2025-01-01T00:00:00Z')]);
       const decoded = BackdropPhase0RecordCodec.decodeRecord(encoded);
@@ -53,7 +53,7 @@ test('record codec round-trips structured-clone values and rejects encoded overs
         sparse: { length: v.sparse.length, has0: Object.hasOwn(v.sparse, 0), has1: Object.hasOwn(v.sparse, 1), has2: Object.hasOwn(v.sparse, 2), negativeZero: Object.is(v.sparse[3], -0), extra: v.sparse.extra },
         cycle: v.cyclic.self === v.cyclic && v.cyclic.shared === v.cyclic.alsoShared,
         nullPrototype: Object.getPrototypeOf(v.nullObject) === null,
-        special: v.special.constructor
+        special: v.special.constructor, protoKey: Object.hasOwn(v.special, '__proto__') && v.special.__proto__
       };
     });
     assert.equal(result.key, 'key');
@@ -75,6 +75,7 @@ test('record codec round-trips structured-clone values and rejects encoded overs
     assert.equal(result.cycle, true);
     assert.equal(result.nullPrototype, true);
     assert.equal(result.special, 'not-a-constructor');
+    assert.equal(result.protoKey, 'ordinary-data');
 
     const oversize = await page.evaluate(async () => {
       try {
