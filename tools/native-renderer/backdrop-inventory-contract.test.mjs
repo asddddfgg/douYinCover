@@ -108,11 +108,22 @@ test('Chromium click flow preserves user activation for picker and write permiss
       window.__pickerActivations = [];
       window.__writeActivations = [];
       window.__writeCount = 0;
+      window.__exportCount = 0;
+      window.__nextPickerAbort = false;
+      window.__nextWriteReject = false;
       window.showSaveFilePicker = () => {
         window.__pickerActivations.push(navigator.userActivation.isActive);
+        if (window.__nextPickerAbort) {
+          window.__nextPickerAbort = false;
+          return Promise.reject(new DOMException('picker cancelled', 'AbortError'));
+        }
         return Promise.resolve({
           createWritable() {
             window.__writeActivations.push(navigator.userActivation.isActive);
+            if (window.__nextWriteReject) {
+              window.__nextWriteReject = false;
+              return Promise.reject(new DOMException('write permission denied', 'NotAllowedError'));
+            }
             return Promise.resolve({
               async write() { window.__writeCount++; },
               async close() {},
@@ -123,6 +134,7 @@ test('Chromium click flow preserves user activation for picker and write permiss
       };
       window.BackdropPhase0ArchiveExporter = {
         async exportTo(writable) {
+          window.__exportCount++;
           await writable.write(new Uint8Array([1, 2, 3]));
           await writable.close();
           return { databaseCount: 0, storeCount: 0, totalRecords: 0, chunkCount: 0, localStorageKeys: [] };
@@ -144,6 +156,25 @@ test('Chromium click flow preserves user activation for picker and write permiss
     assert.deepEqual(afterCancel.write, []);
     assert.equal(afterCancel.writes, 0);
 
+    await page.evaluate(() => { window.__nextPickerAbort = true; });
+    await page.getByRole('button', { name: '选择分块备份保存位置' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="status"]').textContent.includes('已取消保存位置选择'));
+    await page.evaluate(() => { window.__nextWriteReject = true; });
+    await page.getByRole('button', { name: '选择分块备份保存位置' }).click();
+    await page.getByRole('button', { name: '确认并开始备份' }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: '确认并开始备份' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="status"]').textContent.includes('无法创建备份文件'));
+    const denied = await page.evaluate(() => ({
+      picker: window.__pickerActivations.slice(),
+      write: window.__writeActivations.slice(),
+      writes: window.__writeCount,
+      exports: window.__exportCount
+    }));
+    assert.deepEqual(denied.picker, [true, true, true]);
+    assert.deepEqual(denied.write, [true]);
+    assert.equal(denied.writes, 0);
+    assert.equal(denied.exports, 0);
+
     await page.getByRole('button', { name: '选择分块备份保存位置' }).click();
     await page.getByRole('button', { name: '确认并开始备份' }).waitFor({ state: 'visible' });
     await page.getByRole('button', { name: '确认并开始备份' }).click();
@@ -151,11 +182,13 @@ test('Chromium click flow preserves user activation for picker and write permiss
     const completed = await page.evaluate(() => ({
       picker: window.__pickerActivations.slice(),
       write: window.__writeActivations.slice(),
-      writes: window.__writeCount
+      writes: window.__writeCount,
+      exports: window.__exportCount
     }));
-    assert.deepEqual(completed.picker, [true, true]);
-    assert.deepEqual(completed.write, [true]);
+    assert.deepEqual(completed.picker, [true, true, true, true]);
+    assert.deepEqual(completed.write, [true, true]);
     assert.equal(completed.writes, 1);
+    assert.equal(completed.exports, 1);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
