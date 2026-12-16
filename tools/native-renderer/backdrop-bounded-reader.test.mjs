@@ -21,6 +21,7 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
       open.onupgradeneeded = () => {
         open.result.createObjectStore('records');
         open.result.createObjectStore('oversized');
+        open.result.createObjectStore('cyclic');
       };
       const db = await new Promise((resolve, reject) => {
         open.onsuccess = () => resolve(open.result);
@@ -37,6 +38,8 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
       const tx = db.transaction(['records', 'oversized'], 'readwrite');
       keys.forEach((key, index) => tx.objectStore('records').put({ index, payload: 'x'.repeat(8) }, key));
       tx.objectStore('oversized').put({ payload: 'x'.repeat(2048) }, 'too-large');
+      const cycle = { label: 'cycle' }; cycle.self = cycle;
+      tx.objectStore('cyclic').put(cycle, 'cycle');
       await new Promise((resolve, reject) => {
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
@@ -55,6 +58,8 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
         if (!batch.hasMore) break;
         afterKey = batch.nextAfterKey;
       }
+      const cyclicBatch = await BackdropPhase0CursorReader.readBatch({ databaseName: dbName, storeName: 'cyclic' });
+      const cyclicPreserved = cyclicBatch.rows[0].value.self === cyclicBatch.rows[0].value;
       let oversizedError = '';
       try {
         await BackdropPhase0CursorReader.readBatch({
@@ -87,6 +92,7 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
     assert.deepEqual(result.indexes, [0, 1, 2, 3, 4, 5]);
     assert.deepEqual(result.types, ['number', 'date', 'string', 'binary', 'array', 'array']);
     assert.match(result.oversizedError, /超过配置的单条安全上限/);
+    assert.equal(result.cyclicPreserved, true);
   } finally {
     await browser.close();
     await rm(tempRoot, { recursive: true, force: true });
