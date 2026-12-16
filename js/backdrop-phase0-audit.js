@@ -40,10 +40,7 @@
   const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
-  const backupButton = button('完整备份暂不可用（等待分块归档）', () => {
-    status.textContent = '为避免全量读取造成内存风险，旧整包备份已停用。分块归档实现并通过验证前，不提供备份下载。原数据库未修改。';
-  });
-  backupButton.disabled = true;
+  const backupButton = button('生成分块备份文件', beginBackup, true);
   const verifyButton = button('验证功能暂不可用（等待流式归档）', () => {});
   const restoreButton = button('隔离恢复暂不可用（等待流式归档）', () => {}, true);
   verifyButton.disabled = true;
@@ -60,10 +57,64 @@
   function setBusy(value) {
     state.busy = value;
     scanButton.disabled = value;
-    backupButton.disabled = true;
+    backupButton.disabled = value;
     verifyButton.disabled = true;
     restoreButton.disabled = true;
     scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
+  }
+
+  function beginBackup() {
+    if (state.busy) return;
+    if (!window.isSecureContext || typeof window.showSaveFilePicker !== 'function') {
+      status.textContent = '当前浏览器/页面不支持可靠的流式文件保存，已停止。请使用最新版Chrome或Edge直接打开原始file://项目；不会退回整包Blob下载。';
+      return;
+    }
+    if (!window.confirm('开始前请确认：已保存当前作品、关闭其他设计器标签页/窗口，并停止其他可能修改本地数据的操作。备份会包含全部可枚举IndexedDB数据库，以及三个白名单localStorage值。文件只保存在你选择的本机位置，不会上传。此备份是操作性冻结下的分批备份，不是跨库原子快照。继续？')) return;
+    let picker;
+    try {
+      // Must be invoked synchronously in this click handler before any await.
+      picker = window.showSaveFilePicker({
+        suggestedName: 'douYinCover-phase0-backup.dycbak',
+        types: [{ description: 'DouYinCover本地安全归档', accept: { 'application/octet-stream': ['.dycbak'] } }]
+      });
+    } catch (error) {
+      status.textContent = '无法打开保存文件选择器：' + (error && error.message ? error.message : String(error));
+      return;
+    }
+    setBusy(true);
+    closeButton.disabled = true;
+    status.textContent = '等待选择保存位置……';
+    Promise.resolve(picker).then(async handle => {
+      let writable = null;
+      try {
+        writable = await handle.createWritable();
+        status.textContent = '正在分批读取并写入归档；请勿关闭页面。';
+        const result = await globalThis.BackdropPhase0ArchiveExporter.exportTo(writable, {
+          onProgress(progress) {
+            status.textContent = '正在备份 ' + progress.databaseName + ' / ' + progress.storeName +
+              '：' + progress.storeRecords + '/' + progress.expected + ' 条；累计 ' +
+              progress.totalRecords + ' 条，' + progress.totalChunks + ' 个数据块。';
+          }
+        });
+        status.textContent = '备份完成并已关闭文件：数据库 ' + result.databaseCount +
+          ' 个，对象仓库 ' + result.storeCount + ' 个，记录 ' + result.totalRecords +
+          ' 条，数据块 ' + result.chunkCount + ' 个。白名单localStorage：' +
+          (result.localStorageKeys.join('、') || '无') +
+          '。一致性说明：操作性冻结下的分批备份，非跨库原子快照。';
+      } catch (error) {
+        status.textContent = '备份失败，未报告成功：' + (error && error.message ? error.message : String(error)) +
+          '。源数据库未被写入；若文件已创建，请勿将其当作有效备份。';
+      } finally {
+        closeButton.disabled = false;
+        setBusy(false);
+      }
+    }).catch(error => {
+      status.textContent = error && error.name === 'AbortError'
+        ? '已取消保存，未生成备份。'
+        : '无法创建备份文件：' + (error && error.message ? error.message : String(error));
+      closeButton.disabled = false;
+      setBusy(false);
+    });
   }
 
   function requestResult(request) {
