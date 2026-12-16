@@ -33,7 +33,6 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
     assert.match(result.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();
-    await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -531,6 +530,7 @@ test('filesystem directory handles are diagnosed and restored as explicit resele
       }, dbName);
     } catch (_) {}
     await browser.close();
+    await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
 });
