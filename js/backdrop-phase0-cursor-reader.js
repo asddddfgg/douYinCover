@@ -1,0 +1,198 @@
+/* Phase 0 bounded IndexedDB cursor reader.
+ * Reads one bounded page per transaction. No async work is performed inside
+ * an IndexedDB transaction; callers encode/hash/write only after this resolves.
+ */
+(() => {
+  'use strict';
+
+  const DEFAULT_MAX_RECORDS = 64;
+  const DEFAULT_MAX_BATCH_BYTES = 1024 * 1024;
+  const DEFAULT_MAX_RECORD_BYTES = 16 * 1024 * 1024;
+
+  function estimateValueBytes(value, seen = new WeakSet()) {
+    if (value === null || value === undefined) return 4;
+    if (typeof value === 'string') return new TextEncoder().encode(value).byteLength + 2;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return 16;
+    if (typeof value !== 'object') throw new Error('不支持的IndexedDB记录值类型：' + typeof value);
+    if (seen.has(value)) throw new Error('IndexedDB记录包含循环引用，拒绝读取。');
+    seen.add(value);
+    try {
+      if (value instanceof Blob) return value.size + 128;
+      if (value instanceof ArrayBuffer) return value.byteLength + 64;
+      if (ArrayBuffer.isView(value)) return value.byteLength + 64;
+      if (value instanceof Date) return 32;
+      if (value instanceof Map) {
+        let size = 64;
+        for (const [key, item] of value) size += estimateValueBytes(key, seen) + estimateValueBytes(item, seen);
+        return size;
+      }
+      if (value instanceof Set) {
+        let size = 64;
+        for (const item of value) size += estimateValueBytes(item, seen);
+        return size;
+      }
+      if (Array.isArray(value)) return 32 + value.reduce((sum, item) => sum + estimateValueBytes(item, seen), 0);
+      const prototype = Object.getPrototypeOf(value);
+      if (prototype !== Object.prototype && prototype !== null) {
+        throw new Error('不支持的IndexedDB记录对象：' + (value.constructor && value.constructor.name || 'unknown'));
+      }
+      let size = 64;
+      for (const [key, item] of Object.entries(value)) {
+        size += estimateValueBytes(key, seen) + estimateValueBytes(item, seen);
+      }
+      return size;
+    } finally {
+      seen.delete(value);
+    }
+  }
+
+  function openExisting(name) {
+    return new Promise((resolve, reject) => {
+      let upgradeAttempted = false;
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = event => {
+        upgradeAttempted = true;
+        try { event.target.transaction.abort(); } catch (_) {}
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (upgradeAttempted) {
+          db.close();
+          reject(new Error('数据库不存在或版本状态发生变化，拒绝创建/升级：' + name));
+          return;
+        }
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error || new Error('无法打开数据库：' + name));
+      request.onblocked = () => reject(new Error('数据库被其他页面阻塞：' + name));
+    });
+  }
+
+  function transactionDone(tx) {
+    return new Promise((resolve, reject) => {
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB只读事务失败'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB只读事务中止'));
+    });
+  }
+
+  async function inspectStore(databaseName, storeName) {
+    if (!databaseName || !storeName) throw new TypeError('databaseName和storeName不能为空。');
+    const db = await openExisting(databaseName);
+    try {
+      if (!db.objectStoreNames.contains(storeName)) throw new Error('对象仓库不存在：' + databaseName + '/' + storeName);
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const schema = {
+        databaseName: db.name,
+        databaseVersion: db.version,
+        storeName: store.name,
+        keyPath: store.keyPath,
+        autoIncrement: store.autoIncrement,
+        indexes: Array.from(store.indexNames, name => {
+          const index = store.index(name);
+          return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
+        })
+      };
+      const countRequest = store.count();
+      const count = await new Promise((resolve, reject) => {
+        countRequest.onsuccess = () => resolve(countRequest.result);
+        countRequest.onerror = () => reject(countRequest.error || new Error('读取仓库count失败'));
+      });
+      await transactionDone(tx);
+      return { ...schema, count };
+    } finally {
+      db.close();
+    }
+  }
+
+  async function readBatch(options) {
+    const {
+      databaseName, storeName, afterKey,
+      maxRecords = DEFAULT_MAX_RECORDS,
+      maxBatchBytes = DEFAULT_MAX_BATCH_BYTES,
+      maxRecordBytes = DEFAULT_MAX_RECORD_BYTES
+    } = options || {};
+    if (!databaseName || !storeName) throw new TypeError('databaseName和storeName不能为空。');
+    if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > 4096) {
+      throw new RangeError('maxRecords必须是1至4096之间的安全整数。');
+    }
+    if (!Number.isSafeInteger(maxBatchBytes) || maxBatchBytes < 1 ||
+        !Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1 || maxRecordBytes < maxBatchBytes) {
+      throw new RangeError('批次和单条记录字节上限无效。');
+    }
+
+    const db = await openExisting(databaseName);
+    try {
+      if (!db.objectStoreNames.contains(storeName)) throw new Error('对象仓库不存在：' + databaseName + '/' + storeName);
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const rows = [];
+      let estimatedBytes = 0;
+      let hasMore = false;
+      let oversizedSingleRecord = false;
+      const range = afterKey === undefined ? undefined : IDBKeyRange.lowerBound(afterKey, true);
+      const cursorRequest = store.openCursor(range);
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        if (rows.length >= maxRecords) {
+          hasMore = true;
+          return;
+        }
+        let recordBytes;
+        try {
+          recordBytes = estimateValueBytes(cursor.value) + estimateValueBytes(cursor.primaryKey);
+        } catch (error) {
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        if (recordBytes > maxRecordBytes) {
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        if (rows.length && estimatedBytes + recordBytes > maxBatchBytes) {
+          hasMore = true;
+          return;
+        }
+        if (!rows.length && recordBytes > maxBatchBytes) oversizedSingleRecord = true;
+        rows.push({
+          key: structuredClone(cursor.primaryKey),
+          value: cursor.value,
+          estimatedBytes: recordBytes
+        });
+        estimatedBytes += recordBytes;
+        cursor.continue();
+      };
+      try {
+        await transactionDone(tx);
+      } catch (error) {
+        if (tx.error) throw tx.error;
+        // A deliberate abort due to a record-size/encoding violation is reported below.
+        if (rows.length && rows.some(row => row.estimatedBytes > maxRecordBytes)) throw error;
+        throw error;
+      }
+      return {
+        databaseName, storeName,
+        rows,
+        estimatedBytes,
+        hasMore,
+        nextAfterKey: rows.length ? structuredClone(rows[rows.length - 1].key) : afterKey,
+        oversizedSingleRecord
+      };
+    } finally {
+      db.close();
+    }
+  }
+
+  globalThis.BackdropPhase0CursorReader = Object.freeze({
+    inspectStore,
+    readBatch,
+    limits: Object.freeze({
+      maxRecords: DEFAULT_MAX_RECORDS,
+      maxBatchBytes: DEFAULT_MAX_BATCH_BYTES,
+      maxRecordBytes: DEFAULT_MAX_RECORD_BYTES
+    })
+  });
+})();
