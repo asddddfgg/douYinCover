@@ -49,7 +49,31 @@ test('chunk builder bounds payloads, preserves order, supports exclusive oversiz
         const chainHash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(metadata))));
         return { header: chunk.header, rows, integrity: payloadHash === chunk.header.payloadSha256 && chainHash === chainSha256 };
       }));
+
+      const orderBuilder = BackdropPhase0ChunkBuilder.create({
+        databaseName: 'test-db', storeName: 'key-order', maxChunkBytes: 64
+      });
+      await orderBuilder.push([1, 'a'], new TextEncoder().encode('a'));
+      await orderBuilder.push([1, 'b'], new TextEncoder().encode('b'));
+      let duplicateRejected = false;
+      try { await orderBuilder.push([1, 'b'], new TextEncoder().encode('dup')); }
+      catch (error) { duplicateRejected = /严格递增/.test(error.message); }
+      let descendingRejected = false;
+      try { await orderBuilder.push([1, 'aa'], new TextEncoder().encode('back')); }
+      catch (error) { descendingRejected = /严格递增/.test(error.message); }
+      const orderTail = await orderBuilder.finish();
+      const mixedBuilder = BackdropPhase0ChunkBuilder.create({
+        databaseName: 'test-db', storeName: 'mixed-key-order', maxChunkBytes: 64
+      });
+      await mixedBuilder.push(1, new TextEncoder().encode('n'));
+      await mixedBuilder.push(new Date('2024-01-01T00:00:00.000Z'), new TextEncoder().encode('d'));
+      await mixedBuilder.push('a', new TextEncoder().encode('s'));
+      await mixedBuilder.push(new Uint8Array([1]).buffer, new TextEncoder().encode('b'));
+      await mixedBuilder.push([1], new TextEncoder().encode('a'));
+      await mixedBuilder.finish();
+
       return {
+        duplicateRejected, descendingRejected, orderTailCount: orderTail.header.recordCount,
         chunks: decoded.map(x => ({
           sequence: x.header.sequence, count: x.header.recordCount,
           payloadLength: x.header.payloadLength, first: x.header.firstKey,
@@ -76,6 +100,9 @@ test('chunk builder bounds payloads, preserves order, supports exclusive oversiz
     assert.equal(result.chunks[2].last.value, 2);
     assert.equal(result.chunks[3].first.value, 'big');
     assert.equal(result.buffered, 0);
+    assert.equal(result.duplicateRejected, true);
+    assert.equal(result.descendingRejected, true);
+    assert.equal(result.orderTailCount, 2);
     assert.ok(result.chunks.every(x => /^[0-9a-f]{64}$/.test(x.chain) && x.integrity));
   } finally {
     await browser.close();
