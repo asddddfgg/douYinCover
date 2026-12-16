@@ -63,6 +63,20 @@
     scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
   }
 
+  let frozenBackground = [];
+  function freezeBackground(active) {
+    if (active) {
+      if (frozenBackground.length) return;
+      frozenBackground = Array.from(document.body.children)
+        .filter(node => node !== panel)
+        .map(node => ({ node, inert: node.inert }));
+      for (const item of frozenBackground) item.node.inert = true;
+      return;
+    }
+    for (const item of frozenBackground) item.node.inert = item.inert;
+    frozenBackground = [];
+  }
+
   function beginBackup() {
     if (state.busy) return;
     if (!window.isSecureContext || typeof window.showSaveFilePicker !== 'function') {
@@ -82,6 +96,9 @@
       return;
     }
     setBusy(true);
+    freezeBackground(true);
+    status.tabIndex = -1;
+    status.focus();
     closeButton.disabled = true;
     status.textContent = '等待选择保存位置……';
     Promise.resolve(picker).then(async handle => {
@@ -106,14 +123,18 @@
           '。源数据库未被写入；若文件已创建，请勿将其当作有效备份。';
       } finally {
         closeButton.disabled = false;
+        freezeBackground(false);
         setBusy(false);
+        backupButton.focus();
       }
     }).catch(error => {
       status.textContent = error && error.name === 'AbortError'
         ? '已取消保存，未生成备份。'
         : '无法创建备份文件：' + (error && error.message ? error.message : String(error));
       closeButton.disabled = false;
+      freezeBackground(false);
       setBusy(false);
+      backupButton.focus();
     });
   }
 

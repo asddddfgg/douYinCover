@@ -50,5 +50,7 @@ test('streamed backup requests a native file handle synchronously and never fall
   assert.ok(handler.indexOf('window.showSaveFilePicker(') < handler.indexOf('Promise.resolve(picker)'));
   assert.match(handler, /BackdropPhase0ArchiveExporter\.exportTo/);
   assert.match(handler, /window\.isSecureContext/);
+  assert.match(handler, /freezeBackground\(true\)/);
+  assert.match(handler, /freezeBackground\(false\)/);
   assert.doesNotMatch(handler, /new Blob\s*\(/);
 });
