@@ -35,7 +35,7 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
         [1, 'nested', new Date('2025-02-03T00:00:00.000Z')],
         [2, new Uint8Array([9, 8]).buffer]
       ];
-      const tx = db.transaction(['records', 'oversized'], 'readwrite');
+      const tx = db.transaction(['records', 'oversized', 'cyclic'], 'readwrite');
       keys.forEach((key, index) => tx.objectStore('records').put({ index, payload: 'x'.repeat(8) }, key));
       tx.objectStore('oversized').put({ payload: 'x'.repeat(2048) }, 'too-large');
       const cycle = { label: 'cycle' }; cycle.self = cycle;
