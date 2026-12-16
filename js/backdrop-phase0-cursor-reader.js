@@ -12,6 +12,10 @@
   const DEFAULT_MAX_BATCH_BYTES = 1024 * 1024;
   const DEFAULT_MAX_RECORD_BYTES = 16 * 1024 * 1024;
 
+  function isFileSystemHandle(value) {
+    return !!value && typeof value === 'object' && ['directory', 'file'].includes(value.kind) && typeof value.name === 'string' &&
+      ((typeof value.queryPermission === 'function' && typeof value.requestPermission === 'function') || value.__douyinBackdropArchiveNonPortableHandleV1__ === true);
+  }
   function estimateValueBytes(value, seen = new WeakSet()) {
     if (value === null || value === undefined) return 4;
     if (typeof value === 'string') return new TextEncoder().encode(value).byteLength + 2;
@@ -24,6 +28,7 @@
       if (value instanceof ArrayBuffer) return value.byteLength + 64;
       if (ArrayBuffer.isView(value)) return value.byteLength + 64;
       if (value instanceof Date) return 32;
+      if (isFileSystemHandle(value)) return 128 + estimateValueBytes(value.kind, seen) + estimateValueBytes(value.name, seen);
       if (value instanceof Map) {
         let size = 64;
         for (const [key, item] of value) size += estimateValueBytes(key, seen) + estimateValueBytes(item, seen);
