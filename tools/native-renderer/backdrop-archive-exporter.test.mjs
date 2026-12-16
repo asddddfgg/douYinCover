@@ -120,8 +120,8 @@ test('archive exporter streams bounded IndexedDB batches into framed archive and
       return { aborted, closed, inserted, message };
     }, dbName);
     assert.equal(changed.inserted, true);
-    assert.equal(changed.aborted, false);
-    assert.equal(changed.closed, true);
+    assert.equal(changed.aborted, true);
+    assert.equal(changed.closed, false);
     assert.match(changed.message, /记录数|变化/);
   } finally {
     try {
@@ -137,10 +137,11 @@ test('archive exporter streams bounded IndexedDB batches into framed archive and
 
 
 test('archive exporter writes, closes, reopens and verifies bytes on a real disk file', { timeout: 60000 }, async () => {
-  const { open, readFile, stat, rm } = await import('node:fs/promises');
+  const { open, readFile, stat, rm, rename, unlink } = await import('node:fs/promises');
   const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-disk-'));
   const html = path.join(root, 'disk-roundtrip.html');
   const archivePath = path.join(root, 'roundtrip.dycbak');
+  const pendingPath = archivePath + '.pending';
   const browser = await chromium.launch({ headless: true });
   let handle;
   const dbName = 'phase0-disk-' + Date.now();
@@ -156,7 +157,7 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
       'backdrop-phase0-archive-exporter.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 
-    handle = await open(archivePath, 'w');
+    handle = await open(pendingPath, 'w');
     await page.exposeFunction('__phase0DiskWrite', async bytes => {
       const buffer = Buffer.from(bytes); let offset = 0; while (offset < buffer.length) { const result = await handle.write(buffer, offset); if (!result.bytesWritten) throw new Error('disk write made no progress'); offset += result.bytesWritten; }
     });
@@ -164,9 +165,11 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
       await handle.sync();
       await handle.close();
       handle = null;
+      await rename(pendingPath, archivePath);
     });
     await page.exposeFunction('__phase0DiskAbort', async () => {
       if (handle) { await handle.close(); handle = null; }
+      await unlink(pendingPath).catch(() => {});
     });
 
     const result = await page.evaluate(async name => {
@@ -231,7 +234,8 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
 test('archive exporter records the exact failing phase and closes a diagnosable partial archive', { timeout: 60000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-failure-'));
   const html = path.join(root, 'failure.html');
-  const archivePath = path.join(root, 'partial.dycbak');
+  const archivePath = path.join(root, 'existing-backup.dycbak');
+  const pendingPath = archivePath + '.pending';
   const browser = await chromium.launch({ headless: true });
   let handle;
   const dbName = 'phase0-failure-' + Date.now();
@@ -246,10 +250,12 @@ test('archive exporter records the exact failing phase and closes a diagnosable 
       'backdrop-phase0-cursor-reader.js',
       'backdrop-phase0-archive-exporter.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
-    handle = await open(archivePath, 'w');
+    const originalBytes = Buffer.from('previous-valid-backup-must-survive');
+    await writeFile(archivePath, originalBytes);
+    handle = await open(pendingPath, 'w');
     await page.exposeFunction('__phase0FailureWrite', async bytes => { await handle.write(Buffer.from(bytes)); });
-    await page.exposeFunction('__phase0FailureClose', async () => { await handle.sync(); await handle.close(); handle = null; });
-    await page.exposeFunction('__phase0FailureAbort', async () => { if (handle) { await handle.close(); handle = null; } });
+    await page.exposeFunction('__phase0FailureClose', async () => { await handle.sync(); await handle.close(); handle = null; await rename(pendingPath, archivePath); });
+    await page.exposeFunction('__phase0FailureAbort', async () => { if (handle) { await handle.close(); handle = null; } await unlink(pendingPath).catch(() => {}); });
     const outcome = await page.evaluate(async name => {
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
@@ -282,15 +288,9 @@ test('archive exporter records the exact failing phase and closes a diagnosable 
     assert.equal(outcome.succeeded, false);
     assert.equal(outcome.phase, '编码记录');
     assert.match(outcome.message, /injected encoder-stage failure/);
-    const info = await stat(archivePath);
-    assert.ok(info.size > 0, 'failure after header must leave diagnosable non-empty bytes');
-    const bytes = await readFile(archivePath);
-    const validation = await page.evaluate(async input => {
-      const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array(input)); controller.close(); } });
-      try { await BackdropPhase0ArchiveFrames.createReader(stream).read(); return 'unexpected-pass'; }
-      catch (error) { return error.message; }
-    }, Array.from(bytes));
-    assert.match(validation, /截断|意外结束/);
+    const retainedBytes = await readFile(archivePath);
+    assert.deepEqual(retainedBytes, originalBytes, 'failure must not overwrite the existing backup');
+    await assert.rejects(stat(pendingPath), { code: 'ENOENT' });
   } finally {
     if (handle) await handle.close();
     await browser.close();
@@ -344,7 +344,7 @@ test('archive exporter never reports success when the real sink close fails', { 
     assert.equal(outcome.succeeded, false);
     assert.equal(outcome.phase, '写入Footer、EOF并关闭文件');
     assert.match(outcome.message, /injected disk close failure/);
-    assert.equal(outcome.closeCalls, 2);
+    assert.equal(outcome.closeCalls, 1);
     assert.equal(outcome.abortCalls, 1);
     assert.ok(outcome.bytesWritten > 0);
   } finally {
