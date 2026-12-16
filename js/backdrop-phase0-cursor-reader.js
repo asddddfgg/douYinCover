@@ -44,6 +44,51 @@
     }
   }
 
+  function keyKind(key) {
+    if (Array.isArray(key)) return 'array';
+    if (key instanceof Date) return 'date';
+    if (key instanceof ArrayBuffer || ArrayBuffer.isView(key)) return 'binary';
+    return typeof key;
+  }
+
+  async function inspectLargestRecords(options) {
+    const { databaseName, storeName, maxRecordBytes = DEFAULT_MAX_RECORD_BYTES, maxResults = 10 } = options || {};
+    if (!databaseName || !storeName) throw new TypeError('databaseName和storeName不能为空。');
+    if (!Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1 ||
+        !Number.isSafeInteger(maxResults) || maxResults < 1 || maxResults > 100) {
+      throw new RangeError('只读尺寸诊断参数无效。');
+    }
+    const db = await openExisting(databaseName);
+    try {
+      if (!db.objectStoreNames.contains(storeName)) throw new Error('对象仓库不存在：' + databaseName + '/' + storeName);
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const largest = [];
+      let scanned = 0, oversizedCount = 0, cursorFailure = null;
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        try {
+          const estimatedBytes = estimateValueBytes(cursor.value) + estimateValueBytes(cursor.primaryKey);
+          scanned++;
+          if (estimatedBytes > maxRecordBytes) oversizedCount++;
+          largest.push({ estimatedBytes, keyType: keyKind(cursor.primaryKey) });
+          largest.sort((a, b) => b.estimatedBytes - a.estimatedBytes);
+          if (largest.length > maxResults) largest.length = maxResults;
+          cursor.continue();
+        } catch (error) {
+          cursorFailure = new Error('只读尺寸诊断无法估算记录：' + databaseName + '/' + storeName +
+            '；主键类型=' + keyKind(cursor.primaryKey) + '；原因=' + (error && error.message || String(error)));
+          try { tx.abort(); } catch (_) {}
+        }
+      };
+      try { await transactionDone(tx); }
+      catch (error) { if (cursorFailure) throw cursorFailure; throw error; }
+      return { databaseName, storeName, scanned, oversizedCount, largest, maxRecordBytes };
+    } finally { db.close(); }
+  }
+
   function openExisting(name) {
     return new Promise((resolve, reject) => {
       let upgradeAttempted = false;
@@ -149,7 +194,7 @@
           return;
         }
         if (recordBytes > maxRecordBytes) {
-          cursorFailure = new Error('单条记录超过配置的单条安全上限，拒绝截断或跳过。');
+          cursorFailure = new Error('单条记录超过配置的单条安全上限，拒绝截断或跳过。数据库=' + databaseName + '；对象仓库=' + storeName + '；估算大小=' + recordBytes + '字节；上限=' + maxRecordBytes + '字节；主键类型=' + keyKind(cursor.primaryKey) + '。');
           try { tx.abort(); } catch (_) {}
           return;
         }
@@ -187,6 +232,7 @@
 
   globalThis.BackdropPhase0CursorReader = Object.freeze({
     inspectStore,
+    inspectLargestRecords,
     readBatch,
     limits: Object.freeze({
       maxRecords: DEFAULT_MAX_RECORDS,
