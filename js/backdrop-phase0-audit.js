@@ -228,7 +228,7 @@
           status.textContent = '归档完整性验证通过。数据库 ' + result.databaseCount +
             ' 个，对象仓库 ' + result.storeCount + ' 个，记录 ' + result.recordCount +
             ' 条，数据块 ' + result.chunkCount + ' 个。已检查帧顺序、每块SHA-256、链式摘要、首末主键、记录编码及Footer计数。' +
-            (result.headerIntegrity === 'legacy-unanchored' ? '警告：这是旧格式版本1，Header没有摘要保护；建议重新生成版本2归档。' : 'Header SHA-256完整性核对通过。') +
+            (result.headerIntegrity === 'legacy-unanchored' ? '警告：这是旧格式版本1，Header没有摘要保护；建议重新生成当前版本3归档。' : 'Header SHA-256完整性核对通过。') +
             (result.nonPortableValuePolicy ? '不可移植对象策略：文件系统句柄恢复为需重新选择的标记，不会恢复浏览器授权。' : '') + '未修改任何数据库。';
         } else {
           status.textContent = '正在准备隔离恢复；原数据库和原localStorage不会被覆盖。';
