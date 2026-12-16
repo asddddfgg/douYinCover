@@ -44,8 +44,10 @@
     status.textContent = '为避免全量读取造成内存风险，旧整包备份已停用。分块归档实现并通过验证前，不提供备份下载。原数据库未修改。';
   });
   backupButton.disabled = true;
-  const verifyButton = button('验证备份文件', verifyBackup);
-  const restoreButton = button('隔离恢复演练', restoreBackup, true);
+  const verifyButton = button('验证功能暂不可用（等待流式归档）', () => {});
+  const restoreButton = button('隔离恢复暂不可用（等待流式归档）', () => {}, true);
+  verifyButton.disabled = true;
+  restoreButton.disabled = true;
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
   actions.append(scanButton, backupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
@@ -59,8 +61,8 @@
     state.busy = value;
     scanButton.disabled = value;
     backupButton.disabled = true;
-    verifyButton.disabled = value;
-    restoreButton.disabled = value;
+    verifyButton.disabled = true;
+    restoreButton.disabled = true;
     scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
   }
 
