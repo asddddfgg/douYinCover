@@ -160,7 +160,8 @@
           });
           status.textContent = '归档完整性验证通过。数据库 ' + result.databaseCount +
             ' 个，对象仓库 ' + result.storeCount + ' 个，记录 ' + result.recordCount +
-            ' 条，数据块 ' + result.chunkCount + ' 个。已检查帧顺序、每块SHA-256、链式摘要、首末主键、记录编码及Footer计数。未修改任何数据库。';
+            ' 条，数据块 ' + result.chunkCount + ' 个。已检查帧顺序、每块SHA-256、链式摘要、首末主键、记录编码及Footer计数。' +
+            (result.headerIntegrity === 'legacy-unanchored' ? '警告：这是旧格式版本1，Header没有摘要保护；建议重新生成版本2归档。' : 'Header SHA-256完整性核对通过。') + '未修改任何数据库。';
         } else {
           status.textContent = '正在准备隔离恢复；原数据库和原localStorage不会被覆盖。';
           const result = await globalThis.BackdropPhase0ArchiveRestore.restore(file, {
@@ -174,7 +175,8 @@
             }
           });
           status.textContent = '隔离恢复演练通过。原数据库和原localStorage未修改。恢复并逐条回读核验 ' +
-            result.recordCount + ' 条记录；隔离数据库 ' + result.databases.length + ' 个。\n' +
+            result.recordCount + ' 条记录；隔离数据库 ' + result.databases.length + ' 个。' +
+            (result.headerIntegrity === 'legacy-unanchored' ? '\n警告：这是旧格式版本1，Header没有摘要保护。' : '\nHeader SHA-256完整性核对通过。') + '\n' +
             result.databases.map(item => item.sourceName + ' → ' + item.name).join('\n');
         }
       } catch (error) {

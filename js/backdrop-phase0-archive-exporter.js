@@ -88,7 +88,7 @@
       const started = await snapshot();
       const localStorageValues = localStorageSnapshot(storage);
       const header = {
-        format: 'douyin-backdrop-archive', formatVersion: 1, encodingVersion: 1,
+        format: 'douyin-backdrop-archive', formatVersion: 2, encodingVersion: 1,
         exporterVersion: 'phase0-exporter-1', createdAt: new Date().toISOString(),
         databases: started, localStorage: localStorageValues,
         limits: { chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, oversizeSingleRecord: true },

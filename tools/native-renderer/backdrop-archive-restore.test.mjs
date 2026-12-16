@@ -25,7 +25,7 @@ test('streaming archive verifier and isolated restore validate every record and 
     const result = await page.evaluate(async () => {
       const dbName = 'restore-fixture-' + crypto.randomUUID();
       const header = {
-        format: 'douyin-backdrop-archive', formatVersion: 1, encodingVersion: 1,
+        format: 'douyin-backdrop-archive', formatVersion: 2, encodingVersion: 1,
         exporterVersion: 'test', createdAt: new Date().toISOString(),
         databases: [{ name: dbName, version: 1, stores: [
           { name: 'records', count: 70, keyPath: 'id', autoIncrement: false,

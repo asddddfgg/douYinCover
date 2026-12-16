@@ -115,7 +115,7 @@
       stores = header.databases.reduce((n, db) => n + db.stores.length, 0);
     });
     if (records !== result.totalRecords) fail('归档总记录数与实际解码记录数不一致。');
-    return Object.freeze({ valid: true, databaseCount: databases, storeCount: stores, recordCount: records, chunkCount: result.chunkCount, header: result.header, footer: result.footer });
+    return Object.freeze({ valid: true, databaseCount: databases, storeCount: stores, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, header: result.header, footer: result.footer });
   }
   function transactionDone(tx, label) {
     return new Promise((resolve, reject) => {
@@ -243,7 +243,7 @@
         item.complete = true;
       }
       for (const db of dbHandles.values()) db.close();
-      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header });
+      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header });
     } catch (error) {
       for (const db of dbHandles.values()) try { db.close(); } catch (_) {}
       const failure = new Error(error && error.message ? error.message : String(error));
