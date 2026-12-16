@@ -31,7 +31,7 @@
     style: 'display:none;position:fixed;z-index:2147483000;inset:0;background:#fff;color:#172033;border:1px solid #94a3b8;border-radius:12px;box-shadow:0 18px 60px #0006;padding:18px;overflow:auto;font:14px/1.5 system-ui,sans-serif;' });
   const heading = el('h2', { style: 'margin:0 0 8px;font-size:20px;' }, '底衬安全盘点与备份（阶段0）');
   const warning = el('p', { style: 'padding:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;' },
-    '只读取当前设计器原有本地存储。不会创建、升级、修改或删除原数据库。备份文件包含项目与素材数据，请妥善保存在本机，不要上传或公开分享。');
+    '只读取当前设计器原有本地存储。不会创建、升级、修改或删除原数据库。备份文件包含项目与素材数据，请妥善保存在本机，不要上传或公开分享。备份分两步：先选择本机保存位置，再确认开始；第二步取消或关闭面板均不会写入文件。');
   const status = el('p', { role: 'status', style: 'white-space:pre-wrap;overflow-wrap:anywhere;' }, '尚未盘点。');
   const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
@@ -43,7 +43,7 @@
   cancelBackupButton.hidden = true;
   const verifyButton = button('验证归档文件', () => chooseArchive('verify'));
   const restoreButton = button('隔离恢复演练', () => chooseArchive('restore'), true);
-  const closeButton = button('关闭', () => { panel.style.display = 'none'; });
+  const closeButton = button('关闭', () => { cancelPendingBackup(); panel.style.display = 'none'; });
   actions.append(scanButton, backupButton, confirmBackupButton, cancelBackupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
   document.addEventListener('DOMContentLoaded', () => {
