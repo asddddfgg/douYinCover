@@ -236,9 +236,13 @@
         for (const item of value) values.push(await encodeValue(item, seen));
         return values;
       }
-      const output = {};
-      for (const key of Object.keys(value)) output[key] = await encodeValue(value[key], seen);
-      return output;
+      const entries = [];
+      for (const key of Object.keys(value)) entries.push([key, await encodeValue(value[key], seen)]);
+      // Escape ordinary objects with a reserved marker so user data containing
+      // a "__type" property can never be mistaken for a backup type envelope.
+      return Object.prototype.hasOwnProperty.call(value, '__type')
+        ? { __type: 'PlainObject', entries }
+        : Object.fromEntries(entries);
     } finally {
       seen.delete(value);
     }
@@ -297,6 +301,15 @@
         const set = new Set();
         for (const item of value.values) set.add(await decodeValue(item));
         return set;
+      }
+      case 'PlainObject': {
+        const output = {};
+        for (const [key, item] of value.entries) {
+          Object.defineProperty(output, key, {
+            value: await decodeValue(item), enumerable: true, writable: true, configurable: true
+          });
+        }
+        return output;
       }
       default: throw new Error('备份包含未知类型标记：' + value.__type);
     }
