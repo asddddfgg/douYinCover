@@ -231,7 +231,7 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
   }
 });
 
-test('archive exporter records the exact failing phase and closes a diagnosable partial archive', { timeout: 60000 }, async () => {
+test('archive exporter records the exact failing phase and aborts without overwriting an existing backup', { timeout: 60000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-failure-'));
   const html = path.join(root, 'failure.html');
   const archivePath = path.join(root, 'existing-backup.dycbak');
@@ -253,7 +253,7 @@ test('archive exporter records the exact failing phase and closes a diagnosable 
     const originalBytes = Buffer.from('previous-valid-backup-must-survive');
     await writeFile(archivePath, originalBytes);
     handle = await open(pendingPath, 'w');
-    await page.exposeFunction('__phase0FailureWrite', async bytes => { await handle.write(Buffer.from(bytes)); });
+    await page.exposeFunction('__phase0FailureWrite', async bytes => { const buffer = Buffer.from(bytes); let offset = 0; while (offset < buffer.length) { const result = await handle.write(buffer, offset); if (!result.bytesWritten) throw new Error('disk write made no progress'); offset += result.bytesWritten; } });
     await page.exposeFunction('__phase0FailureClose', async () => { await handle.sync(); await handle.close(); handle = null; await rename(pendingPath, archivePath); });
     await page.exposeFunction('__phase0FailureAbort', async () => { if (handle) { await handle.close(); handle = null; } await unlink(pendingPath).catch(() => {}); });
     const outcome = await page.evaluate(async name => {
