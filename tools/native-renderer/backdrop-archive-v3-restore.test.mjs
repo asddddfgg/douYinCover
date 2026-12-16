@@ -119,7 +119,7 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
         suffix: restoredValue?.data?.slice(-16) || '',
         export: { records: exported.totalRecords, chunks: exported.chunkCount, consistency: exported.consistency },
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, version: verified.header.formatVersion },
-        damagedRestore: { rejected: Boolean(damageError), incomplete: incomplete?.complete === false, incompleteCount },
+        damagedRestore: { rejected: Boolean(damageError), error: damageError?.message || '', restoreDatabaseCount: damageError?.restoreDatabases?.length ?? -1, incomplete: incomplete?.complete === false, incompleteCount },
         restored: { records: restored.recordCount, complete: restored.databases[0].complete }
       };
     });
@@ -134,7 +134,7 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
     assert.equal(result.verified.records, 1);
     assert.equal(result.verified.chunks, result.export.chunks);
     assert.equal(result.damagedRestore.rejected, true);
-    assert.equal(result.damagedRestore.incomplete, true);
+    assert.equal(result.damagedRestore.incomplete, true, JSON.stringify(result.damagedRestore));
     assert.equal(result.damagedRestore.incompleteCount, 0, 'corrupt segment must never be written into the quarantine database');
     assert.equal(result.restored.records, 1);
     assert.equal(result.restored.complete, true);
