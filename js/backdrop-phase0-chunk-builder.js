@@ -93,7 +93,7 @@
       databaseName, storeName,
       maxChunkBytes = DEFAULT_CHUNK_BYTES,
       maxRecordBytes = DEFAULT_RECORD_BYTES,
-      maxSegmentBytes = 256 * 1024,
+      maxSegmentBytes = Math.min(256 * 1024, maxChunkBytes),
       firstSequence = 0,
       previousChain = ZERO_CHAIN
     } = options;
