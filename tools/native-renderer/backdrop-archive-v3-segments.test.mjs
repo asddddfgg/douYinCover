@@ -76,7 +76,7 @@ test('archive v3 writes and reads compact records plus ordered bounded segments'
       let badFinalRejected = false;
       const final = chunks.at(-1);
       const invalidFinal = {
-        header: { ...final.header, recordSegment: { ...final.header.recordSegment, partCount: final.header.recordSegment.partCount + 1 } },
+        header: { ...final.header, sequence: 0, previousChain: '0'.repeat(64), recordSegment: { ...final.header.recordSegment, partCount: final.header.recordSegment.partCount + 1 } },
         payload: final.payload
       };
       try {
