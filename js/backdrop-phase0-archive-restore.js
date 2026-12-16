@@ -256,6 +256,15 @@
       await done;
     }
   }
+  async function encodedStreamEquals(value, key, expected, maxRecordBytes) {
+    let offset = 0;
+    for await (const bytes of globalThis.BackdropPhase0RecordCodec.encodeRecordStream(value, key, { maxRecordBytes })) {
+      if (offset + bytes.byteLength > expected.byteLength) return false;
+      for (let i = 0; i < bytes.byteLength; i++) if (bytes[i] !== expected[offset + i]) return false;
+      offset += bytes.byteLength;
+    }
+    return offset === expected.byteLength;
+  }
   async function writeAndCheckChunk(db, chunk, rows) {
     const tx = db.transaction(chunk.header.storeName, 'readwrite'), store = tx.objectStore(chunk.header.storeName);
     for (const row of rows) {
@@ -273,8 +282,10 @@
     await readDone;
     for (let i = 0; i < rows.length; i++) {
       if (values[i][1] === undefined || !equalKey(values[i][1], rows[i].key)) fail('隔离记录缺失或主键不一致：' + chunk.header.databaseName + '/' + chunk.header.storeName);
-      const reencoded = await globalThis.BackdropPhase0RecordCodec.encodeRecord(values[i][0], rows[i].key, { maxRecordBytes: MAX_RECORD });
-      if (!bytesEqual(reencoded, rows[i].encoded)) fail('隔离记录回读后内容不一致：' + chunk.header.databaseName + '/' + chunk.header.storeName);
+      const matches = chunk.header.recordSegment
+        ? await encodedStreamEquals(values[i][0], rows[i].key, rows[i].encoded, rows[i].encoded.byteLength)
+        : bytesEqual(await globalThis.BackdropPhase0RecordCodec.encodeRecord(values[i][0], rows[i].key, { maxRecordBytes: MAX_RECORD }), rows[i].encoded);
+      if (!matches) fail('隔离记录回读后内容不一致：' + chunk.header.databaseName + '/' + chunk.header.storeName);
     }
   }
   async function restore(file, options = {}) {
