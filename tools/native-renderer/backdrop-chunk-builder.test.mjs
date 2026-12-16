@@ -34,7 +34,7 @@ test('chunk builder bounds payloads, preserves order, supports exclusive oversiz
       const oversized = await oversizedBuilder.push('big', new Uint8Array(20).fill(7));
       const oversizedTail = await oversizedBuilder.finish();
       const all = [...chunks, ...oversized, oversizedTail].filter(Boolean);
-      const decoded = all.map(chunk => {
+      const decoded = await Promise.all(all.map(async chunk => {
         const rows = [];
         let offset = 0;
         const view = new DataView(chunk.payload.buffer, chunk.payload.byteOffset, chunk.payload.byteLength);
@@ -43,14 +43,18 @@ test('chunk builder bounds payloads, preserves order, supports exclusive oversiz
           rows.push(Array.from(chunk.payload.subarray(offset, offset + size)));
           offset += size;
         }
-        return { header: chunk.header, rows };
-      });
+        const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+        const payloadHash = hex(await crypto.subtle.digest('SHA-256', chunk.payload));
+        const { chainSha256, ...metadata } = chunk.header;
+        const chainHash = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(metadata))));
+        return { header: chunk.header, rows, integrity: payloadHash === chunk.header.payloadSha256 && chainHash === chainSha256 };
+      }));
       return {
         chunks: decoded.map(x => ({
           sequence: x.header.sequence, count: x.header.recordCount,
           payloadLength: x.header.payloadLength, first: x.header.firstKey,
           last: x.header.lastKey, previous: x.header.previousChain,
-          chain: x.header.chainSha256, rows: x.rows
+          chain: x.header.chainSha256, rows: x.rows, integrity: x.integrity
         })),
         buffered: builder.getState().bufferedRecords
       };
@@ -72,7 +76,7 @@ test('chunk builder bounds payloads, preserves order, supports exclusive oversiz
     assert.equal(result.chunks[2].last.value, 2);
     assert.equal(result.chunks[3].first.value, 'big');
     assert.equal(result.buffered, 0);
-    assert.ok(result.chunks.every(x => /^[0-9a-f]{64}$/.test(x.chain)));
+    assert.ok(result.chunks.every(x => /^[0-9a-f]{64}$/.test(x.chain) && x.integrity));
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
