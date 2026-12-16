@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/chromium-unified-renderer
+      - fix/backdrop-ai-json-contract-clean
   pull_request:
     branches:
       - main
