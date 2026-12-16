@@ -40,8 +40,9 @@
   const scanButton = button('只读盘点', scan, true);
   const backupButton = button('生成完整备份', createBackup);
   const verifyButton = button('验证备份文件', verifyBackup);
+  const restoreButton = button('隔离恢复演练', restoreBackup, true);
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
-  actions.append(scanButton, backupButton, verifyButton, closeButton);
+  actions.append(scanButton, backupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
   document.addEventListener('DOMContentLoaded', () => {
     const launcher = button('底衬安全备份', () => { panel.style.display = 'block'; });
@@ -54,7 +55,8 @@
     scanButton.disabled = value;
     backupButton.disabled = value;
     verifyButton.disabled = value;
-    scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = value ? '.55' : '1';
+    restoreButton.disabled = value;
+    scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
   }
 
   function requestResult(request) {
@@ -247,6 +249,199 @@
     const bytes = new TextEncoder().encode(JSON.stringify(value));
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+
+  function fromBase64(value) {
+    const binary = atob(value);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  async function decodeValue(value) {
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return Promise.all(value.map(decodeValue));
+    if (!value.__type) {
+      const output = {};
+      for (const [key, item] of Object.entries(value)) output[key] = await decodeValue(item);
+      return output;
+    }
+    switch (value.__type) {
+      case 'Undefined': return undefined;
+      case 'BigInt': return BigInt(value.value);
+      case 'Number': return value.value === 'NaN' ? NaN : Number(value.value);
+      case 'Date': return new Date(value.value);
+      case 'ArrayBuffer': return fromBase64(value.data);
+      case 'Blob': return new Blob([fromBase64(value.data)], { type: value.mime || '' });
+      case 'File': return new File([fromBase64(value.data)], value.name || 'restored-file', {
+        type: value.mime || '', lastModified: value.lastModified || 0
+      });
+      case 'TypedArray': {
+        const constructors = {
+          Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+          Int32Array, Uint32Array, Float32Array, Float64Array,
+          BigInt64Array, BigUint64Array, DataView
+        };
+        const Ctor = constructors[value.ctor];
+        if (!Ctor) throw new Error('不支持恢复的TypedArray类型：' + value.ctor);
+        const buffer = fromBase64(value.data);
+        return value.ctor === 'DataView' ? new DataView(buffer) : new Ctor(buffer);
+      }
+      case 'Map': {
+        const map = new Map();
+        for (const [key, item] of value.entries) map.set(await decodeValue(key), await decodeValue(item));
+        return map;
+      }
+      case 'Set': {
+        const set = new Set();
+        for (const item of value.values) set.add(await decodeValue(item));
+        return set;
+      }
+      default: throw new Error('备份包含未知类型标记：' + value.__type);
+    }
+  }
+
+  async function readAndVerifyArchive(file) {
+    const archive = JSON.parse(await file.text());
+    if (!archive || archive.format !== BACKUP_FORMAT || archive.version !== BACKUP_VERSION ||
+        !Array.isArray(archive.databases) || typeof archive.archiveSha256 !== 'string') {
+      throw new Error('备份格式或版本不匹配。');
+    }
+    const expectedArchiveHash = archive.archiveSha256;
+    const unsigned = { ...archive };
+    delete unsigned.archiveSha256;
+    if (await sha256(unsigned) !== expectedArchiveHash) throw new Error('整份备份的SHA-256不匹配。');
+    let checked = 0;
+    for (const db of archive.databases) {
+      if (!db || typeof db.name !== 'string' || !Number.isInteger(db.version) || db.version < 1 || !Array.isArray(db.stores)) {
+        throw new Error('数据库结构无效。');
+      }
+      const names = new Set();
+      for (const store of db.stores) {
+        if (!store || typeof store.name !== 'string' || names.has(store.name) || !Array.isArray(store.records) ||
+            !Array.isArray(store.indexes)) throw new Error('对象仓库结构无效：' + db.name);
+        names.add(store.name);
+        for (const record of store.records) {
+          if (!record || typeof record.sha256 !== 'string' ||
+              await sha256({ key: record.key, value: record.value }) !== record.sha256) {
+            throw new Error('记录哈希不匹配：' + db.name + '/' + store.name + ' #' + checked);
+          }
+          checked++;
+        }
+      }
+    }
+    return { archive, checked };
+  }
+
+  function openIsolatedDatabase(name, source) {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, source.version);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        try {
+          for (const store of source.stores) {
+            const options = { autoIncrement: !!store.autoIncrement };
+            if (store.keyPath !== null) options.keyPath = store.keyPath;
+            const objectStore = db.createObjectStore(store.name, options);
+            for (const index of store.indexes) {
+              objectStore.createIndex(index.name, index.keyPath, {
+                unique: !!index.unique, multiEntry: !!index.multiEntry
+              });
+            }
+          }
+        } catch (error) {
+          try { request.transaction.abort(); } catch (_) {}
+          reject(error);
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('无法创建隔离数据库：' + name));
+      request.onblocked = () => reject(new Error('隔离数据库创建被阻塞：' + name));
+    });
+  }
+
+  async function restoreBackup() {
+    if (state.busy) return;
+    const picker = el('input', { type: 'file', accept: 'application/json,.json', style: 'display:none;' });
+    document.body.append(picker);
+    picker.addEventListener('change', async () => {
+      const file = picker.files && picker.files[0];
+      picker.remove();
+      if (!file) return;
+      setBusy(true);
+      const created = [];
+      try {
+        const { archive, checked } = await readAndVerifyArchive(file);
+        if (!window.confirm('将先验证通过的备份恢复到全新隔离数据库。原数据库、原localStorage和现有作品均不会修改。隔离库会保留，不会自动删除。继续？')) return;
+        for (const source of archive.databases) {
+          const suffix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+          const name = '__phase0_restore__' + source.name + '__' + suffix;
+          const db = await openIsolatedDatabase(name, source);
+          created.push(name);
+          try {
+            for (const sourceStore of source.stores) {
+              const tx = db.transaction(sourceStore.name, 'readwrite');
+              const store = tx.objectStore(sourceStore.name);
+              for (const record of sourceStore.records) {
+                const value = await decodeValue(record.value);
+                const key = await decodeValue(record.key);
+                if (store.keyPath === null) store.put(value, key);
+                else store.put(value);
+              }
+              await new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error || new Error('隔离恢复事务失败'));
+                tx.onabort = () => reject(tx.error || new Error('隔离恢复事务中止'));
+              });
+            }
+            const expectedStores = source.stores.map(item => item.name).sort();
+            const actualStores = Array.from(db.objectStoreNames).sort();
+            if (JSON.stringify(expectedStores) !== JSON.stringify(actualStores)) {
+              throw new Error('隔离库对象仓库结构不一致：' + name);
+            }
+            for (const sourceStore of source.stores) {
+              const tx = db.transaction(sourceStore.name, 'readonly');
+              const objectStore = tx.objectStore(sourceStore.name);
+              const [keys, values] = await Promise.all([
+                requestResult(objectStore.getAllKeys()), requestResult(objectStore.getAll())
+              ]);
+              if (keys.length !== sourceStore.records.length) throw new Error('恢复记录数不一致：' + name + '/' + sourceStore.name);
+              const expected = new Map(sourceStore.records.map(record => [JSON.stringify(record.key), record.sha256]));
+              for (let i = 0; i < keys.length; i++) {
+                const key = await encodeValue(keys[i]);
+                const value = await encodeValue(values[i]);
+                const digest = await sha256({ key, value });
+                if (expected.get(JSON.stringify(key)) !== digest) {
+                  throw new Error('恢复后记录内容/哈希不一致：' + name + '/' + sourceStore.name);
+                }
+              }
+              await new Promise((resolve, reject) => {
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error || new Error('恢复核验事务失败'));
+                tx.onabort = () => reject(tx.error || new Error('恢复核验事务中止'));
+              });
+              const liveIndexes = Array.from(objectStore.indexNames).sort();
+              const expectedIndexes = sourceStore.indexes.map(index => index.name).sort();
+              if (JSON.stringify(liveIndexes) !== JSON.stringify(expectedIndexes)) {
+                throw new Error('恢复后索引不一致：' + name + '/' + sourceStore.name);
+              }
+            }
+          } finally {
+            db.close();
+          }
+        }
+        status.textContent = '隔离恢复演练通过。原数据库与localStorage未写入。备份记录 ' + checked +
+          ' 条；隔离数据库 ' + created.length + ' 个。隔离库名称：' + created.join('、') +
+          '。这些隔离库已保留，不会自动清理。';
+      } catch (error) {
+        status.textContent = '隔离恢复演练失败：' + (error && error.message ? error.message : String(error)) +
+          '\\n已创建的隔离数据库（保留现场，不自动删除）：' + (created.join('、') || '无');
+      } finally {
+        setBusy(false);
+      }
+    }, { once: true });
+    picker.click();
   }
 
   async function verifyBackup() {
