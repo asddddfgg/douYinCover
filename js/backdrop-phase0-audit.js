@@ -163,9 +163,13 @@
         status.textContent = '正在分批读取并写入归档；请勿关闭页面。';
         const result = await globalThis.BackdropPhase0ArchiveExporter.exportTo(writable, {
           onProgress(progress) {
-            status.textContent = '正在备份 ' + progress.databaseName + ' / ' + progress.storeName +
-              '：' + progress.storeRecords + '/' + progress.expected + ' 条；累计 ' +
-              progress.totalRecords + ' 条，' + progress.totalChunks + ' 个数据块。';
+            const phase = progress.stage ? '当前阶段：' + progress.stage : '正在备份';
+            const detail = progress.databaseName
+              ? '\\n' + progress.databaseName + ' / ' + progress.storeName +
+                '：' + (progress.storeRecords || 0) + '/' + progress.expected + ' 条；累计 ' +
+                (progress.totalRecords || 0) + ' 条，' + (progress.totalChunks || 0) + ' 个数据块。'
+              : '';
+            status.textContent = phase + detail + '\\n请勿关闭页面或操作其他设计器窗口。';
           }
         });
         status.textContent = '备份完成并已关闭文件：数据库 ' + result.databaseCount +
@@ -174,8 +178,10 @@
           (result.localStorageKeys.join('、') || '无') +
           '。一致性说明：操作性冻结下的分批备份，非跨库原子快照。';
       } catch (error) {
-        status.textContent = '备份失败，未报告成功：' + (error && error.message ? error.message : String(error)) +
-          '。源数据库未被写入；若文件已创建，请勿将其当作有效备份。';
+        status.textContent = '备份失败，未报告成功。失败阶段：' +
+          (error && error.phase ? error.phase : '阶段信息缺失') + '\\n具体错误：' +
+          (error && error.message ? error.message : String(error)) +
+          '\\n源数据库未被写入；该文件即使非零字节也只是未完成归档，必须重新验证通过后才能使用。';
       } finally {
         closeButton.disabled = false;
         freezeBackground(false);
