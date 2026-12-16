@@ -33,6 +33,7 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
     assert.match(result.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();
+    await new Promise(resolve => server.close(resolve));
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -400,11 +401,19 @@ test('filesystem directory handles are diagnosed and restored as explicit resele
   const html = path.join(root, 'fs-handle.html');
   const browser = await chromium.launch({ headless: true });
   const dbName = 'phase0-fs-handle-' + Date.now();
+  const { createServer } = await import('node:http');
+  const server = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    res.end('<!doctype html><meta charset="utf-8">');
+  });
   let page;
   try {
-    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', resolve);
+    });
     page = await browser.newPage();
-    await page.goto(pathToFileURL(html).href);
+    await page.goto('http://127.0.0.1:' + server.address().port + '/');
     for (const file of [
       'backdrop-phase0-record-codec.js',
       'backdrop-phase0-chunk-builder.js',
