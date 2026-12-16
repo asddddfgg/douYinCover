@@ -131,7 +131,7 @@
         const encoded = pending.buffer.subarray(0, pending.totalBytes);
         const key = keyFromDescriptor(pending.keyDescriptor);
         const completedStoreId = pending.storeId;
-        pending.parts.length = 0;
+        pending.buffer = null;
         pending = null;
 
         const record = globalThis.BackdropPhase0RecordCodec.decodeRecord(encoded, {
