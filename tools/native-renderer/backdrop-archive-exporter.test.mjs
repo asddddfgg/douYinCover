@@ -18,17 +18,19 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
         tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       });
       db.close();
-      return BackdropPhase0CursorReader.inspectLargestRecords({ databaseName: name, storeName: 'assets', maxRecordBytes: 16 * 1024 * 1024 });
+      const diagnostic = await BackdropPhase0CursorReader.inspectLargestRecords({ databaseName: name, storeName: 'assets', maxRecordBytes: 16 * 1024 * 1024 });
+      const batchError = await BackdropPhase0CursorReader.readBatch({
+        databaseName: name, storeName: 'assets', maxBatchBytes: 1024 * 1024, maxRecordBytes: 16 * 1024 * 1024
+      }).then(() => '', error => error.message);
+      return { diagnostic, batchError };
     }, dbName);
+    const result = outcome.diagnostic;
     assert.equal(result.scanned, 1);
     assert.equal(result.oversizedCount, 1);
     assert.equal(result.largest[0].keyType, 'string');
     assert.ok(result.largest[0].estimatedBytes > 16 * 1024 * 1024);
     assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
-    await assert.rejects(
-      () => BackdropPhase0CursorReader.readBatch({ databaseName: name, storeName: 'assets', maxBatchBytes: 1024 * 1024, maxRecordBytes: 16 * 1024 * 1024 }),
-      /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/
-    );
+    assert.match(outcome.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
