@@ -39,6 +39,11 @@ test('large-record diagnosis UI displays safe type composition and never exposes
     await page.getByRole('button', { name: '底衬安全备份' }).click();
     await page.getByRole('button', { name: '只读盘点' }).click();
     await page.getByRole('button', { name: '只读大记录诊断' }).click();
+    // Diagnosis scans IndexedDB asynchronously; wait for the completed result, not the transient progress message.
+    await page.waitForFunction(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      return Boolean(dialog && dialog.innerText.includes('内容组成'));
+    }, null, { timeout: 30000 });
     const text = await page.locator('[role="dialog"]').innerText();
     assert.match(text, /内容组成/);
     assert.match(text, /Object/);
