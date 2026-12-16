@@ -78,6 +78,49 @@ test('streaming archive verifier and isolated restore validate every record and 
       });
       db.close();
 
+      // Simulate a race: a database appears after the initial name listing.
+      // indexedDB.databases() is made to omit it, forcing open() to detect it.
+      const safeName = dbName.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36) || 'database';
+      const collisionName = '__phase0_restore__' + safeName + '__collision-fixed';
+      const collisionDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(collisionName, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = collisionDb.transaction('records', 'readwrite');
+        tx.objectStore('records').put({ id: 999, marker: 'must-survive' });
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      collisionDb.close();
+      const databasesDescriptor = Object.getOwnPropertyDescriptor(indexedDB, 'databases');
+      const uuidDescriptor = Object.getOwnPropertyDescriptor(crypto, 'randomUUID');
+      let collisionFailure = '';
+      try {
+        Object.defineProperty(indexedDB, 'databases', { configurable: true, value: async () => [] });
+        Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => 'collision-fixed' });
+        try { await BackdropPhase0ArchiveRestore.restore(file, { confirm: async () => true }); }
+        catch (error) { collisionFailure = error.message; }
+      } finally {
+        if (databasesDescriptor) Object.defineProperty(indexedDB, 'databases', databasesDescriptor);
+        else delete indexedDB.databases;
+        if (uuidDescriptor) Object.defineProperty(crypto, 'randomUUID', uuidDescriptor);
+        else delete crypto.randomUUID;
+      }
+      const collisionCheckDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(collisionName);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const collisionCheck = await new Promise((resolve, reject) => {
+        const tx = collisionCheckDb.transaction('records', 'readonly');
+        const request = tx.objectStore('records').get(999);
+        request.onsuccess = () => resolve(request.result?.marker);
+        request.onerror = () => reject(request.error);
+      });
+      collisionCheckDb.close();
+
       // Damage the Footer after all valid chunks. The restore must keep its isolated
       // database but report it incomplete; the original fixture is never modified.
       const damaged = archive.slice();
@@ -95,7 +138,8 @@ test('streaming archive verifier and isolated restore validate every record and 
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, stores: verified.storeCount },
         restored: { records: restored.recordCount, dbCount: restored.databases.length, check },
         failure: { present: !!failure, incomplete: failure?.incomplete?.length || 0, incompleteExists, message: failure?.message || '' },
-        created: [...dbNames, ...(failure?.incomplete || []).map(x => x.name)]
+        collision: { rejected: /名称已存在|拒绝覆盖/.test(collisionFailure), message: collisionFailure, dataPreserved: collisionCheck === 'must-survive' },
+        created: [...dbNames, collisionName, ...(failure?.incomplete || []).map(x => x.name)]
       };
     });
     assert.equal(result.verified.valid, true);
@@ -108,6 +152,8 @@ test('streaming archive verifier and isolated restore validate every record and 
     assert.equal(result.failure.incomplete, 1);
     assert.equal(result.failure.incompleteExists, true);
     assert.match(result.failure.message, /归档格式错误|Footer|截断/);
+    assert.equal(result.collision.rejected, true);
+    assert.equal(result.collision.dataPreserved, true);
     for (const name of result.created) {
       await page.evaluate(name => new Promise(resolve => {
         const request = indexedDB.deleteDatabase(name);
