@@ -110,13 +110,14 @@
         }
         if (encodedRecord.byteLength > maxRecordBytes) throw new Error('单条记录超过16MiB安全上限，拒绝写入。');
         const framedBytes = encodedRecord.byteLength + 4;
-        if (records.length && payloadBytes + framedBytes > maxChunkBytes) await emit();
+        const emitted = [];
+        if (records.length && payloadBytes + framedBytes > maxChunkBytes) emitted.push(await emit());
         const oversized = framedBytes > maxChunkBytes;
         if (oversized && records.length) throw new Error('超大记录必须独占Chunk。');
         records.push({ key: structuredClone(key), bytes: encodedRecord });
         payloadBytes += framedBytes;
-        if (oversized) return emit();
-        return null;
+        if (oversized) emitted.push(await emit());
+        return emitted;
       },
       async finish() {
         if (closed) throw new Error('ChunkBuilder已结束。');
