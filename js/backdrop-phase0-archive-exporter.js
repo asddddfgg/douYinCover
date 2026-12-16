@@ -5,7 +5,7 @@
   'use strict';
   const CONSISTENCY = 'operational-freeze-non-atomic-cross-database';
   const LOCAL_KEYS = ['douyin_backdrop_asset_map', 'douyin_bgimage_asset_map', 'douyin_autosave_project_id'];
-  const CHUNK_BYTES = 1024 * 1024, RECORD_BYTES = 16 * 1024 * 1024, BATCH_BYTES = 1024 * 1024;
+  const CHUNK_BYTES = 1024 * 1024, RECORD_BYTES = 16 * 1024 * 1024, SEGMENTED_RECORD_BYTES = 64 * 1024 * 1024, SEGMENT_BYTES = 256 * 1024, RESTORE_WORKING_SET_BYTES = 256 * 1024 * 1024, BATCH_BYTES = 1024 * 1024;
   const fail = message => { throw new Error(message); };
   const stable = value => JSON.stringify(value);
 
@@ -95,10 +95,10 @@
       await reportStage('读取白名单localStorage');
       const localStorageValues = localStorageSnapshot(storage);
       const header = {
-        format: 'douyin-backdrop-archive', formatVersion: 2, encodingVersion: 1,
+        format: 'douyin-backdrop-archive', formatVersion: 3, encodingVersion: 1,
         exporterVersion: 'phase0-exporter-1', createdAt: new Date().toISOString(),
         databases: started, localStorage: localStorageValues,
-        limits: { chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, oversizeSingleRecord: true },
+        limits: { chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, oversizeSingleRecord: true, segmentedRecordMaxBytes: SEGMENTED_RECORD_BYTES, recordSegmentBytes: SEGMENT_BYTES, recordSegmentVersion: 1, restoreWorkingSetBytes: RESTORE_WORKING_SET_BYTES },
         nonPortableValuePolicy: { version: 1, fileSystemHandles: 'restore-as-reselection-marker' },
         consistency: CONSISTENCY
       };
@@ -113,7 +113,7 @@
         for (const store of database.stores) {
           const builder = globalThis.BackdropPhase0ChunkBuilder.create({
             databaseName: database.name, storeName: store.name,
-            maxChunkBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES,
+            maxChunkBytes: CHUNK_BYTES, maxRecordBytes: SEGMENTED_RECORD_BYTES, maxSegmentBytes: SEGMENT_BYTES,
             firstSequence: sequence, previousChain: chain
           });
           let afterKey, more = true, actual = 0;
@@ -121,14 +121,15 @@
             await reportStage('读取记录批次', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
             const batch = await globalThis.BackdropPhase0CursorReader.readBatch({
               databaseName: database.name, storeName: store.name, afterKey,
-              maxRecords: 64, maxBatchBytes: BATCH_BYTES, maxRecordBytes: RECORD_BYTES
+              maxRecords: 64, maxBatchBytes: BATCH_BYTES, maxRecordBytes: SEGMENTED_RECORD_BYTES
             });
             if (!batch.rows.length && batch.hasMore) fail('游标批次没有记录却报告仍有后续数据：' + database.name + '/' + store.name);
             for (const row of batch.rows) {
               await reportStage('编码记录', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
-              const encoded = await globalThis.BackdropPhase0RecordCodec.encodeRecord(row.value, row.key, { maxRecordBytes: RECORD_BYTES });
-              const emitted = await builder.push(row.key, encoded);
-              for (const chunk of emitted) {
+              const encodedStream = globalThis.BackdropPhase0RecordCodec.encodeRecordStream(
+                row.value, row.key, { maxRecordBytes: SEGMENTED_RECORD_BYTES }
+              );
+              for await (const chunk of builder.pushStream(row.key, encodedStream)) {
                 await reportStage('写入数据块', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
                 await writer.writeChunk(chunk);
                 sequence = chunk.header.sequence + 1;
@@ -189,6 +190,6 @@
 
   globalThis.BackdropPhase0ArchiveExporter = Object.freeze({
     exportTo, consistency: CONSISTENCY,
-    limits: Object.freeze({ chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, maxBatchBytes: BATCH_BYTES })
+    limits: Object.freeze({ chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, segmentedRecordMaxBytes: SEGMENTED_RECORD_BYTES, recordSegmentBytes: SEGMENT_BYTES, restoreWorkingSetBytes: RESTORE_WORKING_SET_BYTES, maxBatchBytes: BATCH_BYTES })
   });
 })();
