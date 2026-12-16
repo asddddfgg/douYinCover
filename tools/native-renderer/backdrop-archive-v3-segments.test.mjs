@@ -88,7 +88,7 @@ test('archive v3 writes and reads compact records plus ordered bounded segments'
         BackdropPhase0ArchiveFrames.createWriter({ async write() {}, async close() {}, async abort() {} }, {
           ...header, limits: { ...header.limits, recordSegmentBytes: 524288 }
         });
-      } catch (error) { invalidHeaderRejected = /Header协议字段/.test(error.message); }
+      } catch (error) { invalidHeaderRejected = /v3分段记录容量/.test(error.message); }
       let tamperedRejected = false;
       try {
         const bad = archive.slice();
