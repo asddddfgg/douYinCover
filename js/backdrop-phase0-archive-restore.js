@@ -222,7 +222,7 @@
         for (const source of header.databases) {
           const name = uniqueName(source.name, existing);
           const db = await createIsolatedDatabase(name, source);
-          created.push({ name, sourceName: source.name, complete: false });
+          created.push({ name, sourceName: source.name, source, complete: false });
           dbHandles.set(source.name, db);
           await assertSchema(db, source);
         }
@@ -243,13 +243,13 @@
         item.complete = true;
       }
       for (const db of dbHandles.values()) db.close();
-      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, databases: created.map(x => ({ ...x })), header: result.header });
+      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header });
     } catch (error) {
       for (const db of dbHandles.values()) try { db.close(); } catch (_) {}
       const failure = new Error(error && error.message ? error.message : String(error));
       failure.name = error && error.name ? error.name : 'Error';
       failure.cause = error;
-      failure.restoreDatabases = created.map(x => ({ ...x, complete: false }));
+      failure.restoreDatabases = created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: false }));
       throw failure;
     }
   }

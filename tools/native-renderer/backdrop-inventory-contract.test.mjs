@@ -33,7 +33,7 @@ test('scan retains only inventory metadata, never record arrays', () => {
 test('streamed backup, verification and isolated restore are the only enabled archive paths', () => {
   assert.match(source, /button\('生成分块备份文件',\s*beginBackup/);
   assert.match(source, /button\('验证归档文件',\s*\(\)\s*=>\s*chooseArchive\('verify'\)\)/);
-  assert.match(source, /button\('隔离恢复演练',\s*\(\)\s*=>\s*chooseArchive\('restore'\)\)/);
+  assert.match(source, /button\('隔离恢复演练',\s*\(\)\s*=>\s*chooseArchive\('restore'\)(?:,\s*true)?\)/);
   assert.match(source, /verifyButton\.disabled\s*=\s*value/);
   assert.match(source, /restoreButton\.disabled\s*=\s*value/);
   assert.match(source, /BackdropPhase0ArchiveRestore\.verify\(file/);
