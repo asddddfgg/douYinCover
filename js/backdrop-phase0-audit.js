@@ -375,8 +375,17 @@
         const { archive, checked } = await readAndVerifyArchive(file);
         if (!window.confirm('将先验证通过的备份恢复到全新隔离数据库。原数据库、原localStorage和现有作品均不会修改。隔离库会保留，不会自动删除。继续？')) return;
         for (const source of archive.databases) {
-          const suffix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
-          const name = '__phase0_restore__' + source.name + '__' + suffix;
+          if (typeof indexedDB.databases !== 'function') {
+            throw new Error('当前浏览器无法检查隔离库名称冲突，已停止恢复。');
+          }
+          const existingNames = new Set((await indexedDB.databases()).map(item => item.name).filter(Boolean));
+          let name = '';
+          for (let attempt = 0; attempt < 10; attempt++) {
+            const suffix = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+            const candidate = '__phase0_restore__' + source.name + '__' + suffix;
+            if (!existingNames.has(candidate)) { name = candidate; break; }
+          }
+          if (!name) throw new Error('无法生成唯一隔离数据库名称，已停止恢复。');
           const db = await openIsolatedDatabase(name, source);
           created.push(name);
           try {
