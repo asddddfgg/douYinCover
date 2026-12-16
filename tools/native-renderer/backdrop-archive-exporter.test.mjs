@@ -25,6 +25,10 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
     assert.equal(result.largest[0].keyType, 'string');
     assert.ok(result.largest[0].estimatedBytes > 16 * 1024 * 1024);
     assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
+    await assert.rejects(
+      () => BackdropPhase0CursorReader.readBatch({ databaseName: name, storeName: 'assets', maxBatchBytes: 1024 * 1024, maxRecordBytes: 16 * 1024 * 1024 }),
+      /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/
+    );
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
