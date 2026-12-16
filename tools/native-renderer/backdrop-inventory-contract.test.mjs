@@ -71,10 +71,10 @@ test('save picker is invoked synchronously before any modal or async boundary', 
   assert.equal(handler.includes('window.confirm('), false);
   assert.equal(handler.includes('await '), false);
   assert.ok(pickerCall < handler.indexOf('Promise.resolve(picker)'));
-  assert.match(source, /const backupButton = button\\('选择分块备份保存位置',\\s*beginBackup/);
-  assert.match(source, /const confirmBackupButton = button\\('确认并开始备份',\\s*startBackup/);
-  assert.match(source, /const cancelBackupButton = button\\('取消本次备份',\\s*cancelPendingBackup/);
-  assert.match(source, /const closeButton = button\\('关闭',\\s*\\(\\)\\s*=>\\s*\\{\\s*cancelPendingBackup\\(\\);\\s*panel\\.style\\.display\\s*=\\s*'none'/);
+  assert.match(source, /const backupButton = button\('选择分块备份保存位置',\s*beginBackup/);
+  assert.match(source, /const confirmBackupButton = button\('确认并开始备份',\s*startBackup/);
+  assert.match(source, /const cancelBackupButton = button\('取消本次备份',\s*cancelPendingBackup/);
+  assert.match(source, /const closeButton = button\('关闭',\s*\(\)\s*=>\s*\{\s*cancelPendingBackup\(\);\s*panel\.style\.display\s*=\s*'none'/);
 });
 
 test('write permission is requested only after a second explicit click and before async work', () => {
@@ -85,9 +85,9 @@ test('write permission is requested only after a second explicit click and befor
   const writeCall = handler.indexOf('pendingBackupHandle.createWritable()');
   assert.ok(writeCall >= 0);
   assert.ok(writeCall < handler.indexOf('Promise.resolve(writablePromise)'));
-  assert.match(handler, /BackdropPhase0ArchiveExporter\\.exportTo/);
-  assert.match(handler, /freezeBackground\\(true\\)/);
-  assert.match(handler, /freezeBackground\\(false\\)/);
-  assert.match(handler, /clearPendingBackup\\(\\)/);
-  assert.doesNotMatch(handler, /new Blob\\s*\\(/);
+  assert.match(handler, /BackdropPhase0ArchiveExporter\.exportTo/);
+  assert.match(handler, /freezeBackground\(true\)/);
+  assert.match(handler, /freezeBackground\(false\)/);
+  assert.match(handler, /clearPendingBackup\(\)/);
+  assert.doesNotMatch(handler, /new Blob\s*\(/);
 });
