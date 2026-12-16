@@ -393,18 +393,23 @@
       findings.sort((x, y) => y.estimatedBytes - x.estimatedBytes);
       const table = el('table', { style: 'border-collapse:collapse;width:100%;font-size:13px;' });
       const head = el('tr');
-      for (const label of ['数据库', '对象仓库', '估算大小', '主键类型', '是否超过16MiB']) head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
+      for (const label of ['数据库', '对象仓库', '估算大小', '主键类型', '是否超过16MiB', '内容组成（仅类型/数量/估算字节）']) head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
       table.append(head);
       for (const item of findings.slice(0, 20)) {
         const row = el('tr');
         [item.databaseName, item.storeName, item.estimatedBytes.toLocaleString() + ' 字节', item.keyType, item.oversized ? '是' : '否']
           .forEach(value => row.append(el('td', { style: 'padding:7px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;' }, value)));
+        const shape = item.valueShape || { rootKind: 'unknown', components: [], truncated: true };
+        const composition = ['根类型：' + shape.rootKind]
+          .concat((shape.components || []).map(part => part.kind + ' × ' + part.count + '（约 ' + part.estimatedBytes.toLocaleString() + ' 字节）'));
+        if (shape.truncated) composition.push('诊断达到安全扫描上限，组成不完整');
+        row.append(el('td', { style: 'padding:7px;border-bottom:1px solid #e2e8f0;overflow-wrap:anywhere;white-space:pre-wrap;' }, composition.join('；')));
         table.append(row);
       }
       report.replaceChildren(table);
       const oversized = findings.filter(item => item.oversized);
       status.textContent = oversized.length
-        ? '只读诊断完成：发现超过16MiB上限的记录。已按数据库/对象仓库和估算大小列出；没有读取或显示记录内容，没有修改任何数据。'
+        ? '只读诊断完成：发现超过16MiB上限的记录。已列出数据库/对象仓库、估算大小及值类型组成（仅类别、数量和估算字节）；未显示字段名、字符串内容、文件名、主键值或记录内容，没有修改任何数据。'
         : '只读诊断完成：未发现超过16MiB上限的记录。请保留诊断结果，不要反复尝试备份。';
     } catch (error) {
       status.textContent = '只读大记录诊断失败：' + (error && error.message ? error.message : String(error)) + '。原数据库未修改。';
