@@ -181,7 +181,7 @@
         status.textContent = '备份失败，未报告成功。失败阶段：' +
           (error && error.phase ? error.phase : '阶段信息缺失') + '\\n具体错误：' +
           (error && error.message ? error.message : String(error)) +
-          '\\n源数据库未被写入；该文件即使非零字节也只是未完成归档，必须重新验证通过后才能使用。';
+          '\\n源数据库未被写入；本次写入已中止。若目标文件原已存在，原文件应保持不变；若是新文件，可能为空。该文件不能视为本次备份。';
       } finally {
         closeButton.disabled = false;
         freezeBackground(false);
