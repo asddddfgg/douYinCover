@@ -14,7 +14,7 @@
     if (typeof value === 'string') return new TextEncoder().encode(value).byteLength + 2;
     if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return 16;
     if (typeof value !== 'object') throw new Error('不支持的IndexedDB记录值类型：' + typeof value);
-    if (seen.has(value)) throw new Error('IndexedDB记录包含循环引用，拒绝读取。');
+    if (seen.has(value)) return 0;
     seen.add(value);
     try {
       if (value instanceof Blob) return value.size + 128;
