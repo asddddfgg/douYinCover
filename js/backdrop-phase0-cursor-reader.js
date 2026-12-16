@@ -42,7 +42,8 @@
       }
       return size;
     } finally {
-      seen.delete(value);
+      // Keep visited references for the whole estimate: cycles and shared graph nodes
+      // are counted once, matching IndexedDB structured-clone semantics.
     }
   }
 
