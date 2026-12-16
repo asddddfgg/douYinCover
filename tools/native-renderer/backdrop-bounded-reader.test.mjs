@@ -83,7 +83,8 @@ test('bounded cursor reader pages mixed native IndexedDB keys without loss or du
         hasMore: pages.map(batch => batch.hasMore),
         indexes: all.map(row => row.value.index),
         types,
-        oversizedError
+        oversizedError,
+        cyclicPreserved
       };
     });
     assert.equal(result.counts, 6);
