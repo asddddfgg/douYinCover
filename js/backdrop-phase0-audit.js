@@ -223,6 +223,12 @@
         for (const item of value) values.push(await encodeValue(item, seen));
         return { __type: 'Set', values };
       }
+      if (!Array.isArray(value)) {
+        const prototype = Object.getPrototypeOf(value);
+        if (prototype !== Object.prototype && prototype !== null) {
+          throw new Error('发现尚未支持的对象类型：' + (value.constructor && value.constructor.name || 'unknown'));
+        }
+      }
       if (Array.isArray(value)) {
         const values = [];
         for (const item of value) values.push(await encodeValue(item, seen));
