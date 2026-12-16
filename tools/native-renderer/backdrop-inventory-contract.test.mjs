@@ -61,16 +61,32 @@ test('archive verification and restore never load a whole archive or materialize
   assert.doesNotMatch(source, /readAndVerifyArchive|restoreBackup|verifyBackup|encodeValue|decodeValue|file\.text\s*\(|JSON\.parse\s*\(/);
 });
 
-test('streamed backup requests a native file handle synchronously and never falls back to a whole-file Blob', () => {
+test('save picker is invoked synchronously before any modal or async boundary', () => {
   const start = source.indexOf('function beginBackup()');
-  const end = source.indexOf('function requestResult(request)', start);
+  const end = source.indexOf('function startBackup()', start);
   assert.ok(start >= 0 && end > start);
   const handler = source.slice(start, end);
-  assert.ok(handler.indexOf('window.confirm(') < handler.indexOf('window.showSaveFilePicker('));
-  assert.ok(handler.indexOf('window.showSaveFilePicker(') < handler.indexOf('Promise.resolve(picker)'));
-  assert.match(handler, /BackdropPhase0ArchiveExporter\.exportTo/);
-  assert.match(handler, /window\.isSecureContext/);
-  assert.match(handler, /freezeBackground\(true\)/);
-  assert.match(handler, /freezeBackground\(false\)/);
-  assert.doesNotMatch(handler, /new Blob\s*\(/);
+  const pickerCall = handler.indexOf('window.showSaveFilePicker(');
+  assert.ok(pickerCall >= 0);
+  assert.equal(handler.includes('window.confirm('), false);
+  assert.equal(handler.includes('await '), false);
+  assert.ok(pickerCall < handler.indexOf('Promise.resolve(picker)'));
+  assert.match(source, /const backupButton = button\\('选择分块备份保存位置',\\s*beginBackup/);
+  assert.match(source, /const confirmBackupButton = button\\('确认并开始备份',\\s*startBackup/);
+  assert.match(source, /const cancelBackupButton = button\\('取消本次备份',\\s*cancelPendingBackup/);
+});
+
+test('write permission is requested only after a second explicit click and before async work', () => {
+  const start = source.indexOf('function startBackup()');
+  const end = source.indexOf('function chooseArchive(mode)', start);
+  assert.ok(start >= 0 && end > start);
+  const handler = source.slice(start, end);
+  const writeCall = handler.indexOf('pendingBackupHandle.createWritable()');
+  assert.ok(writeCall >= 0);
+  assert.ok(writeCall < handler.indexOf('Promise.resolve(writablePromise)'));
+  assert.match(handler, /BackdropPhase0ArchiveExporter\\.exportTo/);
+  assert.match(handler, /freezeBackground\\(true\\)/);
+  assert.match(handler, /freezeBackground\\(false\\)/);
+  assert.match(handler, /clearPendingBackup\\(\\)/);
+  assert.doesNotMatch(handler, /new Blob\\s*\\(/);
 });
