@@ -105,7 +105,7 @@ test('incremental record JSON encoder preserves values and emits bounded chunks 
       const legacy = await BackdropPhase0RecordCodec.encodeRecord(small, 'small-key');
       const pieces = [];
       let totalBytes = 0, maxChunkBytes = 0;
-      for await (const part of BackdropPhase0RecordCodec.encodeRecordStream(small, 'small-key', { maxRecordBytes: 1024 * 1024, stringChunkChars: 256 })) {
+      for await (const part of BackdropPhase0RecordCodec.encodeRecordStream(small, 'small-key', { maxRecordBytes: 1024 * 1024, stringChunkChars: 257 })) {
         pieces.push(part);
         totalBytes += part.byteLength;
         maxChunkBytes = Math.max(maxChunkBytes, part.byteLength);
