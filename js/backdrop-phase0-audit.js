@@ -228,13 +228,15 @@
           status.textContent = '归档完整性验证通过。数据库 ' + result.databaseCount +
             ' 个，对象仓库 ' + result.storeCount + ' 个，记录 ' + result.recordCount +
             ' 条，数据块 ' + result.chunkCount + ' 个。已检查帧顺序、每块SHA-256、链式摘要、首末主键、记录编码及Footer计数。' +
-            (result.headerIntegrity === 'legacy-unanchored' ? '警告：这是旧格式版本1，Header没有摘要保护；建议重新生成版本2归档。' : 'Header SHA-256完整性核对通过。') + '未修改任何数据库。';
+            (result.headerIntegrity === 'legacy-unanchored' ? '警告：这是旧格式版本1，Header没有摘要保护；建议重新生成版本2归档。' : 'Header SHA-256完整性核对通过。') +
+            (result.nonPortableValuePolicy ? '不可移植对象策略：文件系统句柄恢复为需重新选择的标记，不会恢复浏览器授权。' : '') + '未修改任何数据库。';
         } else {
           status.textContent = '正在准备隔离恢复；原数据库和原localStorage不会被覆盖。';
           const result = await globalThis.BackdropPhase0ArchiveRestore.restore(file, {
             confirm(header) {
               return window.confirm('归档Header已通过初步检查。即将创建全新的隔离数据库，不覆盖原数据库、不恢复或修改原localStorage。所有数据会逐块验证后写入，并逐条回读核对。若中途失败，已创建的隔离数据库会保留并标记为不完整，不自动删除。归档包含 ' +
-                header.databases.length + ' 个数据库。继续？');
+                header.databases.length + ' 个数据库。' +
+                (header.nonPortableValuePolicy ? '\n注意：文件系统目录/文件句柄不会恢复原浏览器授权；恢复后需重新选择导出文件夹。' : '') + '\n继续？');
             },
             onProgress(progress) {
               status.textContent = '正在隔离恢复 ' + progress.databaseName + ' / ' + progress.storeName +
@@ -243,7 +245,8 @@
           });
           status.textContent = '隔离恢复演练通过。原数据库和原localStorage未修改。恢复并逐条回读核验 ' +
             result.recordCount + ' 条记录；隔离数据库 ' + result.databases.length + ' 个。' +
-            (result.headerIntegrity === 'legacy-unanchored' ? '\n警告：这是旧格式版本1，Header没有摘要保护。' : '\nHeader SHA-256完整性核对通过。') + '\n' +
+            (result.headerIntegrity === 'legacy-unanchored' ? '\n警告：这是旧格式版本1，Header没有摘要保护。' : '\nHeader SHA-256完整性核对通过。') +
+            (result.nonPortableValuePolicy ? '\n文件系统目录/文件句柄已恢复为重新选择标记；原浏览器授权未恢复。' : '') + '\n' +
             result.databases.map(item => item.sourceName + ' → ' + item.name).join('\n');
         }
       } catch (error) {
