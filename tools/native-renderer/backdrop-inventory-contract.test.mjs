@@ -49,6 +49,7 @@ test('archive verification and restore never load a whole archive or materialize
   assert.match(restore, /BackdropPhase0ArchiveRestore\.verify\(file/);
   assert.match(restore, /BackdropPhase0ArchiveRestore\.restore\(file/);
   assert.doesNotMatch(restore, /file\.text\s*\(|JSON\.parse\s*\(|getAll\s*\(|getAllKeys\s*\(/);
+  assert.doesNotMatch(source, /readAndVerifyArchive|restoreBackup|verifyBackup|encodeValue|decodeValue|file\.text\s*\(|JSON\.parse\s*\(/);
 });
 
 test('streamed backup requests a native file handle synchronously and never falls back to a whole-file Blob', () => {
