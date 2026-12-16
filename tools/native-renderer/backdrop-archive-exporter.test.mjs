@@ -158,7 +158,7 @@ test('archive exporter writes, closes, reopens and verifies bytes on a real disk
 
     handle = await open(archivePath, 'w');
     await page.exposeFunction('__phase0DiskWrite', async bytes => {
-      await handle.write(Buffer.from(bytes));
+      const buffer = Buffer.from(bytes); let offset = 0; while (offset < buffer.length) { const result = await handle.write(buffer, offset); if (!result.bytesWritten) throw new Error('disk write made no progress'); offset += result.bytesWritten; }
     });
     await page.exposeFunction('__phase0DiskClose', async () => {
       await handle.sync();
@@ -293,6 +293,61 @@ test('archive exporter records the exact failing phase and closes a diagnosable 
     assert.match(validation, /截断|意外结束/);
   } finally {
     if (handle) await handle.close();
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('archive exporter never reports success when the real sink close fails', { timeout: 60000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-archive-close-failure-'));
+  const html = path.join(root, 'close-failure.html');
+  const browser = await chromium.launch({ headless: true });
+  const dbName = 'phase0-close-failure-' + Date.now();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-exporter.js'
+    ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    const outcome = await page.evaluate(async name => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
+      const db = await new Promise((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('records', 'readwrite');
+        tx.objectStore('records').put({ id: 1, value: 'close must succeed' });
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      let closeCalls = 0, abortCalls = 0, bytesWritten = 0;
+      const sink = {
+        async write(bytes) { bytesWritten += bytes.byteLength; },
+        async close() { closeCalls++; throw new Error('injected disk close failure'); },
+        async abort() { abortCalls++; }
+      };
+      try {
+        await BackdropPhase0ArchiveExporter.exportTo(sink);
+        return { succeeded: true, closeCalls, abortCalls, bytesWritten };
+      } catch (error) {
+        return { succeeded: false, phase: error.phase, message: error.message, closeCalls, abortCalls, bytesWritten };
+      }
+    }, dbName);
+    assert.equal(outcome.succeeded, false);
+    assert.equal(outcome.phase, '写入Footer、EOF并关闭文件');
+    assert.match(outcome.message, /injected disk close failure/);
+    assert.equal(outcome.closeCalls, 2);
+    assert.equal(outcome.abortCalls, 1);
+    assert.ok(outcome.bytesWritten > 0);
+  } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
   }
