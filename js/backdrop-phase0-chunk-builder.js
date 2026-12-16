@@ -146,16 +146,17 @@
         throw new Error('分段载荷为空或超过单段安全上限。');
       }
       const payload = bytes;
+      const partSha256 = await sha256(payload);
       const metadata = {
         sequence, databaseName, storeName,
         recordCount: final ? 1 : 0,
         firstKey: keyDescriptor(key), lastKey: keyDescriptor(key),
         payloadLength: payload.byteLength,
-        payloadSha256: await sha256(payload),
+        payloadSha256: partSha256,
         previousChain: chain,
         recordSegment: {
           version: 1, partIndex, partBytes: payload.byteLength,
-          partSha256: await sha256(payload),
+          partSha256, manifestChain: manifestSha256,
           manifestSha256: final ? manifestSha256 : undefined,
           final: Boolean(final),
           ...(final ? { totalBytes, partCount } : {})

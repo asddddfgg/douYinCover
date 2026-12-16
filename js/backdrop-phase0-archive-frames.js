@@ -18,9 +18,9 @@ if(!m||m.sequence!==n||typeof m.databaseName!=='string'||typeof m.storeName!=='s
 if(!segmented)return;
 if(!h||h.formatVersion!==3||!seg||typeof seg!=='object'||seg.version!==1||
 !Number.isSafeInteger(seg.partIndex)||seg.partIndex<0||seg.partBytes!==m.payloadLength||
-seg.partBytes>h.limits.recordSegmentBytes||seg.partSha256!==m.payloadSha256||
+seg.partBytes>h.limits.recordSegmentBytes||seg.partSha256!==m.payloadSha256||!/^[0-9a-f]{64}$/.test(seg.manifestChain||'')||
 typeof seg.final!=='boolean'||JSON.stringify(m.firstKey)!==JSON.stringify(m.lastKey))bad('分段Chunk字段/key/长度无效。');
-const allowed=new Set(['version','partIndex','partBytes','partSha256','manifestSha256','final','totalBytes','partCount']);
+const allowed=new Set(['version','partIndex','partBytes','partSha256','manifestChain','manifestSha256','final','totalBytes','partCount']);
 if(Object.keys(seg).some(k=>!allowed.has(k)))bad('分段Chunk包含未知字段。');
 if(seg.final){
 if(m.recordCount!==1||!Number.isSafeInteger(seg.totalBytes)||seg.totalBytes<=seg.partBytes||
