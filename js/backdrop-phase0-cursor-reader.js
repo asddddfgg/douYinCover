@@ -16,7 +16,7 @@
     if (typeof value !== 'object') throw new Error('不支持的IndexedDB记录值类型：' + typeof value);
     if (seen.has(value)) return 0;
     seen.add(value);
-    try {
+    {
       if (value instanceof Blob) return value.size + 128;
       if (value instanceof ArrayBuffer) return value.byteLength + 64;
       if (ArrayBuffer.isView(value)) return value.byteLength + 64;
@@ -41,9 +41,6 @@
         size += estimateValueBytes(key, seen) + estimateValueBytes(item, seen);
       }
       return size;
-    } finally {
-      // Keep visited references for the whole estimate: cycles and shared graph nodes
-      // are counted once, matching IndexedDB structured-clone semantics.
     }
   }
 
