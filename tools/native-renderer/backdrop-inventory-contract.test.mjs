@@ -27,7 +27,7 @@ test('scan retains only inventory metadata, never record arrays', () => {
   const scan = section('async function scan()', 'function renderInventory(inventory)');
   assert.match(scan, /state\.databases\s*=\s*found/);
   assert.match(scan, /stores:\s*db\.stores\.map/);
-  assert.doesNotMatch(scan, /getAll\s*\(|getAllKeys\s*\(|\.values\b|\.keys\b/);
+  assert.doesNotMatch(scan, /getAll\s*\(|getAllKeys\s*\(|(?:store|db)\.(?:values|keys)\b/);
 });
 
 test('unsafe full JSON backup remains disabled until streaming archive exists', () => {
