@@ -1,4 +1,5 @@
 /* Phase 0 bounded IndexedDB cursor reader.
+ * Oversize diagnosis intentionally reports metadata only; never exports record values.
  * Reads one bounded page per transaction. No async work is performed inside
  * an IndexedDB transaction; callers encode/hash/write only after this resolves.
  */
