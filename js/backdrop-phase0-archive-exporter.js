@@ -84,8 +84,15 @@
     const storage = options.storage || localStorage;
     const onProgress = typeof options.onProgress === 'function' ? options.onProgress : () => {};
     let writer = null;
+    let phase = '盘点数据库与对象仓库';
+    const reportStage = async (next, details = {}) => {
+      phase = next;
+      await onProgress({ stage: phase, ...details });
+    };
     try {
+      await reportStage(phase);
       const started = await snapshot();
+      await reportStage('读取白名单localStorage');
       const localStorageValues = localStorageSnapshot(storage);
       const header = {
         format: 'douyin-backdrop-archive', formatVersion: 2, encodingVersion: 1,
@@ -95,6 +102,8 @@
         consistency: CONSISTENCY
       };
       writer = globalThis.BackdropPhase0ArchiveFrames.createWriter(writable, header);
+      await reportStage('写入归档头');
+      await writer.start();
       let sequence = 0, chain = globalThis.BackdropPhase0ChunkBuilder.zeroChain;
       let totalRecords = 0, totalChunks = 0;
       const endCounts = [];
@@ -108,15 +117,18 @@
           });
           let afterKey, more = true, actual = 0;
           while (more) {
+            await reportStage('读取记录批次', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
             const batch = await globalThis.BackdropPhase0CursorReader.readBatch({
               databaseName: database.name, storeName: store.name, afterKey,
               maxRecords: 64, maxBatchBytes: BATCH_BYTES, maxRecordBytes: RECORD_BYTES
             });
             if (!batch.rows.length && batch.hasMore) fail('游标批次没有记录却报告仍有后续数据：' + database.name + '/' + store.name);
             for (const row of batch.rows) {
+              await reportStage('编码记录', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
               const encoded = await globalThis.BackdropPhase0RecordCodec.encodeRecord(row.value, row.key, { maxRecordBytes: RECORD_BYTES });
               const emitted = await builder.push(row.key, encoded);
               for (const chunk of emitted) {
+                await reportStage('写入数据块', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
                 await writer.writeChunk(chunk);
                 sequence = chunk.header.sequence + 1;
                 chain = chunk.header.chainSha256;
@@ -127,10 +139,11 @@
             }
             afterKey = batch.nextAfterKey;
             more = batch.hasMore;
-            await onProgress({ databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
+            await reportStage('批次完成', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
           }
           const tail = await builder.finish();
           if (tail) {
+            await reportStage('写入末尾数据块', { databaseName: database.name, storeName: store.name, storeRecords: actual, expected: store.count, totalRecords, totalChunks });
             await writer.writeChunk(tail);
             sequence = tail.header.sequence + 1;
             chain = tail.header.chainSha256;
@@ -141,11 +154,14 @@
         }
       }
 
+      await reportStage('复核数据库结构与记录数');
       const ended = await snapshot();
       if (stable(ended) !== stable(started)) fail('备份期间数据库/仓库结构或记录数发生变化，拒绝完成归档。');
+      await reportStage('复核白名单localStorage');
       const localStorageEnded = localStorageSnapshot(storage);
       if (stable(localStorageEnded) !== stable(localStorageValues)) fail('备份期间白名单localStorage发生变化，拒绝完成归档。');
 
+      await reportStage('写入Footer、EOF并关闭文件');
       const result = await writer.finish({
         complete: true, chunkCount: totalChunks, totalRecords,
         finalChain: chain, endCounts
@@ -157,12 +173,24 @@
         consistency: CONSISTENCY
       });
     } catch (error) {
+      const failure = error instanceof Error ? error : new Error(String(error));
+      if (!failure.phase) failure.phase = phase;
       if (writer) {
-        try { await writer.abort(error); } catch (_) {}
+        let preservedPartial = false;
+        try {
+          const current = writer.getState();
+          if (current.state === 'open') {
+            await writer.closeIncomplete();
+            preservedPartial = true;
+          }
+        } catch (_) {}
+        if (!preservedPartial) {
+          try { await writer.abort(failure); } catch (_) {}
+        }
       } else if (writable && typeof writable.abort === 'function') {
-        try { await writable.abort(error); } catch (_) {}
+        try { await writable.abort(failure); } catch (_) {}
       }
-      throw error;
+      throw failure;
     }
   }
 
