@@ -30,7 +30,7 @@
       (primary ? '#1d4ed8;color:white' : '#fff;color:#172033') + ';cursor:pointer;font-size:13px;' }, label);
 
   const panel = el('section', { role: 'dialog', 'aria-modal': 'true', 'aria-label': '底衬阶段0安全盘点与备份',
-    style: 'display:none;position:fixed;z-index:2147483000;inset:5vh 4vw;background:#fff;color:#172033;border:1px solid #94a3b8;border-radius:12px;box-shadow:0 18px 60px #0006;padding:18px;overflow:auto;font:14px/1.5 system-ui,sans-serif;' });
+    style: 'display:none;position:fixed;z-index:2147483000;inset:0;background:#fff;color:#172033;border:1px solid #94a3b8;border-radius:12px;box-shadow:0 18px 60px #0006;padding:18px;overflow:auto;font:14px/1.5 system-ui,sans-serif;' });
   const heading = el('h2', { style: 'margin:0 0 8px;font-size:20px;' }, '底衬安全盘点与备份（阶段0）');
   const warning = el('p', { style: 'padding:10px;background:#fff7ed;border:1px solid #fdba74;border-radius:8px;' },
     '只读取当前设计器原有本地存储。不会创建、升级、修改或删除原数据库。备份文件包含项目与素材数据，请妥善保存在本机，不要上传或公开分享。');
@@ -39,8 +39,9 @@
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
   const backupButton = button('生成完整备份', createBackup);
+  const verifyButton = button('验证备份文件', verifyBackup);
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
-  actions.append(scanButton, backupButton, closeButton);
+  actions.append(scanButton, backupButton, verifyButton, closeButton);
   panel.append(heading, warning, actions, status, report);
   document.addEventListener('DOMContentLoaded', () => {
     const launcher = button('底衬安全备份', () => { panel.style.display = 'block'; });
@@ -52,7 +53,8 @@
     state.busy = value;
     scanButton.disabled = value;
     backupButton.disabled = value;
-    scanButton.style.opacity = backupButton.style.opacity = value ? '.55' : '1';
+    verifyButton.disabled = value;
+    scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = value ? '.55' : '1';
   }
 
   function requestResult(request) {
@@ -88,32 +90,34 @@
   async function inspectDatabase(name) {
     const db = await openExistingDatabase(name);
     try {
-      const stores = [];
-      for (const storeName of Array.from(db.objectStoreNames)) {
-        const tx = db.transaction(storeName, 'readonly');
+      const storeNames = Array.from(db.objectStoreNames);
+      if (!storeNames.length) return { name: db.name, version: db.version, stores: [] };
+      const tx = db.transaction(storeNames, 'readonly');
+      const txDone = new Promise((resolve, reject) => {
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('读取事务失败'));
+        tx.onabort = () => reject(tx.error || new Error('读取事务中止'));
+      });
+      // Queue every request before awaiting: one readonly transaction gives a
+      // consistent snapshot across all stores within this database.
+      const pending = storeNames.map(storeName => {
         const store = tx.objectStore(storeName);
-        const txDone = new Promise((resolve, reject) => {
-          tx.oncomplete = resolve;
-          tx.onerror = () => reject(tx.error || new Error('读取事务失败'));
-          tx.onabort = () => reject(tx.error || new Error('读取事务中止'));
-        });
-        const keysRequest = store.getAllKeys();
-        const valuesRequest = store.getAll();
-        const [keys, values] = await Promise.all([requestResult(keysRequest), requestResult(valuesRequest)]);
-        await txDone;
-        stores.push({
+        const metadata = {
           name: storeName,
           keyPath: store.keyPath,
           autoIncrement: store.autoIncrement,
           indexes: Array.from(store.indexNames, indexName => {
             const index = store.index(indexName);
             return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
-          }),
-          count: values.length,
-          keys,
-          values
-        });
-      }
+          })
+        };
+        const keysRequest = store.getAllKeys();
+        const valuesRequest = store.getAll();
+        return Promise.all([requestResult(keysRequest), requestResult(valuesRequest)])
+          .then(([keys, values]) => ({ ...metadata, count: values.length, keys, values }));
+      });
+      const stores = await Promise.all(pending);
+      await txDone;
       return { name: db.name, version: db.version, stores };
     } finally {
       db.close();
@@ -237,6 +241,49 @@
     const bytes = new TextEncoder().encode(JSON.stringify(value));
     const digest = await crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function verifyBackup() {
+    if (state.busy) return;
+    const picker = el('input', { type: 'file', accept: 'application/json,.json', style: 'display:none;' });
+    document.body.append(picker);
+    picker.addEventListener('change', async () => {
+      const file = picker.files && picker.files[0];
+      picker.remove();
+      if (!file) return;
+      setBusy(true);
+      try {
+        const archive = JSON.parse(await file.text());
+        if (!archive || archive.format !== BACKUP_FORMAT || archive.version !== BACKUP_VERSION ||
+            !Array.isArray(archive.databases) || typeof archive.archiveSha256 !== 'string') {
+          throw new Error('备份格式或版本不匹配。');
+        }
+        const expectedArchiveHash = archive.archiveSha256;
+        const unsigned = { ...archive };
+        delete unsigned.archiveSha256;
+        if (await sha256(unsigned) !== expectedArchiveHash) throw new Error('整份备份的SHA-256不匹配。');
+        let checked = 0;
+        for (const db of archive.databases) {
+          if (!Array.isArray(db.stores)) throw new Error('数据库结构无效：' + db.name);
+          for (const store of db.stores) {
+            if (!Array.isArray(store.records)) throw new Error('对象仓库结构无效：' + store.name);
+            for (const record of store.records) {
+              if (await sha256({ key: record.key, value: record.value }) !== record.sha256) {
+                throw new Error('记录哈希不匹配：' + db.name + '/' + store.name + ' #' + checked);
+              }
+              checked++;
+            }
+          }
+        }
+        status.textContent = '备份完整性验证通过：数据库 ' + archive.databases.length +
+          ' 个，记录 ' + checked + ' 条，整包及逐条SHA-256均匹配。注意：这不是隔离数据库恢复演练。';
+      } catch (error) {
+        status.textContent = '备份验证失败：' + (error && error.message ? error.message : String(error));
+      } finally {
+        setBusy(false);
+      }
+    }, { once: true });
+    picker.click();
   }
 
   async function createBackup() {
