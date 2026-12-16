@@ -1,6 +1,7 @@
 /* Phase 0 bounded IndexedDB cursor reader.
  * Oversize diagnosis intentionally reports metadata only; never exports record values.
  * Regression tests exercise both the metadata report and actionable batch error.
+ * Keep diagnostics read-only and metadata-only for privacy and bounded memory.
  * Reads one bounded page per transaction. No async work is performed inside
  * an IndexedDB transaction; callers encode/hash/write only after this resolves.
  */
