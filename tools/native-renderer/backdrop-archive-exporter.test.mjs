@@ -35,6 +35,22 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
     assert.ok(diagnosticResult.largest[1].valueShape.components.some(item => item.kind === 'Blob' && item.estimatedBytes === 17 * 1024 * 1024));
     assert.equal(JSON.stringify(diagnosticResult).includes('also-must-not-be-returned'), false);
     assert.equal(JSON.stringify(diagnosticResult).includes('must-not-be-returned'), false);
+    const unchanged = await page.evaluate(async name => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const count = await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readonly');
+        const request = tx.objectStore('assets').count();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return count;
+    }, dbName);
+    assert.equal(unchanged, 2, 'read-only diagnostic must not mutate the source store');
     assert.match(result.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();

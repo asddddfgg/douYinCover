@@ -89,6 +89,11 @@
     const totals = new Map(), seen = new WeakSet();
     const stack = [{ value: root, depth: 0 }];
     let visited = 0, truncated = false;
+    const queue = (value, depth) => {
+      if (visited + stack.length >= 100000) { truncated = true; return false; }
+      stack.push({ value, depth });
+      return true;
+    };
     while (stack.length) {
       const item = stack.pop(), value = item.value;
       if (++visited > 100000 || item.depth > 32) { truncated = true; continue; }
@@ -106,13 +111,15 @@
       else {
         leaf = false;
         if (value instanceof Map) {
-          for (const [key, entry] of value) { stack.push({ value: key, depth: item.depth + 1 }); stack.push({ value: entry, depth: item.depth + 1 }); }
+          for (const [key, entry] of value) {
+            if (!queue(key, item.depth + 1) || !queue(entry, item.depth + 1)) break;
+          }
         } else if (value instanceof Set || Array.isArray(value)) {
-          for (const entry of value) stack.push({ value: entry, depth: item.depth + 1 });
+          for (const entry of value) if (!queue(entry, item.depth + 1)) break;
         } else {
           const prototype = Object.getPrototypeOf(value);
           if (prototype === Object.prototype || prototype === null) {
-            for (const entry of Object.values(value)) stack.push({ value: entry, depth: item.depth + 1 });
+            for (const key of Object.keys(value)) if (!queue(value[key], item.depth + 1)) break;
           } else {
             leaf = true;
           }
