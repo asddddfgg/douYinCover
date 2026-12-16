@@ -36,11 +36,15 @@
   const report = el('div', { style: 'overflow:auto;max-height:45vh;' });
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;' });
   const scanButton = button('只读盘点', scan, true);
-  const backupButton = button('生成分块备份文件', beginBackup, true);
+  const backupButton = button('选择分块备份保存位置', beginBackup, true);
+  const confirmBackupButton = button('确认并开始备份', startBackup, true);
+  confirmBackupButton.hidden = true;
+  const cancelBackupButton = button('取消本次备份', cancelPendingBackup);
+  cancelBackupButton.hidden = true;
   const verifyButton = button('验证归档文件', () => chooseArchive('verify'));
   const restoreButton = button('隔离恢复演练', () => chooseArchive('restore'), true);
   const closeButton = button('关闭', () => { panel.style.display = 'none'; });
-  actions.append(scanButton, backupButton, verifyButton, restoreButton, closeButton);
+  actions.append(scanButton, backupButton, confirmBackupButton, cancelBackupButton, verifyButton, restoreButton, closeButton);
   panel.append(heading, warning, actions, status, report);
   document.addEventListener('DOMContentLoaded', () => {
     const launcher = button('底衬安全备份', () => { panel.style.display = 'block'; });
@@ -52,9 +56,12 @@
     state.busy = value;
     scanButton.disabled = value;
     backupButton.disabled = value;
+    confirmBackupButton.disabled = value;
+    cancelBackupButton.disabled = value;
     verifyButton.disabled = value;
     restoreButton.disabled = value;
-    scanButton.style.opacity = backupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
+    scanButton.style.opacity = backupButton.style.opacity = confirmBackupButton.style.opacity =
+      cancelBackupButton.style.opacity = verifyButton.style.opacity = restoreButton.style.opacity = value ? '.55' : '1';
   }
 
   let frozenBackground = [];
@@ -71,16 +78,35 @@
     frozenBackground = [];
   }
 
+  let pendingBackupHandle = null;
+
+  function clearPendingBackup() {
+    pendingBackupHandle = null;
+    confirmBackupButton.hidden = true;
+    cancelBackupButton.hidden = true;
+    scanButton.disabled = state.busy;
+    backupButton.disabled = state.busy;
+    verifyButton.disabled = state.busy;
+    restoreButton.disabled = state.busy;
+  }
+
+  function cancelPendingBackup() {
+    if (!pendingBackupHandle || state.busy) return;
+    clearPendingBackup();
+    status.textContent = '已取消本次备份；尚未创建或写入备份文件。';
+  }
+
   function beginBackup() {
-    if (state.busy) return;
+    if (state.busy || pendingBackupHandle) return;
     if (!window.isSecureContext || typeof window.showSaveFilePicker !== 'function') {
       status.textContent = '当前浏览器/页面不支持可靠的流式文件保存，已停止。请使用最新版Chrome或Edge直接打开原始file://项目；不会退回整包Blob下载。';
       return;
     }
-    if (!window.confirm('开始前请确认：已保存当前作品、关闭其他设计器标签页/窗口，并停止其他可能修改本地数据的操作。备份会包含全部可枚举IndexedDB数据库，以及三个白名单localStorage值。文件只保存在你选择的本机位置，不会上传。此备份是操作性冻结下的分批备份，不是跨库原子快照。继续？')) return;
+
     let picker;
     try {
-      // Must be invoked synchronously in this click handler before any await.
+      // This must be the first privileged operation in the real button click handler.
+      // Do not put confirm(), await, a Promise callback, or any asynchronous work before it.
       picker = window.showSaveFilePicker({
         suggestedName: 'douYinCover-phase0-backup.dycbak',
         types: [{ description: 'DouYinCover本地安全归档', accept: { 'application/octet-stream': ['.dycbak'] } }]
@@ -89,16 +115,51 @@
       status.textContent = '无法打开保存文件选择器：' + (error && error.message ? error.message : String(error));
       return;
     }
+
+    setBusy(true);
+    status.textContent = '请选择本机保存位置。选择完成后，还需要再次点击“确认并开始备份”；在确认前不会创建或写入文件。';
+    Promise.resolve(picker).then(handle => {
+      setBusy(false);
+      pendingBackupHandle = handle;
+      backupButton.disabled = true;
+      scanButton.disabled = true;
+      verifyButton.disabled = true;
+      restoreButton.disabled = true;
+      confirmBackupButton.hidden = false;
+      cancelBackupButton.hidden = false;
+      status.textContent = '已选择保存位置。开始前请确认：已保存当前作品、关闭其他设计器标签页/窗口，并停止其他可能修改本地数据的操作。备份包含全部可枚举IndexedDB数据库及三个白名单localStorage值，仅保存在你选择的本机位置，不会上传。此备份是操作性冻结下的分批备份，非跨库原子快照。确认后点击“确认并开始备份”；取消则不会写入文件。';
+    }).catch(error => {
+      setBusy(false);
+      status.textContent = error && error.name === 'AbortError'
+        ? '已取消保存位置选择，未创建备份文件。'
+        : '无法选择备份文件：' + (error && error.message ? error.message : String(error));
+    });
+  }
+
+  function startBackup() {
+    if (state.busy || !pendingBackupHandle) return;
+
+    let writablePromise;
+    try {
+      // Request write access directly from this second, explicit user click.
+      // This keeps permission prompts within a fresh user-activation window.
+      writablePromise = pendingBackupHandle.createWritable();
+    } catch (error) {
+      clearPendingBackup();
+      status.textContent = '无法创建备份文件写入流：' + (error && error.message ? error.message : String(error));
+      return;
+    }
+
+    clearPendingBackup();
     setBusy(true);
     freezeBackground(true);
     status.tabIndex = -1;
     status.focus();
     closeButton.disabled = true;
-    status.textContent = '等待选择保存位置……';
-    Promise.resolve(picker).then(async handle => {
-      let writable = null;
+    status.textContent = '正在准备分块备份；请勿关闭页面。';
+
+    Promise.resolve(writablePromise).then(async writable => {
       try {
-        writable = await handle.createWritable();
         status.textContent = '正在分批读取并写入归档；请勿关闭页面。';
         const result = await globalThis.BackdropPhase0ArchiveExporter.exportTo(writable, {
           onProgress(progress) {
@@ -123,7 +184,7 @@
       }
     }).catch(error => {
       status.textContent = error && error.name === 'AbortError'
-        ? '已取消保存，未生成备份。'
+        ? '已取消文件写入授权，未开始备份。'
         : '无法创建备份文件：' + (error && error.message ? error.message : String(error));
       closeButton.disabled = false;
       freezeBackground(false);
