@@ -68,7 +68,7 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
       let damageError = null;
       try {
         await BackdropPhase0ArchiveRestore.restore({
-          stream() { return new ReadableStream({ start(controller) { controller.enqueue(damagedBytes); controller.close(); } }); }
+          stream() { return new ReadableStream({ start(controller) { for (let offset = 0; offset < damagedBytes.length; offset += 65536) controller.enqueue(damagedBytes.slice(offset, offset + 65536)); controller.close(); } }); }
         }, { confirm: async () => true });
       } catch (error) { damageError = error; }
       const incomplete = damageError?.restoreDatabases?.[0];
