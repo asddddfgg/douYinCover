@@ -7,9 +7,11 @@ on:
     paths:
       - "js/backdrop-phase0-audit.js"
       - "js/backdrop-phase0-cursor-reader.js"
+      - "js/backdrop-phase0-record-codec.js"
       - "index.html"
       - ".github/workflows/native-renderer.yml"
       - "tools/native-renderer/backdrop-bounded-reader.test.mjs"
+      - "tools/native-renderer/backdrop-record-codec.test.mjs"
       - "tools/native-renderer/backdrop-archive-capabilities.test.mjs"
       - "tools/native-renderer/backdrop-inventory-contract.test.mjs"
       - "tools/native-renderer/backdrop-cursor-pagination.test.mjs"
