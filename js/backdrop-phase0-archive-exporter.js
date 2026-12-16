@@ -99,6 +99,7 @@
         exporterVersion: 'phase0-exporter-1', createdAt: new Date().toISOString(),
         databases: started, localStorage: localStorageValues,
         limits: { chunkTargetBytes: CHUNK_BYTES, maxRecordBytes: RECORD_BYTES, oversizeSingleRecord: true },
+        nonPortableValuePolicy: { version: 1, fileSystemHandles: 'restore-as-reselection-marker' },
         consistency: CONSISTENCY
       };
       writer = globalThis.BackdropPhase0ArchiveFrames.createWriter(writable, header);
