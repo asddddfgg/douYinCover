@@ -132,6 +132,7 @@
       let estimatedBytes = 0;
       let hasMore = false;
       let oversizedSingleRecord = false;
+      let cursorFailure = null;
       const range = afterKey === undefined ? undefined : IDBKeyRange.lowerBound(afterKey, true);
       const cursorRequest = store.openCursor(range);
       cursorRequest.onsuccess = () => {
@@ -145,10 +146,12 @@
         try {
           recordBytes = estimateValueBytes(cursor.value) + estimateValueBytes(cursor.primaryKey);
         } catch (error) {
+          cursorFailure = error;
           try { tx.abort(); } catch (_) {}
           return;
         }
         if (recordBytes > maxRecordBytes) {
+          cursorFailure = new Error('单条记录超过16MiB安全上限，拒绝截断或跳过。');
           try { tx.abort(); } catch (_) {}
           return;
         }
@@ -168,9 +171,7 @@
       try {
         await transactionDone(tx);
       } catch (error) {
-        if (tx.error) throw tx.error;
-        // A deliberate abort due to a record-size/encoding violation is reported below.
-        if (rows.length && rows.some(row => row.estimatedBytes > maxRecordBytes)) throw error;
+        if (cursorFailure) throw cursorFailure;
         throw error;
       }
       return {
