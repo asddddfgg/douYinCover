@@ -165,7 +165,7 @@
           onProgress(progress) {
             const phase = progress.stage ? '当前阶段：' + progress.stage : '正在备份';
             const detail = progress.databaseName
-              ? '\\n' + progress.databaseName + ' / ' + progress.storeName +
+              ? '\n' + progress.databaseName + ' / ' + progress.storeName +
                 '：' + (progress.storeRecords || 0) + '/' + progress.expected + ' 条；累计 ' +
                 (progress.totalRecords || 0) + ' 条，' + (progress.totalChunks || 0) + ' 个数据块。'
               : '';
