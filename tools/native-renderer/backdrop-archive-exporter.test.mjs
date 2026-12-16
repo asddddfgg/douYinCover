@@ -24,13 +24,13 @@ test('read-only size diagnostic identifies oversized IndexedDB records without e
       }).then(() => '', error => error.message);
       return { diagnostic, batchError };
     }, dbName);
-    const diagnosticResult = outcome.diagnostic;
+    const diagnosticResult = result.diagnostic;
     assert.equal(diagnosticResult.scanned, 1);
     assert.equal(diagnosticResult.oversizedCount, 1);
     assert.equal(diagnosticResult.largest[0].keyType, 'string');
     assert.ok(diagnosticResult.largest[0].estimatedBytes > 16 * 1024 * 1024);
     assert.equal(JSON.stringify(diagnosticResult).includes('must-not-be-returned'), false);
-    assert.match(outcome.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
+    assert.match(result.batchError, /数据库=.*对象仓库=assets；估算大小=.*字节；上限=16777216字节；主键类型=string/);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -325,10 +325,10 @@ test('archive exporter writes the archive header before the first cursor batch a
         return { succeeded: false, phase: error.phase, message: error.message, bytesWritten };
       }
     }, dbName);
-    assert.equal(outcome.succeeded, false);
-    assert.equal(outcome.phase, '读取记录批次');
-    assert.match(outcome.message, /injected first-batch failure/);
-    assert.ok(outcome.bytesWritten > 0, 'Magic and Header must already have been written before the first cursor read');
+    assert.equal(result.succeeded, false);
+    assert.equal(result.phase, '读取记录批次');
+    assert.match(result.message, /injected first-batch failure/);
+    assert.ok(result.bytesWritten > 0, 'Magic and Header must already have been written before the first cursor read');
     const retainedBytes = await readFile(archivePath);
     assert.deepEqual(retainedBytes, originalBytes, 'failure must not overwrite the existing backup');
     await assert.rejects(stat(pendingPath), { code: 'ENOENT' });
@@ -382,12 +382,12 @@ test('archive exporter never reports success when the real sink close fails', { 
         return { succeeded: false, phase: error.phase, message: error.message, closeCalls, abortCalls, bytesWritten };
       }
     }, dbName);
-    assert.equal(outcome.succeeded, false);
-    assert.equal(outcome.phase, '写入Footer、EOF并关闭文件');
-    assert.match(outcome.message, /injected disk close failure/);
-    assert.equal(outcome.closeCalls, 1);
-    assert.equal(outcome.abortCalls, 1);
-    assert.ok(outcome.bytesWritten > 0);
+    assert.equal(result.succeeded, false);
+    assert.equal(result.phase, '写入Footer、EOF并关闭文件');
+    assert.match(result.message, /injected disk close failure/);
+    assert.equal(result.closeCalls, 1);
+    assert.equal(result.abortCalls, 1);
+    assert.ok(result.bytesWritten > 0);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
