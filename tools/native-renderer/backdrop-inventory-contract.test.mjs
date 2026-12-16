@@ -32,6 +32,10 @@ test('scan retains only inventory metadata, never record arrays', () => {
 
 test('unsafe full JSON backup remains disabled until streaming archive exists', () => {
   assert.match(source, /backupButton\.disabled\s*=\s*true/);
+  assert.match(source, /verifyButton\.disabled\s*=\s*true/);
+  assert.match(source, /restoreButton\.disabled\s*=\s*true/);
   assert.match(source, /完整备份暂不可用（等待分块归档）/);
+  assert.match(source, /验证功能暂不可用（等待流式归档）/);
+  assert.match(source, /隔离恢复暂不可用（等待流式归档）/);
   assert.doesNotMatch(source, /async function createBackup\s*\(/);
 });
