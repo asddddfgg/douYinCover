@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
 import { resolve } from 'node:path';
 
 const source = await readFile(resolve(process.cwd(), '../../js/backdrop-phase0-audit.js'), 'utf8');
@@ -90,4 +94,70 @@ test('write permission is requested only after a second explicit click and befor
   assert.match(handler, /freezeBackground\(false\)/);
   assert.match(handler, /clearPendingBackup\(\)/);
   assert.doesNotMatch(handler, /new Blob\s*\(/);
+});
+
+test('Chromium click flow preserves user activation for picker and write permission', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-picker-activation-'));
+  const html = path.join(root, 'picker-activation.html');
+  const auditScript = pathToFileURL(resolve(process.cwd(), '../../js/backdrop-phase0-audit.js')).href;
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><script src="' + auditScript + '"></script>');
+    const page = await browser.newPage();
+    await page.addInitScript(() => {
+      window.__pickerActivations = [];
+      window.__writeActivations = [];
+      window.__writeCount = 0;
+      window.showSaveFilePicker = () => {
+        window.__pickerActivations.push(navigator.userActivation.isActive);
+        return Promise.resolve({
+          createWritable() {
+            window.__writeActivations.push(navigator.userActivation.isActive);
+            return Promise.resolve({
+              async write() { window.__writeCount++; },
+              async close() {},
+              async abort() {}
+            });
+          }
+        });
+      };
+      window.BackdropPhase0ArchiveExporter = {
+        async exportTo(writable) {
+          await writable.write(new Uint8Array([1, 2, 3]));
+          await writable.close();
+          return { databaseCount: 0, storeCount: 0, totalRecords: 0, chunkCount: 0, localStorageKeys: [] };
+        }
+      };
+    });
+    await page.goto(pathToFileURL(html).href);
+    await page.getByRole('button', { name: '底衬安全备份' }).click();
+    await page.getByRole('button', { name: '选择分块备份保存位置' }).click();
+    await page.getByRole('button', { name: '取消本次备份' }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: '取消本次备份' }).click();
+
+    const afterCancel = await page.evaluate(() => ({
+      picker: window.__pickerActivations.slice(),
+      write: window.__writeActivations.slice(),
+      writes: window.__writeCount
+    }));
+    assert.deepEqual(afterCancel.picker, [true]);
+    assert.deepEqual(afterCancel.write, []);
+    assert.equal(afterCancel.writes, 0);
+
+    await page.getByRole('button', { name: '选择分块备份保存位置' }).click();
+    await page.getByRole('button', { name: '确认并开始备份' }).waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: '确认并开始备份' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="status"]').textContent.includes('备份完成并已关闭文件'));
+    const completed = await page.evaluate(() => ({
+      picker: window.__pickerActivations.slice(),
+      write: window.__writeActivations.slice(),
+      writes: window.__writeCount
+    }));
+    assert.deepEqual(completed.picker, [true, true]);
+    assert.deepEqual(completed.write, [true]);
+    assert.equal(completed.writes, 1);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
