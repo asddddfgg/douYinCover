@@ -41,9 +41,7 @@
     return Number.isSafeInteger(n) && n >= 0 && n < length && String(n) === key;
   }
 
-  async function encodeRecord(value, primaryKey, options = {}) {
-    const maxRecordBytes = options.maxRecordBytes ?? 16 * 1024 * 1024;
-    if (!Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1) throw new RangeError('maxRecordBytes无效。');
+  async function buildRecordGraph(value, primaryKey) {
     const seen = new Map();
     const nodes = [];
     async function visit(input) {
@@ -110,12 +108,71 @@
       return ['ref', id];
     }
     const root = await visit({ primaryKey, value });
-    const json = JSON.stringify({ format: 'douyin-backdrop-record', version: VERSION, root, nodes });
-    const bytes = encoder.encode(json);
+    return { format: 'douyin-backdrop-record', version: VERSION, root, nodes };
+  }
+
+  async function encodeRecord(value, primaryKey, options = {}) {
+    const maxRecordBytes = options.maxRecordBytes ?? 16 * 1024 * 1024;
+    if (!Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1) throw new RangeError('maxRecordBytes无效。');
+    const graph = await buildRecordGraph(value, primaryKey);
+    const bytes = encoder.encode(JSON.stringify(graph));
     if (bytes.byteLength > maxRecordBytes) {
       throw new Error('单条记录编码后超过配置的字节上限：' + bytes.byteLength + ' > ' + maxRecordBytes);
     }
     return bytes;
+  }
+
+  async function* encodeRecordStream(value, primaryKey, options = {}) {
+    const maxRecordBytes = options.maxRecordBytes ?? 16 * 1024 * 1024;
+    const stringChunkChars = options.stringChunkChars ?? 16384;
+    if (!Number.isSafeInteger(maxRecordBytes) || maxRecordBytes < 1) throw new RangeError('maxRecordBytes无效。');
+    if (!Number.isSafeInteger(stringChunkChars) || stringChunkChars < 256 || stringChunkChars > 65536) throw new RangeError('字符串编码片段大小无效。');
+    const graph = await buildRecordGraph(value, primaryKey);
+    let emittedBytes = 0;
+    async function* writeString(input) {
+      yield encoder.encode('"');
+      for (let offset = 0; offset < input.length; offset += stringChunkChars) {
+        // JSON.stringify each bounded slice independently. A surrogate pair split
+        // between slices becomes two valid \\u escapes that JSON.parse rejoins.
+        const escaped = JSON.stringify(input.slice(offset, offset + stringChunkChars));
+        yield encoder.encode(escaped.slice(1, -1));
+      }
+      yield encoder.encode('"');
+    }
+    async function* writeJson(input) {
+      if (typeof input === 'string') {
+        yield* writeString(input);
+      } else if (Array.isArray(input)) {
+        yield encoder.encode('[');
+        for (let i = 0; i < input.length; i++) {
+          if (i) yield encoder.encode(',');
+          yield* writeJson(input[i]);
+        }
+        yield encoder.encode(']');
+      } else if (input && typeof input === 'object') {
+        yield encoder.encode('{');
+        const keys = Object.keys(input);
+        for (let i = 0; i < keys.length; i++) {
+          if (i) yield encoder.encode(',');
+          yield* writeString(keys[i]);
+          yield encoder.encode(':');
+          yield* writeJson(input[keys[i]]);
+        }
+        yield encoder.encode('}');
+      } else {
+        const json = JSON.stringify(input);
+        if (json === undefined) throw new Error('记录流式JSON包含不支持的值。');
+        yield encoder.encode(json);
+      }
+    }
+    for await (const bytes of writeJson(graph)) {
+      if (!(bytes instanceof Uint8Array)) throw new TypeError('流式编码器产生了无效字节块。');
+      emittedBytes += bytes.byteLength;
+      if (emittedBytes > maxRecordBytes) {
+        throw new Error('单条记录流式编码后超过配置的字节上限：' + emittedBytes + ' > ' + maxRecordBytes);
+      }
+      if (bytes.byteLength) yield bytes;
+    }
   }
 
   function assertJsonBudget(root, maxNodes, maxDepth) {
@@ -229,7 +286,7 @@
   }
 
   globalThis.BackdropPhase0RecordCodec = Object.freeze({
-    version: VERSION, encodeRecord, decodeRecord,
+    version: VERSION, encodeRecord, encodeRecordStream, decodeRecord,
     limits: Object.freeze({ maxRecordBytes: 16 * 1024 * 1024 })
   });
 })();
