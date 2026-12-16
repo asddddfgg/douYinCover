@@ -385,7 +385,7 @@
           status.textContent = '正在只读检查记录尺寸：' + db.name + ' / ' + store.name +
             '（' + (++checkedStores) + '/' + totalStores + '）。不会导出、修改或删除记录。';
           const result = await globalThis.BackdropPhase0CursorReader.inspectLargestRecords({
-            databaseName: db.name, storeName: store.name, maxRecordBytes: 16 * 1024 * 1024, maxResults: 5
+            databaseName: db.name, storeName: store.name, maxRecordBytes: 64 * 1024 * 1024, maxResults: 5
           });
           for (const item of result.largest) findings.push({ ...item, databaseName: db.name, storeName: store.name, oversized: item.estimatedBytes > result.maxRecordBytes });
         }
@@ -393,7 +393,7 @@
       findings.sort((x, y) => y.estimatedBytes - x.estimatedBytes);
       const table = el('table', { style: 'border-collapse:collapse;width:100%;font-size:13px;' });
       const head = el('tr');
-      for (const label of ['数据库', '对象仓库', '估算大小', '主键类型', '是否超过16MiB', '内容组成（仅类型/数量/估算字节）']) head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
+      for (const label of ['数据库', '对象仓库', '估算大小', '主键类型', '是否超过64MiB分段上限', '内容组成（仅类型/数量/估算字节）']) head.append(el('th', { style: 'text-align:left;padding:7px;border-bottom:1px solid #cbd5e1;' }, label));
       table.append(head);
       for (const item of findings.slice(0, 20)) {
         const row = el('tr');
@@ -414,8 +414,8 @@
       report.replaceChildren(table);
       const oversized = findings.filter(item => item.oversized);
       status.textContent = oversized.length
-        ? '只读诊断完成：发现超过16MiB上限的记录。已列出数据库/对象仓库、估算大小及值类型组成（仅类别、数量和估算字节）；未显示字段名、字符串内容、文件名、主键值或记录内容，没有修改任何数据。'
-        : '只读诊断完成：未发现超过16MiB上限的记录。请保留诊断结果，不要反复尝试备份。';
+        ? '只读诊断完成：发现超过64MiB分段上限的记录。已列出数据库/对象仓库、估算大小及值类型组成（仅类别、数量和估算字节）；未显示字段名、字符串内容、文件名、主键值或记录内容，没有修改任何数据。'
+        : '只读诊断完成：未发现超过64MiB分段上限的记录。请保留诊断结果，不要反复尝试备份。';
     } catch (error) {
       status.textContent = '只读大记录诊断失败：' + (error && error.message ? error.message : String(error)) + '。原数据库未修改。';
     } finally { setBusy(false); }
