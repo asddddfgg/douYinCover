@@ -30,12 +30,25 @@ test('scan retains only inventory metadata, never record arrays', () => {
   assert.doesNotMatch(scan, /getAll\s*\(|getAllKeys\s*\(|(?:store|db)\.(?:values|keys)\b/);
 });
 
-test('unsafe full JSON backup remains disabled until streaming archive exists', () => {
-  assert.match(source, /backupButton\.disabled\s*=\s*true/);
+test('legacy whole-file JSON backup stays removed while the streamed archive is the only enabled backup path', () => {
+  assert.match(source, /button\('生成分块备份文件',\s*beginBackup/);
+  assert.match(source, /backupButton\.disabled\s*=\s*value/);
   assert.match(source, /verifyButton\.disabled\s*=\s*true/);
   assert.match(source, /restoreButton\.disabled\s*=\s*true/);
-  assert.match(source, /完整备份暂不可用（等待分块归档）/);
   assert.match(source, /验证功能暂不可用（等待流式归档）/);
   assert.match(source, /隔离恢复暂不可用（等待流式归档）/);
   assert.doesNotMatch(source, /async function createBackup\s*\(/);
+  assert.doesNotMatch(source, /完整备份暂不可用（等待分块归档）/);
+});
+
+test('streamed backup requests a native file handle synchronously and never falls back to a whole-file Blob', () => {
+  const start = source.indexOf('function beginBackup()');
+  const end = source.indexOf('function requestResult(request)', start);
+  assert.ok(start >= 0 && end > start);
+  const handler = source.slice(start, end);
+  assert.ok(handler.indexOf('window.confirm(') < handler.indexOf('window.showSaveFilePicker('));
+  assert.ok(handler.indexOf('window.showSaveFilePicker(') < handler.indexOf('Promise.resolve(picker)'));
+  assert.match(handler, /BackdropPhase0ArchiveExporter\.exportTo/);
+  assert.match(handler, /window\.isSecureContext/);
+  assert.doesNotMatch(handler, /new Blob\s*\(/);
 });
