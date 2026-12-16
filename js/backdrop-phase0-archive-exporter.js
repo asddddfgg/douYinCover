@@ -176,17 +176,9 @@
       const failure = error instanceof Error ? error : new Error(String(error));
       if (!failure.phase) failure.phase = phase;
       if (writer) {
-        let preservedPartial = false;
-        try {
-          const current = writer.getState();
-          if (current.state === 'open') {
-            await writer.closeIncomplete();
-            preservedPartial = true;
-          }
-        } catch (_) {}
-        if (!preservedPartial) {
-          try { await writer.abort(failure); } catch (_) {}
-        }
+        // Always abort on failure: FileSystemWritableFileStream commits only on close.
+        // Closing a partial archive could overwrite a user's previously valid backup.
+        try { await writer.abort(failure); } catch (_) {}
       } else if (writable && typeof writable.abort === 'function') {
         try { await writable.abort(failure); } catch (_) {}
       }
