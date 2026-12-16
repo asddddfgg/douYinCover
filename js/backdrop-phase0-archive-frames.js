@@ -26,7 +26,7 @@ if(seg.final){
 if(m.recordCount!==1||!Number.isSafeInteger(seg.totalBytes)||seg.totalBytes<=seg.partBytes||
 seg.totalBytes>h.limits.segmentedRecordMaxBytes||!Number.isSafeInteger(seg.partCount)||
 seg.partCount<2||seg.partIndex!==seg.partCount-1||!/^[0-9a-f]{64}$/.test(seg.manifestSha256||'')||seg.manifestSha256!==seg.manifestChain)bad('最终分段的总长、段数或清单摘要无效。');
-}else if(m.recordCount!==0||seg.manifestSha256!==undefined||seg.totalBytes!==undefined||seg.partCount!==undefined)bad('非最终分段错误声明逻辑记录或最终摘要。');
+}else if(m.recordCount!==0||seg.partBytes!==h.limits.recordSegmentBytes||seg.manifestSha256!==undefined||seg.totalBytes!==undefined||seg.partCount!==undefined)bad('非最终分段错误声明逻辑记录、段长度或最终摘要。');
 }
 function footer(h,f,a,n,r,c,headerSha256){if(!f||f.complete!==true||f.chunkCount!==n||f.totalRecords!==r||f.finalChain!==c||(h.formatVersion>=2?f.headerSha256!==headerSha256:(f.headerSha256!==undefined&&f.headerSha256!==headerSha256))||!Array.isArray(f.endCounts))bad('Footer总数、链值或Header摘要无效。');const e=stores(h),seen=new Set();for(const x of f.endCounts){if(!x||typeof x.databaseName!=='string'||typeof x.storeName!=='string'||!Number.isSafeInteger(x.count)||x.count<0)bad('Footer仓库计数无效。');const k=key(x.databaseName,x.storeName);if(!e.has(k)||seen.has(k))bad('Footer含未知/重复仓库。');seen.add(k);if(x.count!==(a.get(k)||0)||x.count!==e.get(k))bad('仓库开始/结束/实际记录数不一致。');}if(seen.size!==e.size)bad('Footer遗漏仓库结束计数。');}
 function createWriter(w,h){if(!w||typeof w.write!=='function'||typeof w.close!=='function')throw TypeError('需要可写文件流。');header(h);if(h.formatVersion!==2&&h.formatVersion!==3)bad('新归档写入仅支持格式版本2或3。');const decl=stores(h),counts=new Map();let state='new',seq=0,chain=Z,chunks=0,records=0,headerSha256='';
