@@ -151,7 +151,7 @@
           return;
         }
         if (recordBytes > maxRecordBytes) {
-          cursorFailure = new Error('单条记录超过16MiB安全上限，拒绝截断或跳过。');
+          cursorFailure = new Error('单条记录超过配置的单条安全上限，拒绝截断或跳过。');
           try { tx.abort(); } catch (_) {}
           return;
         }
