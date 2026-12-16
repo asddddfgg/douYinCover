@@ -1,3 +1,36 @@
+test('read-only size diagnostic identifies oversized IndexedDB records without exposing record contents', { timeout: 60000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backdrop-record-size-'));
+  const html = path.join(root, 'size.html');
+  const browser = await chromium.launch({ headless: true });
+  const dbName = 'phase0-size-' + Date.now();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8">');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-phase0-cursor-reader.js') });
+    const result = await page.evaluate(async name => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('assets');
+      const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readwrite');
+        tx.objectStore('assets').put({ blob: new Blob([new Uint8Array(17 * 1024 * 1024)]), secret: 'must-not-be-returned' }, 'asset-key');
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return BackdropPhase0CursorReader.inspectLargestRecords({ databaseName: name, storeName: 'assets', maxRecordBytes: 16 * 1024 * 1024 });
+    }, dbName);
+    assert.equal(result.scanned, 1);
+    assert.equal(result.oversizedCount, 1);
+    assert.equal(result.largest[0].keyType, 'string');
+    assert.ok(result.largest[0].estimatedBytes > 16 * 1024 * 1024);
+    assert.equal(JSON.stringify(result).includes('must-not-be-returned'), false);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm, open, readFile, stat, rename, unlink } from 'node:fs/promises';
