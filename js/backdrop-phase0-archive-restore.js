@@ -57,7 +57,7 @@
       const key = record.primaryKey;
       try { indexedDB.cmp(key, key); } catch (_) { fail('归档记录主键无效。'); }
       if (lastKey !== undefined && indexedDB.cmp(lastKey, key) >= 0) fail('Chunk内记录主键重复或乱序。');
-      const storeId = chunk.header.databaseName + '\\u0000' + chunk.header.storeName;
+      const storeId = chunk.header.databaseName + '\u0000' + chunk.header.storeName;
       if (previousKeys.has(storeId) && indexedDB.cmp(previousKeys.get(storeId), key) >= 0) fail('跨Chunk记录主键重复或乱序。');
       previousKeys.set(storeId, key);
       lastKey = key;
@@ -85,7 +85,7 @@
           return parseChunk(chunk, previousKeys);
         }
         if (!archiveHeader || archiveHeader.formatVersion !== 3) fail('非v3归档包含分段记录。');
-        const storeId = chunk.header.databaseName + '\\u0000' + chunk.header.storeName;
+        const storeId = chunk.header.databaseName + '\u0000' + chunk.header.storeName;
         const keyValue = chunk.header.firstKey;
         if (!pending) {
           if (seg.partIndex !== 0) fail('分段逻辑记录缺少首段或段序号乱序。');
