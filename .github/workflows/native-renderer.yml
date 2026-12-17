@@ -10,6 +10,7 @@ on:
     branches:
       - main
       - feat/chromium-unified-renderer
+      - fix/backdrop-ai-json-contract-clean
 
 jobs:
   renderer:
