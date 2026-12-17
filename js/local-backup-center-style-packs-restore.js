@@ -813,6 +813,11 @@
       const dependencyPlan = targetClosure.legacy
         ? Object.freeze({ version: 1, mappings: [], writes: [], dependencyCount: 0 })
         : await StylePackDependencyRestore.createPlan(targetStage, targetClosure.manifest);
+      const dependencySummary = Object.freeze({
+        addedCount: dependencyPlan.writes.length,
+        reusedCount: dependencyPlan.mappings.filter(item => item.reused).length,
+        remappedCount: dependencyPlan.mappings.filter(item => item.toId !== item.fromId).length
+      });
       await StylePackDependencyRestore.rewriteStagePacks(targetStage, dependencyPlan);
       await assertLiveMatchesStage(protectionStage, storage);
       journal = {
@@ -850,7 +855,7 @@
       return Object.freeze({
         restored: true, recovery: false, category: 'style_packs',
         backupId: headerMeta.backupId, description: headerMeta.description,
-        protection, ...applied, cleanupWarnings, uiWarning, journalWarning
+        protection, ...applied, dependencySummary, cleanupWarnings, uiWarning, journalWarning
       });
     } catch (error) {
       let rollbackSucceeded = false;
