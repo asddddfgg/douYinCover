@@ -158,6 +158,7 @@
       if (permission !== 'granted') throw new Error('没有获得文件夹读写权限。');
       await saveDirectoryHandle(handle);
       state.directory = handle;
+      setButtons();
       folderLine.textContent = '备份位置：' + handle.name;
       status.textContent = '备份文件夹已保存。历史版本将保存在这个本机文件夹中。';
       await refreshHistoryWithPermission(handle);
