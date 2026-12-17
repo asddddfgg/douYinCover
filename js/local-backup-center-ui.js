@@ -236,7 +236,7 @@
       ? '包含自定义特效定义，以及隐藏、置顶、排序和分类偏好；不包含作品、底衬、贴纸或样式包。'
       : (isBackdrops
         ? '包含用户图片底衬、形状遮罩、自定义CSS底衬及底衬资源映射；当前新增资源在恢复时隐藏保留，作品引用继续可用。'
-        : '包含风格包、分类、进化设置和策略基线。风格包引用的特效与底衬库不会被修改；当前独有风格包会保留。');
+        : '包含风格包、分类、进化设置和策略基线。恢复时会按需补齐样式包引用的自定义特效、底衬和背景图片；已有资源不覆盖，ID冲突时分配新ID并改写引用，当前独有风格包会保留。');
     category.replaceChildren(
       el('strong', {}, categoryLabel),
       el('p', { style: 'margin:4px 0 8px;color:#475569;' }, description)
@@ -249,7 +249,9 @@
       tab.style.background = active ? '#1d4ed8' : '#fff';
       tab.style.color = active ? '#fff' : '#172033';
     }
-    status.textContent = '当前类别：' + categoryLabel + '。只会备份或恢复本类别数据。';
+    status.textContent = isStylePacks
+      ? '当前类别：样式包。备份只读取样式包类别；恢复会按需补齐其实际引用的自定义依赖，不覆盖现有资源。'
+      : '当前类别：' + categoryLabel + '。只会备份或恢复本类别数据。';
   }
 
   function backupSelectedCategory() {
@@ -713,7 +715,7 @@
     const isStylePacks = meta.category === 'style_packs';
     const categoryLabel = isEffects ? '特效' : (isBackdrops ? '底衬' : '样式包');
     const confirmMessage = isJournalRecovery
-      ? '检测到上次' + categoryLabel + '恢复中断。现在将恢复到操作前的保护版本，撤销那次未完成的恢复。\n\n恢复后会保留其他类别数据。请确认继续。'
+      ? '检测到上次' + categoryLabel + '恢复中断。现在将恢复到操作前的保护版本，撤销那次未完成的恢复。\n\n恢复后会保留其他类别数据。为避免破坏其他作品可能已引用的素材，上次恢复新增的依赖资源可能继续保留，不会自动删除。请确认继续。'
       : (isEffects
         ? '确定恢复这份特效备份吗？\n\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。'
         : (isBackdrops
