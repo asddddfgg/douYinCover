@@ -718,7 +718,7 @@
         ? '确定恢复这份特效备份吗？\n\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。'
         : (isBackdrops
           ? '确定恢复这份底衬备份吗？\n\n底衬图片、形状遮罩和CSS材质会恢复到备份时的版本。当前版本新增的底衬资源会隐藏保留，不直接删除；已有作品引用继续可用。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。'
-          : '确定恢复这份样式包备份吗？\n\n备份中的同ID风格包会恢复；当前独有风格包和分类会保留。样式包引用的特效和底衬库不会被修改，缺少的引用资源需要单独恢复。恢复前会自动生成并验证保护版本。'));
+          : '确定恢复这份样式包备份吗？\n\n备份中的样式包会恢复；当前独有风格包和分类会保留。只补齐这些样式包实际引用的自定义特效、图片/形状底衬、CSS底衬和背景图片。已有同内容资源优先复用；同ID不同内容不会覆盖当前资源，而会分配新ID并同步改写样式包引用；缺失资源从归档补齐。不会删除当前独有资源或改动作品数据。恢复前会自动生成并验证保护版本。'));
     if (!window.confirm(confirmMessage)) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
@@ -780,9 +780,12 @@
           '\n当前新增资源：' + restored.retainedHiddenBackdropCount + '项底衬、' + restored.retainedHiddenStyleCount + '项CSS材质（已隐藏保留）' +
           '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“底衬恢复保护点”。';
       } else {
+        const dependencies = restored.dependencySummary || {};
         successMessage = '样式包恢复成功。\n恢复风格包：' + restored.restoredPackCount + '款' +
           '\n当前独有风格包：' + restored.retainedCurrentOnlyPackCount + '款保留' +
-          '\n没有修改特效库、底衬库或作品数据。\n恢复前保护点：' + restored.protection.fileName +
+          '\n依赖资源：新增 ' + (dependencies.addedCount || 0) + ' 项，复用 ' + (dependencies.reusedCount || 0) +
+          ' 项，引用ID调整 ' + (dependencies.remappedCount || 0) + ' 项。' +
+          '\n现有资源未被覆盖，当前独有资源保留，作品数据未改动。\n恢复前保护点：' + restored.protection.fileName +
           '\n如需撤销，可在历史版本中选择刚生成的“样式包恢复保护点”。';
       }
       if (!isEffects && restored.cleanupWarnings?.length) successMessage += '\n提示：有隔离暂存库未自动清理，请在阶段0隔离数据库管理中核对。';
