@@ -508,7 +508,7 @@
           contentHash: item.contentHash,
           ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {}),
           ...(Object.prototype.hasOwnProperty.call(item, 'record') ? { record: item.record } : {}),
-          ...(Object.prototype.hasOwnProperty.call(item, 'data') ? { data: item.data } : {})
+          ...(item.type !== 'embeddedImage' && Object.prototype.hasOwnProperty.call(item, 'data') ? { data: item.data } : {})
         };
         const stream = BackdropPhase0RecordCodec.encodeRecordStream(record, key, {
           maxRecordBytes: SEGMENTED_RECORD_BYTES,
