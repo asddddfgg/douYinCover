@@ -123,6 +123,7 @@ test('effects backup contains only custom effects and effect preferences, with v
       effectsDb.close();
       const result = {
         closed, aborted, bytes: archiveBytes.byteLength,
+        written: exported.written,
         category: exported.category,
         description: exported.description,
         exportedRecords: exported.recordCount,
@@ -157,6 +158,7 @@ test('effects backup contains only custom effects and effect preferences, with v
     assert.equal(result.closed, true);
     assert.equal(result.aborted, false);
     assert.ok(result.bytes > 0);
+    assert.equal(result.written, true);
     assert.equal(result.category, 'effects');
     assert.equal(result.description, '特效合成测试备份');
     assert.equal(result.exportedRecords, 10);
