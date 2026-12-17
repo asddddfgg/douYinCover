@@ -105,11 +105,19 @@ test('rejects unsupported remote images and malformed references before any pers
       const capture = fn => { try { fn(); return ''; } catch (error) { return error.message; } };
       return {
         remote: capture(() => StylePackDependencyClosure.extractReferences([{ background: { base: { kind: 'image', imageUrl: 'https://example.invalid/image.png' } } }])),
+        missingImage: capture(() => StylePackDependencyClosure.extractReferences([{ background: { base: { kind: 'image', imageUrl: '' } } }])),
+        legacyEmbedded: StylePackDependencyClosure.extractReferences([{ background: { type: 'image', imageUrl: 'data:image/jpeg;base64,AAAA' } }]),
         missingEffectId: capture(() => StylePackDependencyClosure.extractReferences([{ effects: [{}] }])),
         badBackdrop: capture(() => StylePackDependencyClosure.extractReferences([{ backdrop: { customId: {} } }]))
       };
     });
     assert.match(errors.remote, /不受支持的图片地址/);
+    assert.match(errors.missingImage, /缺少本地图片ID或内嵌图片数据/);
+    assert.deepEqual(errors.legacyEmbedded, [{
+      type: 'embeddedImage',
+      id: 'packs[0].background.imageUrl',
+      paths: ['packs[0].background.imageUrl']
+    }]);
     assert.match(errors.missingEffectId, /依赖ID无效/);
     assert.match(errors.badBackdrop, /依赖ID无效/);
   });
