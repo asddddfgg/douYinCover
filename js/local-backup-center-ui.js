@@ -83,7 +83,7 @@
   const laterTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '后续接入');
   const later = el('p', {
     style: 'margin:0;padding:10px;background:#f1f5f9;border-radius:8px;color:#475569;'
-  }, '样式包和其他本地数据会按类别逐项接入；在各自通过测试前，不显示可误操作的备份/恢复按钮。');
+  }, '作品数据、素材数据和其他本地设置会按类别逐项接入；在各自通过测试前，不显示可误操作的备份/恢复按钮。');
 
   const historyTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '历史版本');
   const history = el('div', { style: 'display:grid;gap:8px;' });
