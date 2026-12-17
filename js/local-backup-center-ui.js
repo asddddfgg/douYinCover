@@ -394,6 +394,64 @@
     }
   }
 
+  async function createStylePacksBackup(directory, description, isProtection = false) {
+    const fileToken = crypto.randomUUID();
+    const fileName = localTimestamp() + '-style-packs-' + fileToken + '.dycbak';
+    const metaName = fileName + '.meta.json';
+    let createdByThisRun = false;
+    try {
+      for (const name of [fileName, metaName]) {
+        try {
+          await directory.getFileHandle(name);
+          throw new Error('检测到同名样式包备份文件，拒绝覆盖。请重新点击备份。');
+        } catch (error) {
+          if (error && error.name !== 'NotFoundError') throw error;
+        }
+      }
+      const fileHandle = await directory.getFileHandle(fileName, { create: true });
+      createdByThisRun = true;
+      const writable = await fileHandle.createWritable();
+      const written = await LocalBackupCenterCore.exportStylePacksTo(writable, {
+        storage: localStorage,
+        description,
+        isProtection
+      });
+      if (written.category !== 'style_packs' || written.written !== true) {
+        throw new Error('样式包备份写入结果与本次任务不一致。');
+      }
+      const file = await fileHandle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
+          verified.header.formatVersion !== 3 ||
+          verified.header.categoryBackup?.category !== 'style_packs' ||
+          verified.header.categoryBackup?.backupId !== written.backupId) {
+        throw new Error('样式包备份文件写入后完整性验证失败。');
+      }
+      const meta = {
+        version: 1,
+        category: 'style_packs',
+        backupId: written.backupId,
+        createdAt: written.createdAt,
+        description: written.description,
+        fileName,
+        byteLength: file.size,
+        recordCount: verified.recordCount,
+        chunkCount: verified.chunkCount,
+        verified: true,
+        verifiedAt: new Date().toISOString(),
+        isProtection: Boolean(isProtection)
+      };
+      await writeJsonFile(directory, metaName, meta);
+      return { meta, file };
+    } catch (error) {
+      if (createdByThisRun) {
+        try { await directory.removeEntry(fileName); } catch (_) {}
+        try { await directory.removeEntry(metaName); } catch (_) {}
+      }
+      throw error;
+    }
+  }
+
   async function backupEffects() {
     if (state.busy) return;
     if (state.pendingJournal) { status.textContent = '存在未完成的底衬恢复，请先恢复保护版本。'; return; }
