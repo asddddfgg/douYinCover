@@ -40,6 +40,10 @@ on:
       - "改前必看.md"
       - ".github/workflows/phase0-package.yml"
 
+  pull_request:
+    branches:
+      - "fix/backdrop-ai-json-contract-clean"
+
 jobs:
   package:
     runs-on: ubuntu-latest
@@ -53,7 +57,3 @@ jobs:
           path: douYinCover-local-backup-center.zip
           if-no-files-found: error
           retention-days: 7
-
-  pull_request:
-    branches:
-      - "fix/backdrop-ai-json-contract-clean"
