@@ -178,7 +178,7 @@
       if (!reference || typeof reference.type !== 'string') fail('依赖引用结构无效。');
       if (reference.type === 'embeddedImage') {
         const data = pathValue({ packs }, reference.id);
-        if (typeof data !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(data)) {
+        if (typeof data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(data)) {
           fail('内嵌图片数据缺失或格式不受支持：' + reference.id);
         }
         return { kind: 'embedded', formatVersion: 1, contentHash: await hashRecord(data), data };
@@ -220,13 +220,13 @@
             Array.isArray(record.params)) fail('自定义特效记录结构无效：' + String(reference.id));
       } else if (reference.type === 'backdrop') {
         if (typeof record.name !== 'string' || !record.name.trim() ||
-            typeof record.dataUrl !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(record.dataUrl) ||
+            typeof record.dataUrl !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(record.dataUrl) ||
             typeof record.isMask !== 'boolean') fail('图片/形状底衬记录结构或图片数据无效：' + String(reference.id));
       } else if (reference.type === 'cssBackdrop') {
         validateCssBackdrop(record, cssApi);
       } else if (reference.type === 'backgroundImage') {
         if (record.type !== 'bgImage' || typeof record.data !== 'string' ||
-            !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(record.data)) {
+            !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(record.data)) {
           fail('背景图片资产类型或图片数据无效：' + String(reference.id));
         }
       }
