@@ -306,21 +306,21 @@
     try { list = JSON.parse(item.value); }
     catch (_) { fail('样式包分类数据不是有效JSON，拒绝恢复。'); }
     if (!Array.isArray(list)) fail('样式包分类数据结构无效，拒绝恢复。');
-    return list.filter(value => value && value.id && value.name).map(value => ({
-      id: String(value.id),
-      name: String(value.name).slice(0, 40),
-      builtin: Boolean(value.builtin)
-    }));
+    return list.map(value => {
+      if (!value || value.id === undefined || value.id === null ||
+          typeof value.name !== 'string' || !value.name.trim()) {
+        fail('样式包分类中存在无效条目，拒绝恢复。');
+      }
+      return { id: String(value.id), name: value.name, builtin: Boolean(value.builtin) };
+    });
   }
 
   function mergeCategories(backup, current) {
     const result = [];
     const ids = new Set();
-    const names = new Set();
     for (const item of [...backup, ...current]) {
-      if (!item || !item.id || !item.name || ids.has(item.id) || names.has(item.name)) continue;
+      if (!item || !item.id || !item.name || ids.has(item.id)) continue;
       ids.add(item.id);
-      names.add(item.name);
       result.push(item);
     }
     if (!ids.has('uncategorized')) result.unshift({ id: 'uncategorized', name: '未分类', builtin: true });
