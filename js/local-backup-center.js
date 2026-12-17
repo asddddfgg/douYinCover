@@ -44,7 +44,7 @@
     return EFFECT_SETTING_KEYS.map(key => {
       const value = storage.getItem(key);
       return { key, present: value !== null, value };
-    });
+    }).sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
   }
 
   function settingsDatabaseSpec() {
