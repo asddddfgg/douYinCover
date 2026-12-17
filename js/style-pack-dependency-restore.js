@@ -499,9 +499,9 @@
 
   async function refreshCaches() {
     try {
-      if (globalThis.EffectsDB && typeof EffectsDB.getAllEffects === 'function') {
-        globalThis.__effectsCustomListCache = await EffectsDB.getAllEffects();
-        if (typeof globalThis.renderEffectsGrid === 'function') renderEffectsGrid();
+      if (globalThis.EffectsDB && typeof globalThis.EffectsDB.getAllEffects === 'function') {
+        globalThis.__effectsCustomListCache = await globalThis.EffectsDB.getAllEffects();
+        if (typeof globalThis.renderEffectsGrid === 'function') globalThis.renderEffectsGrid();
       }
       if (typeof globalThis.refreshCustomBackdropCache === 'function') await refreshCustomBackdropCache();
       if (globalThis.CustomBackdropWorkshop && typeof CustomBackdropWorkshop.load === 'function') {
