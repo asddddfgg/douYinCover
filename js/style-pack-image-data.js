@@ -128,16 +128,26 @@
       fail('SVG形状蒙版不允许DOCTYPE、实体或处理指令。');
     }
 
-    if (typeof root._sanitizeSvg !== 'function') {
-      fail('缺少应用SVG安全白名单校验器，拒绝恢复形状蒙版。');
-    }
-    let svg;
-    try { svg = root._sanitizeSvg(source); }
-    catch (error) { fail('SVG形状蒙版安全校验失败：' + (error && error.message ? error.message : '未知错误')); }
-    if (!svg || svg.nodeType !== 1 || String(svg.localName || svg.tagName).toLowerCase() !== 'svg') {
+    if (typeof DOMParser !== 'function') fail('当前环境不支持安全SVG解析，拒绝恢复形状蒙版。');
+    let documentNode;
+    try { documentNode = new DOMParser().parseFromString(source, 'image/svg+xml'); }
+    catch (_) { fail('SVG形状蒙版XML解析失败。'); }
+    if (!documentNode || documentNode.querySelector('parsererror')) fail('SVG形状蒙版XML解析失败。');
+    const svg = documentNode.documentElement;
+    if (!svg || String(svg.localName || svg.tagName).toLowerCase() !== 'svg') {
       fail('SVG形状蒙版根节点无效。');
     }
-
+    const allowedTags = new Set([
+      'svg', 'g', 'path', 'image', 'circle', 'ellipse', 'rect',
+      'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc'
+    ]);
+    const allowedAttrs = new Set([
+      'xmlns', 'viewbox', 'preserveaspectratio', 'd', 'fill', 'stroke',
+      'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'fill-opacity',
+      'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'cx', 'cy',
+      'r', 'rx', 'ry', 'points', 'transform', 'font-size', 'font-family',
+      'font-weight', 'text-anchor', 'dominant-baseline'
+    ]);
     const stack = [{ node: svg, depth: 0 }];
     let nodes = 0;
     while (stack.length) {
@@ -152,9 +162,8 @@
           fail('SVG形状蒙版包含非SVG命名空间元素。');
         }
         const tag = String(node.localName || node.tagName).toLowerCase();
-        if (tag === 'script' || tag === 'foreignobject' || tag === 'use' ||
-            tag === 'animate' || tag === 'animatemotion' || tag === 'animatetransform' || tag === 'set') {
-          fail('SVG形状蒙版包含主动或外部内容。');
+        if (!allowedTags.has(tag) || tag === 'foreignobject') {
+          fail('SVG形状蒙版包含不允许的标签：' + tag);
         }
         let rasterHrefCount = 0;
         for (const attr of Array.from(node.attributes || [])) {
@@ -169,6 +178,7 @@
             rasterHrefCount++;
             continue;
           }
+          if (!allowedAttrs.has(name)) fail('SVG形状蒙版包含不允许的属性：' + name);
           if (name === 'xmlns') {
             if (value !== 'http://www.w3.org/2000/svg') fail('SVG形状蒙版命名空间无效。');
           } else if (/url\s*\(|javascript:|https?:\/\/|data:/i.test(value)) {
