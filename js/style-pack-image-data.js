@@ -116,7 +116,7 @@
       fail('SVG形状蒙版边界参数无效。');
     }
     const encoded = dataUrl.slice(PREFIX_SVG.length);
-    if (!encoded || encoded.length > maxChars * 9) fail('SVG形状蒙版超过大小上限。');
+    if (!encoded || encoded.length > maxChars * 12) fail('SVG形状蒙版超过大小上限。');
 
     let source;
     try { source = decodeURIComponent(encoded); }
