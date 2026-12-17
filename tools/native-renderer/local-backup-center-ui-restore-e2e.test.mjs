@@ -221,7 +221,7 @@ const HARNESS = String.raw`
   };
   window.__lb = {
     enc, dec, openDb, putRows, readAll, readKey, listDbs, FakeDirectoryHandle,
-    makeArchive, archiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta
+    makeArchive, archiveMeta, makeEffectsArchive, effectsArchiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta
   };
 })();
 `;
