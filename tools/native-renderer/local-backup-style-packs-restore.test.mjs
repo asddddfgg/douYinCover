@@ -1038,7 +1038,7 @@ test('treats hidden and cross-type dependency records as occupied IDs, not missi
 });
 
 
-test('interrupted dependency insertion is removed from its persisted journal during protection recovery', { timeout: 120000 }, async () => {
+test('interrupted dependency insertion is preserved during protection recovery', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
       const packDbRequest = indexedDB.open('douyin_style_packs_db', 1);
@@ -1158,12 +1158,14 @@ test('interrupted dependency insertion is removed from its persisted journal dur
       }
       return {
         recovered: recovered.recovery === true,
-        dependencyRemoved: remaining === null,
+        dependencyPreserved: remaining?.template === effect.template,
+        preservationWarning: recovered.uiWarning || '',
         journalCleared: localStorage.getItem('douyin_local_backup_center_pending_restore_v1') === null
       };
     });
     assert.equal(result.recovered, true);
-    assert.equal(result.dependencyRemoved, true, '恢复必须按持久化journal撤销中断前已写入的新依赖');
+    assert.equal(result.dependencyPreserved, true, '浏览器重启后不得自动删除可能已被用户引用的依赖');
+    assert.match(result.preservationWarning, /安全保留/);
     assert.equal(result.journalCleared, true);
   });
 });
