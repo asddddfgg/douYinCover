@@ -503,7 +503,7 @@ function syntheticDeleteMeta(overrides = {}) {
     backupId: 'synthetic-style-pack-delete',
     createdAt: '2026-12-17T00:00:00.000Z',
     description: '合成删除目标',
-    fileName: '20261217-style-packs-synthetic-delete.dycbak',
+    fileName: '20261217-120000-style-packs-12345678-1234-1234-1234-123456789abc.dycbak',
     byteLength: 18,
     recordCount: 1,
     verified: true,
@@ -517,7 +517,7 @@ test('deleting a selected backup through the UI removes only its archive and sid
   const other = syntheticDeleteMeta({
     backupId: 'synthetic-style-pack-keep',
     description: '必须保留的另一份备份',
-    fileName: '20261217-style-packs-synthetic-keep.dycbak'
+    fileName: '20261217-120001-style-packs-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.dycbak'
   });
   const harness = await createDeleteUiHarness([target, other]);
   try {
@@ -551,7 +551,7 @@ test('deleting a protection point requires an explicit warning and cancellation 
   const protection = syntheticDeleteMeta({
     backupId: 'synthetic-style-pack-protection-delete',
     description: '待删除保护点',
-    fileName: '20261217-style-packs-synthetic-protection.dycbak',
+    fileName: '20261217-120002-style-packs-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.dycbak',
     isProtection: true
   });
   const harness = await createDeleteUiHarness([protection]);
