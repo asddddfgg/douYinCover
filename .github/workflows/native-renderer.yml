@@ -37,6 +37,7 @@ jobs:
           node --check js/local-backup-center-effects-restore.js
           node --check js/local-backup-center-ui.js
           node --check js/local-backup-center-backdrops-restore.js
+          node --check js/local-backup-center-style-packs-restore.js
           node --check js/style-pack-policy.js
           node --check js/style-pack-evolve.js
           node --check js/style-pack-store.js
