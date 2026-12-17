@@ -518,7 +518,7 @@ test('refuses style-pack restore before live writes when a referenced custom eff
       let protection;
       let error = '';
       try {
-        await LocalBackupCenterStylePacksRestore.restoreFrom(target.file, {
+        await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
           storage: localStorage,
           createProtection: async () => {
             protection = await makeArchive('恢复前保护点', true);
