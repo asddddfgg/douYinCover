@@ -161,13 +161,13 @@ test('effects backup contains only custom effects and effect preferences, with v
     assert.equal(result.written, true);
     assert.equal(result.category, 'effects');
     assert.equal(result.description, '特效合成测试备份');
-    assert.equal(result.exportedRecords, 10);
-    assert.equal(result.verifiedRecords, 10);
+    assert.equal(result.exportedRecords, 11);
+    assert.equal(result.verifiedRecords, 11);
     assert.equal(result.headerCategory, 'effects');
     assert.equal(result.headerDescription, '特效合成测试备份');
     assert.deepEqual(result.databaseNames, ['__local_backup_center_settings__', 'douyin_effects_db']);
     assert.deepEqual(result.effectIds, ['custom-effect-a', 'custom-effect-b']);
-    assert.equal(result.settingRows.length, 8);
+    assert.equal(result.settingRows.length, 9);
     assert.ok(result.settingRows.some(x => x.key === 'douyin_effects_states_v3' && x.present));
     assert.ok(result.settingRows.some(x => x.key === 'douyin_effect_no_stroke' && x.value === '1'));
     assert.ok(result.settingRows.some(x => x.key === 'douyin_effects_pinned_order' && !x.present));
