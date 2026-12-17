@@ -190,6 +190,7 @@
     const fileToken = crypto.randomUUID();
     const fileName = localTimestamp() + '-effects-' + fileToken + '.dycbak';
     const metaName = fileName + '.meta.json';
+    let createdByThisRun = false;
     try {
       try {
         await directory.getFileHandle(fileName);
@@ -197,7 +198,14 @@
       } catch (error) {
         if (error && error.name !== 'NotFoundError') throw error;
       }
+      try {
+        await directory.getFileHandle(metaName);
+        throw new Error('检测到同名备份索引，拒绝覆盖。请重新点击备份。');
+      } catch (error) {
+        if (error && error.name !== 'NotFoundError') throw error;
+      }
       const fileHandle = await directory.getFileHandle(fileName, { create: true });
+      createdByThisRun = true;
       const writable = await fileHandle.createWritable();
       const written = await LocalBackupCenterCore.exportEffectsTo(writable, {
         storage: localStorage,
@@ -230,12 +238,10 @@
       await writeJsonFile(directory, metaName, meta);
       return meta;
     } catch (error) {
-      if (archiveCreated) {
+      if (createdByThisRun) {
         try { await directory.removeEntry(fileName); } catch (_) {}
-      } else {
-        try { await directory.removeEntry(fileName); } catch (_) {}
+        try { await directory.removeEntry(metaName); } catch (_) {}
       }
-      try { await directory.removeEntry(metaName); } catch (_) {}
       throw error;
     }
   }
@@ -261,8 +267,7 @@
 说明：' + (meta.description || '（未填写）');
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
-      status.textContent = '特效备份失败：' + error.message + '
-没有把失败文件登记为有效备份。';
+      status.textContent = '特效备份失败：' + error.message + '\n没有把失败文件登记为有效备份。';
     } finally {
       state.busy = false;
       setButtons();
@@ -378,9 +383,7 @@
 
   async function restoreHistoryItem(meta) {
     if (state.busy || !state.directory || !meta.exists) return;
-    if (!window.confirm('确定恢复这份特效备份吗？
-
-同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。')) return;
+    if (!window.confirm('确定恢复这份特效备份吗？\\n\\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
@@ -391,6 +394,8 @@
       status.textContent = '正在验证备份并创建恢复前保护点……';
       const restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
         storage: localStorage,
+        expectedBackupId: meta.backupId,
+        expectedDescription: meta.description,
         createProtection: async () => {
           const protection = await createEffectsBackup(directory, '恢复前保护点 · 特效', true);
           state.lastProtection = protection;
@@ -418,8 +423,7 @@
 
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
-    if (!window.confirm('永久删除这份本机特效备份文件？
-不会删除当前特效库，也不会影响其他备份。')) return;
+    if (!window.confirm('永久删除这份本机特效备份文件？\\n不会删除当前特效库，也不会影响其他备份。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
