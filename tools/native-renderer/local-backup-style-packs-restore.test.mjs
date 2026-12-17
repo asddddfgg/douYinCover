@@ -1036,3 +1036,132 @@ test('treats hidden and cross-type dependency records as occupied IDs, not missi
     assert.equal(result.wrongTypeRecordPreserved, true);
   });
 });
+
+
+test('interrupted dependency insertion is removed from its persisted journal during protection recovery', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const packDbRequest = indexedDB.open('douyin_style_packs_db', 1);
+      const packDb = await new Promise((resolve, reject) => {
+        packDbRequest.onupgradeneeded = () => {
+          const store = packDbRequest.result.createObjectStore('packs', { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+        };
+        packDbRequest.onsuccess = () => resolve(packDbRequest.result);
+        packDbRequest.onerror = () => reject(packDbRequest.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = packDb.transaction('packs', 'readwrite');
+        tx.objectStore('packs').put({
+          id: 'pack-crash-dependency', name: '中断后的样式包',
+          effects: [], backdrop: null, background: null, createdAt: 2
+        });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      packDb.close();
+
+      const effect = {
+        id: 'effect-restore-crash-synthetic', name: '恢复中断时已写入的特效',
+        template: '.synthetic{}', params: { strength: 1 }, hidden: false, deleted: false
+      };
+      const effectDbRequest = indexedDB.open('douyin_effects_db', 1);
+      const effectDb = await new Promise((resolve, reject) => {
+        effectDbRequest.onupgradeneeded = () => effectDbRequest.result.createObjectStore('effects', { keyPath: 'id' });
+        effectDbRequest.onsuccess = () => resolve(effectDbRequest.result);
+        effectDbRequest.onerror = () => reject(effectDbRequest.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = effectDb.transaction('effects', 'readwrite');
+        tx.objectStore('effects').add(effect);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      effectDb.close();
+
+      const protectionPack = {
+        id: 'pack-before-crash', name: '操作前保护包',
+        effects: [], backdrop: null, background: null, createdAt: 1
+      };
+      const seedProtection = async () => {
+        const dbRequest = indexedDB.open('douyin_style_packs_db');
+        const db = await new Promise((resolve, reject) => {
+          dbRequest.onsuccess = () => resolve(dbRequest.result);
+          dbRequest.onerror = () => reject(dbRequest.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('packs', 'readwrite');
+          tx.objectStore('packs').put(protectionPack);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      await seedProtection();
+      localStorage.setItem('douyin_style_pack_categories_v1', '[{"id":"uncategorized","name":"未分类","builtin":true}]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{}');
+      const parts = [];
+      const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+      const backup = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+        storage: localStorage, description: '崩溃恢复依赖回滚保护点', isProtection: true
+      });
+      const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+      const file = new File([bytes], 'crash-protection.dycbak', { type: 'application/octet-stream' });
+      const expectedHash = await StylePackStreamingHash.hashRecord(effect);
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1,
+        category: 'style_packs',
+        operationId: 'synthetic-crash-after-dependency-add',
+        phase: 'applying',
+        targetBackupId: 'synthetic-target',
+        targetFileName: 'target.dycbak',
+        protectionBackupId: backup.backupId,
+        protectionFileName: 'crash-protection.dycbak',
+        protectionDescription: backup.description,
+        stageDatabaseNames: [],
+        dependencyWrites: [{
+          type: 'effect',
+          id: effect.id,
+          expectedHash
+        }],
+        startedAt: new Date().toISOString()
+      }));
+
+      const recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+        storage: localStorage,
+        expectedBackupId: backup.backupId,
+        expectedDescription: backup.description,
+        expectedFileName: 'crash-protection.dycbak',
+        isJournalRecovery: true
+      });
+      const checkDbRequest = indexedDB.open('douyin_effects_db');
+      const checkDb = await new Promise((resolve, reject) => {
+        checkDbRequest.onsuccess = () => resolve(checkDbRequest.result);
+        checkDbRequest.onerror = () => reject(checkDbRequest.error);
+      });
+      const remaining = await new Promise((resolve, reject) => {
+        const tx = checkDb.transaction('effects', 'readonly');
+        const request = tx.objectStore('effects').get(effect.id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      checkDb.close();
+      for (const name of ['douyin_style_packs_db', 'douyin_effects_db']) {
+        const request = indexedDB.deleteDatabase(name);
+        await new Promise(resolve => { request.onsuccess = request.onerror = request.onblocked = resolve; });
+      }
+      return {
+        recovered: recovered.recovery === true,
+        dependencyRemoved: remaining === null,
+        journalCleared: localStorage.getItem('douyin_local_backup_center_pending_restore_v1') === null
+      };
+    });
+    assert.equal(result.recovered, true);
+    assert.equal(result.dependencyRemoved, true, '恢复必须按持久化journal撤销中断前已写入的新依赖');
+    assert.equal(result.journalCleared, true);
+  });
+});
