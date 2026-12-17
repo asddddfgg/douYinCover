@@ -4,8 +4,12 @@ on:
   push:
     branches:
       - "fix/backdrop-ai-json-contract-clean"
+      - "feat/local-backup-center"
     paths:
       - "js/backdrop-phase0-audit.js"
+      - "js/local-backup-center.js"
+      - "tools/native-renderer/local-backup-effects.test.mjs"
+      - "本地备份中心开发总纲.md"
       - "js/backdrop-phase0-cursor-reader.js"
       - "js/backdrop-phase0-record-codec.js"
       - "js/backdrop-phase0-chunk-builder.js"
@@ -42,10 +46,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Create full project archive
-        run: git archive --format=zip --output=douYinCover-phase0.zip HEAD
+        run: git archive --format=zip --output=douYinCover-local-backup-center.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
-          name: douYinCover-phase0-project
+          name: douYinCover-local-backup-center-project
           path: douYinCover-phase0.zip
           if-no-files-found: error
           retention-days: 7
