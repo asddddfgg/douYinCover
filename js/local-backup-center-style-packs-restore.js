@@ -29,7 +29,8 @@
         !globalThis.BackdropPhase0CursorReader ||
         !globalThis.BackdropPhase0RecordCodec ||
         !globalThis.BackdropPhase0Quarantine ||
-        !globalThis.LocalBackupCenterCore) {
+        !globalThis.LocalBackupCenterCore ||
+        !globalThis.StylePackDependencyRestore) {
       fail('样式包分类恢复组件未完整加载。');
     }
   }
@@ -761,6 +762,7 @@
         writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
         const applied = await applyStage(recoveryStage, storage, 'replace');
+        await StylePackDependencyRestore.rollbackWrites(pendingJournal.dependencyWrites || []);
         const uiWarning = await refreshStylePackUi();
         const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
         const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
@@ -805,7 +807,13 @@
       await validateStageDependencyClosure(protectionStage, {
         dependencies: protectionStage.header?.categoryBackup?.dependencies
       });
-      await validateStageDependencyClosure(targetStage, headerMeta);
+      const targetClosure = await validateStageDependencyClosure(targetStage, headerMeta, {
+        compareLive: false
+      });
+      const dependencyPlan = targetClosure.legacy
+        ? Object.freeze({ version: 1, mappings: [], writes: [], dependencyCount: 0 })
+        : await StylePackDependencyRestore.createPlan(targetStage, targetClosure.manifest);
+      await StylePackDependencyRestore.rewriteStagePacks(targetStage, dependencyPlan);
       await assertLiveMatchesStage(protectionStage, storage);
       journal = {
         version: 1,
@@ -821,11 +829,16 @@
           ...targetStage.databases.map(item => item.name),
           ...protectionStage.databases.map(item => item.name)
         ],
+        dependencyWrites: dependencyPlan.writes.map(item => ({
+          type: item.type, id: item.id, expectedHash: item.expectedHash
+        })),
         startedAt: new Date().toISOString()
       };
       writePendingJournal(storage, journal);
       await assertLiveMatchesStage(protectionStage, storage);
+      await StylePackDependencyRestore.assertPlanStillValid(dependencyPlan);
       liveChanged = true;
+      await StylePackDependencyRestore.applyPlan(targetStage, dependencyPlan);
       const applied = await applyStage(targetStage, storage, 'merge');
       const uiWarning = await refreshStylePackUi();
       const journalWarning = clearPendingJournal(storage, journal, 'completed');
@@ -844,6 +857,7 @@
       if (liveChanged && protectionStage) {
         try {
           await applyStage(protectionStage, storage, 'replace');
+          await StylePackDependencyRestore.rollbackWrites(journal && journal.dependencyWrites || []);
           rollbackSucceeded = true;
           await refreshStylePackUi();
           const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
