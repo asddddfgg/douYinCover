@@ -81,7 +81,7 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
         const bytes = new Uint8Array(size);
         let offset = 0;
         for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
-        return { ...meta, file: new File([bytes], 'synthetic-backdrops.dycbak', { type: 'application/octet-stream' }) };
+        return { ...meta, fileName: 'synthetic-backdrops-' + (isProtection ? 'protection' : 'target') + '.dycbak', file: new File([bytes], 'synthetic-backdrops.dycbak', { type: 'application/octet-stream' }) };
       };
 
       await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
@@ -238,7 +238,7 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
         const bytes = new Uint8Array(size);
         let offset = 0;
         for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
-        return { ...meta, file: new File([bytes], 'rollback-backdrops.dycbak', { type: 'application/octet-stream' }) };
+        return { ...meta, fileName: 'rollback-backdrops-' + description + '.dycbak', file: new File([bytes], 'rollback-backdrops.dycbak', { type: 'application/octet-stream' }) };
       };
 
       await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
