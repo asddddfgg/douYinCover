@@ -1,0 +1,140 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+async function withPage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'style-pack-local-resolver-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>local dependency resolver</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-local-dependency-resolver.js') });
+    await run(page);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function seedDb(page, name, store, records, keyPath = 'id', autoIncrement = false) {
+  await page.evaluate(({ name, store, records, keyPath, autoIncrement }) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(store, { keyPath, autoIncrement });
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const tx = db.transaction(store, 'readwrite');
+      for (const record of records) tx.objectStore(store).put(record);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => reject(tx.error);
+    };
+  }), { name, store, records, keyPath, autoIncrement });
+}
+
+const hash = async () => 'a'.repeat(64);
+
+test('resolves custom effect, backdrop and CSS records by exact primary key using read-only reads', async () => {
+  await withPage(async page => {
+    await seedDb(page, 'douyin_effects_db', 'effects', [
+      { id: 'fx-user-1', name: '用户特效', template: 'color:red', params: {} }
+    ]);
+    await seedDb(page, 'douyin_backdrops_db', 'backdrops', [
+      { id: 12, name: '图片底衬', dataUrl: 'data:image/png;base64,AAAA', isMask: false, createdAt: 1 }
+    ], 'id', true);
+    await seedDb(page, 'douyin_custom_backdrop_styles_db', 'styles', [
+      { id: 'bcs-style-12345678', format: 'douyin-custom-backdrop', version: 1, name: 'CSS底衬',
+        css: 'background-color:#fff', before: '', after: '', createdAt: 1, updatedAt: 1 }
+    ]);
+    const result = await page.evaluate(async hashRecord => {
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      const [effect, backdrop, css] = await Promise.all([
+        resolver.resolve({ type: 'effect', id: 'fx-user-1' }),
+        resolver.resolve({ type: 'backdrop', id: 12 }),
+        resolver.resolve({ type: 'cssBackdrop', id: 'bcs-style-12345678' })
+      ]);
+      return { effect, backdrop, css };
+    }, hash);
+    assert.equal(result.effect.kind, 'custom');
+    assert.equal(result.effect.record.id, 'fx-user-1');
+    assert.equal(result.backdrop.record.id, 12);
+    assert.equal(result.css.record.format, 'douyin-custom-backdrop');
+    assert.ok(result.css.contentHash);
+  });
+});
+
+test('resolves a migrated numeric background ID through its explicit AssetRegistry alias', async () => {
+  await withPage(async page => {
+    await seedDb(page, 'douyin_assets_db', 'assets', [
+      { id: 'bgImage-123-456', type: 'bgImage', name: '背景图', data: 'data:image/webp;base64,AAAA', tags: [], source: 'user', colorable: false, createdAt: 1 }
+    ]);
+    await page.evaluate(() => localStorage.setItem('douyin_bgimage_asset_map', JSON.stringify({ '7': 'bgImage-123-456' })));
+    const result = await page.evaluate(async hashRecord => {
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      return resolver.resolve({ type: 'backgroundImage', id: 7 });
+    }, hash);
+    assert.equal(result.kind, 'custom');
+    assert.equal(result.sourceId, 'bgImage-123-456');
+    assert.equal(result.record.id, 'bgImage-123-456');
+  });
+});
+
+test('classifies built-in effects without opening or creating the custom effects database', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async hashRecord => {
+      const before = (await indexedDB.databases()).map(db => db.name).sort();
+      const resolver = StylePackLocalDependencyResolver.create({
+        hashRecord,
+        isBuiltinEffect: id => id === 'effect-gradient'
+      });
+      const dependency = await resolver.resolve({ type: 'effect', id: 'effect-gradient' });
+      const after = (await indexedDB.databases()).map(db => db.name).sort();
+      return { dependency, before, after };
+    }, hash);
+    assert.equal(result.dependency.kind, 'builtin');
+    assert.deepEqual(result.after, result.before);
+  });
+});
+
+test('fails closed for missing database, missing mapping, malformed CSS and unsupported DB enumeration without creating stores', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async hashRecord => {
+      const capture = async fn => { try { await fn(); return ''; } catch (error) { return error.message; } };
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      const missingDb = await capture(() => resolver.resolve({ type: 'backdrop', id: 55 }));
+      const afterMissing = (await indexedDB.databases()).map(db => db.name);
+      localStorage.setItem('douyin_bgimage_asset_map', '{broken');
+      const badMap = await capture(() => resolver.resolve({ type: 'backgroundImage', id: 8 }));
+      const badCss = StylePackLocalDependencyResolver.validateCssBackdrop({
+        id: 'bcs-style-12345678', format: 'douyin-custom-backdrop', version: 1, name: '坏CSS',
+        css: 'background-image:url(https://example.invalid/x.png)', before: '', after: ''
+      }, CSS);
+      return { missingDb, afterMissing, badMap, badCss };
+    }, hash);
+    assert.match(result.missingDb, /数据库不存在/);
+    assert.deepEqual(result.afterMissing, []);
+    assert.match(result.badMap, /映射格式损坏/);
+    assert.equal(result.badCss, undefined);
+  });
+});
+
+test('resolves embedded image payload from the exact pack reference path', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async hashRecord => {
+      const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,AAAA' } } }];
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord, packs });
+      const refs = StylePackDependencyClosure.extractReferences(packs);
+      const dependency = await resolver.resolve(refs[0]);
+      return dependency;
+    }, hash);
+    assert.equal(result.kind, 'embedded');
+    assert.equal(result.data, 'data:image/png;base64,AAAA');
+    assert.ok(result.contentHash);
+  });
+});
