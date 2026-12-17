@@ -331,7 +331,7 @@
     });
   }
 
-  async function writeSegmentedStore(writer, databaseName, storeName, schema, total, onProgress, categoryName) {
+  async function writeSegmentedStore(writer, databaseName, storeName, schema, total, onProgress, categoryName, onRecord) {
     const builder = BackdropPhase0ChunkBuilder.create({
       databaseName,
       storeName,
@@ -360,6 +360,7 @@
             sliceCodeUnits: 16384
           });
           for await (const chunk of builder.pushStream(row.key, stream)) await writer.writeChunk(chunk);
+          if (onRecord) await onRecord(row.value, row.key, actual);
           actual++;
           total.records++;
           if (onProgress) onProgress({ category: categoryName || 'backdrops', databaseName, storeName, records: total.records, expected: total.expected });
@@ -463,13 +464,16 @@
     return key;
   }
 
-  async function writeStylePackDependencyRecords(writer, schema, expectedReferences, total, onProgress) {
+  async function writeStylePackDependencyRecords(writer, schema, expectedReferences, packHashes, total, onProgress) {
     if (!globalThis.StylePackDependencyClosure ||
         typeof StylePackDependencyClosure.createManifest !== 'function' ||
         typeof StylePackDependencyClosure.validateManifestAgainstReferences !== 'function' ||
         !globalThis.StylePackLocalDependencyResolver ||
         typeof StylePackLocalDependencyResolver.create !== 'function') {
       fail('样式包依赖闭包组件未完整加载，拒绝备份。');
+    }
+    if (!globalThis.StylePackStreamingHash || typeof StylePackStreamingHash.hashRecord !== 'function') {
+      fail('缺少有界内存流式哈希组件，拒绝生成样式包依赖清单。');
     }
     const expectedKeys = new Set(expectedReferences.map(stylePackDependencyKey));
     const metadataByKey = new Map();
@@ -485,6 +489,8 @@
     });
 
     await scanStylePackRecords(schema, async (pack, _key, packIndex) => {
+      const packHash = await StylePackStreamingHash.hashRecord(pack);
+      if (packHashes[packIndex] !== packHash) fail('样式包记录在归档写入与依赖解析之间发生变化：' + packIndex);
       const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
       const localManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
       for (const localItem of localManifest.dependencies) {
@@ -818,8 +824,10 @@
     const endCounts = [];
     try {
       await writer.start();
+      const packHashes = [];
       const packCount = await writeSegmentedStore(
-        writer, STYLE_PACK_DB, STYLE_PACK_STORE, stylePackSchema, total, options.onProgress, 'style_packs'
+        writer, STYLE_PACK_DB, STYLE_PACK_STORE, stylePackSchema, total, options.onProgress, 'style_packs',
+        async pack => { packHashes.push(await StylePackStreamingHash.hashRecord(pack)); }
       );
       endCounts.push({ databaseName: STYLE_PACK_DB, storeName: STYLE_PACK_STORE, count: packCount });
 
@@ -847,7 +855,7 @@
       });
 
       const dependencyResult = await writeStylePackDependencyRecords(
-        writer, stylePackSchema, dependencyReferences, total, options.onProgress
+        writer, stylePackSchema, dependencyReferences, packHashes, total, options.onProgress
       );
       endCounts.push({
         databaseName: STYLE_PACK_DEPENDENCY_DB,
