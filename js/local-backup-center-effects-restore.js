@@ -86,7 +86,10 @@
     let header = null;
     let totalBytes = 0;
     let totalRecords = 0;
-    const result = await BackdropPhase0ArchiveFrames.createReader(file.stream()).read(async chunk => {
+    const reader = BackdropPhase0ArchiveFrames.createReader(file.stream());
+    let result;
+    try {
+      result = await reader.read(async chunk => {
       totalBytes += chunk.payload.byteLength;
       if (totalBytes > MAX_TOTAL_BYTES) fail('特效备份超过64MiB安全读取预算。');
       const rows = parseChunkRecords(chunk);
@@ -134,7 +137,10 @@
           effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false)) {
         fail('特效备份数据仓库结构不符合契约。');
       }
-    });
+      });
+    } finally {
+      try { await reader.cancel(); } catch (_) {}
+    }
 
     if (result.headerIntegrity !== 'sha256') fail('特效备份Header缺少完整性锚定。');
     if (!header || settings.size !== SETTINGS_KEYS.length) fail('特效备份缺少完整设置清单。');
@@ -301,6 +307,15 @@
     });
   }
 
+  async function deleteEffectsDatabase() {
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(DB_NAME);
+      request.onsuccess = resolve;
+      request.onerror = () => reject(request.error || new Error('回滚时无法删除新建的特效数据库。'));
+      request.onblocked = () => reject(new Error('回滚时特效数据库被其他页面阻塞。'));
+    });
+  }
+
   async function writeEffectsRows(rows) {
     const db = await openEffectsDbForWrite();
     try {
@@ -365,8 +380,10 @@
     let databaseWritten = false;
     let settingsStarted = false;
     try {
-      await writeEffectsRows(plan.mergedRows);
-      databaseWritten = true;
+      if (current.databasePresent || archive.effects.length > 0) {
+        await writeEffectsRows(plan.mergedRows);
+        databaseWritten = true;
+      }
       settingsStarted = true;
       applySettings(storage, plan.nextSettings);
 
@@ -389,8 +406,10 @@
     } catch (error) {
       const rollbackErrors = [];
       if (databaseWritten) {
-        try { await writeEffectsRows(currentRowsBefore); }
-        catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + rollbackError.message); }
+        try {
+          if (current.databasePresent) await writeEffectsRows(currentRowsBefore);
+          else await deleteEffectsDatabase();
+        } catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + rollbackError.message); }
       }
       if (settingsStarted) {
         try { applySettings(storage, currentSettingsBefore); }
