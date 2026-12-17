@@ -20,7 +20,8 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
       'backdrop-phase0-chunk-builder.js',
       'backdrop-phase0-archive-frames.js',
       'backdrop-phase0-archive-exporter.js',
-      'backdrop-phase0-archive-restore.js'
+      'backdrop-phase0-archive-restore.js',
+      'backdrop-phase0-quarantine.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 
     const result = await page.evaluate(async () => {
@@ -106,11 +107,18 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
         request.onerror = () => reject(request.error);
       });
       db.close();
+      const managerListed = await BackdropPhase0Quarantine.list();
+      const managerSeesRestored = managerListed.includes(restoredDbName);
+      let managerMismatchRejected = false;
+      try { await BackdropPhase0Quarantine.deleteOne(restoredDbName, 'wrong-name'); }
+      catch (error) { managerMismatchRejected = /确认名称不匹配/.test(error.message); }
+      const remainsAfterMismatch = (await BackdropPhase0Quarantine.list()).includes(restoredDbName);
+      const managedDeletion = await BackdropPhase0Quarantine.deleteOne(restoredDbName, restoredDbName);
+      const absentAfterManagedDeletion = !(await BackdropPhase0Quarantine.list()).includes(restoredDbName);
       const deleteDb = name => new Promise(resolve => {
         const request = indexedDB.deleteDatabase(name);
         request.onsuccess = request.onerror = request.onblocked = () => resolve();
       });
-      await deleteDb(restoredDbName);
       await deleteDb(sourceName);
       return {
         sourceLength: dataUrl.length,
@@ -120,7 +128,8 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
         export: { records: exported.totalRecords, chunks: exported.chunkCount, consistency: exported.consistency },
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, version: verified.header.formatVersion },
         damagedRestore: { rejected: Boolean(damageError), error: damageError?.message || '', restoreDatabaseCount: damageError?.restoreDatabases?.length ?? -1, incomplete: incomplete?.complete === false, incompleteCount },
-        restored: { records: restored.recordCount, complete: restored.databases[0].complete }
+        restored: { records: restored.recordCount, complete: restored.databases[0].complete },
+        manager: { listed: managerSeesRestored, mismatchRejected: managerMismatchRejected, remainsAfterMismatch, deleted: managedDeletion.deleted, absentAfterDeletion: absentAfterManagedDeletion }
       };
     });
     assert.equal(result.sourceLength, 30 * 1024 * 1024 + 'data:image/png;base64,'.length);
@@ -138,6 +147,11 @@ test('official exporter streams a synthetic 30MiB IndexedDB asset through v3 arc
     assert.equal(result.damagedRestore.incompleteCount, 0, 'corrupt segment must never be written into the quarantine database');
     assert.equal(result.restored.records, 1);
     assert.equal(result.restored.complete, true);
+    assert.equal(result.manager.listed, true, 'manager must discover a database created by the real restore path');
+    assert.equal(result.manager.mismatchRejected, true);
+    assert.equal(result.manager.remainsAfterMismatch, true);
+    assert.equal(result.manager.deleted, true);
+    assert.equal(result.manager.absentAfterDeletion, true);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
