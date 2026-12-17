@@ -246,9 +246,228 @@
     }
   }
 
+
+  const BACKDROP_DB = 'douyin_backdrops_db';
+  const BACKDROP_STORE = 'backdrops';
+  const BACKDROP_STYLE_DB = 'douyin_custom_backdrop_styles_db';
+  const BACKDROP_STYLE_STORE = 'styles';
+  const BACKDROP_SETTINGS_DB = '__local_backup_center_backdrop_settings__';
+  const BACKDROP_SETTINGS_STORE = 'settings';
+  const BACKDROP_SETTINGS_KEYS = Object.freeze(['douyin_backdrop_asset_map']);
+  const SEGMENTED_RECORD_BYTES = 64 * 1024 * 1024;
+  const RECORD_SEGMENT_BYTES = 256 * 1024;
+  const RESTORE_WORKING_SET_BYTES = 256 * 1024 * 1024;
+
+  function emptyDatabaseSpec(name, storeName, keyPath, autoIncrement) {
+    return {
+      name,
+      version: 1,
+      stores: [{ name: storeName, count: 0, keyPath, autoIncrement, indexes: [] }]
+    };
+  }
+
+  function validateBackdropSchema(schema, databaseName, storeName, keyPath, autoIncrement) {
+    if (!schema || schema.databaseName !== databaseName || schema.storeName !== storeName ||
+        schema.databaseVersion !== 1 || schema.keyPath !== keyPath ||
+        schema.autoIncrement !== autoIncrement || !Array.isArray(schema.indexes) || schema.indexes.length !== 0) {
+      fail('底衬数据结构与当前备份契约不一致，已停止备份：' + databaseName + '/' + storeName);
+    }
+  }
+
+  function readBackdropSettings(storage) {
+    return BACKDROP_SETTINGS_KEYS.map(key => {
+      const value = storage.getItem(key);
+      return { key, present: value !== null, value };
+    });
+  }
+
+  async function writeSegmentedStore(writer, databaseName, storeName, schema, total, onProgress) {
+    const builder = BackdropPhase0ChunkBuilder.create({
+      databaseName,
+      storeName,
+      maxChunkBytes: CHUNK_BYTES,
+      maxRecordBytes: SEGMENTED_RECORD_BYTES,
+      maxSegmentBytes: RECORD_SEGMENT_BYTES,
+      firstSequence: writer.getState().sequence,
+      previousChain: writer.getState().finalChain
+    });
+    let afterKey;
+    let actual = 0;
+    if (schema) {
+      while (true) {
+        const batch = await BackdropPhase0CursorReader.readBatch({
+          databaseName,
+          storeName,
+          afterKey,
+          maxRecords: 64,
+          maxBatchBytes: CHUNK_BYTES,
+          maxRecordBytes: SEGMENTED_RECORD_BYTES
+        });
+        if (!batch.rows.length && batch.hasMore) fail('底衬备份游标批次无进展，已停止。');
+        for (const row of batch.rows) {
+          const stream = BackdropPhase0RecordCodec.encodeRecordStream(row.value, row.key, {
+            maxRecordBytes: SEGMENTED_RECORD_BYTES,
+            sliceCodeUnits: 16384
+          });
+          for await (const chunk of builder.pushStream(row.key, stream)) await writer.writeChunk(chunk);
+          actual++;
+          total.records++;
+          if (onProgress) onProgress({ category: 'backdrops', databaseName, storeName, records: total.records, expected: total.expected });
+        }
+        afterKey = batch.nextAfterKey;
+        if (!batch.hasMore) break;
+      }
+    }
+    const finalChunk = await builder.finish();
+    if (finalChunk) await writer.writeChunk(finalChunk);
+    if (actual !== (schema ? schema.count : 0)) fail('底衬记录数在备份期间发生变化：' + databaseName + '/' + storeName);
+    return actual;
+  }
+
+  async function exportBackdropsTo(writable, options = {}) {
+    assertDependencies();
+    if (!writable || typeof writable.write !== 'function' ||
+        typeof writable.close !== 'function' || typeof writable.abort !== 'function') {
+      throw new TypeError('需要支持write/close/abort的本机文件写入流。');
+    }
+    const storage = options.storage || localStorage;
+    const description = String(options.description || '').trim().slice(0, 500);
+    const createdAt = new Date().toISOString();
+    const backupId = crypto.randomUUID();
+    const names = await existingDatabaseNames();
+    const hasBackdropDb = names.has(BACKDROP_DB);
+    const hasStyleDb = names.has(BACKDROP_STYLE_DB);
+    const backdropSchema = hasBackdropDb
+      ? await BackdropPhase0CursorReader.inspectStore(BACKDROP_DB, BACKDROP_STORE)
+      : null;
+    const styleSchema = hasStyleDb
+      ? await BackdropPhase0CursorReader.inspectStore(BACKDROP_STYLE_DB, BACKDROP_STYLE_STORE)
+      : null;
+    if (backdropSchema) validateBackdropSchema(backdropSchema, BACKDROP_DB, BACKDROP_STORE, 'id', true);
+    if (styleSchema) validateBackdropSchema(styleSchema, BACKDROP_STYLE_DB, BACKDROP_STYLE_STORE, 'id', false);
+
+    const settingsAtStart = readBackdropSettings(storage);
+    const databases = [
+      backdropSchema ? sourceDatabaseSpec(backdropSchema) : emptyDatabaseSpec(BACKDROP_DB, BACKDROP_STORE, 'id', true),
+      styleSchema ? sourceDatabaseSpec(styleSchema) : emptyDatabaseSpec(BACKDROP_STYLE_DB, BACKDROP_STYLE_STORE, 'id', false),
+      {
+        name: BACKDROP_SETTINGS_DB,
+        version: 1,
+        stores: [{ name: BACKDROP_SETTINGS_STORE, count: settingsAtStart.length, keyPath: 'key', autoIncrement: false, indexes: [] }]
+      }
+    ];
+    const header = {
+      format: 'douyin-backdrop-archive',
+      formatVersion: 3,
+      encodingVersion: 1,
+      exporterVersion: 'local-backup-center-1',
+      createdAt,
+      consistency: 'operational-freeze-non-atomic-cross-database',
+      limits: {
+        chunkTargetBytes: CHUNK_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES,
+        segmentedRecordMaxBytes: SEGMENTED_RECORD_BYTES,
+        recordSegmentBytes: RECORD_SEGMENT_BYTES,
+        recordSegmentVersion: 1,
+        restoreWorkingSetBytes: RESTORE_WORKING_SET_BYTES
+      },
+      databases,
+      categoryBackup: {
+        version: 1,
+        category: 'backdrops',
+        backupId,
+        createdAt,
+        description,
+        isProtection: Boolean(options.isProtection),
+        settingsKeys: BACKDROP_SETTINGS_KEYS.slice(),
+        includesBuiltInDefinitions: false
+      }
+    };
+    const writer = BackdropPhase0ArchiveFrames.createWriter(writable, header);
+    const total = {
+      records: 0,
+      expected: (backdropSchema ? backdropSchema.count : 0) +
+        (styleSchema ? styleSchema.count : 0) + settingsAtStart.length
+    };
+    const endCounts = [];
+    try {
+      await writer.start();
+      const backdropCount = await writeSegmentedStore(writer, BACKDROP_DB, BACKDROP_STORE, backdropSchema, total, options.onProgress);
+      const styleCount = await writeSegmentedStore(writer, BACKDROP_STYLE_DB, BACKDROP_STYLE_STORE, styleSchema, total, options.onProgress);
+      endCounts.push({ databaseName: BACKDROP_DB, storeName: BACKDROP_STORE, count: backdropCount });
+      endCounts.push({ databaseName: BACKDROP_STYLE_DB, storeName: BACKDROP_STYLE_STORE, count: styleCount });
+
+      const settingsBuilder = BackdropPhase0ChunkBuilder.create({
+        databaseName: BACKDROP_SETTINGS_DB,
+        storeName: BACKDROP_SETTINGS_STORE,
+        maxChunkBytes: CHUNK_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES,
+        firstSequence: writer.getState().sequence,
+        previousChain: writer.getState().finalChain
+      });
+      for (const setting of settingsAtStart) {
+        const encoded = await BackdropPhase0RecordCodec.encodeRecord(setting, setting.key, {
+          maxRecordBytes: MAX_RECORD_BYTES
+        });
+        for (const chunk of await settingsBuilder.push(setting.key, encoded)) await writer.writeChunk(chunk);
+        total.records++;
+      }
+      const settingsChunk = await settingsBuilder.finish();
+      if (settingsChunk) await writer.writeChunk(settingsChunk);
+      endCounts.push({
+        databaseName: BACKDROP_SETTINGS_DB,
+        storeName: BACKDROP_SETTINGS_STORE,
+        count: settingsAtStart.length
+      });
+
+      for (const [databaseName, storeName, initialSchema, expectedKeyPath, expectedAutoIncrement] of [
+        [BACKDROP_DB, BACKDROP_STORE, backdropSchema, 'id', true],
+        [BACKDROP_STYLE_DB, BACKDROP_STYLE_STORE, styleSchema, 'id', false]
+      ]) {
+        const namesAtEnd = await existingDatabaseNames();
+        if (namesAtEnd.has(databaseName) !== Boolean(initialSchema)) {
+          fail('底衬数据库在备份期间被创建或删除：' + databaseName);
+        }
+        if (initialSchema) {
+          const ended = await BackdropPhase0CursorReader.inspectStore(databaseName, storeName);
+          validateBackdropSchema(ended, databaseName, storeName, expectedKeyPath, expectedAutoIncrement);
+          if (ended.count !== initialSchema.count || stable(ended.indexes) !== stable(initialSchema.indexes)) {
+            fail('底衬数据库结构或记录数在备份期间发生变化：' + databaseName);
+          }
+        }
+      }
+      const settingsAtEnd = readBackdropSettings(storage);
+      if (stable(settingsAtEnd) !== stable(settingsAtStart)) fail('底衬设置在备份期间发生变化，拒绝完成备份。');
+      if (total.records !== total.expected) fail('底衬备份记录总数与盘点值不一致。');
+
+      const state = writer.getState();
+      const result = await writer.finish({
+        complete: true,
+        chunkCount: state.chunkCount,
+        totalRecords: state.totalRecords,
+        finalChain: state.finalChain,
+        endCounts
+      });
+      return Object.freeze({
+        written: true,
+        category: 'backdrops',
+        backupId,
+        createdAt,
+        description,
+        recordCount: result.totalRecords,
+        chunkCount: result.chunkCount,
+        header
+      });
+    } catch (error) {
+      try { await writer.abort(error); } catch (_) {}
+      throw error;
+    }
+  }
+
   globalThis.LocalBackupCenterCore = Object.freeze({
     exportEffectsTo,
-    categories: Object.freeze(['effects']),
+    exportBackdropsTo,
+    categories: Object.freeze(['effects', 'backdrops']),
     effectSettingKeys: EFFECT_SETTING_KEYS
   });
 })();
