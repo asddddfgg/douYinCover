@@ -195,7 +195,7 @@
       renderHistory();
       return;
     }
-    if (journal && journal.version === 1 && journal.category === 'backdrops' &&
+    if (journal && journal.version === 1 && ['backdrops', 'style_packs'].includes(journal.category) &&
         ['completed', 'rolled-back'].includes(journal.phase)) {
       try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
       state.pendingJournal = null;
@@ -205,7 +205,7 @@
       renderHistory();
       return;
     }
-    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
+    if (!journal || journal.version !== 1 || !['backdrops', 'style_packs'].includes(journal.category) ||
         typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
         !Array.isArray(journal.stageDatabaseNames) ||
         !['applying', 'rollback-required'].includes(journal.phase)) {
@@ -218,8 +218,9 @@
     }
     state.pendingJournal = journal;
     pendingBanner.style.display = 'block';
-    pendingBanner.textContent = '检测到上次底衬恢复未正常结束。当前底衬可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
-      journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“底衬恢复保护点”并点击“恢复保护点”。';
+    const pendingLabel = journal.category === 'backdrops' ? '底衬' : '样式包';
+    pendingBanner.textContent = '检测到上次' + pendingLabel + '恢复未正常结束。当前' + pendingLabel + '可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
+      journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。';
     setButtons();
     renderHistory();
   }
@@ -646,7 +647,7 @@
       const row = el('div', {
         style: 'border:1px solid #cbd5e1;border-radius:9px;padding:11px;display:grid;gap:6px;'
       });
-      const categoryLabel = meta.category === 'effects' ? '特效' : '底衬';
+      const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
       const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · ' + categoryLabel + '恢复保护点' : ' · ' + categoryLabel));
       const description = el('div', { style: 'color:#334155;overflow-wrap:anywhere;' },
         meta.description || '（未填写备份说明）');
@@ -655,7 +656,7 @@
       const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
       const verifyButton = button('验证', () => verifyHistoryItem(meta));
       const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
-        state.pendingJournal.protectionBackupId === meta.backupId && meta.category === 'backdrops' && meta.isProtection);
+        state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection);
       const canRestore = !state.pendingJournal || isPendingProtection;
       const restoreButton = button(isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'), () => restoreHistoryItem(meta), true);
       const deleteButton = button('删除备份', () => deleteHistoryItem(meta));
