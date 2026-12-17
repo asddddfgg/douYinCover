@@ -104,7 +104,7 @@
     }
     const maxChars = options.maxSvgChars === undefined ? 2 * 1024 * 1024 : options.maxSvgChars;
     const encoded = dataUrl.slice(PREFIX_SVG.length);
-    if (!encoded || encoded.length > maxChars * 3) fail('SVG形状蒙版超过大小上限。');
+    if (!encoded || encoded.length > maxChars * 9) fail('SVG形状蒙版超过大小上限。');
 
     let source;
     try { source = decodeURIComponent(encoded); }
