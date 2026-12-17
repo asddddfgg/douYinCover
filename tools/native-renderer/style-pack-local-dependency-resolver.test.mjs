@@ -73,7 +73,7 @@ test('resolves a migrated numeric background ID through its explicit AssetRegist
       { id: 'bgImage-123-456', type: 'bgImage', name: '背景图', data: 'data:image/webp;base64,AAAA', tags: [], source: 'user', colorable: false, createdAt: 1 }
     ]);
     await page.evaluate(() => localStorage.setItem('douyin_bgimage_asset_map', JSON.stringify({ '7': 'bgImage-123-456' })));
-    const result = await page.evaluate(async hashRecord => {
+    const result = await page.evaluate(async () => {
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       return resolver.resolve({ type: 'backgroundImage', id: 7 });
     });
@@ -85,7 +85,7 @@ test('resolves a migrated numeric background ID through its explicit AssetRegist
 
 test('classifies built-in effects without opening or creating the custom effects database', async () => {
   await withPage(async page => {
-    const result = await page.evaluate(async hashRecord => {
+    const result = await page.evaluate(async () => {
       const before = (await indexedDB.databases()).map(db => db.name).sort();
       const resolver = StylePackLocalDependencyResolver.create({
         hashRecord: async () => 'a'.repeat(64),
@@ -102,7 +102,7 @@ test('classifies built-in effects without opening or creating the custom effects
 
 test('fails closed for missing database, missing mapping, malformed CSS and unsupported DB enumeration without creating stores', async () => {
   await withPage(async page => {
-    const result = await page.evaluate(async hashRecord => {
+    const result = await page.evaluate(async () => {
       const capture = async fn => { try { await fn(); return ''; } catch (error) { return error.message; } };
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       const missingDb = await capture(() => resolver.resolve({ type: 'backdrop', id: 55 }));
@@ -114,7 +114,7 @@ test('fails closed for missing database, missing mapping, malformed CSS and unsu
         css: 'background-image:url(https://example.invalid/x.png)', before: '', after: ''
       }, CSS));
       return { missingDb, afterMissing, badMap, badCss };
-    }, hash);
+    });
     assert.match(result.missingDb, /数据库不存在/);
     assert.deepEqual(result.afterMissing, []);
     assert.match(result.badMap, /映射格式损坏/);
@@ -124,13 +124,13 @@ test('fails closed for missing database, missing mapping, malformed CSS and unsu
 
 test('resolves embedded image payload from the exact pack reference path', async () => {
   await withPage(async page => {
-    const result = await page.evaluate(async hashRecord => {
+    const result = await page.evaluate(async () => {
       const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,AAAA' } } }];
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64), packs });
       const refs = StylePackDependencyClosure.extractReferences(packs);
       const dependency = await resolver.resolve(refs[0]);
       return dependency;
-    }, hash);
+    });
     assert.equal(result.kind, 'embedded');
     assert.equal(result.data, 'data:image/png;base64,AAAA');
     assert.ok(result.contentHash);
