@@ -370,8 +370,225 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
       message: window.__confirmMessage,
       deleteCalls: window.__deleteDirectory.deleteCalls
     }));
-    assert.match(result.message, /永久删除这份本机样式包备份/);
+    assert.equal(result.message,
+      '永久删除这份本机样式包备份？\n' +
+      '文件：synthetic-style-packs-delete-cancel.dycbak\n' +
+      '不会删除当前项目数据，也不会影响其他备份。');
+    assert.ok(!result.message.includes('\\n'), '删除确认框不得包含字面量反斜杠n');
     assert.deepEqual(result.deleteCalls, []);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('backup deletion confirmations use real newlines across all categories and protection warnings', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-delete-confirm-newline-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center delete confirmation</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const metas = [
+        { category: 'effects', description: '特效删除确认', fileName: '20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak', backupId: 'synthetic-delete-effects', isProtection: false },
+        { category: 'backdrops', description: '底衬删除确认', fileName: '20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak', backupId: 'synthetic-delete-backdrops', isProtection: false },
+        { category: 'style_packs', description: '样式包删除确认', fileName: '20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak', backupId: 'synthetic-delete-style-packs', isProtection: false },
+        { category: 'style_packs', description: '保护点删除确认', fileName: '20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak', backupId: 'synthetic-delete-protection', isProtection: true }
+      ];
+      const files = metas.flatMap((item, index) => {
+        const meta = {
+          version: 1, category: item.category, backupId: item.backupId,
+          createdAt: '2026-12-17T00:0' + index + ':00.000Z', description: item.description,
+          fileName: item.fileName, byteLength: 8, recordCount: 1, verified: true,
+          isProtection: item.isProtection
+        };
+        const sidecarName = meta.fileName + '.meta.json';
+        return [
+          [sidecarName, new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' })],
+          [meta.fileName, new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' })]
+        ];
+      });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic delete confirm folder';
+          this.handles = new Map(files.map(([name, file]) => [name, new FakeFileHandle(file)]));
+          this.removeCalls = [];
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() {
+          for (const [name, handle] of this.handles) {
+            if (name.endsWith('.meta.json')) yield [name, handle];
+          }
+        }
+        async getFileHandle(name) {
+          const handle = this.handles.get(name);
+          if (!handle) throw new Error('synthetic file not found: ' + name);
+          return handle;
+        }
+        async removeEntry(name) { this.removeCalls.push(name); }
+      }
+      window.__deleteDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__deleteDirectory;
+      window.__confirmMessages = [];
+      window.confirm = message => { window.__confirmMessages.push(message); return false; };
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('特效删除确认', { exact: true }).waitFor();
+
+    const cases = [
+      {
+        description: '特效删除确认',
+        expected: '永久删除这份本机特效备份？\n' +
+          '文件：20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak\n' +
+          '不会删除当前项目数据，也不会影响其他备份。'
+      },
+      {
+        description: '底衬删除确认',
+        expected: '永久删除这份本机底衬备份？\n' +
+          '文件：20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak\n' +
+          '不会删除当前项目数据，也不会影响其他备份。'
+      },
+      {
+        description: '样式包删除确认',
+        expected: '永久删除这份本机样式包备份？\n' +
+          '文件：20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak\n' +
+          '不会删除当前项目数据，也不会影响其他备份。'
+      },
+      {
+        description: '保护点删除确认',
+        expected: '永久删除这份本机样式包备份？\n' +
+          '文件：20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak\n' +
+          '不会删除当前项目数据，也不会影响其他备份。\n\n' +
+          '注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
+      }
+    ];
+    for (const item of cases) {
+      const row = panel.getByText(item.description, { exact: true }).locator('..');
+      await row.getByRole('button', { name: '删除备份' }).click();
+    }
+    const result = await page.evaluate(() => ({
+      messages: window.__confirmMessages,
+      removeCalls: window.__deleteDirectory.removeCalls
+    }));
+    assert.equal(result.messages.length, cases.length);
+    cases.forEach((item, index) => {
+      const message = result.messages[index];
+      assert.equal(message, item.expected, item.description + ' 确认文案换行不正确');
+      assert.ok(message.includes('\n'), item.description + ' 必须包含真实换行');
+      assert.ok(!message.includes('\\n'), item.description + ' 不得包含字面量反斜杠n');
+    });
+    assert.equal(result.messages[3].includes('\n\n注意：这是恢复前保护点。'), true, '保护点额外警告必须空行分段');
+    assert.deepEqual(result.removeCalls, [], '取消删除不得调用任何删除操作');
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('backup deletion failure status uses a real newline and leaves files and live data unchanged', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-delete-failure-newline-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center delete failure</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const meta = {
+        version: 1, category: 'style_packs', backupId: 'synthetic-delete-failure',
+        createdAt: '2026-12-17T00:00:00.000Z', description: '删除失败测试',
+        fileName: '20261217-000005-style-packs-55555555-5555-4555-8555-555555555555.dycbak',
+        byteLength: 8, recordCount: 1, verified: true, isProtection: false
+      };
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
+      const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic delete failure folder';
+          this.handles = new Map([
+            [sidecarName, new FakeFileHandle(sidecarFile)],
+            [meta.fileName, new FakeFileHandle(archiveFile)]
+          ]);
+          this.removeCalls = [];
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() {
+          for (const [name, handle] of this.handles) {
+            if (name.endsWith('.meta.json')) yield [name, handle];
+          }
+        }
+        async getFileHandle(name) {
+          const handle = this.handles.get(name);
+          if (!handle) throw new Error('synthetic file not found: ' + name);
+          return handle;
+        }
+        async removeEntry(name) {
+          this.removeCalls.push(name);
+          throw new Error('synthetic delete failure');
+        }
+      }
+      window.__deleteDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__deleteDirectory;
+      window.confirm = () => true;
+      localStorage.setItem('qa04_live_sentinel', 'UNCHANGED');
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-delete.js') });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('删除失败测试', { exact: true }).waitFor();
+    const before = await page.evaluate(async () => ({
+      files: Array.from(window.__deleteDirectory.handles.keys()).sort(),
+      sentinel: localStorage.getItem('qa04_live_sentinel'),
+      databases: (await indexedDB.databases()).map(item => item.name).sort()
+    }));
+    await panel.getByText('删除失败测试', { exact: true }).locator('..')
+      .getByRole('button', { name: '删除备份' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.startsWith('删除备份未完成：'));
+    const after = await page.evaluate(async () => {
+      const status = document.querySelector('[role="status"]');
+      return {
+        text: status.textContent,
+        innerText: status.innerText,
+        whiteSpace: getComputedStyle(status).whiteSpace,
+        files: Array.from(window.__deleteDirectory.handles.keys()).sort(),
+        removeCalls: window.__deleteDirectory.removeCalls,
+        sentinel: localStorage.getItem('qa04_live_sentinel'),
+        databases: (await indexedDB.databases()).map(item => item.name).sort()
+      };
+    });
+    assert.equal(after.text,
+      '删除备份未完成：synthetic delete failure\n' +
+      '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    assert.ok(after.text.includes('\n'), '删除失败提示必须包含真实换行');
+    assert.ok(!after.text.includes('\\n'), '删除失败提示不得包含字面量反斜杠n');
+    assert.equal(after.whiteSpace, 'pre-wrap');
+    assert.ok(after.innerText.includes('\n'), '状态区渲染后应保留换行');
+    assert.deepEqual(after.files, before.files);
+    assert.deepEqual(after.removeCalls, ['20261217-000005-style-packs-55555555-5555-4555-8555-555555555555.dycbak.meta.json']);
+    assert.equal(after.sentinel, before.sentinel);
+    assert.deepEqual(after.databases, before.databases);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
