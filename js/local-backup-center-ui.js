@@ -627,7 +627,7 @@
         if (error.name !== 'NotFoundError') throw error;
       }
       await refreshHistoryWithPermission(directory, true);
-      status.textContent = '所选备份文件已删除；当前特效数据未修改。';
+      status.textContent = '所选备份文件已删除；当前项目数据未修改。';
     } catch (error) {
       status.textContent = '删除备份失败：' + error.message;
     } finally {
