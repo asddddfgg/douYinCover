@@ -1,11 +1,34 @@
-name: Package phase-zero project ZIP
+name: Package local backup center project ZIP
 
 on:
   push:
     branches:
       - "fix/backdrop-ai-json-contract-clean"
+      - "feat/local-backup-center"
     paths:
       - "js/backdrop-phase0-audit.js"
+      - "js/local-backup-center.js"
+      - "tools/native-renderer/local-backup-effects.test.mjs"
+      - "tools/native-renderer/local-backup-effects-restore.test.mjs"
+      - "js/local-backup-center-effects-restore.js"
+      - "js/local-backup-center-ui.js"
+      - "js/backdrop-workshop.js"
+      - "js/db.js"
+      - "js/local-backup-center-backdrops-restore.js"
+      - "js/local-backup-center-style-packs-restore.js"
+      - "tools/native-renderer/local-backup-style-packs-restore.test.mjs"
+      - "js/style-pack-policy.js"
+      - "js/style-pack-evolve.js"
+      - "js/style-pack-store.js"
+      - "js/style-pack-dependency-closure.js"
+      - "tools/native-renderer/style-pack-dependency-closure.test.mjs"
+      - "tools/native-renderer/local-backup-style-packs.test.mjs"
+      - "tools/native-renderer/local-backup-backdrops-restore.test.mjs"
+      - "tools/native-renderer/local-backup-center-ui.test.mjs"
+      - "tools/native-renderer/local-backup-center-ui-restore-e2e.test.mjs"
+      - "tools/native-renderer/local-backup-center-opfs.test.mjs"
+      - "tools/native-renderer/local-backup-backdrops.test.mjs"
+      - "本地备份中心开发总纲.md"
       - "js/backdrop-phase0-cursor-reader.js"
       - "js/backdrop-phase0-record-codec.js"
       - "js/backdrop-phase0-chunk-builder.js"
@@ -36,16 +59,20 @@ on:
       - "改前必看.md"
       - ".github/workflows/phase0-package.yml"
 
+  pull_request:
+    branches:
+      - "fix/backdrop-ai-json-contract-clean"
+
 jobs:
   package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Create full project archive
-        run: git archive --format=zip --output=douYinCover-phase0.zip HEAD
+        run: git archive --format=zip --output=douYinCover-local-backup-center.zip HEAD
       - uses: actions/upload-artifact@v4
         with:
-          name: douYinCover-phase0-project
-          path: douYinCover-phase0.zip
+          name: douYinCover-local-backup-center-project
+          path: douYinCover-local-backup-center.zip
           if-no-files-found: error
           retention-days: 7

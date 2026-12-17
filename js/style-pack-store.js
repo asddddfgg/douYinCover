@@ -20,6 +20,24 @@
   var CATEGORY_KEY = 'douyin_style_pack_categories_v1';
   var dbPromise = null;
   var DEFAULT_CATEGORY_ID = 'uncategorized';
+  function assertStylePackRestoreUnlocked() {
+    var raw;
+    try { raw = w.localStorage && w.localStorage.getItem('douyin_local_backup_center_pending_restore_v1'); }
+    catch (e) { throw new Error('无法确认样式包恢复状态，暂时禁止修改样式包。'); }
+    if (raw == null) return;
+    var journal;
+    try { journal = JSON.parse(raw); }
+    catch (e) { throw new Error('样式包恢复状态记录异常，暂时禁止修改样式包。'); }
+    if (!journal || journal.version !== 1 || !['backdrops', 'style_packs'].includes(journal.category) ||
+        !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
+      throw new Error('本地恢复状态记录无法识别，暂时禁止修改样式包。');
+    }
+    if (journal.category === 'style_packs' &&
+        (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
+      throw new Error('样式包恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本。');
+    }
+  }
+  w.assertStylePackRestoreUnlocked = assertStylePackRestoreUnlocked;
 
   var TEXT_FIELDS = [
     'fontSize', 'fontFamily', 'color', 'bold', 'italic', 'underline', 'strike',
@@ -76,6 +94,7 @@
     return dbPromise;
   }
   function tx(mode) {
+    if (mode === 'readwrite') assertStylePackRestoreUnlocked();
     return openDB().then(function (db) {
       return db.transaction(STORE, mode).objectStore(STORE);
     });
@@ -134,6 +153,7 @@
     return list;
   }
   function saveCategories(list) {
+    assertStylePackRestoreUnlocked();
     var clean = (Array.isArray(list) ? list : []).filter(function (x) {
       return x && x.id && x.name;
     }).map(function (x) {
@@ -282,6 +302,8 @@
   }
   // 一批反馈只开一个 readwrite transaction；曝光/跳过可一次落库。
   function recordFeedbackBatch(events) {
+    try { assertStylePackRestoreUnlocked(); }
+    catch (error) { return Promise.resolve({ ok: false, reason: error.message, updated: 0, missing: 0 }); }
     var grouped = Object.create(null);
     (Array.isArray(events) ? events : []).forEach(function (ev) {
       if (!ev || !ev.id || !FEEDBACK_TYPES[String(ev.type || '')]) return;

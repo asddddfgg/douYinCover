@@ -5,10 +5,12 @@ on:
     branches:
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
+      - feat/local-backup-center
   pull_request:
     branches:
       - main
       - feat/chromium-unified-renderer
+      - fix/backdrop-ai-json-contract-clean
 
 jobs:
   renderer:
@@ -31,6 +33,17 @@ jobs:
         run: |
           node --check tools/native-renderer/server.mjs
           node --check js/backdrop-phase0-audit.js
+          node --check js/local-backup-center.js
+          node --check js/local-backup-center-effects-restore.js
+          node --check js/local-backup-center-ui.js
+          node --check js/local-backup-center-backdrops-restore.js
+          node --check js/local-backup-center-style-packs-restore.js
+          node --check js/style-pack-policy.js
+          node --check js/style-pack-evolve.js
+          node --check js/style-pack-store.js
+          node --check js/style-pack-image-data.js
+          node --check js/style-pack-dependency-closure.js
+          node --check js/style-pack-local-dependency-resolver.js
           node --check js/backdrop-phase0-cursor-reader.js
           node --check js/backdrop-phase0-record-codec.js
           node --check js/backdrop-phase0-chunk-builder.js

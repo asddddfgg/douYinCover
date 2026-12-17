@@ -132,7 +132,10 @@
       skipRate: stats.skipRate,
       updatedAt: Date.now()
     };
-    try { if (w.localStorage) w.localStorage.setItem(BASELINE_KEY, JSON.stringify(b)); } catch (e) { }
+    try {
+      if (typeof w.assertStylePackRestoreUnlocked === 'function') w.assertStylePackRestoreUnlocked();
+      if (w.localStorage) w.localStorage.setItem(BASELINE_KEY, JSON.stringify(b));
+    } catch (e) { /* 自动基线在恢复锁期间跳过写入 */ }
     return b;
   }
   function evaluate(packs) {

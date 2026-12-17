@@ -1,0 +1,971 @@
+/* Protected, category-only Style Pack restore.
+ * Current-only packs/categories are preserved on normal restore. The protection
+ * restore uses exact replacement so a failed operation can be rolled back.
+ */
+(() => {
+  'use strict';
+
+  const DB_NAME = 'douyin_style_packs_db';
+  const STORE = 'packs';
+  const SETTINGS_DB = '__local_backup_center_style_pack_settings__';
+  const SETTINGS_STORE = 'settings';
+  const DEPENDENCY_DB = '__local_backup_center_style_pack_dependencies__';
+  const DEPENDENCY_MANIFEST_STORE = 'manifest';
+  const DEPENDENCY_RECORDS_STORE = 'dependencies';
+  const SETTINGS_KEYS = [
+    'douyin_style_pack_categories_v1',
+    'douyin_style_pack_evolve_settings_v1',
+    'douyin_style_pack_policy_baseline_v1'
+  ];
+  const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const BATCH_BYTES = 1024 * 1024;
+  const MAX_RECORD_BYTES = 64 * 1024 * 1024;
+  const MAX_KEYS = 10000;
+  const fail = message => { throw new Error(message); };
+  const stable = value => JSON.stringify(value);
+
+  function assertDependencies() {
+    if (!globalThis.BackdropPhase0ArchiveRestore ||
+        !globalThis.BackdropPhase0CursorReader ||
+        !globalThis.BackdropPhase0RecordCodec ||
+        !globalThis.BackdropPhase0Quarantine ||
+        !globalThis.LocalBackupCenterCore ||
+        !globalThis.StylePackDependencyRestore) {
+      fail('样式包分类恢复组件未完整加载。');
+    }
+  }
+
+  function validateJournalDependencyWrites(journal) {
+    const writes = journal.dependencyWrites === undefined ? [] : journal.dependencyWrites;
+    if (!Array.isArray(writes)) fail('恢复日志中的依赖回滚清单格式无效。');
+    const seen = new Set();
+    for (const item of writes) {
+      if (!item || typeof item !== 'object' ||
+          !['effect', 'backdrop', 'cssBackdrop', 'backgroundImage'].includes(item.type) ||
+          typeof item.expectedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(item.expectedHash) ||
+          (item.state !== undefined && !['pending', 'committed', 'not-written'].includes(item.state))) {
+        fail('恢复日志中的依赖回滚记录无效；为保护现有资源，已停止恢复。');
+      }
+      const validId = item.type === 'backdrop'
+        ? Number.isSafeInteger(item.id) && item.id > 0
+        : typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 512;
+      if (!validId) fail('恢复日志中的依赖回滚记录ID无效；为保护现有资源，已停止恢复。');
+      const key = item.type + ':' + typeof item.id + ':' + String(item.id);
+      if (seen.has(key)) fail('恢复日志中的依赖回滚清单存在重复资源身份。');
+      seen.add(key);
+    }
+    return true;
+  }
+
+  function readPendingJournal(storage) {
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) return null;
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) { fail('发现无法读取的本地恢复操作记录；为保护数据，已停止新的恢复操作。'); }
+    if (!journal || journal.version !== 1 || !['backdrops', 'style_packs'].includes(journal.category) ||
+        typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
+        !Array.isArray(journal.stageDatabaseNames) ||
+        !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
+      fail('本地恢复操作记录格式无效；为保护数据，已停止新的恢复操作。');
+    }
+    if (journal.phase === 'completed' || journal.phase === 'rolled-back') {
+      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+      return null;
+    }
+    if (journal.category === 'style_packs') validateJournalDependencyWrites(journal);
+    return journal;
+  }
+
+  function writePendingJournal(storage, journal) {
+    storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+  }
+
+  function clearPendingJournal(storage, journal, finalPhase) {
+    const completed = { ...journal, phase: finalPhase || 'completed', finishedAt: new Date().toISOString() };
+    try {
+      storage.removeItem(JOURNAL_KEY);
+      return null;
+    } catch (error) {
+      try { storage.setItem(JOURNAL_KEY, JSON.stringify(completed)); } catch (_) {}
+      return error.message;
+    }
+  }
+
+  async function cleanupStageNames(names) {
+    const failures = [];
+    for (const name of Array.isArray(names) ? names : []) {
+      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
+      try { await BackdropPhase0Quarantine.deleteOne(name, name); }
+      catch (error) { failures.push(name + '：' + error.message); }
+    }
+    return failures;
+  }
+
+  async function openExistingDb(name) {
+    const names = new Set((await indexedDB.databases()).map(item => item.name));
+    if (!names.has(name)) return null;
+    return new Promise((resolve, reject) => {
+      let upgrade = false;
+      const request = indexedDB.open(name);
+      request.onupgradeneeded = () => {
+        upgrade = true;
+        try { request.transaction.abort(); } catch (_) {}
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (upgrade) { db.close(); reject(new Error('数据库只读打开时意外触发升级：' + name)); return; }
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error || new Error('无法打开数据库：' + name));
+      request.onblocked = () => reject(new Error('数据库被其他页面阻塞：' + name));
+    });
+  }
+
+  async function openLiveDbForWrite() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(DB_NAME);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (db.version !== 1 || db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(STORE)) {
+          const store = db.createObjectStore(STORE, { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+        }
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE)) {
+          db.close();
+          reject(new Error('样式包数据库缺少packs仓库。'));
+          return;
+        }
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const indexes = Array.from(store.indexNames, name => {
+          const index = store.index(name);
+          return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
+        });
+        const expected = [{ name: 'createdAt', keyPath: 'createdAt', unique: false, multiEntry: false }];
+        if (stable(store.keyPath) !== stable('id') || store.autoIncrement !== false || stable(indexes) !== stable(expected)) {
+          db.close();
+          reject(new Error('样式包数据库结构与当前版本不一致。'));
+          return;
+        }
+        tx.oncomplete = () => resolve(db);
+        tx.onerror = () => { db.close(); reject(tx.error || new Error('检查样式包数据库结构失败。')); };
+        tx.onabort = () => { db.close(); reject(tx.error || new Error('检查样式包数据库结构中止。')); };
+      };
+      request.onerror = () => reject(request.error || new Error('无法打开样式包数据库。'));
+      request.onblocked = () => reject(new Error('样式包数据库被其他页面阻塞。'));
+    });
+  }
+
+  async function validateLiveStylePackSchema() {
+    const db = await openExistingDb(DB_NAME);
+    if (!db) return;
+    try {
+      if (db.version !== 1 || db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(STORE)) {
+        fail('当前样式包数据库版本或仓库结构不符合备份契约。');
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const indexes = Array.from(store.indexNames, name => {
+          const index = store.index(name);
+          return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
+        });
+        const expected = [{ name: 'createdAt', keyPath: 'createdAt', unique: false, multiEntry: false }];
+        if (stable(store.keyPath) !== stable('id') || store.autoIncrement !== false || stable(indexes) !== stable(expected)) {
+          reject(new Error('当前样式包数据库索引或主键结构不符合备份契约。'));
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('检查样式包数据库结构失败。'));
+        tx.onabort = () => reject(tx.error || new Error('检查样式包数据库结构中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function readStoreKeys(databaseName) {
+    const db = await openExistingDb(databaseName);
+    if (!db) return [];
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const request = tx.objectStore(STORE).openKeyCursor();
+        const keys = [];
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          keys.push(cursor.primaryKey);
+          if (keys.length > MAX_KEYS) {
+            try { tx.abort(); } catch (_) {}
+            reject(new Error('样式包数量超过恢复安全上限。'));
+            return;
+          }
+          cursor.continue();
+        };
+        request.onerror = () => reject(request.error || new Error('读取样式包主键失败。'));
+        tx.onabort = () => reject(tx.error || new Error('读取样式包主键事务中止。'));
+        tx.oncomplete = () => resolve(keys);
+      });
+    } finally { db.close(); }
+  }
+
+  async function writeLiveBatch(rows) {
+    if (!rows.length) return;
+    const db = await openLiveDbForWrite();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        const store = tx.objectStore(STORE);
+        for (const row of rows) store.put(row.value);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('写入样式包恢复批次失败。'));
+        tx.onabort = () => reject(tx.error || new Error('写入样式包恢复批次中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function deleteLiveKeys(keys) {
+    if (!keys.length) return;
+    const db = await openLiveDbForWrite();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        const store = tx.objectStore(STORE);
+        keys.forEach(key => store.delete(key));
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('回滚样式包新增记录失败。'));
+        tx.onabort = () => reject(tx.error || new Error('回滚样式包新增记录事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function getLiveRows(keys) {
+    const db = await openExistingDb(DB_NAME);
+    if (!db) return keys.map(() => undefined);
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const values = new Array(keys.length);
+        if (!keys.length) { tx.oncomplete = () => resolve(values); return; }
+        keys.forEach((key, index) => {
+          const request = store.get(key);
+          request.onsuccess = () => { values[index] = request.result; };
+          request.onerror = () => reject(request.error || new Error('读取样式包回读记录失败。'));
+        });
+        tx.oncomplete = () => resolve(values);
+        tx.onerror = () => reject(tx.error || new Error('样式包回读事务失败。'));
+        tx.onabort = () => reject(tx.error || new Error('样式包回读事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function countLive() {
+    const db = await openExistingDb(DB_NAME);
+    if (!db) return 0;
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const request = tx.objectStore(STORE).count();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  }
+
+  async function nextNonEmpty(iterator) {
+    while (true) {
+      const next = await iterator.next();
+      if (next.done) return null;
+      if (next.value && next.value.byteLength) return next.value;
+    }
+  }
+
+  async function streamsEqual(left, right) {
+    const a = left[Symbol.asyncIterator]();
+    const b = right[Symbol.asyncIterator]();
+    let ac = null, bc = null, ao = 0, bo = 0;
+    while (true) {
+      if (!ac || ao >= ac.byteLength) { ac = await nextNonEmpty(a); ao = 0; }
+      if (!bc || bo >= bc.byteLength) { bc = await nextNonEmpty(b); bo = 0; }
+      if (ac === null || bc === null) return ac === null && bc === null;
+      const length = Math.min(ac.byteLength - ao, bc.byteLength - bo);
+      for (let i = 0; i < length; i++) if (ac[ao + i] !== bc[bo + i]) return false;
+      ao += length;
+      bo += length;
+    }
+  }
+
+  async function verifyTargetRows(stageDb) {
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: stageDb,
+        storeName: STORE,
+        afterKey,
+        maxRecords: 64,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      const values = await getLiveRows(batch.rows.map(row => row.key));
+      for (let i = 0; i < batch.rows.length; i++) {
+        if (!values[i]) fail('样式包恢复后缺少目标记录：' + String(batch.rows[i].key));
+        const equal = await streamsEqual(
+          BackdropPhase0RecordCodec.encodeRecordStream(batch.rows[i].value, batch.rows[i].key, { maxRecordBytes: MAX_RECORD_BYTES }),
+          BackdropPhase0RecordCodec.encodeRecordStream(values[i], batch.rows[i].key, { maxRecordBytes: MAX_RECORD_BYTES })
+        );
+        if (!equal) fail('样式包恢复后记录回读不一致：' + String(batch.rows[i].key));
+      }
+      if (!batch.hasMore) break;
+      if (!batch.rows.length) fail('样式包恢复回读批次无进展。');
+      afterKey = batch.nextAfterKey;
+    }
+  }
+
+  function stageDatabase(stage, sourceName) {
+    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) fail('样式包隔离暂存归档尚未通过完整恢复验证。');
+    const item = stage.databases.find(database => database.sourceName === sourceName);
+    if (!item || !BackdropPhase0Quarantine.isManagedName(item.name)) fail('样式包隔离暂存数据库缺失或名称不受管理：' + sourceName);
+    return item.name;
+  }
+
+  async function readStageSettings(stageDb) {
+    const batch = await BackdropPhase0CursorReader.readBatch({
+      databaseName: stageDb,
+      storeName: SETTINGS_STORE,
+      maxRecords: 8,
+      maxBatchBytes: BATCH_BYTES,
+      maxRecordBytes: 16 * 1024 * 1024
+    });
+    const values = new Map(batch.rows.map(row => [row.key, row.value]));
+    if (batch.hasMore || values.size !== SETTINGS_KEYS.length) fail('样式包设置清单数量不正确。');
+    for (const key of SETTINGS_KEYS) {
+      const item = values.get(key);
+      if (!item || item.key !== key || typeof item.present !== 'boolean' ||
+          (item.present ? typeof item.value !== 'string' : item.value !== null)) {
+        fail('样式包设置清单无效：' + key);
+      }
+    }
+    return values;
+  }
+
+  function dependencyKey(item) {
+    return item.type + ':' + typeof item.id + ':' + String(item.id);
+  }
+
+  function rebasePackDependency(item, packIndex) {
+    const prefix = 'packs[0]';
+    const replacement = 'packs[' + packIndex + ']';
+    const copy = { ...item };
+    if (copy.type === 'embeddedImage') {
+      if (typeof copy.id !== 'string' || !copy.id.startsWith(prefix)) fail('内嵌图片依赖路径无法映射到原始样式包。');
+      copy.id = replacement + copy.id.slice(prefix.length);
+    }
+    copy.paths = copy.paths.map(path => {
+      if (typeof path !== 'string' || !path.startsWith(prefix)) fail('样式包依赖路径无法映射到原始样式包。');
+      return replacement + path.slice(prefix.length);
+    }).sort();
+    return copy;
+  }
+
+  async function scanStagePacks(packStageDb, callback) {
+    let afterKey;
+    let packIndex = 0;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: packStageDb,
+        storeName: STORE,
+        afterKey,
+        maxRecords: 16,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('样式包依赖验证游标批次无进展。');
+      for (const row of batch.rows) {
+        await callback(row.value, row.key, packIndex);
+        packIndex++;
+      }
+      afterKey = batch.nextAfterKey;
+      if (!batch.hasMore) break;
+    }
+    return packIndex;
+  }
+
+  async function readStageDependencyManifest(dependencyStageDb) {
+    const batch = await BackdropPhase0CursorReader.readBatch({
+      databaseName: dependencyStageDb,
+      storeName: DEPENDENCY_MANIFEST_STORE,
+      maxRecords: 2,
+      maxBatchBytes: BATCH_BYTES,
+      maxRecordBytes: MAX_RECORD_BYTES
+    });
+    if (batch.hasMore || batch.rows.length !== 1) fail('样式包依赖manifest记录数量无效。');
+    const row = batch.rows[0];
+    if (row.key !== 'manifest' || !row.value || row.value.id !== 'manifest' ||
+        !row.value.manifest || row.value.manifest.version !== 1 ||
+        !Array.isArray(row.value.manifest.dependencies)) {
+      fail('样式包依赖manifest结构无效。');
+    }
+    return row.value.manifest;
+  }
+
+  async function verifyDependencyPayloadRecord(row, metadata) {
+    const item = row && row.value;
+    if (!item || item.key !== row.key || row.key !== dependencyKey(metadata) ||
+        item.type !== metadata.type || item.id !== metadata.id ||
+        item.kind !== metadata.kind || item.formatVersion !== metadata.formatVersion ||
+        item.contentHash !== metadata.contentHash || item.sourceId !== metadata.sourceId) {
+      fail('样式包依赖载荷身份与manifest不一致：' + String(row && row.key));
+    }
+    if (!globalThis.StylePackStreamingHash || typeof StylePackStreamingHash.hashRecord !== 'function') {
+      fail('缺少流式哈希组件，无法验证样式包依赖载荷。');
+    }
+    if (metadata.kind === 'builtin') {
+      if (metadata.type !== 'effect' || item.record !== undefined || item.data !== undefined || item.sourceId !== undefined) {
+        fail('内置特效依赖载荷结构无效。');
+      }
+      const hash = await StylePackStreamingHash.hashRecord({ type: 'effect', id: metadata.id });
+      if (hash !== metadata.contentHash) fail('内置特效依赖哈希不匹配：' + String(metadata.id));
+      return;
+    }
+    if (metadata.kind === 'embedded') {
+      if (metadata.type !== 'embeddedImage' || item.record !== undefined || item.data !== undefined || item.sourceId !== undefined) {
+        fail('内嵌图片依赖应由样式包记录承载，不得重复存储图片数据。');
+      }
+      return;
+    }
+    if (metadata.kind !== 'custom' || !item.record || typeof item.record !== 'object' ||
+        Object.prototype.hasOwnProperty.call(item, 'data')) {
+      fail('自定义样式包依赖载荷结构无效：' + String(metadata.id));
+    }
+    const hash = await StylePackStreamingHash.hashRecord(item.record);
+    if (hash !== metadata.contentHash) fail('自定义样式包依赖内容哈希不匹配：' + String(metadata.id));
+
+    const fullItem = {
+      type: metadata.type,
+      id: metadata.id,
+      kind: metadata.kind,
+      formatVersion: metadata.formatVersion,
+      contentHash: metadata.contentHash,
+      paths: metadata.paths,
+      record: item.record,
+      ...(metadata.sourceId !== undefined ? { sourceId: metadata.sourceId } : {})
+    };
+    StylePackDependencyClosure.validateManifestAgainstReferences(
+      { version: 1, dependencies: [fullItem] },
+      [{ type: metadata.type, id: metadata.id, paths: metadata.paths }]
+    );
+
+    if (metadata.type === 'effect') {
+      const record = item.record;
+      if (typeof record.name !== 'string' || !record.name.trim() ||
+          (!record.template && !record.css) || !record.params ||
+          typeof record.params !== 'object' || Array.isArray(record.params)) {
+        fail('归档中的自定义特效记录结构无效：' + String(metadata.id));
+      }
+    } else if (metadata.type === 'cssBackdrop') {
+      if (!StylePackLocalDependencyResolver ||
+          typeof StylePackLocalDependencyResolver.validateCssBackdrop !== 'function') {
+        fail('缺少CSS底衬安全校验器。');
+      }
+      StylePackLocalDependencyResolver.validateCssBackdrop(item.record, globalThis.CSS);
+    }
+  }
+
+  async function validateStageDependencyClosure(stage, headerMeta, options = {}) {
+    if (!globalThis.StylePackDependencyClosure ||
+        typeof StylePackDependencyClosure.extractPackReferences !== 'function' ||
+        typeof StylePackDependencyClosure.createManifest !== 'function' ||
+        !globalThis.StylePackLocalDependencyResolver ||
+        typeof StylePackLocalDependencyResolver.create !== 'function') {
+      fail('样式包依赖验证组件未完整加载。');
+    }
+    const packStageDb = stageDatabase(stage, DB_NAME);
+    const dependencyMeta = headerMeta && headerMeta.dependencies;
+    if (!dependencyMeta || dependencyMeta.version !== 1) {
+      await scanStagePacks(packStageDb, async pack => {
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+        await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+      });
+      return Object.freeze({ legacy: true, dependencyCount: null });
+    }
+    if (dependencyMeta.mode !== 'closed-manifest-with-detached-payloads' ||
+        dependencyMeta.databaseName !== DEPENDENCY_DB ||
+        dependencyMeta.manifestStoreName !== DEPENDENCY_MANIFEST_STORE ||
+        dependencyMeta.recordsStoreName !== DEPENDENCY_RECORDS_STORE ||
+        !Number.isSafeInteger(dependencyMeta.dependencyCount) || dependencyMeta.dependencyCount < 0) {
+      fail('样式包依赖闭包头信息无效。');
+    }
+
+    const dependencyStageDb = stageDatabase(stage, DEPENDENCY_DB);
+    const manifest = await readStageDependencyManifest(dependencyStageDb);
+    if (manifest.dependencies.length !== dependencyMeta.dependencyCount) {
+      fail('样式包依赖manifest数量与归档头不一致。');
+    }
+    const metadataByKey = new Map();
+    for (const item of manifest.dependencies) {
+      const key = dependencyKey(item);
+      if (metadataByKey.has(key)) fail('样式包依赖manifest存在重复身份：' + key);
+      metadataByKey.set(key, item);
+    }
+
+    const payloadKeys = new Set();
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: dependencyStageDb,
+        storeName: DEPENDENCY_RECORDS_STORE,
+        afterKey,
+        maxRecords: 16,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('样式包依赖载荷验证批次无进展。');
+      for (const row of batch.rows) {
+        if (payloadKeys.has(row.key)) fail('样式包依赖载荷存在重复主键：' + String(row.key));
+        const metadata = metadataByKey.get(row.key);
+        if (!metadata) fail('样式包归档包含manifest未声明的依赖载荷：' + String(row.key));
+        await verifyDependencyPayloadRecord(row, metadata);
+        payloadKeys.add(row.key);
+      }
+      afterKey = batch.nextAfterKey;
+      if (!batch.hasMore) break;
+    }
+    if (payloadKeys.size !== dependencyMeta.dependencyCount) {
+      fail('样式包依赖载荷数量与manifest不一致。');
+    }
+
+    const references = new Map();
+    const livePaths = new Map();
+    await scanStagePacks(packStageDb, async (pack, _key, packIndex) => {
+      const refs = StylePackDependencyClosure.extractPackReferences(pack, packIndex);
+      for (const ref of refs) {
+        const key = dependencyKey(ref);
+        let current = references.get(key);
+        if (!current) {
+          current = { type: ref.type, id: ref.id, paths: new Set() };
+          references.set(key, current);
+        }
+        for (const path of ref.paths) current.paths.add(path);
+      }
+
+      const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+      if (options.compareLive !== false) {
+        const liveManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+        for (const localItem of liveManifest.dependencies) {
+          const item = rebasePackDependency(localItem, packIndex);
+          const key = dependencyKey(item);
+          const archived = metadataByKey.get(key);
+          if (!archived || archived.kind !== item.kind ||
+              archived.formatVersion !== item.formatVersion ||
+              archived.contentHash !== item.contentHash ||
+              archived.sourceId !== item.sourceId) {
+            fail('当前本地依赖与备份时的依赖内容不一致或已缺失：' + key);
+          }
+          let paths = livePaths.get(key);
+          if (!paths) { paths = new Set(); livePaths.set(key, paths); }
+          for (const path of item.paths) paths.add(path);
+        }
+      } else {
+        for (const ref of refs) {
+          const key = dependencyKey(ref);
+          const archived = metadataByKey.get(key);
+          if (!archived) fail('归档manifest缺少样式包引用：' + key);
+          if (archived.kind === 'builtin') {
+            const preset = globalThis.VisualRegistry && VisualRegistry.getPreset
+              ? VisualRegistry.getPreset(ref.id) : null;
+            if (!preset || preset.custom !== false) fail('归档内置特效当前不存在或身份已变化：' + key);
+          } else if (ref.type === 'embeddedImage') {
+            const localPath = ref.id.replace(/^packs\[\d+\]/, 'packs[0]');
+            const resolved = await resolver.resolve({
+              type: ref.type, id: localPath, paths: [localPath]
+            });
+            if (resolved.kind !== 'embedded' || resolved.contentHash !== archived.contentHash) {
+              fail('归档样式包内嵌图片与manifest哈希不一致：' + key);
+            }
+          }
+        }
+      }
+    });
+
+    const referenceList = Array.from(references.values()).map(item => ({
+      type: item.type, id: item.id, paths: Array.from(item.paths).sort()
+    }));
+    StylePackDependencyClosure.validateManifestAgainstReferences(manifest, referenceList, {
+      externalPayloads: true
+    });
+    if (options.compareLive !== false) {
+      if (livePaths.size !== metadataByKey.size) fail('样式包依赖引用与本地可用依赖数量不一致。');
+      for (const [key, item] of metadataByKey) {
+        const paths = Array.from(livePaths.get(key) || []).sort();
+        if (JSON.stringify(paths) !== JSON.stringify(item.paths.slice().sort())) {
+          fail('样式包依赖在样式包记录中的引用位置与manifest不一致：' + key);
+        }
+      }
+    }
+    return Object.freeze({ legacy: false, dependencyCount: payloadKeys.size, manifest });
+  }
+
+  function sanitizeCategories(item) {
+    if (!item || !item.present) return [];
+    let list;
+    try { list = JSON.parse(item.value); }
+    catch (_) { fail('样式包分类数据不是有效JSON，拒绝恢复。'); }
+    if (!Array.isArray(list)) fail('样式包分类数据结构无效，拒绝恢复。');
+    return list.map(value => {
+      if (!value || value.id === undefined || value.id === null ||
+          typeof value.name !== 'string' || !value.name.trim()) {
+        fail('样式包分类中存在无效条目，拒绝恢复。');
+      }
+      return { id: String(value.id), name: value.name, builtin: Boolean(value.builtin) };
+    });
+  }
+
+  function mergeCategories(backup, current) {
+    const result = [];
+    const ids = new Set();
+    for (const item of [...backup, ...current]) {
+      if (!item || !item.id || !item.name || ids.has(item.id)) continue;
+      ids.add(item.id);
+      result.push(item);
+    }
+    if (!ids.has('uncategorized')) result.unshift({ id: 'uncategorized', name: '未分类', builtin: true });
+    return result;
+  }
+
+  async function assertLiveMatchesStage(stage, storage) {
+    const packStageDb = stageDatabase(stage, DB_NAME);
+    const settingsStageDb = stageDatabase(stage, SETTINGS_DB);
+    await validateLiveStylePackSchema();
+    const [stageKeys, liveKeys] = await Promise.all([
+      readStoreKeys(packStageDb),
+      readStoreKeys(DB_NAME)
+    ]);
+    if (stable(stageKeys) !== stable(liveKeys)) fail('保护备份后样式包主键发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    await verifyTargetRows(packStageDb);
+    const saved = await readStageSettings(settingsStageDb);
+    for (const key of SETTINGS_KEYS) {
+      const current = storage.getItem(key);
+      const item = saved.get(key);
+      if (item.present ? current !== item.value : current !== null) {
+        fail('保护备份后样式包分类或配置发生变化，可能有其他窗口正在编辑；已取消恢复。');
+      }
+    }
+    sanitizeCategories(saved.get(SETTINGS_KEYS[0]));
+    sanitizeCategories({ key: SETTINGS_KEYS[0], present: storage.getItem(SETTINGS_KEYS[0]) !== null, value: storage.getItem(SETTINGS_KEYS[0]) });
+  }
+
+  async function applyStage(stage, storage, mode = 'merge') {
+    const packStageDb = stageDatabase(stage, DB_NAME);
+    const settingsStageDb = stageDatabase(stage, SETTINGS_DB);
+    const settings = await readStageSettings(settingsStageDb);
+    const currentCategoriesRaw = storage.getItem(SETTINGS_KEYS[0]);
+    const currentCategoriesItem = {
+      key: SETTINGS_KEYS[0],
+      present: currentCategoriesRaw !== null,
+      value: currentCategoriesRaw
+    };
+    const backupCategoriesItem = settings.get(SETTINGS_KEYS[0]);
+    const backupCategories = sanitizeCategories(backupCategoriesItem);
+    const currentCategories = sanitizeCategories(currentCategoriesItem);
+    const nextCategories = mode === 'replace'
+      ? (backupCategoriesItem.present ? backupCategoriesItem.value : null)
+      : ((backupCategoriesItem.present || currentCategoriesItem.present)
+        ? JSON.stringify(mergeCategories(backupCategories, currentCategories)) : null);
+
+    const currentKeys = await readStoreKeys(DB_NAME);
+    const targetKeys = await readStoreKeys(packStageDb);
+    const targetSet = new Set(targetKeys);
+    const currentOnlyKeys = currentKeys.filter(key => !targetSet.has(key));
+    if (mode === 'replace') await deleteLiveKeys(currentOnlyKeys);
+
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: packStageDb,
+        storeName: STORE,
+        afterKey,
+        maxRecords: 64,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      await writeLiveBatch(batch.rows);
+      if (!batch.hasMore) break;
+      if (!batch.rows.length) fail('样式包恢复写入批次无进展。');
+      afterKey = batch.nextAfterKey;
+    }
+
+    const expectedCount = mode === 'replace'
+      ? targetKeys.length
+      : currentKeys.length + targetKeys.length - currentKeys.filter(key => targetSet.has(key)).length;
+    const actualCount = await countLive();
+    if (actualCount !== expectedCount) fail('样式包恢复后的记录数量不一致。');
+    await verifyTargetRows(packStageDb);
+
+    const nextValues = new Map();
+    nextValues.set(SETTINGS_KEYS[0], nextCategories);
+    for (const key of SETTINGS_KEYS.slice(1)) {
+      const item = settings.get(key);
+      nextValues.set(key, item.present ? item.value : null);
+    }
+    for (const key of SETTINGS_KEYS) {
+      const value = nextValues.get(key);
+      if (value === null) storage.removeItem(key);
+      else storage.setItem(key, value);
+    }
+    for (const key of SETTINGS_KEYS) {
+      const expected = nextValues.get(key);
+      if (storage.getItem(key) !== expected) fail('样式包设置恢复后回读不一致：' + key);
+    }
+    return {
+      restoredPackCount: targetKeys.length,
+      retainedCurrentOnlyPackCount: mode === 'merge' ? currentOnlyKeys.length : 0,
+      mode
+    };
+  }
+
+  async function refreshStylePackUi() {
+    try {
+      if (globalThis.StylePackUI && typeof StylePackUI.refresh === 'function') await StylePackUI.refresh();
+      if (globalThis.StylePackUI && typeof StylePackUI.refreshSelected === 'function') await StylePackUI.refreshSelected();
+    } catch (error) { return error.message; }
+    return null;
+  }
+
+  async function restoreStylePacksFrom(file, options = {}) {
+    assertDependencies();
+    const storage = options.storage || localStorage;
+    const pendingJournal = readPendingJournal(storage);
+    if (pendingJournal && pendingJournal.category !== 'style_packs') {
+      fail('发现其他类别尚未完成的恢复操作，请先恢复对应保护版本。');
+    }
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    const headerMeta = verified.header && verified.header.categoryBackup;
+    if (!verified.valid || verified.headerIntegrity !== 'sha256' || verified.header.formatVersion !== 3 ||
+        !headerMeta || headerMeta.version !== 1 || headerMeta.category !== 'style_packs' ||
+        stable(headerMeta.settingsKeys) !== stable(SETTINGS_KEYS) ||
+        headerMeta.restoreMode !== 'merge-preserve-current-only' ||
+        typeof headerMeta.backupId !== 'string' || typeof headerMeta.description !== 'string') {
+      fail('所选文件不是完整有效的样式包分类备份。');
+    }
+    if (options.expectedBackupId && headerMeta.backupId !== options.expectedBackupId) fail('历史记录与样式包备份文件ID不一致。');
+    if (options.expectedDescription !== undefined && headerMeta.description !== options.expectedDescription) fail('历史记录说明与样式包备份文件不一致。');
+
+    const isJournalRecovery = options.isJournalRecovery === true &&
+      pendingJournal && pendingJournal.protectionBackupId === headerMeta.backupId &&
+      pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName) &&
+      pendingJournal.protectionDescription === headerMeta.description && headerMeta.isProtection === true;
+    if (options.isJournalRecovery && !isJournalRecovery) fail('所选文件不是上次未完成恢复对应的样式包保护版本。');
+    if (pendingJournal && !isJournalRecovery) fail('发现上次未完成的样式包恢复，请先恢复对应保护版本。');
+
+    if (isJournalRecovery) {
+      let recoveryStage = null;
+      let recoveryApplyStarted = false;
+      try {
+        recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
+          confirm: header => header.categoryBackup?.category === 'style_packs' &&
+            header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
+            header.categoryBackup?.description === headerMeta.description
+        });
+        await validateStageDependencyClosure(recoveryStage, headerMeta);
+        const recoveryJournal = {
+          ...pendingJournal,
+          stageDatabaseNames: Array.from(new Set([
+            ...pendingJournal.stageDatabaseNames,
+            ...recoveryStage.databases.map(item => item.name)
+          ])),
+          recoveryAttemptedAt: new Date().toISOString()
+        };
+        await validateLiveStylePackSchema();
+        writePendingJournal(storage, recoveryJournal);
+        recoveryApplyStarted = true;
+        const applied = await applyStage(recoveryStage, storage, 'replace');
+        const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(
+          pendingJournal.dependencyWrites || [], { preserveAll: true }
+        );
+        const uiWarnings = [
+          dependencyRollback && dependencyRollback.cacheWarning
+            ? '资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
+          dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length
+            ? '因恢复曾中断，已安全保留' + dependencyRollback.preserved.length +
+              '项依赖，未自动删除（防止误删中断后可能已被使用的资源）：' + dependencyRollback.preserved.join('、') : null,
+          await refreshStylePackUi()
+        ].filter(Boolean);
+        const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
+        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
+        const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
+        return Object.freeze({
+          restored: true, recovery: true, category: 'style_packs',
+          backupId: headerMeta.backupId, description: headerMeta.description,
+          protection: { fileName: pendingJournal.protectionFileName },
+          ...applied, cleanupWarnings, uiWarning, journalWarning
+        });
+      } catch (error) {
+        if (recoveryStage && !recoveryApplyStarted) await cleanupStageNames(recoveryStage.databases.map(item => item.name));
+        const names = recoveryStage && recoveryStage.databases
+          ? recoveryStage.databases.map(item => item.name) : (error.restoreDatabases || []).map(item => item.name);
+        throw new Error('样式包保护版本恢复尚未完成。请不要修改样式包，可再次选择同一保护版本重试。' +
+          '原因：' + error.message + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
+      }
+    }
+
+    if (typeof options.createProtection !== 'function') fail('恢复前必须先创建并验证当前样式包保护备份。');
+    const protection = await options.createProtection({ description: '恢复前保护点 · 样式包' });
+    if (!protection || protection.verified !== true || protection.category !== 'style_packs' ||
+        !(protection.file instanceof Blob) || typeof protection.backupId !== 'string' ||
+        typeof protection.fileName !== 'string' || typeof protection.description !== 'string') {
+      fail('恢复前样式包保护备份未通过验证，已取消恢复。');
+    }
+
+    let protectionStage = null;
+    let targetStage = null;
+    let liveChanged = false;
+    let journal = null;
+    try {
+      protectionStage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
+        confirm: header => header.categoryBackup?.category === 'style_packs' &&
+          header.categoryBackup?.backupId === protection.backupId &&
+          header.categoryBackup?.description === protection.description
+      });
+      targetStage = await BackdropPhase0ArchiveRestore.restore(file, {
+        confirm: header => header.categoryBackup?.category === 'style_packs' &&
+          header.categoryBackup?.backupId === headerMeta.backupId &&
+          header.categoryBackup?.description === headerMeta.description
+      });
+      await validateStageDependencyClosure(protectionStage, {
+        dependencies: protectionStage.header?.categoryBackup?.dependencies
+      });
+      const targetClosure = await validateStageDependencyClosure(targetStage, headerMeta, {
+        compareLive: false
+      });
+      const dependencyPlan = targetClosure.legacy
+        ? Object.freeze({ version: 1, mappings: [], writes: [], dependencyCount: 0 })
+        : await StylePackDependencyRestore.createPlan(targetStage, targetClosure.manifest);
+      const dependencySummary = Object.freeze({
+        addedCount: dependencyPlan.writes.length,
+        reusedCount: dependencyPlan.mappings.filter(item => item.reused).length,
+        remappedCount: dependencyPlan.mappings.filter(item => item.toId !== item.fromId).length
+      });
+      await StylePackDependencyRestore.rewriteStagePacks(targetStage, dependencyPlan);
+      await assertLiveMatchesStage(protectionStage, storage);
+      journal = {
+        version: 1,
+        category: 'style_packs',
+        operationId: crypto.randomUUID(),
+        phase: 'applying',
+        targetBackupId: headerMeta.backupId,
+        targetFileName: options.expectedFileName || '',
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: [
+          ...targetStage.databases.map(item => item.name),
+          ...protectionStage.databases.map(item => item.name)
+        ],
+        dependencyWrites: dependencyPlan.writes.map(item => ({
+          type: item.type, id: item.id, expectedHash: item.expectedHash, state: 'pending'
+        })),
+        startedAt: new Date().toISOString()
+      };
+      writePendingJournal(storage, journal);
+      await assertLiveMatchesStage(protectionStage, storage);
+      await StylePackDependencyRestore.assertPlanStillValid(dependencyPlan);
+      liveChanged = true;
+      await StylePackDependencyRestore.applyPlan(targetStage, dependencyPlan, {
+        onWriteState: async (item, state) => {
+          journal = {
+            ...journal,
+            dependencyWrites: journal.dependencyWrites.map(write =>
+              write.type === item.type && typeof write.id === typeof item.id &&
+              String(write.id) === String(item.id) ? { ...write, state } : write)
+          };
+          writePendingJournal(storage, journal);
+        }
+      });
+      await StylePackDependencyRestore.verifyAppliedPlan(dependencyPlan);
+      const applied = await applyStage(targetStage, storage, 'merge');
+      const uiWarning = await refreshStylePackUi();
+      const journalWarning = clearPendingJournal(storage, journal, 'completed');
+      const cleanupWarnings = [
+        ...(await cleanupStageNames(targetStage.databases.map(item => item.name))),
+        ...(await cleanupStageNames(protectionStage.databases.map(item => item.name)))
+      ];
+      return Object.freeze({
+        restored: true, recovery: false, category: 'style_packs',
+        backupId: headerMeta.backupId, description: headerMeta.description,
+        protection, ...applied, dependencySummary, cleanupWarnings, uiWarning, journalWarning
+      });
+    } catch (error) {
+      let rollbackSucceeded = false;
+      let rollbackError = null;
+      if (liveChanged && protectionStage) {
+        try {
+          await applyStage(protectionStage, storage, 'replace');
+          const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(
+            journal && journal.dependencyWrites || [], { preserveAll: true }
+          );
+          rollbackSucceeded = true;
+          if (dependencyRollback && dependencyRollback.cacheWarning) {
+            error.message += '；新增依赖已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning;
+          }
+          if (dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length) {
+            error.message += '；为防止误删其他窗口或作品可能已引用的素材，另有' +
+              dependencyRollback.preserved.length + '项新增依赖已安全保留、未自动删除：' +
+              dependencyRollback.preserved.join('、');
+          }
+          await refreshStylePackUi();
+          const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
+          if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
+        } catch (failure) {
+          rollbackError = failure;
+          try {
+            writePendingJournal(storage, {
+              ...journal,
+              phase: 'rollback-required',
+              lastError: failure.message,
+              failedAt: new Date().toISOString()
+            });
+          } catch (_) {}
+        }
+      }
+      if (rollbackSucceeded) {
+        const cleanupWarnings = [
+          ...(await cleanupStageNames(targetStage.databases.map(item => item.name))),
+          ...(await cleanupStageNames(protectionStage.databases.map(item => item.name)))
+        ];
+        throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。' +
+          (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+          '原因：' + error.message);
+      }
+      if (!liveChanged) {
+        if (journal) clearPendingJournal(storage, journal, 'rolled-back');
+        if (targetStage) await cleanupStageNames(targetStage.databases.map(item => item.name));
+        if (protectionStage) await cleanupStageNames(protectionStage.databases.map(item => item.name));
+      }
+      if (rollbackError) {
+        const stageNames = [
+          ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+          ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : []),
+          ...(error.restoreDatabases ? error.restoreDatabases.map(item => item.name) : [])
+        ];
+        throw new Error('样式包恢复失败，自动回滚也未完成。请保留保护备份和隔离暂存库，不要继续修改样式包。' +
+          '恢复错误：' + error.message + '；回滚错误：' + rollbackError.message +
+          (stageNames.length ? '；隔离暂存库：' + Array.from(new Set(stageNames)).join('、') : ''));
+      }
+      if (error.restoreDatabases && error.restoreDatabases.length) {
+        throw new Error(error.message + '；不完整隔离暂存库已保留：' + error.restoreDatabases.map(item => item.name).join('、'));
+      }
+      throw error;
+    }
+  }
+
+  globalThis.LocalBackupCenterStylePacksRestore = Object.freeze({
+    restoreStylePacksFrom,
+    applyStage
+  });
+})();
