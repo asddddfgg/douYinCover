@@ -280,7 +280,7 @@
     return {
       mergedRows: normalizeRows(mergedRows),
       currentOnlyCount: currentOnly.length,
-      nextSettings: SETTINGS_KEYS.map(key => nextSettings.get(key))
+      nextSettings: SETTINGS_KEYS.map(key => nextSettings.get(key)).sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0))
     };
   }
 
