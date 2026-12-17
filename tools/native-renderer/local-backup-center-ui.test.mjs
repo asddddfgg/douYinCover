@@ -198,8 +198,9 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    const targetRow = panel.locator('div').filter({ hasText: '普通历史版本' }).last();
-    const protectionRow = panel.locator('div').filter({ hasText: '恢复前保护点' }).last();
+    await panel.getByRole('button', { name: '样式包' }).click();
+    const targetRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '普通历史版本' }).last();
+    const protectionRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '恢复前保护点' }).last();
     await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
     assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
     assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
