@@ -29,6 +29,12 @@
     }
     return StylePackStreamingHash.hashRecord;
   };
+  const hashApiSync = () => {
+    if (!globalThis.StylePackStreamingHash || typeof globalThis.StylePackStreamingHash.hashRecordSync !== 'function') {
+      fail('缺少同步流式哈希组件，无法在同一数据库事务内安全核验回滚目标。');
+    }
+    return globalThis.StylePackStreamingHash.hashRecordSync;
+  };
 
   function sourceDbName(stage, sourceName) {
     const item = stage && Array.isArray(stage.databases)
@@ -465,27 +471,42 @@
 
   async function rollbackWrites(writes) {
     const failures = [];
+    const digest = hashApiSync();
     for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
       const descriptor = DB[item.type];
       if (!descriptor) { failures.push('未知依赖类型：' + item.type); continue; }
+      let db;
       try {
-        const current = await readRecord(descriptor.name, descriptor.store, item.id);
-        if (!current) continue;
-        if (await hashApi()(current) !== item.expectedHash) {
-          failures.push('依赖内容已变化，拒绝自动删除：' + item.type + '/' + String(item.id));
-          continue;
-        }
-        const db = await openWritable(descriptor);
-        try {
-          await new Promise((resolve, reject) => {
-            const tx = db.transaction(descriptor.store, 'readwrite');
-            tx.objectStore(descriptor.store).delete(item.id);
-            tx.oncomplete = resolve;
-            tx.onerror = () => reject(tx.error || new Error('删除新增依赖失败。'));
-            tx.onabort = () => reject(tx.error || new Error('删除新增依赖事务中止。'));
-          });
-        } finally { db.close(); }
-      } catch (error) { failures.push(item.type + '/' + String(item.id) + '：' + error.message); }
+        db = await openWritable(descriptor);
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(descriptor.store, 'readwrite');
+          const store = tx.objectStore(descriptor.store);
+          const request = store.get(item.id);
+          request.onsuccess = () => {
+            const current = request.result;
+            if (!current) return;
+            try {
+              // Hash and conditional delete run inside the same readwrite transaction.
+              // No other tab can replace this primary key between the check and delete.
+              if (digest(current) !== item.expectedHash) {
+                failures.push('依赖内容已变化，拒绝自动删除：' + item.type + '/' + String(item.id));
+                return;
+              }
+              store.delete(item.id);
+            } catch (error) {
+              failures.push(item.type + '/' + String(item.id) + '：' + error.message);
+            }
+          };
+          request.onerror = () => reject(request.error || new Error('读取回滚目标依赖失败。'));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('依赖补偿回滚事务失败。'));
+          tx.onabort = () => reject(tx.error || new Error('依赖补偿回滚事务中止。'));
+        });
+      } catch (error) {
+        failures.push(item.type + '/' + String(item.id) + '：' + error.message);
+      } finally {
+        if (db) db.close();
+      }
     }
     let cacheWarning = null;
     try { await refreshCaches(); }
