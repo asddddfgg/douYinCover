@@ -107,34 +107,49 @@
     }
   }
 
-  function extractReferences(packs) {
-    if (!Array.isArray(packs)) fail('样式包列表必须是数组。');
-    const refs = new Map();
-    packs.forEach((pack, packIndex) => {
-      const rootPath = 'packs[' + packIndex + ']';
-      if (!pack || typeof pack !== 'object' || Array.isArray(pack)) fail('样式包记录结构无效：' + rootPath);
-      if (pack.effects !== undefined && !Array.isArray(pack.effects)) fail('样式包effects必须是数组：' + rootPath);
-      (pack.effects || []).forEach((effect, index) => {
-        if (!effect || typeof effect !== 'object' || Array.isArray(effect)) fail('特效引用结构无效：' + rootPath + '.effects[' + index + ']');
-        addReference(refs, 'effect', effect.id, rootPath + '.effects[' + index + '].id');
-      });
-      const backdrop = pack.backdrop;
-      if (backdrop != null) {
-        if (typeof backdrop !== 'object' || Array.isArray(backdrop)) fail('样式包底衬结构无效：' + rootPath + '.backdrop');
-        if (backdrop.customId !== null && backdrop.customId !== undefined) {
-          addReference(refs, 'backdrop', backdrop.customId, rootPath + '.backdrop.customId');
-        }
-        if (backdrop.customStyleId !== null && backdrop.customStyleId !== undefined) {
-          addReference(refs, 'cssBackdrop', backdrop.customStyleId, rootPath + '.backdrop.customStyleId');
-        }
-      }
-      collectBackgroundReferences(pack.background, refs, rootPath + '.background');
+  function collectPackReferences(pack, packIndex, refs) {
+    const rootPath = 'packs[' + packIndex + ']';
+    if (!pack || typeof pack !== 'object' || Array.isArray(pack)) fail('样式包记录结构无效：' + rootPath);
+    if (pack.effects !== undefined && !Array.isArray(pack.effects)) fail('样式包effects必须是数组：' + rootPath);
+    (pack.effects || []).forEach((effect, index) => {
+      if (!effect || typeof effect !== 'object' || Array.isArray(effect)) fail('特效引用结构无效：' + rootPath + '.effects[' + index + ']');
+      addReference(refs, 'effect', effect.id, rootPath + '.effects[' + index + '].id');
     });
+    const backdrop = pack.backdrop;
+    if (backdrop != null) {
+      if (typeof backdrop !== 'object' || Array.isArray(backdrop)) fail('样式包底衬结构无效：' + rootPath + '.backdrop');
+      if (backdrop.customId !== null && backdrop.customId !== undefined) {
+        addReference(refs, 'backdrop', backdrop.customId, rootPath + '.backdrop.customId');
+      }
+      if (backdrop.customStyleId !== null && backdrop.customStyleId !== undefined) {
+        addReference(refs, 'cssBackdrop', backdrop.customStyleId, rootPath + '.backdrop.customStyleId');
+      }
+    }
+    collectBackgroundReferences(pack.background, refs, rootPath + '.background');
+  }
+
+  function sortedReferences(refs) {
     return Array.from(refs.values()).map(item => ({
       type: item.type,
       id: item.id,
       paths: item.paths.slice().sort()
     })).sort((a, b) => refKey(a.type, a.id).localeCompare(refKey(b.type, b.id)));
+  }
+
+  function extractPackReferences(pack, packIndex = 0) {
+    if (!Number.isSafeInteger(packIndex) || packIndex < 0 || packIndex > 1000000) {
+      fail('样式包依赖索引无效。');
+    }
+    const refs = new Map();
+    collectPackReferences(pack, packIndex, refs);
+    return sortedReferences(refs);
+  }
+
+  function extractReferences(packs) {
+    if (!Array.isArray(packs)) fail('样式包列表必须是数组。');
+    const refs = new Map();
+    packs.forEach((pack, packIndex) => collectPackReferences(pack, packIndex, refs));
+    return sortedReferences(refs);
   }
 
   async function createManifest(packs, resolveDependency) {
@@ -195,13 +210,22 @@
     return manifest;
   }
 
-  function validateManifest(manifest, packs) {
+  function validateManifestAgainstReferences(manifest, references, options = {}) {
+    const externalPayloads = options.externalPayloads === true;
     if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest) ||
-        manifest.version !== VERSION || !Array.isArray(manifest.dependencies)) {
+        manifest.version !== VERSION || !Array.isArray(manifest.dependencies) ||
+        !Array.isArray(references)) {
       fail('样式包依赖manifest版本或结构无效。');
     }
-    const references = extractReferences(packs);
-    const expected = new Map(references.map(item => [refKey(item.type, item.id), item]));
+    const expected = new Map();
+    for (const ref of references) {
+      if (!ref || !TYPES.has(ref.type) || !validId(ref.id) || !Array.isArray(ref.paths)) {
+        fail('样式包依赖引用清单结构无效。');
+      }
+      const key = refKey(ref.type, ref.id);
+      if (expected.has(key)) fail('样式包依赖引用清单存在重复身份：' + key);
+      expected.set(key, ref);
+    }
     const actual = new Map();
     manifest.dependencies.forEach((item, index) => {
       if (!item || typeof item !== 'object' || Array.isArray(item) ||
@@ -219,22 +243,32 @@
       if (actual.has(key)) fail('样式包依赖manifest存在重复身份：' + key);
       const ref = expected.get(key);
       if (!ref) fail('样式包依赖manifest包含未被引用的资源：' + key);
-      if (JSON.stringify(item.paths.slice().sort()) !== JSON.stringify(ref.paths)) {
+      if (JSON.stringify(item.paths.slice().sort()) !== JSON.stringify(ref.paths.slice().sort())) {
         fail('样式包依赖manifest引用位置不匹配：' + key);
       }
       if (item.kind === 'custom') {
-        if (!item.record || typeof item.record !== 'object' || Array.isArray(item.record) ||
-            String(item.record.id) !== String(item.sourceId !== undefined ? item.sourceId : item.id)) {
+        const hasRecord = Object.prototype.hasOwnProperty.call(item, 'record');
+        if (!hasRecord && !externalPayloads) fail('样式包自定义依赖缺少记录载荷：' + key);
+        if (hasRecord && (!item.record || typeof item.record !== 'object' || Array.isArray(item.record) ||
+            String(item.record.id) !== String(item.sourceId !== undefined ? item.sourceId : item.id))) {
           fail('样式包自定义依赖记录身份无效：' + key);
         }
-        if (item.type === 'backdrop') validateBackdropRecord(item.record, 'manifest自定义底衬依赖无效：' + key + '：');
-        if (item.type === 'backgroundImage') validateBackgroundImageRecord(item.record, 'manifest自定义背景图片依赖无效：' + key + '：');
+        if (item.sourceId !== undefined &&
+            (item.type !== 'backgroundImage' || !validId(item.sourceId))) {
+          fail('样式包依赖别名身份无效：' + key);
+        }
+        if (hasRecord && item.type === 'backdrop') validateBackdropRecord(item.record, 'manifest自定义底衬依赖无效：' + key + '：');
+        if (hasRecord && item.type === 'backgroundImage') validateBackgroundImageRecord(item.record, 'manifest自定义背景图片依赖无效：' + key + '：');
       } else if (Object.prototype.hasOwnProperty.call(item, 'record') || Object.prototype.hasOwnProperty.call(item, 'sourceId')) {
         fail('非自定义依赖不得包含record或sourceId：' + key);
       }
       if (item.kind === 'embedded') {
-        if (typeof item.data !== 'string') fail('内嵌图片依赖数据无效：' + key);
-        validateRasterData(item.data, '内嵌图片依赖签名校验失败：' + key + '：');
+        const hasData = Object.prototype.hasOwnProperty.call(item, 'data');
+        if (!hasData && !externalPayloads) fail('内嵌图片依赖缺少数据载荷：' + key);
+        if (hasData) {
+          if (typeof item.data !== 'string') fail('内嵌图片依赖数据无效：' + key);
+          validateRasterData(item.data, '内嵌图片依赖签名校验失败：' + key + '：');
+        }
       } else if (Object.prototype.hasOwnProperty.call(item, 'data')) {
         fail('非内嵌依赖不得包含data：' + key);
       }
@@ -247,10 +281,16 @@
     return Object.freeze({ valid: true, dependencyCount: actual.size });
   }
 
+  function validateManifest(manifest, packs, options = {}) {
+    return validateManifestAgainstReferences(manifest, extractReferences(packs), options);
+  }
+
   root.StylePackDependencyClosure = Object.freeze({
     VERSION,
     extractReferences,
+    extractPackReferences,
     createManifest,
-    validateManifest
+    validateManifest,
+    validateManifestAgainstReferences
   });
 })(window);
