@@ -119,7 +119,7 @@
           typeof meta.backupId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(meta.backupId) ||
           typeof meta.createdAt !== 'string' || !Number.isFinite(Date.parse(meta.createdAt)) ||
           typeof meta.description !== 'string' || meta.description.length > 500 ||
-          (meta.isProtection !== undefined && typeof meta.isProtection !== 'boolean')
+          (meta.isProtection !== undefined && typeof meta.isProtection !== 'boolean') ||
           !Array.isArray(meta.settingsKeys) || stable(meta.settingsKeys) !== stable(SETTINGS_KEYS)) {
         fail('归档不是受支持的特效分类备份，拒绝恢复。');
       }
