@@ -360,9 +360,24 @@ test('style pack backup aborts when a pack record changes after its archive payl
       });
       const original = {
         id: 'pack-record-race', name: '初始包', createdAt: 1,
-        effects: [], backdrop: null, background: null, style: { color: '#123456' }
+        effects: [{ id: 'fx-pack-race' }], backdrop: null, background: null, style: { color: '#123456' }
       };
       await put(original);
+      const effectRequest = indexedDB.open('douyin_effects_db', 1);
+      const effectDb = await new Promise((resolve, reject) => {
+        effectRequest.onupgradeneeded = () => effectRequest.result.createObjectStore('effects', { keyPath: 'id' });
+        effectRequest.onsuccess = () => resolve(effectRequest.result);
+        effectRequest.onerror = () => reject(effectRequest.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = effectDb.transaction('effects', 'readwrite');
+        tx.objectStore('effects').put({ id: 'fx-pack-race', name: '合成特效', template: 'color:red', params: {} });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      window.VisualRegistry = {
+        getPreset(id) { return id === 'fx-pack-race' ? { id, custom: true } : null; }
+      };
       localStorage.setItem('douyin_style_pack_categories_v1', '[]');
       localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{}');
       localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{}');
@@ -387,8 +402,11 @@ test('style pack backup aborts when a pack record changes after its archive payl
         get.onerror = () => reject(get.error);
       });
       db.close();
-      const del = indexedDB.deleteDatabase('douyin_style_packs_db');
-      await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      effectDb.close();
+      for (const name of ['douyin_style_packs_db', 'douyin_effects_db']) {
+        const del = indexedDB.deleteDatabase(name);
+        await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      }
       return { changed, error, currentName: current.name };
     });
     assert.equal(result.changed, true);
