@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null };
+  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects' };
 
   const el = (tag, attrs = {}, value = '') => {
     const node = document.createElement(tag);
@@ -55,6 +55,12 @@
   actions.append(chooseFolderButton, refreshButton, closeButton);
 
   const categoryTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '主要备份');
+  const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
+  const effectsTab = button('特效', () => selectCategory('effects'), true);
+  const backdropsTab = button('底衬', () => selectCategory('backdrops'));
+  const stylePackTab = button('样式包（下一步接入）', () => {}, false);
+  stylePackTab.disabled = true;
+  categoryTabs.append(effectsTab, backdropsTab, stylePackTab);
   const category = el('div', {
     style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
   });
@@ -70,18 +76,18 @@
     placeholder: '例如：新增20款金色描边特效，调整文字发光效果',
     style: 'display:block;width:100%;box-sizing:border-box;border:1px solid #94a3b8;border-radius:7px;padding:9px;font:14px/1.5 system-ui,sans-serif;'
   });
-  const backupButton = button('立即备份特效', backupEffects, true);
+  const backupButton = button('立即备份特效', backupSelectedCategory, true);
   const backupActions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 18px;' });
   backupActions.append(backupButton);
 
   const laterTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '后续接入');
   const later = el('p', {
     style: 'margin:0;padding:10px;background:#f1f5f9;border-radius:8px;color:#475569;'
-  }, '底衬、样式包和其他本地数据会按类别逐项接入；在各自通过测试前，不显示可误操作的备份/恢复按钮。');
+  }, '样式包和其他本地数据会按类别逐项接入；在各自通过测试前，不显示可误操作的备份/恢复按钮。');
 
   const historyTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '历史版本');
   const history = el('div', { style: 'display:grid;gap:8px;' });
-  card.append(heading, intro, folderLine, actions, categoryTitle, category, noteLabel, note,
+  card.append(heading, intro, folderLine, actions, categoryTitle, categoryTabs, category, noteLabel, note,
     backupActions, laterTitle, later, historyTitle, history, status);
   panel.append(card);
 
