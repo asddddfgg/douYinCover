@@ -128,3 +128,80 @@ test('style-pack restore confirmation explains dependency closure and cancel per
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('interrupted style-pack recovery confirmation warns that newly added dependencies may remain', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-recovery-confirm-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center recovery confirmation</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const meta = {
+        version: 1,
+        category: 'style_packs',
+        backupId: 'synthetic-style-pack-protection',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        description: '中断恢复保护点',
+        fileName: 'synthetic-style-packs-protection.dycbak',
+        byteLength: 8,
+        recordCount: 1,
+        verified: true,
+        isProtection: true
+      };
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
+      const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic recovery folder';
+          this.sidecarHandle = new FakeFileHandle(sidecarFile);
+          this.archiveHandle = new FakeFileHandle(archiveFile);
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() { yield [sidecarName, this.sidecarHandle]; }
+        async getFileHandle(name) {
+          if (name === meta.fileName) return this.archiveHandle;
+          throw new Error('synthetic file not found: ' + name);
+        }
+      }
+      window.showDirectoryPicker = async () => new FakeDirectoryHandle();
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1,
+        category: 'style_packs',
+        operationId: 'synthetic-interrupted-operation',
+        phase: 'applying',
+        protectionBackupId: meta.backupId,
+        protectionFileName: meta.fileName,
+        protectionDescription: meta.description,
+        stageDatabaseNames: []
+      }));
+      window.__confirmMessage = '';
+      window.confirm = message => { window.__confirmMessage = message; return false; };
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    const result = await page.evaluate(() => ({
+      message: window.__confirmMessage,
+      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
+    }));
+    assert.match(result.message, /恢复到操作前的保护版本/);
+    assert.match(result.message, /新增依赖资源可能继续保留/);
+    assert.match(result.message, /不会自动删除/);
+    assert.ok(result.journal, '取消确认不得清除待恢复journal');
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
