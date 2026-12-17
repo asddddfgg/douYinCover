@@ -566,7 +566,7 @@ test('refuses style-pack restore before live writes when a referenced custom eff
       };
     });
 
-    assert.equal(result.rejected, true, JSON.stringify(result));
+    if (!result.rejected) assert.fail('依赖冲突未阻止恢复：' + JSON.stringify(result));
     assert.match(result.error, /当前本地依赖与备份时的依赖内容不一致或已缺失/);
     assert.equal(result.currentPackPreserved, true);
     assert.equal(result.targetPackNotApplied, true);
