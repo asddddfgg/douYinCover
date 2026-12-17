@@ -159,7 +159,7 @@
         fail('内置或内嵌依赖不允许携带自定义数据库记录：' + reference.type + '/' + String(reference.id));
       }
       if (resolved.kind === 'embedded') {
-        if (typeof resolved.data !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(resolved.data)) fail('内嵌图片依赖数据无效：' + String(reference.id));
+        if (typeof resolved.data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(resolved.data)) fail('内嵌图片依赖数据无效：' + String(reference.id));
         item.data = resolved.data;
       }
       dependencies.push(item);
@@ -205,7 +205,7 @@
         fail('非自定义依赖不得包含record或sourceId：' + key);
       }
       if (item.kind === 'embedded') {
-        if (typeof item.data !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(item.data)) fail('内嵌图片依赖数据无效：' + key);
+        if (typeof item.data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(item.data)) fail('内嵌图片依赖数据无效：' + key);
       } else if (Object.prototype.hasOwnProperty.call(item, 'data')) {
         fail('非内嵌依赖不得包含data：' + key);
       }
