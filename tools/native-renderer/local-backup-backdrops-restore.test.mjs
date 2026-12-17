@@ -157,7 +157,8 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
         unrelatedProject: (await read('douyin_cover_projects_db', 'projects', 'project-sentinel')).title,
         unrelatedSetting: localStorage.getItem('douyin_autosave_project_id'),
         stageNames,
-        cleanupWarnings: restored.cleanupWarnings
+        cleanupWarnings: restored.cleanupWarnings,
+        pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
       };
 
       const names = ['douyin_backdrops_db','douyin_custom_backdrop_styles_db','douyin_effects_db','douyin_assets_db','douyin_cover_projects_db'];
@@ -194,6 +195,7 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
     assert.equal(result.unrelatedSetting, 'LOCALSTORAGE_UNTOUCHED');
     assert.deepEqual(result.stageNames, []);
     assert.deepEqual(result.cleanupWarnings, []);
+    assert.equal(result.pendingJournal, null);
   });
 });
 
@@ -230,10 +232,10 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
         db.close();
         return value;
       };
-      const makeArchive = async description => {
+      const makeArchive = async (description, isProtection = false) => {
         const parts = [];
         const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
-        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description });
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description, isProtection });
         const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
         const bytes = new Uint8Array(size);
         let offset = 0;
@@ -279,7 +281,7 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
           expectedBackupId: target.backupId,
           expectedDescription: target.description,
           async createProtection() {
-            const protection = await makeArchive('恢复前保护点 · 底衬');
+            const protection = await makeArchive('恢复前保护点 · 底衬', true);
             const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
             return { ...protection, verified: verified.valid, category: 'backdrops' };
           }
@@ -304,7 +306,8 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
         style2: style2.name,
         style2Archived: style2.backupArchived === true,
         map: localStorage.getItem('douyin_backdrop_asset_map'),
-        stageNames
+        stageNames,
+        pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
       };
       await new Promise(resolve => {
         let pending = 2;
@@ -328,5 +331,6 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
     assert.equal(result.style2Archived, false);
     assert.equal(result.map, '{"1":"current-asset","2":"current-only-asset"}');
     assert.deepEqual(result.stageNames, []);
+    assert.equal(result.pendingJournal, null);
   });
 });
