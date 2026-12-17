@@ -142,22 +142,31 @@
           fail('SVG形状蒙版包含非SVG命名空间元素。');
         }
         const tag = String(node.localName || node.tagName).toLowerCase();
-        if (tag === 'script' || tag === 'foreignobject' || tag === 'image' || tag === 'use' ||
+        if (tag === 'script' || tag === 'foreignobject' || tag === 'use' ||
             tag === 'animate' || tag === 'animatemotion' || tag === 'animatetransform' || tag === 'set') {
           fail('SVG形状蒙版包含主动或外部内容。');
         }
+        let rasterHrefCount = 0;
         for (const attr of Array.from(node.attributes || [])) {
           const name = String(attr.name).toLowerCase();
           const value = String(attr.value || '');
-          if (name.startsWith('on') || name === 'href' || name === 'xlink:href' ||
-              name === 'style' || name === 'src' || name === 'srcset') {
+          if (name.startsWith('on') || name === 'style' || name === 'src' || name === 'srcset') {
             fail('SVG形状蒙版包含事件、样式或外部引用属性。');
+          }
+          if (name === 'href' || name === 'xlink:href') {
+            if (tag !== 'image') fail('SVG形状蒙版只允许image元素引用内嵌栅格图片。');
+            validateRasterDataUrl(value, 'SVG形状蒙版内嵌图片无效：');
+            rasterHrefCount++;
+            continue;
           }
           if (name === 'xmlns') {
             if (value !== 'http://www.w3.org/2000/svg') fail('SVG形状蒙版命名空间无效。');
           } else if (/url\s*\(|javascript:|https?:\/\/|data:/i.test(value)) {
             fail('SVG形状蒙版属性值包含外部资源或主动内容。');
           }
+        }
+        if (tag === 'image' && rasterHrefCount !== 1) {
+          fail('SVG形状蒙版image元素必须且只能引用一个经过签名校验的内嵌栅格图片。');
         }
       } else if (node.nodeType === 3) {
         const parentTag = node.parentNode && String(node.parentNode.localName || '').toLowerCase();
