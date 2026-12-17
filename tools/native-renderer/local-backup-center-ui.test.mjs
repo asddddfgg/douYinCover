@@ -28,6 +28,8 @@ test('local backup center UI is manual-only and does not create a category backu
     await panel.getByRole('button', { name: '样式包' }).click();
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).count(), 1);
     assert.match(await panel.locator('textarea').getAttribute('placeholder'), /风格包/);
+    assert.match(await panel.locator('div').filter({ hasText: /恢复时会按需补齐样式包引用/ }).last().innerText(), /已有资源不覆盖/);
+    assert.match(await panel.getByRole('status').innerText(), /恢复会按需补齐其实际引用的自定义依赖/);
     await panel.getByRole('button', { name: '特效' }).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent === '立即备份特效' && button.disabled));
 
