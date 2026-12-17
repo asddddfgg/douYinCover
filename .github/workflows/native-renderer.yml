@@ -5,6 +5,7 @@ on:
     branches:
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
+      - feat/local-backup-center
   pull_request:
     branches:
       - main
@@ -31,6 +32,7 @@ jobs:
         run: |
           node --check tools/native-renderer/server.mjs
           node --check js/backdrop-phase0-audit.js
+          node --check js/local-backup-center.js
           node --check js/backdrop-phase0-cursor-reader.js
           node --check js/backdrop-phase0-record-codec.js
           node --check js/backdrop-phase0-chunk-builder.js
