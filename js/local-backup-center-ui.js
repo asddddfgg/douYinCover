@@ -564,9 +564,13 @@
         (meta.recordCount || 0) + '条记录 · ' + (meta.byteLength ? (meta.byteLength / (1024 * 1024)).toFixed(2) + 'MB · ' : '') + (meta.exists ? '备份文件存在，恢复时完整校验' : '备份文件缺失或为空'));
       const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
       const verifyButton = button('验证', () => verifyHistoryItem(meta));
-      const restoreButton = button(meta.isProtection ? '撤销恢复' : '恢复', () => restoreHistoryItem(meta), true);
+      const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
+        state.pendingJournal.protectionBackupId === meta.backupId && meta.category === 'backdrops');
+      const canRestore = !state.pendingJournal || isPendingProtection;
+      const restoreButton = button(isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'), () => restoreHistoryItem(meta), true);
       const deleteButton = button('删除备份', () => deleteHistoryItem(meta));
-      restoreButton.disabled = !meta.exists;
+      restoreButton.disabled = !meta.exists || !canRestore;
+      deleteButton.disabled = Boolean(state.pendingJournal);
       verifyButton.disabled = !meta.exists;
       rowActions.append(verifyButton, restoreButton, deleteButton);
       row.append(title, description, details, rowActions);
