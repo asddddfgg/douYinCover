@@ -106,6 +106,8 @@ test('rejects active, external, malformed and oversized SVG mask content', async
         script: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>')),
         event: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><path d="M0 0"/></svg>')),
         embeddedHref: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,AAAA"/></svg>')),
+        validEmbeddedRaster: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="/></svg>')),
+        nestedSvg: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><image href="data:image/svg+xml;utf8,%3Csvg%2F%3E"/></svg>')),
         externalValue: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><path fill="url(https://example.invalid/a)"/></svg>')),
         doctype: capture(wrap('<!DOCTYPE svg [<!ENTITY x "x">]><svg xmlns="http://www.w3.org/2000/svg"/>')),
         style: capture(wrap('<svg xmlns="http://www.w3.org/2000/svg"><path style="fill:red"/></svg>')),
@@ -116,7 +118,9 @@ test('rejects active, external, malformed and oversized SVG mask content', async
     });
     assert.match(errors.script, /不允许的标签|主动或外部内容/);
     assert.match(errors.event, /事件属性|事件、样式/);
-    assert.match(errors.embeddedHref, /主动或外部内容|外部引用属性/);
+    assert.match(errors.embeddedHref, /签名不完整/);
+    assert.equal(errors.validEmbeddedRaster, '');
+    assert.match(errors.nestedSvg, /格式或MIME类型不受支持/);
     assert.match(errors.externalValue, /属性值包含外部资源/);
     assert.match(errors.doctype, /DOCTYPE|解析失败/);
     assert.match(errors.style, /不允许的属性|事件、样式/);
