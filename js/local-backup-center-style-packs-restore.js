@@ -453,7 +453,7 @@
     }
   }
 
-  async function validateStageDependencyClosure(stage, headerMeta) {
+  async function validateStageDependencyClosure(stage, headerMeta, options = {}) {
     if (!globalThis.StylePackDependencyClosure ||
         typeof StylePackDependencyClosure.extractPackReferences !== 'function' ||
         typeof StylePackDependencyClosure.createManifest !== 'function' ||
@@ -531,20 +531,41 @@
       }
 
       const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
-      const liveManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
-      for (const localItem of liveManifest.dependencies) {
-        const item = rebasePackDependency(localItem, packIndex);
-        const key = dependencyKey(item);
-        const archived = metadataByKey.get(key);
-        if (!archived || archived.kind !== item.kind ||
-            archived.formatVersion !== item.formatVersion ||
-            archived.contentHash !== item.contentHash ||
-            archived.sourceId !== item.sourceId) {
-          fail('当前本地依赖与备份时的依赖内容不一致或已缺失：' + key);
+      if (options.compareLive !== false) {
+        const liveManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+        for (const localItem of liveManifest.dependencies) {
+          const item = rebasePackDependency(localItem, packIndex);
+          const key = dependencyKey(item);
+          const archived = metadataByKey.get(key);
+          if (!archived || archived.kind !== item.kind ||
+              archived.formatVersion !== item.formatVersion ||
+              archived.contentHash !== item.contentHash ||
+              archived.sourceId !== item.sourceId) {
+            fail('当前本地依赖与备份时的依赖内容不一致或已缺失：' + key);
+          }
+          let paths = livePaths.get(key);
+          if (!paths) { paths = new Set(); livePaths.set(key, paths); }
+          for (const path of item.paths) paths.add(path);
         }
-        let paths = livePaths.get(key);
-        if (!paths) { paths = new Set(); livePaths.set(key, paths); }
-        for (const path of item.paths) paths.add(path);
+      } else {
+        for (const ref of refs) {
+          const key = dependencyKey(ref);
+          const archived = metadataByKey.get(key);
+          if (!archived) fail('归档manifest缺少样式包引用：' + key);
+          if (archived.kind === 'builtin') {
+            const preset = globalThis.VisualRegistry && VisualRegistry.getPreset
+              ? VisualRegistry.getPreset(ref.id) : null;
+            if (!preset || preset.custom !== false) fail('归档内置特效当前不存在或身份已变化：' + key);
+          } else if (ref.type === 'embeddedImage') {
+            const localPath = ref.id.replace(/^packs\\[\\d+\\]/, 'packs[0]');
+            const resolved = await resolver.resolve({
+              type: ref.type, id: localPath, paths: [localPath]
+            });
+            if (resolved.kind !== 'embedded' || resolved.contentHash !== archived.contentHash) {
+              fail('归档样式包内嵌图片与manifest哈希不一致：' + key);
+            }
+          }
+        }
       }
     });
 
@@ -554,14 +575,16 @@
     StylePackDependencyClosure.validateManifestAgainstReferences(manifest, referenceList, {
       externalPayloads: true
     });
-    if (livePaths.size !== metadataByKey.size) fail('样式包依赖引用与本地可用依赖数量不一致。');
-    for (const [key, item] of metadataByKey) {
-      const paths = Array.from(livePaths.get(key) || []).sort();
-      if (JSON.stringify(paths) !== JSON.stringify(item.paths.slice().sort())) {
-        fail('样式包依赖在样式包记录中的引用位置与manifest不一致：' + key);
+    if (options.compareLive !== false) {
+      if (livePaths.size !== metadataByKey.size) fail('样式包依赖引用与本地可用依赖数量不一致。');
+      for (const [key, item] of metadataByKey) {
+        const paths = Array.from(livePaths.get(key) || []).sort();
+        if (JSON.stringify(paths) !== JSON.stringify(item.paths.slice().sort())) {
+          fail('样式包依赖在样式包记录中的引用位置与manifest不一致：' + key);
+        }
       }
     }
-    return Object.freeze({ legacy: false, dependencyCount: payloadKeys.size });
+    return Object.freeze({ legacy: false, dependencyCount: payloadKeys.size, manifest });
   }
 
   function sanitizeCategories(item) {
