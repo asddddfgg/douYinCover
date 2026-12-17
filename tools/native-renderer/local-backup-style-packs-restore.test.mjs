@@ -318,7 +318,8 @@ test('style pack restore automatically rolls back exact pack/category/config sta
       });
       return output;
     });
-    assert.match(result.message, /已自动回滚到恢复前状态/);
+    assert.match(result.message, /已恢复样式包和设置的保护版本/);
+    assert.match(result.message, /新增依赖可能仍被保留/);
     assert.deepEqual(result.rows.map(item => [item.id,item.name,item.style.color]), [
       ['pack-1','当前pack1','#aaaaaa'],
       ['pack-2','当前pack2','#bbbbbb']
