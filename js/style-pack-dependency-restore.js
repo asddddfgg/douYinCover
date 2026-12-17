@@ -219,7 +219,9 @@
       if (mappingKeys.has(mapKey)) fail('样式包依赖出现重复映射身份：' + mapKey);
       mappingKeys.add(mapKey);
       mappings.push({
-        type: item.type, fromId, toId, paths: item.paths.slice().sort()
+        type: item.type, fromId, toId, paths: item.paths.slice().sort(),
+        reused,
+        expectedSemanticHash: reused ? semanticHash : null
       });
 
       if (!reused) {
@@ -363,6 +365,22 @@
     });
   }
 
+  async function assertPlanStillValid(plan) {
+    for (const mapping of plan.mappings) {
+      const descriptor = DB[mapping.type];
+      if (!descriptor) continue;
+      const current = await readRecord(descriptor.name, descriptor.store, mapping.toId);
+      if (mapping.reused) {
+        if (!current || await hashApi()(semanticRecord(mapping.type, current)) !== mapping.expectedSemanticHash) {
+          fail('依赖在恢复预检后发生变化，已停止写入：' + mapping.type + '/' + String(mapping.toId));
+        }
+      } else if (current) {
+        fail('依赖新ID在恢复预检后被占用，已停止写入：' + mapping.type + '/' + String(mapping.toId));
+      }
+    }
+    return true;
+  }
+
   async function applyPlan(stage, plan) {
     const written = [];
     for (const item of plan.writes) {
@@ -436,6 +454,7 @@
 
   globalThis.StylePackDependencyRestore = Object.freeze({
     createPlan,
+    assertPlanStillValid,
     rewriteStagePacks,
     applyPlan,
     rollbackWrites,
