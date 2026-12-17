@@ -62,6 +62,20 @@ test('style pack restore merges current-only packs/categories and leaves effects
         });
         db.close();
       };
+      const del = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
       const read = async (name, storeName, key) => {
         const db = await new Promise((resolve, reject) => {
           const request = indexedDB.open(name);
@@ -736,6 +750,14 @@ test('restores missing and conflicting style-pack dependencies across all custom
       await put('douyin_assets_db', 'assets', {
         ...originalAsset, name: '当前背景图', data: changedPng
       });
+      // The CSS dependency is absent at restore time; the other three IDs conflict.
+      await del('douyin_custom_backdrop_styles_db', 'styles', 'bcs-12345678');
+      await del('douyin_style_packs_db', 'packs', 'pack-dependency-closure');
+      await del('douyin_style_packs_db', 'packs', 'pack-css-closure');
+      await put('douyin_style_packs_db', 'packs', {
+        id: 'pack-current', name: '恢复时当前独有包',
+        effects: [], backdrop: null, background: null, createdAt: 3, updatedAt: 3
+      });
 
       const protection = await makeArchive('四类依赖恢复前保护点', true);
       const restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
@@ -785,9 +807,8 @@ test('restores missing and conflicting style-pack dependencies across all custom
     assert.equal(result.backdropRemapped, true);
     assert.equal(result.backdropRestored, true);
     assert.equal(result.oldBackdropPreserved, true);
-    assert.equal(result.cssRemapped, true);
-    assert.equal(result.cssRestored, true);
-    assert.equal(result.oldCssPreserved, true);
+    assert.equal(result.cssRestoredUnderOriginalId, true);
+    assert.equal(result.currentPackPreserved, true);
     assert.equal(result.assetRemapped, true);
     assert.equal(result.assetRestored, true);
     assert.equal(result.oldAssetPreserved, true);
