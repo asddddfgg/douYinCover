@@ -25,6 +25,7 @@ on:
       - "tools/native-renderer/local-backup-style-packs.test.mjs"
       - "tools/native-renderer/local-backup-backdrops-restore.test.mjs"
       - "tools/native-renderer/local-backup-center-ui.test.mjs"
+      - "tools/native-renderer/local-backup-center-ui-restore-e2e.test.mjs"
       - "tools/native-renderer/local-backup-center-opfs.test.mjs"
       - "tools/native-renderer/local-backup-backdrops.test.mjs"
       - "本地备份中心开发总纲.md"
