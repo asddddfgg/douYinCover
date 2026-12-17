@@ -93,7 +93,7 @@ test('style pack category backup streams large embedded backgrounds and excludes
         });
         await new Promise((resolve, reject) => {
           const tx = other.transaction(storeName, 'readwrite');
-          tx.objectStore(storeName).put(row);
+          for (const item of (Array.isArray(row) ? row : [row])) tx.objectStore(storeName).put(item);
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error);
         });
