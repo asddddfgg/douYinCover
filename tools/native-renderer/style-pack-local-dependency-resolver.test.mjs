@@ -87,9 +87,9 @@ test('classifies built-in effects without opening or creating the custom effects
   await withPage(async page => {
     const result = await page.evaluate(async () => {
       const before = (await indexedDB.databases()).map(db => db.name).sort();
+      window.VisualRegistry = { getPreset: id => id === 'effect-gradient' ? { id, custom: false } : null };
       const resolver = StylePackLocalDependencyResolver.create({
-        hashRecord: async () => 'a'.repeat(64),
-        isBuiltinEffect: id => id === 'effect-gradient'
+        hashRecord: async () => 'a'.repeat(64)
       });
       const dependency = await resolver.resolve({ type: 'effect', id: 'effect-gradient' });
       const after = (await indexedDB.databases()).map(db => db.name).sort();
@@ -157,5 +157,26 @@ test('CSS dependency validation respects quoted semicolons and nested function p
     });
     assert.equal(result.valid, true);
     assert.match(result.malformed, /引号未闭合/);
+  });
+});
+
+
+test('default effect classifier resolves custom effects only when VisualRegistry marks them custom', async () => {
+  await withPage(async page => {
+    await seedDb(page, 'douyin_effects_db', 'effects', [
+      { id: 'fx-user-default', name: '自定义特效', template: 'color:blue', params: {} }
+    ]);
+    const result = await page.evaluate(async () => {
+      window.VisualRegistry = { getPreset: id => id === 'fx-user-default' ? { id, custom: true } : null };
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'b'.repeat(64) });
+      const custom = await resolver.resolve({ type: 'effect', id: 'fx-user-default' });
+      let unknown = '';
+      try { await resolver.resolve({ type: 'effect', id: 'fx-unknown' }); }
+      catch (error) { unknown = error.message; }
+      return { custom, unknown };
+    });
+    assert.equal(result.custom.kind, 'custom');
+    assert.equal(result.custom.record.id, 'fx-user-default');
+    assert.match(result.unknown, /无法确认特效是内置还是自定义/);
   });
 });
