@@ -295,35 +295,81 @@
   async function refreshHistoryWithPermission(directory, alreadyAuthorized = false) {
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
+    const sidecarNames = new Set();
+    const indexedArchives = new Set();
+    let recoveredOrphans = 0;
+    let unreadableSidecars = 0;
     for await (const [name, handle] of directory.entries()) {
-      if (!name.endsWith('.dycbak.meta.json') || handle.kind !== 'file') continue;
+      if (name.endsWith('.dycbak.meta.json') && handle.kind === 'file') {
+        sidecarNames.add(name);
+        try {
+          const file = await handle.getFile();
+          const meta = JSON.parse(await file.text());
+          if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
+              typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
+              !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
+              !Number.isFinite(Date.parse(meta.createdAt)) || typeof meta.description !== 'string' ||
+              name !== meta.fileName + '.meta.json') {
+            unreadableSidecars++;
+            continue;
+          }
+          let exists = false;
+          let size = 0;
+          try {
+            const archiveHandle = await directory.getFileHandle(meta.fileName);
+            const archiveFile = await archiveHandle.getFile();
+            exists = archiveFile.size > 0;
+            size = archiveFile.size;
+          } catch (_) {}
+          indexedArchives.add(meta.fileName);
+          items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+        } catch (_) {
+          unreadableSidecars++;
+        }
+      }
+    }
+    // Recover an archive whose write completed but whose sidecar was interrupted.
+    for await (const [name, handle] of directory.entries()) {
+      if (handle.kind !== 'file' || !name.endsWith('.dycbak') ||
+          !name.includes('-effects-') || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
       try {
         const file = await handle.getFile();
-        const meta = JSON.parse(await file.text());
-        if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
-            typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
-            !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
-            typeof meta.description !== 'string' || name !== meta.fileName + '.meta.json') continue;
-        let exists = false;
-        let size = 0;
-        try {
-          const archiveHandle = await directory.getFileHandle(meta.fileName);
-          const archiveFile = await archiveHandle.getFile();
-          exists = archiveFile.size > 0;
-          size = archiveFile.size;
-        } catch (_) {}
-        items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+        const verified = await BackdropPhase0ArchiveRestore.verify(file);
+        const archiveMeta = verified.header?.categoryBackup;
+        if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
+            archiveMeta?.category !== 'effects' || typeof archiveMeta.backupId !== 'string' ||
+            typeof archiveMeta.createdAt !== 'string' || typeof archiveMeta.description !== 'string') continue;
+        const meta = {
+          version: 1,
+          category: 'effects',
+          backupId: archiveMeta.backupId,
+          createdAt: archiveMeta.createdAt,
+          description: archiveMeta.description,
+          fileName: name,
+          byteLength: file.size,
+          recordCount: verified.recordCount,
+          chunkCount: verified.chunkCount,
+          verified: true,
+          verifiedAt: new Date().toISOString(),
+          isProtection: Boolean(archiveMeta.isProtection)
+        };
+        const metaFileName = name + '.meta.json';
+        await writeJsonFile(directory, metaFileName, meta);
+        indexedArchives.add(name);
+        recoveredOrphans++;
+        items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
       } catch (_) {
-        // Ignore malformed sidecars; never interpret them as a recoverable backup.
+        unreadableSidecars++;
       }
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     state.history = items;
     renderHistory();
     folderLine.textContent = '备份位置：' + directory.name + ' · 历史版本：' + items.length + '份';
-    status.textContent = '历史记录已刷新。恢复前仍会重新完整校验归档文件。';
+    status.textContent = '历史记录已刷新。恢复前仍会重新完整校验归档文件。' +
+      (recoveredOrphans ? ' 已自动找回' + recoveredOrphans + '份缺少索引的完整备份。' : '') +
+      (unreadableSidecars ? ' 有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。' : '');
   }
-
   function renderHistory() {
     history.replaceChildren();
     if (!state.history.length) {
