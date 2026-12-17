@@ -41,6 +41,7 @@ jobs:
           node --check js/style-pack-policy.js
           node --check js/style-pack-evolve.js
           node --check js/style-pack-store.js
+          node --check js/style-pack-dependency-closure.js
           node --check js/backdrop-phase0-cursor-reader.js
           node --check js/backdrop-phase0-record-codec.js
           node --check js/backdrop-phase0-chunk-builder.js
