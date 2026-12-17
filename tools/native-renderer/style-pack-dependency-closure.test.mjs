@@ -14,6 +14,7 @@ async function withPage(run) {
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>dependency closure</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-image-data.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
     await run(page);
   } finally {
@@ -32,7 +33,7 @@ test('extracts and deduplicates effect, backdrop, CSS, legacy/V2 background and 
       background: {
         customImageId: 7,
         base: { kind: 'image', customImageId: 7 },
-        layers: [{ kind: 'image', imageUrl: 'data:image/png;base64,AAAA' }]
+        layers: [{ kind: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' }]
       }
     }]));
     assert.deepEqual(refs, [
@@ -58,7 +59,7 @@ test('creates and validates a closed manifest with builtin, custom and embedded 
         kind: ref.type === 'effect' ? 'builtin' : 'custom',
         formatVersion: 1,
         contentHash: expectedHash,
-        ...(ref.type === 'effect' ? {} : { record: { id: ref.id, name: 'synthetic' } })
+        ...(ref.type === 'effect' ? {} : { record: ref.type === 'backdrop' ? { id: ref.id, name: 'synthetic', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', isMask: false } : ref.type === 'backgroundImage' ? { id: ref.id, type: 'bgImage', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' } : { id: ref.id, name: 'synthetic', css: 'background:red' } })
       }));
       return {
         manifest,
@@ -106,7 +107,7 @@ test('rejects unsupported remote images and malformed references before any pers
       return {
         remote: capture(() => StylePackDependencyClosure.extractReferences([{ background: { base: { kind: 'image', imageUrl: 'https://example.invalid/image.png' } } }])),
         missingImage: capture(() => StylePackDependencyClosure.extractReferences([{ background: { base: { kind: 'image', imageUrl: '' } } }])),
-        legacyEmbedded: StylePackDependencyClosure.extractReferences([{ background: { type: 'image', imageUrl: 'data:image/jpeg;base64,AAAA' } }]),
+        legacyEmbedded: StylePackDependencyClosure.extractReferences([{ background: { type: 'image', imageUrl: 'data:image/jpeg;base64,/9j/' } }]),
         missingEffectId: capture(() => StylePackDependencyClosure.extractReferences([{ effects: [{}] }])),
         badBackdrop: capture(() => StylePackDependencyClosure.extractReferences([{ backdrop: { customId: {} } }]))
       };
