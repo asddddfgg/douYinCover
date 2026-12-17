@@ -487,9 +487,14 @@
         } finally { db.close(); }
       } catch (error) { failures.push(item.type + '/' + String(item.id) + '：' + error.message); }
     }
-    await refreshCaches();
-    if (failures.length) fail('新增依赖补偿回滚未完成：' + failures.join('；'));
-    return true;
+    let cacheWarning = null;
+    try { await refreshCaches(); }
+    catch (error) { cacheWarning = error && error.message ? error.message : String(error); }
+    if (failures.length) {
+      fail('新增依赖补偿回滚未完成：' + failures.join('；') +
+        (cacheWarning ? '；资源缓存刷新也未完成：' + cacheWarning : ''));
+    }
+    return Object.freeze({ rolledBack: true, cacheWarning });
   }
 
   async function refreshCaches() {
