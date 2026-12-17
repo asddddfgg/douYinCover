@@ -445,7 +445,7 @@
   function setButtons() {
     chooseFolderButton.disabled = state.busy;
     refreshButton.disabled = state.busy;
-    backupButton.disabled = state.busy || !state.directory;
+    backupButton.disabled = state.busy || !state.directory || Boolean(state.pendingJournal);
   }
 
   async function refreshHistory() {
