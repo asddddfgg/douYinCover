@@ -131,6 +131,10 @@
         const record = row.value;
         if (!record || typeof record !== 'object') fail('本地依赖记录结构无效：' + type);
         if (type === 'backgroundImage' && record.type !== 'bgImage') continue;
+        if (type === 'effect' && globalThis.VisualRegistry && VisualRegistry.getPreset) {
+          const preset = VisualRegistry.getPreset(record.id);
+          if (preset && preset.custom === false) continue;
+        }
         if ((type === 'backdrop' || type === 'cssBackdrop') && record.backupArchived === true) continue;
         const id = record.id;
         const fullHash = await hashApi()(record);
