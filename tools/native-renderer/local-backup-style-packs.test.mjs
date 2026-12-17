@@ -103,11 +103,14 @@ test('style pack category backup streams large embedded backgrounds and excludes
         { id: 'synthetic-effect-id', name: '合成自定义特效', template: '.synthetic{}', params: { intensity: 0.5 } },
         { id: 'effect-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL' }
       ]);
-      await seedUnrelated('douyin_backdrops_db', 'backdrops', 'id', {
-        id: 17, name: '合成底衬依赖',
-        dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
-        isMask: false, createdAt: 123456
-      });
+      await seedUnrelated('douyin_backdrops_db', 'backdrops', 'id', [
+        {
+          id: 17, name: '合成底衬依赖',
+          dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+          isMask: false, createdAt: 123456
+        },
+        { id: 18, name: 'STYLE_PACK_MUST_NOT_BACKUP_BACKDROP_SENTINEL' }
+      ]);
       window.VisualRegistry = {
         getPreset(id) { return id === 'synthetic-effect-id' ? { custom: true } : null; }
       };
