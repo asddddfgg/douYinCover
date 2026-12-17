@@ -483,6 +483,7 @@
 
   async function rollbackWrites(writes) {
     const failures = [];
+    const preserved = [];
     const digest = hashApiSync();
     for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
       const descriptor = DB[item.type];
@@ -499,7 +500,9 @@
             if (!current || item.state === 'not-written') return;
             try {
               if (item.state !== 'committed') {
-                failures.push('依赖写入提交状态不明确，拒绝自动删除：' + item.type + '/' + String(item.id));
+                // The write may have committed before its journal acknowledgement.
+                // Preserve it and report the ambiguity; never guess ownership from a hash.
+                preserved.push(item.type + '/' + String(item.id));
                 return;
               }
               // Hash and conditional delete run inside the same readwrite transaction.
@@ -531,7 +534,7 @@
       fail('新增依赖补偿回滚未完成：' + failures.join('；') +
         (cacheWarning ? '；资源缓存刷新也未完成：' + cacheWarning : ''));
     }
-    return Object.freeze({ rolledBack: true, cacheWarning });
+    return Object.freeze({ rolledBack: true, cacheWarning, preserved: Object.freeze(preserved) });
   }
 
   async function refreshCaches() {
