@@ -180,7 +180,8 @@
                 before: item.before ? normalizeDeclarations(item.before, true) : '',
                 after: item.after ? normalizeDeclarations(item.after, true) : '',
                 createdAt: Number(item.createdAt) || Date.now(),
-                updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
+                updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+                backupArchived: item.backupArchived === true
             };
         } catch (e) {
             console.warn('[BackdropWorkshop] 已隔离无效的本地底衬记录', item && item.id, e.message);
@@ -273,7 +274,7 @@
             alert('请先选中一个文字图层');
             return;
         }
-        if (!records.some(x => x.id === id)) return;
+        if (!records.some(x => x.id === id && !x.backupArchived)) return;
         layer.backdrop = Object.assign({}, layer.backdrop || {}, {
             type: 'custom-css', customStyleId: id,
             opacity: layer.backdrop && layer.backdrop.opacity != null ? layer.backdrop.opacity : 1,
@@ -290,6 +291,7 @@
         if (!grid || currentBackdropCategory !== 'custom') return;
         grid.querySelectorAll('.custom-css-backdrop-card').forEach(el => el.remove());
         records.forEach(item => {
+            if (item.backupArchived) return;
             const card = document.createElement('div');
             card.className = 'backdrop-card custom-css-backdrop-card';
             card.dataset.backdropType = 'custom-css';
