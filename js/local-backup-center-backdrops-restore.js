@@ -16,6 +16,11 @@
   const MAX_RECORD_BYTES = 64 * 1024 * 1024;
   const MAX_KEYS = 10000;
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const ASSETS_DB = 'douyin_assets_db';
+  const ASSETS_STORE = 'assets';
+  const ASSET_REPAIR_VERSION = 1;
+  // AssetRegistry.registerBackdrop 生成的 id 格式：backdrop-<毫秒时间戳>-<随机数>
+  const BACKDROP_ASSET_ID_RE = /^backdrop-\d{10,16}-\d{1,6}$/;
 
   const fail = message => { throw new Error(message); };
   const stable = value => JSON.stringify(value);
@@ -307,6 +312,289 @@
     return { targetCount: targetKeys.length, activeCount, retainedHiddenCount: currentOnlyKeys.length };
   }
 
+  async function sha256Hex(text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function readAssetsByIds(ids) {
+    const db = await openExistingDb(ASSETS_DB);
+    if (!db) return ids.map(() => undefined);
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(ASSETS_STORE, 'readonly');
+        const store = tx.objectStore(ASSETS_STORE);
+        const values = new Array(ids.length);
+        if (!ids.length) { tx.oncomplete = () => resolve(values); return; }
+        ids.forEach((id, index) => {
+          const request = store.get(id);
+          request.onsuccess = () => { values[index] = request.result; };
+          request.onerror = () => reject(request.error || new Error('读取资产记录失败。'));
+        });
+        tx.oncomplete = () => resolve(values);
+        tx.onerror = () => reject(tx.error || new Error('读取资产事务失败。'));
+        tx.onabort = () => reject(tx.error || new Error('读取资产事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function openAssetsDbForWrite() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(ASSETS_DB, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        const tx = request.transaction;
+        if (!db.objectStoreNames.contains(ASSETS_STORE)) {
+          const store = db.createObjectStore(ASSETS_STORE, { keyPath: 'id' });
+          store.createIndex('type', 'type', { unique: false });
+          store.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+          store.createIndex('source', 'source', { unique: false });
+        } else if (tx) {
+          const store = tx.objectStore(ASSETS_STORE);
+          if (!store.indexNames.contains('type')) store.createIndex('type', 'type', { unique: false });
+          if (!store.indexNames.contains('tags')) store.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+          if (!store.indexNames.contains('source')) store.createIndex('source', 'source', { unique: false });
+        }
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(ASSETS_STORE)) {
+          db.close();
+          reject(new Error('资产库缺少预期对象仓库：' + ASSETS_DB + '/' + ASSETS_STORE));
+          return;
+        }
+        const tx = db.transaction(ASSETS_STORE, 'readonly');
+        const store = tx.objectStore(ASSETS_STORE);
+        let schemaOk = false;
+        try {
+          schemaOk = stable(store.keyPath) === stable('id') && store.autoIncrement === false &&
+            store.indexNames.contains('type') && store.indexNames.contains('tags') && store.indexNames.contains('source') &&
+            stable(store.index('type').keyPath) === stable('type') && store.index('type').unique === false && store.index('type').multiEntry === false &&
+            stable(store.index('tags').keyPath) === stable('tags') && store.index('tags').unique === false && store.index('tags').multiEntry === true &&
+            stable(store.index('source').keyPath) === stable('source') && store.index('source').unique === false && store.index('source').multiEntry === false;
+        } catch (_) { schemaOk = false; }
+        tx.oncomplete = () => {
+          if (!schemaOk) {
+            db.close();
+            reject(new Error('资产库结构不符合底衬资产补齐契约：' + ASSETS_DB + '/' + ASSETS_STORE));
+            return;
+          }
+          resolve(db);
+        };
+        tx.onerror = () => { db.close(); reject(tx.error || new Error('检查资产库结构失败。')); };
+      };
+      request.onerror = () => reject(request.error || new Error('无法打开资产库：' + ASSETS_DB));
+      request.onblocked = () => reject(new Error('资产库被其他页面阻塞：' + ASSETS_DB));
+    });
+  }
+
+  async function writeBackdropAssets(creates) {
+    if (!creates.length) return { created: 0, reused: 0 };
+    const db = await openAssetsDbForWrite();
+    let created = 0;
+    let reused = 0;
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(ASSETS_STORE, 'readwrite');
+        const store = tx.objectStore(ASSETS_STORE);
+        let conflict = null;
+        for (const item of creates) {
+          const record = item.record;
+          const request = store.get(record.id);
+          request.onsuccess = () => {
+            if (conflict) return;
+            const existing = request.result;
+            if (existing) {
+              if (existing.type === 'backdrop' && existing.data === record.data) {
+                reused++;
+              } else {
+                conflict = new Error('底衬资产补齐时发现冲突：' + record.id + ' 已存在但类型或内容不一致。');
+                try { tx.abort(); } catch (_) {}
+              }
+              return;
+            }
+            store.put(record);
+            created++;
+          };
+          request.onerror = () => {
+            conflict = request.error || new Error('读取待补齐资产失败。');
+            try { tx.abort(); } catch (_) {}
+          };
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(conflict || tx.error || new Error('写入补齐资产失败。'));
+        tx.onabort = () => reject(conflict || tx.error || new Error('写入补齐资产事务中止。'));
+      });
+    } finally { db.close(); }
+
+    const rows = await readAssetsByIds(creates.map(item => item.record.id));
+    for (let i = 0; i < creates.length; i++) {
+      const expected = creates[i].record;
+      const actual = rows[i];
+      if (!actual || actual.type !== 'backdrop' || actual.data !== expected.data ||
+          actual.name !== expected.name || actual.source !== expected.source ||
+          actual.colorable !== expected.colorable || stable(actual.tags) !== stable(expected.tags) ||
+          actual.createdAt !== expected.createdAt) {
+        fail('补齐资产回读校验不一致：' + expected.id);
+      }
+    }
+    return { created, reused };
+  }
+
+  async function compensateCreatedAssets(repair) {
+    const creates = repair && Array.isArray(repair.creates) ? repair.creates : [];
+    if (!creates.length) return { deleted: 0 };
+    const current = await readAssetsByIds(creates.map(item => item.assetId));
+    const toDelete = [];
+    const failures = [];
+    for (let i = 0; i < creates.length; i++) {
+      const item = creates[i];
+      const existing = current[i];
+      if (existing == null) continue;
+      if (typeof existing !== 'object' || existing.type !== 'backdrop' ||
+          typeof existing.data !== 'string' || existing.createdAt !== item.createdAt) {
+        failures.push(item.assetId + '（类型、创建时间或内容已被修改）');
+        continue;
+      }
+      const digest = await sha256Hex(existing.data);
+      if (digest !== item.dataSha256) {
+        failures.push(item.assetId + '（内容摘要不一致）');
+        continue;
+      }
+      toDelete.push({ assetId: item.assetId, data: existing.data, createdAt: item.createdAt });
+    }
+    let deleted = 0;
+    if (toDelete.length) {
+      const db = await openExistingDb(ASSETS_DB);
+      if (!db) fail('资产库在补偿删除时意外缺失。');
+      try {
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(ASSETS_STORE, 'readwrite');
+          const store = tx.objectStore(ASSETS_STORE);
+          let changed = null;
+          for (const target of toDelete) {
+            const request = store.get(target.assetId);
+            request.onsuccess = () => {
+              if (changed) return;
+              const value = request.result;
+              if (!value) return;
+              if (value.type !== 'backdrop' || value.data !== target.data || value.createdAt !== target.createdAt) {
+                changed = new Error('补偿删除资产时内容已变化，已中止删除：' + target.assetId);
+                try { tx.abort(); } catch (_) {}
+                return;
+              }
+              store.delete(target.assetId);
+              deleted++;
+            };
+            request.onerror = () => {
+              changed = request.error || new Error('补偿删除读取资产失败。');
+              try { tx.abort(); } catch (_) {}
+            };
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(changed || tx.error || new Error('补偿删除资产事务失败。'));
+          tx.onabort = () => reject(changed || tx.error || new Error('补偿删除资产事务中止。'));
+        });
+      } finally { db.close(); }
+    }
+    if (failures.length) fail('补偿删除资产校验失败，未删除：' + failures.join('、'));
+    return { deleted };
+  }
+
+  async function planAssetRepair(targetStage) {
+    const backdropStageDb = stageDatabase(targetStage, BACKDROP_DB);
+    const settingsStageDb = stageDatabase(targetStage, SETTINGS_DB);
+    const backupMapItem = await readStageSettings(settingsStageDb);
+    const backupMap = parseBackdropMap(backupMapItem);
+    const entries = Object.entries(backupMap);
+    const skipped = { noBackdropRecord: 0, invalidAssetId: 0, invalidBackdropData: 0 };
+    const keyEntries = [];
+    for (const [key, assetId] of entries) {
+      const numeric = Number(key);
+      if (!Number.isSafeInteger(numeric) || numeric < 0) { skipped.noBackdropRecord++; continue; }
+      keyEntries.push({ key, numeric, assetId });
+    }
+    const uniqueNumeric = Array.from(new Set(keyEntries.map(item => item.numeric)));
+    const rows = uniqueNumeric.length ? await getLiveRows(backdropStageDb, BACKDROP_STORE, uniqueNumeric) : [];
+    const rowByNumeric = new Map();
+    uniqueNumeric.forEach((numeric, index) => rowByNumeric.set(numeric, rows[index]));
+
+    const groups = new Map();
+    for (const entry of keyEntries) {
+      const row = rowByNumeric.get(entry.numeric);
+      if (!row) { skipped.noBackdropRecord++; continue; }
+      if (!BACKDROP_ASSET_ID_RE.test(entry.assetId)) { skipped.invalidAssetId++; continue; }
+      if (typeof row.dataUrl !== 'string' || !row.dataUrl) { skipped.invalidBackdropData++; continue; }
+      if (!groups.has(entry.assetId)) {
+        groups.set(entry.assetId, { assetId: entry.assetId, legacyIds: [], dataUrl: row.dataUrl, row });
+      } else if (groups.get(entry.assetId).dataUrl !== row.dataUrl) {
+        fail('备份映射中多个底衬指向同一资产ID但内容不一致，拒绝恢复：' + entry.assetId);
+      }
+      groups.get(entry.assetId).legacyIds.push(entry.key);
+    }
+
+    const assetIds = Array.from(groups.keys());
+    const liveAssets = assetIds.length ? await readAssetsByIds(assetIds) : [];
+    const creates = [];
+    let reusedCount = 0;
+    for (let i = 0; i < assetIds.length; i++) {
+      const group = groups.get(assetIds[i]);
+      const existing = liveAssets[i];
+      if (existing != null) {
+        if (typeof existing !== 'object' || existing.type !== 'backdrop' || existing.data !== group.dataUrl) {
+          fail('底衬资产映射冲突，拒绝恢复：底衬 ' + group.legacyIds.join('、') + ' 映射的资产 ' + group.assetId +
+            ' 已存在但类型或内容不一致（现有类型：' + (existing && existing.type ? existing.type : '未知') + '）。');
+        }
+        reusedCount++;
+        continue;
+      }
+      const row = group.row;
+      const createdAt = typeof row.createdAt === 'number' && Number.isFinite(row.createdAt) ? row.createdAt : Date.now();
+      const record = {
+        id: group.assetId,
+        type: 'backdrop',
+        name: typeof row.name === 'string' ? row.name : '',
+        data: group.dataUrl,
+        tags: row.isMask ? ['backdrop', 'shape', 'mask'] : ['backdrop', 'uploaded'],
+        source: 'user',
+        colorable: !!row.isMask,
+        createdAt
+      };
+      const dataSha256 = await sha256Hex(record.data);
+      creates.push({
+        legacyId: group.legacyIds[0],
+        legacyIds: group.legacyIds.slice(),
+        assetId: group.assetId,
+        dataSha256,
+        createdAt,
+        record
+      });
+    }
+    return {
+      creates,
+      reusedCount,
+      skippedCount: skipped.noBackdropRecord + skipped.invalidAssetId + skipped.invalidBackdropData,
+      skippedDetail: skipped,
+      totalMapEntries: entries.length
+    };
+  }
+
+  function validateAssetRepair(repair) {
+    if (repair === undefined || repair === null) return;
+    if (typeof repair !== 'object' || Array.isArray(repair) || repair.version !== ASSET_REPAIR_VERSION ||
+        !Array.isArray(repair.creates) || repair.creates.length > MAX_KEYS) {
+      fail('底衬恢复操作记录中的资产补偿清单格式无效；为保护数据，已停止新的恢复操作。');
+    }
+    for (const item of repair.creates) {
+      if (!item || typeof item !== 'object' ||
+          typeof item.assetId !== 'string' || !BACKDROP_ASSET_ID_RE.test(item.assetId) ||
+          typeof item.dataSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(item.dataSha256) ||
+          typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt)) {
+        fail('底衬恢复操作记录中的资产补偿条目无效；为保护数据，已停止新的恢复操作。');
+      }
+    }
+  }
+
   function parseBackdropMap(item) {
     if (!item || !item.present) return {};
     let value;
@@ -373,10 +661,15 @@
     }
   }
 
-  async function applyStage(stage, storage) {
+  async function applyStage(stage, storage, options = {}) {
     const backdropStageDb = stageDatabase(stage, BACKDROP_DB);
     const styleStageDb = stageDatabase(stage, STYLE_DB);
     const settingsStageDb = stageDatabase(stage, SETTINGS_DB);
+    let repairPlan = null;
+    if (options.repairAssets === true) {
+      repairPlan = options.repairPlan;
+      if (!repairPlan || !Array.isArray(repairPlan.creates)) fail('底衬资产补齐计划缺失或无效。');
+    }
 
     const [currentBackdropKeys, targetBackdropKeys, currentRawMap, backupMapItem] = await Promise.all([
       readStoreKeys(BACKDROP_DB, BACKDROP_STORE),
@@ -400,6 +693,15 @@
     const styleResult = await copyStore(
       styleStageDb, STYLE_STORE, STYLE_DB, STYLE_STORE, 'id', false
     );
+    let assetRepairResult = { repairedAssetCount: 0, reusedAssetCount: 0, skippedAssetMapCount: 0 };
+    if (repairPlan) {
+      const assetWrite = await writeBackdropAssets(repairPlan.creates);
+      assetRepairResult = {
+        repairedAssetCount: assetWrite.created,
+        reusedAssetCount: (repairPlan.reusedCount || 0) + assetWrite.reused,
+        skippedAssetMapCount: repairPlan.skippedCount || 0
+      };
+    }
 
     if (nextMapPresent) storage.setItem(SETTINGS_KEY, JSON.stringify(mergedMap));
     else storage.removeItem(SETTINGS_KEY);
@@ -411,7 +713,8 @@
       backdropCount: backdropResult.targetCount,
       styleCount: styleResult.targetCount,
       retainedHiddenBackdropCount: backdropResult.retainedHiddenCount,
-      retainedHiddenStyleCount: styleResult.retainedHiddenCount
+      retainedHiddenStyleCount: styleResult.retainedHiddenCount,
+      ...assetRepairResult
     };
   }
 
@@ -439,6 +742,23 @@
     return null;
   }
 
+  async function refreshAssetRegistry() {
+    try {
+      if (globalThis.AssetRegistry && typeof globalThis.AssetRegistry.refresh === 'function') {
+        await globalThis.AssetRegistry.refresh();
+      }
+    } catch (error) {
+      return error.message;
+    }
+    return null;
+  }
+
+  async function refreshAfterRestore() {
+    const assetWarning = await refreshAssetRegistry();
+    const uiWarning = await refreshBackdropUi();
+    return [assetWarning, uiWarning].filter(Boolean).join('；') || null;
+  }
+
   function readPendingJournal(storage) {
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) return null;
@@ -455,6 +775,7 @@
       try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
       return null;
     }
+    validateAssetRepair(journal.assetRepair);
     return journal;
   }
 
@@ -517,6 +838,7 @@
 
     if (isJournalRecovery) {
       let recoveryStage = null;
+      let recoveryJournal = null;
       let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
@@ -524,7 +846,7 @@
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
-        const recoveryJournal = {
+        recoveryJournal = {
           ...pendingJournal,
           stageDatabaseNames: Array.from(new Set([
             ...pendingJournal.stageDatabaseNames,
@@ -534,8 +856,9 @@
         };
         writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
-        const applied = await applyStage(recoveryStage, storage);
-        const uiWarning = await refreshBackdropUi();
+        await compensateCreatedAssets(recoveryJournal.assetRepair);
+        const applied = await applyStage(recoveryStage, storage, { repairAssets: false });
+        const uiWarning = await refreshAfterRestore();
         const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
         const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
         return Object.freeze({
@@ -552,6 +875,16 @@
         });
       } catch (error) {
         if (recoveryStage && !recoveryApplyStarted) await cleanupStage(recoveryStage);
+        if (recoveryJournal && recoveryApplyStarted) {
+          try {
+            writePendingJournal(storage, {
+              ...recoveryJournal,
+              phase: 'rollback-required',
+              lastError: error.message,
+              failedAt: new Date().toISOString()
+            });
+          } catch (_) {}
+        }
         const names = recoveryStage && recoveryStage.databases
           ? recoveryStage.databases.map(item => item.name) : (error.restoreDatabases || []).map(item => item.name);
         throw new Error('保护版本恢复尚未完成.请不要编辑底衬，可再次选择同一保护版本重试。' +
@@ -585,6 +918,7 @@
           header.categoryBackup?.description === headerMeta.description
       });
       await assertLiveMatchesStage(protectionStage, storage);
+      const assetRepairPlan = await planAssetRepair(targetStage);
       journal = {
         version: 1,
         category: 'backdrops',
@@ -599,13 +933,25 @@
           ...targetStage.databases.map(item => item.name),
           ...protectionStage.databases.map(item => item.name)
         ],
+        assetRepair: {
+          version: ASSET_REPAIR_VERSION,
+          creates: assetRepairPlan.creates.map(item => ({
+            legacyId: item.legacyId,
+            assetId: item.assetId,
+            dataSha256: item.dataSha256,
+            createdAt: item.createdAt
+          }))
+        },
         startedAt: new Date().toISOString()
       };
       writePendingJournal(storage, journal);
       await assertLiveMatchesStage(protectionStage, storage);
       liveChanged = true;
-      const applied = await applyStage(targetStage, storage);
-      const uiWarning = await refreshBackdropUi();
+      const applied = await applyStage(targetStage, storage, {
+        repairAssets: true,
+        repairPlan: assetRepairPlan
+      });
+      const uiWarning = await refreshAfterRestore();
       const journalWarning = clearPendingJournal(storage, journal, 'completed');
       const cleanupWarnings = [
         ...(await cleanupStage(targetStage)),
@@ -627,9 +973,10 @@
       let rollbackError = null;
       if (liveChanged && protectionStage) {
         try {
-          await applyStage(protectionStage, storage);
+          await compensateCreatedAssets(journal && journal.assetRepair);
+          await applyStage(protectionStage, storage, { repairAssets: false });
           rollbackSucceeded = true;
-          await refreshBackdropUi();
+          await refreshAfterRestore();
           const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
           if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
         } catch (failure) {

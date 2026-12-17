@@ -778,8 +778,13 @@
       } else if (restored.recovery) {
         successMessage = '上次中断的' + categoryLabel + '恢复已安全回到保护版本。\n原保护备份：' + meta.fileName;
       } else if (isBackdrops) {
+        const repairedAssetCount = restored.repairedAssetCount || 0;
+        const reusedAssetCount = restored.reusedAssetCount || 0;
+        const skippedAssetMapCount = restored.skippedAssetMapCount || 0;
         successMessage = '底衬恢复成功。\n图片/遮罩：' + restored.backdropCount + '项，CSS材质：' + restored.styleCount + '项' +
           '\n当前新增资源：' + restored.retainedHiddenBackdropCount + '项底衬、' + restored.retainedHiddenStyleCount + '项CSS材质（已隐藏保留）' +
+          '\n资产映射补齐：补齐 ' + repairedAssetCount + ' 项，复用 ' + reusedAssetCount + ' 项' +
+          (skippedAssetMapCount ? '，历史/无法重建映射保留 ' + skippedAssetMapCount + ' 项' : '') +
           '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“底衬恢复保护点”。';
       } else {
         const dependencies = restored.dependencySummary || {};
