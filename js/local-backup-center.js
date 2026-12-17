@@ -214,6 +214,10 @@
       if (stable(settingsAtEnd) !== stable(settingsAtStart)) {
         fail('特效设置在备份期间发生变化，拒绝完成备份。');
       }
+      const namesAtEnd = await existingDatabaseNames();
+      if (namesAtEnd.has(DB_NAME) !== hasEffectsDb) {
+        fail('特效数据库在备份期间被创建或删除，拒绝完成备份。');
+      }
       if (total.records !== total.expected) fail('特效备份记录总数与盘点值不一致。');
 
       const state = writer.getState();
