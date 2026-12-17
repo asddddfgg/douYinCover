@@ -365,6 +365,33 @@
     }
   }
 
+  async function backupBackdrops() {
+    if (state.busy) return;
+    if (!state.directory) {
+      status.textContent = '请先点击“选择备份文件夹”。';
+      return;
+    }
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      status.textContent = '正在分段备份底衬图片、形状遮罩和CSS材质……请暂时不要在其他设计器窗口修改底衬。';
+      const created = await createBackdropsBackup(directory, note.value, false);
+      const meta = created.meta;
+      note.value = '';
+      const successMessage = '底衬备份成功并通过完整性验证。\\n时间：' + new Date(meta.createdAt).toLocaleString() +
+        '\\n记录：' + meta.recordCount + '条\\n分段：' + meta.chunkCount + '块\\n说明：' + (meta.description || '（未填写）');
+      await refreshHistoryWithPermission(directory, true);
+      status.textContent = successMessage;
+    } catch (error) {
+      status.textContent = '底衬备份失败：' + error.message + '\\n没有把失败文件登记为有效备份。';
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+
   function setButtons() {
     chooseFolderButton.disabled = state.busy;
     refreshButton.disabled = state.busy;
