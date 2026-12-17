@@ -197,7 +197,7 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
       journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
     }));
     assert.match(result.message, /恢复到操作前的保护版本/);
-    assert.match(result.message, /新增依赖资源可能继续保留/);
+    assert.match(result.message, /上次恢复新增的依赖资源可能继续保留/);
     assert.match(result.message, /不会自动删除/);
     assert.ok(result.journal, '取消确认不得清除待恢复journal');
   } finally {
