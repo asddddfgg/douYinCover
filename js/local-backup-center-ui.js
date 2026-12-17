@@ -660,7 +660,7 @@
         }
         restored = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(file, restoreOptions);
       }
-      if (isJournalRecovery) refreshPendingJournal();
+      if (!isEffects) refreshPendingJournal();
       let successMessage;
       if (isEffects) {
         successMessage = '特效恢复成功。\n恢复版本：' + meta.fileName + '\n恢复特效：' + restored.restoredEffectCount + '款' +
