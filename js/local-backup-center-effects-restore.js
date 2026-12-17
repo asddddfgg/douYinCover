@@ -116,8 +116,10 @@
       header = value;
       const meta = value && value.categoryBackup;
       if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
-          typeof meta.backupId !== 'string' || typeof meta.createdAt !== 'string' ||
+          typeof meta.backupId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(meta.backupId) ||
+          typeof meta.createdAt !== 'string' || !Number.isFinite(Date.parse(meta.createdAt)) ||
           typeof meta.description !== 'string' || meta.description.length > 500 ||
+          (meta.isProtection !== undefined && typeof meta.isProtection !== 'boolean')
           !Array.isArray(meta.settingsKeys) || stable(meta.settingsKeys) !== stable(SETTINGS_KEYS)) {
         fail('归档不是受支持的特效分类备份，拒绝恢复。');
       }
@@ -127,14 +129,14 @@
         fail('特效备份Header包含未授权数据库。');
       }
       const settingsDb = value.databases.find(database => database.name === SETTINGS_DB);
-      if (!settingsDb || settingsDb.stores.length !== 1 ||
+      if (!settingsDb || settingsDb.version !== 1 || settingsDb.stores.length !== 1 ||
           settingsDb.stores[0].name !== SETTINGS_STORE || settingsDb.stores[0].keyPath !== 'key' ||
-          settingsDb.stores[0].autoIncrement !== false) {
+          settingsDb.stores[0].autoIncrement !== false || settingsDb.stores[0].indexes.length !== 0) {
         fail('特效备份设置仓库结构不符合契约。');
       }
       const effectsDb = value.databases.find(database => database.name === DB_NAME);
-      if (effectsDb && (effectsDb.stores.length !== 1 || effectsDb.stores[0].name !== STORE_NAME ||
-          effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false)) {
+      if (effectsDb && (effectsDb.version !== 1 || effectsDb.stores.length !== 1 || effectsDb.stores[0].name !== STORE_NAME ||
+          effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false || effectsDb.stores[0].indexes.length !== 0)) {
         fail('特效备份数据仓库结构不符合契约。');
       }
       });
