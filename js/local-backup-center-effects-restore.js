@@ -251,32 +251,6 @@
       });
     }
 
-    const builtInIds = new Set(
-      typeof globalThis.getAllEffectsMaster === 'function'
-        ? globalThis.getAllEffectsMaster().filter(effect => effect && !effect.isCustom).map(effect => effect.id)
-        : []
-    );
-    const validOrderIds = new Set([...targetIds, ...builtInIds]);
-    const orderKeys = [
-      'douyin_effects_pinned_order_text',
-      'douyin_effects_pinned_order_whole',
-      'douyin_effects_normal_order_text',
-      'douyin_effects_normal_order_whole',
-      'douyin_effects_pinned_order'
-    ];
-    for (const key of orderKeys) {
-      const item = nextSettings.get(key);
-      if (!item || !item.present) continue;
-      try {
-        const order = JSON.parse(item.value);
-        if (Array.isArray(order)) {
-          item.value = JSON.stringify(order.filter(id => validOrderIds.has(id)));
-        }
-      } catch (_) {
-        // Preserve malformed historical settings exactly; app-level readers already fail closed.
-      }
-    }
-
     return {
       mergedRows: normalizeRows(mergedRows),
       currentOnlyCount: currentOnly.length,
