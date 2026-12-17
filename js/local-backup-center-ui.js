@@ -220,7 +220,7 @@
     state.pendingJournal = journal;
     pendingBanner.style.display = 'block';
     pendingBanner.textContent = '检测到上次底衬恢复未正常结束。当前底衬可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
-      journal.protectionFileName + '\n请在历史记录中找到“底衬恢复保护点”，点击“恢复保护点”。';
+      journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“底衬恢复保护点”并点击“恢复保护点”。';
     setButtons();
     renderHistory();
   }
