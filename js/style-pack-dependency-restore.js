@@ -415,6 +415,25 @@
     return written;
   }
 
+  async function verifyAppliedPlan(plan) {
+    for (const mapping of plan.mappings) {
+      const descriptor = DB[mapping.type];
+      if (!descriptor || !mapping.reused) continue;
+      const current = await readRecord(descriptor.name, descriptor.store, mapping.toId);
+      if (!current || await hashApi()(semanticRecord(mapping.type, current)) !== mapping.expectedSemanticHash) {
+        fail('恢复期间被复用的依赖发生变化：' + mapping.type + '/' + String(mapping.toId));
+      }
+    }
+    for (const item of plan.writes) {
+      const descriptor = DB[item.type];
+      const current = await readRecord(descriptor.name, descriptor.store, item.id);
+      if (!current || await hashApi()(current) !== item.expectedHash) {
+        fail('恢复期间新增的依赖发生变化：' + item.type + '/' + String(item.id));
+      }
+    }
+    return true;
+  }
+
   async function rollbackWrites(writes) {
     const failures = [];
     for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
@@ -466,6 +485,7 @@
     assertPlanStillValid,
     rewriteStagePacks,
     applyPlan,
+    verifyAppliedPlan,
     rollbackWrites,
     refreshCaches
   });
