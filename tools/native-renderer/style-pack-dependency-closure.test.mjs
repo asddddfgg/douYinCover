@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+async function withPage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'style-pack-dependency-closure-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>dependency closure</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
+    await run(page);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const hash = 'a'.repeat(64);
+
+test('extracts and deduplicates effect, backdrop, CSS, legacy/V2 background and embedded image references', async () => {
+  await withPage(async page => {
+    const refs = await page.evaluate(() => StylePackDependencyClosure.extractReferences([{
+      effects: [{ id: 'builtin-glow' }, { id: 'custom-effect-1' }],
+      backdrop: { type: 'custom', customId: 12, customStyleId: 'bcs-style-1' },
+      background: {
+        customImageId: 7,
+        base: { kind: 'image', customImageId: 7 },
+        layers: [{ kind: 'image', imageUrl: 'data:image/png;base64,AAAA' }]
+      }
+    }]));
+    assert.deepEqual(refs, [
+      { type: 'backdrop', id: 12, paths: ['packs[0].backdrop.customId'] },
+      { type: 'backgroundImage', id: 7, paths: ['packs[0].background.base.customImageId', 'packs[0].background.customImageId'] },
+      { type: 'cssBackdrop', id: 'bcs-style-1', paths: ['packs[0].backdrop.customStyleId'] },
+      { type: 'effect', id: 'builtin-glow', paths: ['packs[0].effects[0].id'] },
+      { type: 'effect', id: 'custom-effect-1', paths: ['packs[0].effects[1].id'] },
+      { type: 'embeddedImage', id: 'packs[0].background.layers[0].imageUrl', paths: ['packs[0].background.layers[0].imageUrl'] }
+    ]);
+  });
+});
+
+test('creates and validates a closed manifest with builtin, custom and embedded dependencies', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async expectedHash => {
+      const packs = [{
+        effects: [{ id: 'effect-custom' }],
+        backdrop: { customId: 4, customStyleId: 'bcs-1' },
+        background: { base: { kind: 'image', customImageId: 9 } }
+      }];
+      const manifest = await StylePackDependencyClosure.createManifest(packs, async ref => ({
+        kind: ref.type === 'effect' ? 'builtin' : 'custom',
+        formatVersion: 1,
+        contentHash: expectedHash,
+        ...(ref.type === 'effect' ? {} : { record: { id: ref.id, name: 'synthetic' } })
+      }));
+      return {
+        manifest,
+        validation: StylePackDependencyClosure.validateManifest(manifest, packs)
+      };
+    }, hash);
+    assert.equal(result.manifest.version, 1);
+    assert.equal(result.manifest.dependencies.length, 4);
+    assert.deepEqual(result.validation, { valid: true, dependencyCount: 4 });
+  });
+});
+
+test('rejects missing, duplicate, unreferenced, malformed and identity-mismatched dependencies', async () => {
+  await withPage(async page => {
+    const errors = await page.evaluate(expectedHash => {
+      const packs = [{ effects: [{ id: 'fx-1' }], backdrop: { customStyleId: 'css-1' } }];
+      const good = {
+        version: 1,
+        dependencies: [
+          { type: 'effect', id: 'fx-1', kind: 'builtin', formatVersion: 1, contentHash: expectedHash, paths: ['packs[0].effects[0].id'] },
+          { type: 'cssBackdrop', id: 'css-1', kind: 'custom', formatVersion: 1, contentHash: expectedHash, paths: ['packs[0].backdrop.customStyleId'], record: { id: 'css-1', css: 'background:red' } }
+        ]
+      };
+      const capture = fn => { try { fn(); return ''; } catch (error) { return error.message; } };
+      return {
+        missing: capture(() => StylePackDependencyClosure.validateManifest({ version: 1, dependencies: [good.dependencies[0]] }, packs)),
+        duplicate: capture(() => StylePackDependencyClosure.validateManifest({ version: 1, dependencies: [...good.dependencies, good.dependencies[1]] }, packs)),
+        extra: capture(() => StylePackDependencyClosure.validateManifest({ version: 1, dependencies: [...good.dependencies, { ...good.dependencies[0], id: 'orphan' }] }, packs)),
+        badHash: capture(() => StylePackDependencyClosure.validateManifest({ version: 1, dependencies: good.dependencies.map(x => ({ ...x, contentHash: 'bad' })) }, packs)),
+        badIdentity: capture(() => StylePackDependencyClosure.validateManifest({ version: 1, dependencies: [good.dependencies[0], { ...good.dependencies[1], record: { id: 'other' } }] }, packs))
+      };
+    }, hash);
+    assert.match(errors.missing, /依赖闭包不完整/);
+    assert.match(errors.duplicate, /重复身份/);
+    assert.match(errors.extra, /未被引用/);
+    assert.match(errors.badHash, /manifest条目无效/);
+    assert.match(errors.badIdentity, /记录身份无效/);
+  });
+});
+
+test('rejects unsupported remote images and malformed references before any persistence is involved', async () => {
+  await withPage(async page => {
+    const errors = await page.evaluate(() => {
+      const capture = fn => { try { fn(); return ''; } catch (error) { return error.message; } };
+      return {
+        remote: capture(() => StylePackDependencyClosure.extractReferences([{ background: { base: { kind: 'image', imageUrl: 'https://example.invalid/image.png' } } }])),
+        missingEffectId: capture(() => StylePackDependencyClosure.extractReferences([{ effects: [{}] }])),
+        badBackdrop: capture(() => StylePackDependencyClosure.extractReferences([{ backdrop: { customId: {} } }]))
+      };
+    });
+    assert.match(errors.remote, /不受支持的图片地址/);
+    assert.match(errors.missingEffectId, /依赖ID无效/);
+    assert.match(errors.badBackdrop, /依赖ID无效/);
+  });
+});
