@@ -260,7 +260,7 @@
       status.textContent = '正在备份特效……请暂时不要在其他设计器窗口修改特效。';
       const meta = await createEffectsBackup(directory, note.value, false);
       note.value = '';
-      status.textContent = '特效备份成功并通过完整性验证。\\n时间：' + new Date(meta.createdAt).toLocaleString() + '\\n记录：' + meta.recordCount + '条\\n说明：' + (meta.description || '（未填写）');
+      status.textContent = '特效备份成功并通过完整性验证。\n时间：' + new Date(meta.createdAt).toLocaleString() + '\n记录：' + meta.recordCount + '条\n说明：' + (meta.description || '（未填写）');
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
       status.textContent = '特效备份失败：' + error.message + '\n没有把失败文件登记为有效备份。';
@@ -379,7 +379,7 @@
 
   async function restoreHistoryItem(meta) {
     if (state.busy || !state.directory || !meta.exists) return;
-    if (!window.confirm('确定恢复这份特效备份吗？\\n\\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。')) return;
+    if (!window.confirm('确定恢复这份特效备份吗？\n\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
@@ -398,7 +398,7 @@
           return { ...protection, verified: true, category: 'effects' };
         }
       });
-      status.textContent = '特效恢复成功。\\n恢复版本：' + meta.fileName + '\\n恢复特效：' + restored.restoredEffectCount + '款' + '\\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' + '\\n恢复前保护点：' + restored.protection.fileName + '\\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
+      status.textContent = '特效恢复成功。\n恢复版本：' + meta.fileName + '\n恢复特效：' + restored.restoredEffectCount + '款' + '\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' + '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
       status.textContent = '特效恢复未完成：' + error.message;
@@ -410,7 +410,7 @@
 
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
-    if (!window.confirm('永久删除这份本机特效备份文件？\\n不会删除当前特效库，也不会影响其他备份。')) return;
+    if (!window.confirm('永久删除这份本机特效备份文件？\n不会删除当前特效库，也不会影响其他备份。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
