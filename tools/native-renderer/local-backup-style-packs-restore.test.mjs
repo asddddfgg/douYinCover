@@ -553,7 +553,18 @@ test('refuses style-pack restore before live writes when a referenced custom eff
         request.onerror = () => reject(request.error);
       });
       db.close();
-      const effects = await EffectsDB.getAllEffects();
+      const effectDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_effects_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const effects = await new Promise((resolve, reject) => {
+        const tx = effectDb.transaction('effects', 'readonly');
+        const request = tx.objectStore('effects').getAll();
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error);
+      });
+      effectDb.close();
       const originalEffect = effects.find(item => item.id === 'effect-one');
       const restoredEffect = effects.find(item => item.id === targetLive?.effects?.[0]?.id);
       const pending = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
