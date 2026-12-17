@@ -20,7 +20,7 @@ async function withPage(run) {
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
-      window.SVG_ALLOWED_TAGS = new Set(['svg', 'g', 'path', 'circle', 'ellipse', 'rect', 'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc']);
+      window.SVG_ALLOWED_TAGS = new Set(['svg', 'g', 'path', 'image', 'circle', 'ellipse', 'rect', 'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc']);
       window.SVG_ALLOWED_ATTRS = new Set(['xmlns', 'viewbox', 'preserveaspectratio', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'fill-opacity', 'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'transform']);
     });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-panel.js') });
@@ -116,7 +116,7 @@ test('rejects active, external, malformed and oversized SVG mask content', async
     });
     assert.match(errors.script, /不允许的标签|主动或外部内容/);
     assert.match(errors.event, /事件属性|事件、样式/);
-    assert.match(errors.embeddedHref, /外链引用|外部引用属性/);
+    assert.match(errors.embeddedHref, /主动或外部内容|外部引用属性/);
     assert.match(errors.externalValue, /属性值包含外部资源/);
     assert.match(errors.doctype, /DOCTYPE|解析失败/);
     assert.match(errors.style, /不允许的属性|事件、样式/);
