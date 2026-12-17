@@ -190,7 +190,7 @@
     catch (_) {
       state.pendingJournal = { invalid: true };
       pendingBanner.style.display = 'block';
-      pendingBanner.textContent = '发现无法读取的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿编辑底衬，先联系维护人员处理。';
+      pendingBanner.textContent = '发现无法读取的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿修改相关类别数据，先联系维护人员处理。';
       setButtons();
       renderHistory();
       return;
@@ -211,7 +211,7 @@
         !['applying', 'rollback-required'].includes(journal.phase)) {
       state.pendingJournal = { invalid: true };
       pendingBanner.style.display = 'block';
-      pendingBanner.textContent = '发现格式异常的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿编辑底衬，先联系维护人员处理。';
+      pendingBanner.textContent = '发现格式异常的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿修改相关类别数据，先联系维护人员处理。';
       setButtons();
       renderHistory();
       return;
