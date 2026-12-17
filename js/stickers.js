@@ -330,6 +330,7 @@ const AssetRegistry = (function () {
   }
 
   async function register(assetData) {
+    if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
     await openDB();
     let { type, name, data, tags = [], source = 'user', colorable = false } = assetData;
     if (type === 'svg') data = cleanSvg(data);
@@ -395,6 +396,7 @@ const AssetRegistry = (function () {
   }
 
   async function remove(id) {
+    if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
     memoryCache.delete(id);
     await openDB();
     return new Promise((resolve, reject) => {
@@ -550,6 +552,7 @@ const AssetRegistry = (function () {
     }
 
     if (!dryRun) {
+      if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
       for (const a of toRemove) {
         try {
           memoryCache.delete(a.id);
@@ -583,6 +586,7 @@ const AssetRegistry = (function () {
 
   return {
     init: openDB,
+    refresh: async () => { await openDB(); await loadAllIntoCache(); return true; },
     register, registerBatch, get, list, remove, toSrc,
     collectLiveAssetIds, cleanupUnused,
     isReady: () => !!db
