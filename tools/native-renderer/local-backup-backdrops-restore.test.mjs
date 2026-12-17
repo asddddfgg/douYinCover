@@ -1,0 +1,332 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+async function withPage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-backdrop-restore-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>local backdrop restore</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-restore.js',
+      'backdrop-phase0-quarantine.js',
+      'db.js',
+      'local-backup-center.js',
+      'local-backup-center-backdrops-restore.js'
+    ]) {
+      await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
+    await run(page);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('backdrop restore stages safely, restores selected rows, hides current-only items, and preserves project lookups', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const archive = async (description, isProtection = false) => {
+        const parts = [];
+        const sink = {
+          async write(bytes) { parts.push(bytes.slice()); },
+          async close() {},
+          async abort() {}
+        };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, {
+          storage: localStorage, description, isProtection
+        });
+        const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        return { ...meta, file: new File([bytes], 'synthetic-backdrops.dycbak', { type: 'application/octet-stream' }) };
+      };
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '原始底衬', dataUrl: 'data:image/png;base64,OLD', isMask: false, createdAt: 100 }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-old0001', format: 'custom-backdrop-style', version: 1, name: '原始CSS底衬', css: '.old{color:red}', before: '', after: '', createdAt: 100, updatedAt: 100 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': 'asset-old' }));
+      const target = await archive('旧底衬版本');
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '后来修改的底衬', dataUrl: 'data:image/png;base64,CHANGED', isMask: false, createdAt: 200 },
+        { id: 2, name: '当前新增底衬', dataUrl: 'data:image/png;base64,CURRENT', isMask: true, createdAt: 201 }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-old0001', format: 'custom-backdrop-style', version: 1, name: '后来修改的CSS', css: '.changed{color:blue}', before: '', after: '', createdAt: 100, updatedAt: 200 },
+        { id: 'bcs-new0002', format: 'custom-backdrop-style', version: 1, name: '当前新增CSS', css: '.new{color:green}', before: '', after: '', createdAt: 201, updatedAt: 201 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': 'asset-current', '2': 'asset-current-only' }));
+      await seed('douyin_effects_db', 'effects', 'id', false, [
+        { id: 'effect-sentinel', name: 'EFFECT_UNTOUCHED', template: 'color:#fff;' }
+      ]);
+      await seed('douyin_assets_db', 'assets', 'id', false, [
+        { id: 'asset-sentinel', type: 'sticker', name: 'ASSET_UNTOUCHED', data: 'synthetic' }
+      ]);
+      await seed('douyin_cover_projects_db', 'projects', 'id', false, [
+        { id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [{ backdropId: 2, customBackdropStyleId: 'bcs-new0002' }] }
+      ]);
+      localStorage.setItem('douyin_autosave_project_id', 'LOCALSTORAGE_UNTOUCHED');
+
+      let protection;
+      const restored = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+        storage: localStorage,
+        expectedBackupId: target.backupId,
+        expectedDescription: target.description,
+        async createProtection() {
+          protection = await archive('恢复前保护点 · 底衬', true);
+          const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+          return { ...protection, verified: verified.valid && verified.headerIntegrity === 'sha256', category: 'backdrops' };
+        }
+      });
+
+      const oldBackdrop = await read('douyin_backdrops_db', 'backdrops', 1);
+      const currentOnlyBackdrop = await read('douyin_backdrops_db', 'backdrops', 2);
+      const oldStyle = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-old0001');
+      const currentOnlyStyle = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-new0002');
+      const visibleBackdrops = await BackdropDB.getAllBackdrops();
+      const referencedArchivedBackdrop = await BackdropDB.getBackdropById(2);
+      const styles = await CustomBackdropStyleDB.getAll();
+      const stageNames = (await indexedDB.databases()).map(db => db.name).filter(name => name.startsWith('__phase0_restore__'));
+
+      const output = {
+        restored: restored.restored,
+        backupIdMatches: restored.backupId === target.backupId,
+        protectionIsVerified: restored.protection.verified,
+        protectionMarked: protection.header.categoryBackup.isProtection,
+        restoredBackdropCount: restored.backdropCount,
+        restoredStyleCount: restored.styleCount,
+        retainedHiddenBackdropCount: restored.retainedHiddenBackdropCount,
+        retainedHiddenStyleCount: restored.retainedHiddenStyleCount,
+        oldBackdropName: oldBackdrop.name,
+        oldBackdropData: oldBackdrop.dataUrl,
+        currentOnlyBackdropArchived: currentOnlyBackdrop.backupArchived,
+        visibleBackdropIds: visibleBackdrops.map(item => item.id),
+        referencedArchivedBackdropName: referencedArchivedBackdrop.name,
+        oldStyleCss: oldStyle.css,
+        currentOnlyStyleArchived: currentOnlyStyle.backupArchived,
+        allStyleIds: styles.map(item => item.id).sort(),
+        map: JSON.parse(localStorage.getItem('douyin_backdrop_asset_map')),
+        unrelatedEffect: (await read('douyin_effects_db', 'effects', 'effect-sentinel')).name,
+        unrelatedAsset: (await read('douyin_assets_db', 'assets', 'asset-sentinel')).name,
+        unrelatedProject: (await read('douyin_cover_projects_db', 'projects', 'project-sentinel')).title,
+        unrelatedSetting: localStorage.getItem('douyin_autosave_project_id'),
+        stageNames,
+        cleanupWarnings: restored.cleanupWarnings
+      };
+
+      const names = ['douyin_backdrops_db','douyin_custom_backdrop_styles_db','douyin_effects_db','douyin_assets_db','douyin_cover_projects_db'];
+      await new Promise(resolve => {
+        let pending = names.length;
+        for (const name of names) {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => { if (--pending === 0) resolve(); };
+        }
+      });
+      return output;
+    });
+
+    assert.equal(result.restored, true);
+    assert.equal(result.backupIdMatches, true);
+    assert.equal(result.protectionIsVerified, true);
+    assert.equal(result.protectionMarked, true);
+    assert.equal(result.restoredBackdropCount, 1);
+    assert.equal(result.restoredStyleCount, 1);
+    assert.equal(result.retainedHiddenBackdropCount, 1);
+    assert.equal(result.retainedHiddenStyleCount, 1);
+    assert.equal(result.oldBackdropName, '原始底衬');
+    assert.equal(result.oldBackdropData, 'data:image/png;base64,OLD');
+    assert.equal(result.currentOnlyBackdropArchived, true);
+    assert.deepEqual(result.visibleBackdropIds, [1]);
+    assert.equal(result.referencedArchivedBackdropName, '当前新增底衬');
+    assert.equal(result.oldStyleCss, '.old{color:red}');
+    assert.equal(result.currentOnlyStyleArchived, true);
+    assert.deepEqual(result.allStyleIds, ['bcs-new0002','bcs-old0001']);
+    assert.deepEqual(result.map, { '1': 'asset-old', '2': 'asset-current-only' });
+    assert.equal(result.unrelatedEffect, 'EFFECT_UNTOUCHED');
+    assert.equal(result.unrelatedAsset, 'ASSET_UNTOUCHED');
+    assert.equal(result.unrelatedProject, 'PROJECT_UNTOUCHED');
+    assert.equal(result.unrelatedSetting, 'LOCALSTORAGE_UNTOUCHED');
+    assert.deepEqual(result.stageNames, []);
+    assert.deepEqual(result.cleanupWarnings, []);
+  });
+});
+
+test('backdrop restore automatically rolls back if mapping write fails', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const makeArchive = async description => {
+        const parts = [];
+        const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description });
+        const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        return { ...meta, file: new File([bytes], 'rollback-backdrops.dycbak', { type: 'application/octet-stream' }) };
+      };
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '目标旧底衬', dataUrl: 'target', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-rollback1', format: 'custom-backdrop-style', version: 1, name: '目标旧CSS', css: '.target{}', before: '', after: '', createdAt: 1, updatedAt: 1 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"target-asset"}');
+      const target = await makeArchive('目标版本');
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '当前底衬', dataUrl: 'current', isMask: false },
+        { id: 2, name: '当前新增底衬', dataUrl: 'current-only', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-rollback1', format: 'custom-backdrop-style', version: 1, name: '当前CSS', css: '.current{}', before: '', after: '', createdAt: 1, updatedAt: 2 },
+        { id: 'bcs-rollback2', format: 'custom-backdrop-style', version: 1, name: '当前新增CSS', css: '.current-only{}', before: '', after: '', createdAt: 2, updatedAt: 2 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"current-asset","2":"current-only-asset"}');
+
+      let failOnce = true;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        setItem(key, value) {
+          if (key === 'douyin_backdrop_asset_map' && failOnce) {
+            failOnce = false;
+            throw new Error('synthetic localStorage quota failure');
+          }
+          localStorage.setItem(key, value);
+        },
+        removeItem(key) { localStorage.removeItem(key); }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+          storage,
+          expectedBackupId: target.backupId,
+          expectedDescription: target.description,
+          async createProtection() {
+            const protection = await makeArchive('恢复前保护点 · 底衬');
+            const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+            return { ...protection, verified: verified.valid, category: 'backdrops' };
+          }
+        });
+      } catch (error) { message = error.message; }
+
+      const row1 = await read('douyin_backdrops_db', 'backdrops', 1);
+      const row2 = await read('douyin_backdrops_db', 'backdrops', 2);
+      const style1 = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-rollback1');
+      const style2 = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-rollback2');
+      const stageNames = (await indexedDB.databases()).map(db => db.name).filter(name => name.startsWith('__phase0_restore__'));
+      const output = {
+        message,
+        row1: row1.name,
+        row1Data: row1.dataUrl,
+        row1Archived: row1.backupArchived === true,
+        row2: row2.name,
+        row2Archived: row2.backupArchived === true,
+        style1: style1.name,
+        style1Css: style1.css,
+        style1Archived: style1.backupArchived === true,
+        style2: style2.name,
+        style2Archived: style2.backupArchived === true,
+        map: localStorage.getItem('douyin_backdrop_asset_map'),
+        stageNames
+      };
+      await new Promise(resolve => {
+        let pending = 2;
+        for (const name of ['douyin_backdrops_db','douyin_custom_backdrop_styles_db']) {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => { if (--pending === 0) resolve(); };
+        }
+      });
+      return output;
+    });
+    assert.match(result.message, /已自动回滚到恢复前状态/);
+    assert.equal(result.row1, '当前底衬');
+    assert.equal(result.row1Data, 'current');
+    assert.equal(result.row1Archived, false);
+    assert.equal(result.row2, '当前新增底衬');
+    assert.equal(result.row2Archived, false);
+    assert.equal(result.style1, '当前CSS');
+    assert.equal(result.style1Css, '.current{}');
+    assert.equal(result.style1Archived, false);
+    assert.equal(result.style2, '当前新增CSS');
+    assert.equal(result.style2Archived, false);
+    assert.equal(result.map, '{"1":"current-asset","2":"current-only-asset"}');
+    assert.deepEqual(result.stageNames, []);
+  });
+});
