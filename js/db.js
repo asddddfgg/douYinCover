@@ -42,7 +42,7 @@ const BackdropDB = (function () {
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
-            req.onsuccess = () => resolve(req.result || []);
+            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived));
             req.onerror = (e) => reject(e);
         });
     }
@@ -80,6 +80,7 @@ const BackdropDB = (function () {
             if (existing) {
                 existing.dataUrl = dataUrl;
                 existing.isMask = !!isMask;                            // ⭐ 覆盖时更新 isMask
+                existing.backupArchived = false;
                 existing.createdAt = existing.createdAt || Date.now();
                 const putReq = store.put(existing);
                 putReq.onsuccess = () => resolve(existing.id);
