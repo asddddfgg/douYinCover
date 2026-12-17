@@ -725,6 +725,29 @@
     }
 
     const settingsAtStart = readStylePackSettings(storage);
+    const dependencyReferences = stylePackSchema
+      ? await scanStylePackReferences(stylePackSchema)
+      : [];
+    const dependencyDatabaseSpec = {
+      name: STYLE_PACK_DEPENDENCY_DB,
+      version: 1,
+      stores: [
+        {
+          name: STYLE_PACK_DEPENDENCY_MANIFEST_STORE,
+          count: 1,
+          keyPath: 'id',
+          autoIncrement: false,
+          indexes: []
+        },
+        {
+          name: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+          count: dependencyReferences.length,
+          keyPath: 'key',
+          autoIncrement: false,
+          indexes: []
+        }
+      ]
+    };
     const databases = [
       stylePackSchema ? sourceDatabaseSpec(stylePackSchema) : {
         name: STYLE_PACK_DB,
@@ -747,7 +770,8 @@
           autoIncrement: false,
           indexes: []
         }]
-      }
+      },
+      dependencyDatabaseSpec
     ];
     const header = {
       format: 'douyin-backdrop-archive',
@@ -776,15 +800,20 @@
         settingsKeys: STYLE_PACK_SETTINGS_KEYS.slice(),
         restoreMode: 'merge-preserve-current-only',
         dependencies: {
-          effects: 'references-only; effect definitions are not modified',
-          backdrops: 'references-only; backdrop databases are not modified'
+          version: 1,
+          mode: 'closed-manifest-with-detached-payloads',
+          databaseName: STYLE_PACK_DEPENDENCY_DB,
+          manifestStoreName: STYLE_PACK_DEPENDENCY_MANIFEST_STORE,
+          recordsStoreName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+          dependencyCount: dependencyReferences.length
         }
       }
     };
     const writer = BackdropPhase0ArchiveFrames.createWriter(writable, header);
     const total = {
       records: 0,
-      expected: (stylePackSchema ? stylePackSchema.count : 0) + settingsAtStart.length
+      expected: (stylePackSchema ? stylePackSchema.count : 0) +
+        settingsAtStart.length + dependencyReferences.length + 1
     };
     const endCounts = [];
     try {
@@ -815,6 +844,20 @@
         databaseName: STYLE_PACK_SETTINGS_DB,
         storeName: STYLE_PACK_SETTINGS_STORE,
         count: settingsAtStart.length
+      });
+
+      const dependencyResult = await writeStylePackDependencyRecords(
+        writer, stylePackSchema, dependencyReferences, total, options.onProgress
+      );
+      endCounts.push({
+        databaseName: STYLE_PACK_DEPENDENCY_DB,
+        storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+        count: dependencyResult.dependencyCount
+      });
+      endCounts.push({
+        databaseName: STYLE_PACK_DEPENDENCY_DB,
+        storeName: STYLE_PACK_DEPENDENCY_MANIFEST_STORE,
+        count: 1
       });
 
       const namesAtEnd = await existingDatabaseNames();
