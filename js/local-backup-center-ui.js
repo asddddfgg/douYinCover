@@ -569,7 +569,7 @@
         try {
           const file = await handle.getFile();
           const meta = JSON.parse(await file.text());
-          if (!meta || meta.version !== 1 || !['effects', 'backdrops'].includes(meta.category) ||
+          if (!meta || meta.version !== 1 || !['effects', 'backdrops', 'style_packs'].includes(meta.category) ||
               typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
               !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
               !Number.isFinite(Date.parse(meta.createdAt)) || typeof meta.description !== 'string' ||
@@ -595,15 +595,16 @@
     // Recover an archive whose write completed but whose sidecar was interrupted.
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind !== 'file' || !name.endsWith('.dycbak') ||
-          (!name.includes('-effects-') && !name.includes('-backdrops-')) || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
+          (!name.includes('-effects-') && !name.includes('-backdrops-') && !name.includes('-style-packs-')) || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
       try {
         const file = await handle.getFile();
         const verified = await BackdropPhase0ArchiveRestore.verify(file);
         const archiveMeta = verified.header?.categoryBackup;
         if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
-            !['effects', 'backdrops'].includes(archiveMeta?.category) ||
+            !['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
             (archiveMeta.category === 'effects' && !name.includes('-effects-')) ||
             (archiveMeta.category === 'backdrops' && !name.includes('-backdrops-')) ||
+            (archiveMeta.category === 'style_packs' && !name.includes('-style-packs-')) ||
             typeof archiveMeta.backupId !== 'string' ||
             typeof archiveMeta.createdAt !== 'string' || typeof archiveMeta.description !== 'string') continue;
         const meta = {
