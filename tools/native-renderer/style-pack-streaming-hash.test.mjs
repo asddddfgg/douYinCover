@@ -106,10 +106,14 @@ test('unsupported values, cycles, accessors, excessive depth and byte limits fai
       const cyclic = {}; cyclic.self = cyclic;
       const accessor = {};
       Object.defineProperty(accessor, 'secret', { enumerable: true, get() { return 'x'; } });
+      const arrayAccessor = [];
+      Object.defineProperty(arrayAccessor, '0', { enumerable: true, get() { return 'x'; } });
+      arrayAccessor.length = 1;
       return {
         undefinedValue: await capture(() => StylePackStreamingHash.hashRecord({ value: undefined })),
         cycle: await capture(() => StylePackStreamingHash.hashRecord(cyclic)),
         accessor: await capture(() => StylePackStreamingHash.hashRecord(accessor)),
+        arrayAccessor: await capture(() => StylePackStreamingHash.hashRecord(arrayAccessor)),
         date: await capture(() => StylePackStreamingHash.hashRecord(new Date(0))),
         depth: await capture(() => StylePackStreamingHash.hashRecord({ a: { b: 1 } }, { maxDepth: 1 })),
         bytes: await capture(() => StylePackStreamingHash.hashRecord('123456789', { maxBytes: 4 }))
@@ -118,6 +122,7 @@ test('unsupported values, cycles, accessors, excessive depth and byte limits fai
     assert.match(result.undefinedValue, /不支持的值类型/);
     assert.match(result.cycle, /循环引用/);
     assert.match(result.accessor, /getter\/setter/);
+    assert.match(result.arrayAccessor, /getter\/setter/);
     assert.match(result.date, /普通对象/);
     assert.match(result.depth, /嵌套深度/);
     assert.match(result.bytes, /字节上限/);
