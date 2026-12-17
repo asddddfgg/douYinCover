@@ -1473,8 +1473,9 @@ test('dependency rollback preserves matching records when journal ownership is p
       globalThis.EffectsDB = { async getAllEffects() { return [record]; } };
       const expectedHash = await StylePackStreamingHash.hashRecord(record);
       let pendingError = '';
+      let pendingRollback = null;
       try {
-        await StylePackDependencyRestore.rollbackWrites([{
+        pendingRollback = await StylePackDependencyRestore.rollbackWrites([{
           type: 'effect', id: record.id, expectedHash, state: 'pending'
         }]);
       } catch (error) { pendingError = error.message; }
@@ -1505,12 +1506,16 @@ test('dependency rollback preserves matching records when journal ownership is p
       await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
       return {
         pendingError,
+        pendingRollbackSucceeded: pendingRollback?.rolledBack === true,
+        preservedPendingIds: pendingRollback?.preserved || [],
         preservedAfterPending: afterPending?.template === record.template,
         notWrittenRolledBack: notWritten.rolledBack === true,
         preservedAfterNotWritten: afterNotWritten?.template === record.template
       };
     });
-    assert.match(result.pendingError, /提交状态不明确/);
+    assert.equal(result.pendingError, '');
+    assert.equal(result.pendingRollbackSucceeded, true);
+    assert.deepEqual(result.preservedPendingIds, ['effect/effect-rollback-ambiguous-owner']);
     assert.equal(result.preservedAfterPending, true);
     assert.equal(result.notWrittenRolledBack, true);
     assert.equal(result.preservedAfterNotWritten, true);
