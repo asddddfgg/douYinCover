@@ -187,35 +187,38 @@
   }
 
   async function createEffectsBackup(directory, description, isProtection = false) {
-    const backupId = crypto.randomUUID();
-    const createdAt = new Date().toISOString();
-    const fileName = localTimestamp() + '-effects-' + backupId + '.dycbak';
+    const fileToken = crypto.randomUUID();
+    const fileName = localTimestamp() + '-effects-' + fileToken + '.dycbak';
     const metaName = fileName + '.meta.json';
-    let archiveCreated = false;
     try {
+      try {
+        await directory.getFileHandle(fileName);
+        throw new Error('检测到同名备份文件，拒绝覆盖。请重新点击备份。');
+      } catch (error) {
+        if (error && error.name !== 'NotFoundError') throw error;
+      }
       const fileHandle = await directory.getFileHandle(fileName, { create: true });
       const writable = await fileHandle.createWritable();
       const written = await LocalBackupCenterCore.exportEffectsTo(writable, {
         storage: localStorage,
         description
       });
-      archiveCreated = true;
-      if (written.backupId !== backupId || written.category !== 'effects' || written.written !== true) {
+      if (written.category !== 'effects' || written.written !== true) {
         throw new Error('特效备份写入结果与本次任务不一致。');
       }
       const file = await fileHandle.getFile();
       const verified = await BackdropPhase0ArchiveRestore.verify(file);
       if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
           verified.header.categoryBackup?.category !== 'effects' ||
-          verified.header.categoryBackup?.backupId !== backupId) {
+          verified.header.categoryBackup?.backupId !== written.backupId) {
         throw new Error('备份文件写入后完整性验证失败。');
       }
       const meta = {
         version: 1,
         category: 'effects',
-        backupId,
-        createdAt,
-        description: String(description || '').trim().slice(0, 500),
+        backupId: written.backupId,
+        createdAt: written.createdAt,
+        description: written.description,
         fileName,
         byteLength: file.size,
         recordCount: verified.recordCount,
