@@ -254,6 +254,15 @@
   const BACKDROP_SETTINGS_DB = '__local_backup_center_backdrop_settings__';
   const BACKDROP_SETTINGS_STORE = 'settings';
   const BACKDROP_SETTINGS_KEYS = Object.freeze(['douyin_backdrop_asset_map']);
+  const STYLE_PACK_DB = 'douyin_style_packs_db';
+  const STYLE_PACK_STORE = 'packs';
+  const STYLE_PACK_SETTINGS_DB = '__local_backup_center_style_pack_settings__';
+  const STYLE_PACK_SETTINGS_STORE = 'settings';
+  const STYLE_PACK_SETTINGS_KEYS = Object.freeze([
+    'douyin_style_pack_categories_v1',
+    'douyin_style_pack_evolve_settings_v1',
+    'douyin_style_pack_policy_baseline_v1'
+  ]);
   const SEGMENTED_RECORD_BYTES = 64 * 1024 * 1024;
   const RECORD_SEGMENT_BYTES = 256 * 1024;
   const RESTORE_WORKING_SET_BYTES = 256 * 1024 * 1024;
@@ -274,6 +283,22 @@
     }
   }
 
+  function readStylePackSettings(storage) {
+    return STYLE_PACK_SETTINGS_KEYS.map(key => {
+      const value = storage.getItem(key);
+      return { key, present: value !== null, value };
+    });
+  }
+
+  function validateStylePackSchema(schema) {
+    const expectedIndexes = [{ name: 'createdAt', keyPath: 'createdAt', unique: false, multiEntry: false }];
+    if (!schema || schema.databaseName !== STYLE_PACK_DB || schema.storeName !== STYLE_PACK_STORE ||
+        schema.databaseVersion !== 1 || schema.keyPath !== 'id' || schema.autoIncrement !== false ||
+        stable(schema.indexes) !== stable(expectedIndexes)) {
+      fail('样式包数据结构与当前备份契约不一致，已停止备份。');
+    }
+  }
+
   function readBackdropSettings(storage) {
     return BACKDROP_SETTINGS_KEYS.map(key => {
       const value = storage.getItem(key);
@@ -281,7 +306,7 @@
     });
   }
 
-  async function writeSegmentedStore(writer, databaseName, storeName, schema, total, onProgress) {
+  async function writeSegmentedStore(writer, databaseName, storeName, schema, total, onProgress, categoryName) {
     const builder = BackdropPhase0ChunkBuilder.create({
       databaseName,
       storeName,
@@ -312,7 +337,7 @@
           for await (const chunk of builder.pushStream(row.key, stream)) await writer.writeChunk(chunk);
           actual++;
           total.records++;
-          if (onProgress) onProgress({ category: 'backdrops', databaseName, storeName, records: total.records, expected: total.expected });
+          if (onProgress) onProgress({ category: categoryName || 'backdrops', databaseName, storeName, records: total.records, expected: total.expected });
         }
         afterKey = batch.nextAfterKey;
         if (!batch.hasMore) break;
@@ -465,10 +490,161 @@
     }
   }
 
+
+  async function exportStylePacksTo(writable, options = {}) {
+    assertDependencies();
+    if (!writable || typeof writable.write !== 'function' ||
+        typeof writable.close !== 'function' || typeof writable.abort !== 'function') {
+      throw new TypeError('需要支持write/close/abort的本机文件写入流。');
+    }
+    const storage = options.storage || localStorage;
+    const description = String(options.description || '').trim().slice(0, 500);
+    const createdAt = new Date().toISOString();
+    const backupId = crypto.randomUUID();
+    const names = await existingDatabaseNames();
+    const hasStylePackDb = names.has(STYLE_PACK_DB);
+    const stylePackSchema = hasStylePackDb
+      ? await BackdropPhase0CursorReader.inspectStore(STYLE_PACK_DB, STYLE_PACK_STORE)
+      : null;
+    if (stylePackSchema) validateStylePackSchema(stylePackSchema);
+
+    const settingsAtStart = readStylePackSettings(storage);
+    const databases = [
+      stylePackSchema ? sourceDatabaseSpec(stylePackSchema) : {
+        name: STYLE_PACK_DB,
+        version: 1,
+        stores: [{
+          name: STYLE_PACK_STORE,
+          count: 0,
+          keyPath: 'id',
+          autoIncrement: false,
+          indexes: [{ name: 'createdAt', keyPath: 'createdAt', unique: false, multiEntry: false }]
+        }]
+      },
+      {
+        name: STYLE_PACK_SETTINGS_DB,
+        version: 1,
+        stores: [{
+          name: STYLE_PACK_SETTINGS_STORE,
+          count: settingsAtStart.length,
+          keyPath: 'key',
+          autoIncrement: false,
+          indexes: []
+        }]
+      }
+    ];
+    const header = {
+      format: 'douyin-backdrop-archive',
+      formatVersion: 3,
+      encodingVersion: 1,
+      exporterVersion: 'local-backup-center-1',
+      createdAt,
+      consistency: 'operational-freeze-non-atomic-cross-database',
+      limits: {
+        chunkTargetBytes: CHUNK_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES,
+        oversizeSingleRecord: true,
+        segmentedRecordMaxBytes: SEGMENTED_RECORD_BYTES,
+        recordSegmentBytes: RECORD_SEGMENT_BYTES,
+        recordSegmentVersion: 1,
+        restoreWorkingSetBytes: RESTORE_WORKING_SET_BYTES
+      },
+      databases,
+      categoryBackup: {
+        version: 1,
+        category: 'style_packs',
+        backupId,
+        createdAt,
+        description,
+        isProtection: Boolean(options.isProtection),
+        settingsKeys: STYLE_PACK_SETTINGS_KEYS.slice(),
+        restoreMode: 'merge-preserve-current-only',
+        dependencies: {
+          effects: 'references-only; effect definitions are not modified',
+          backdrops: 'references-only; backdrop databases are not modified'
+        }
+      }
+    };
+    const writer = BackdropPhase0ArchiveFrames.createWriter(writable, header);
+    const total = {
+      records: 0,
+      expected: (stylePackSchema ? stylePackSchema.count : 0) + settingsAtStart.length
+    };
+    const endCounts = [];
+    try {
+      await writer.start();
+      const packCount = await writeSegmentedStore(
+        writer, STYLE_PACK_DB, STYLE_PACK_STORE, stylePackSchema, total, options.onProgress, 'style_packs'
+      );
+      endCounts.push({ databaseName: STYLE_PACK_DB, storeName: STYLE_PACK_STORE, count: packCount });
+
+      const settingsBuilder = BackdropPhase0ChunkBuilder.create({
+        databaseName: STYLE_PACK_SETTINGS_DB,
+        storeName: STYLE_PACK_SETTINGS_STORE,
+        maxChunkBytes: CHUNK_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES,
+        firstSequence: writer.getState().sequence,
+        previousChain: writer.getState().finalChain
+      });
+      for (const setting of settingsAtStart) {
+        const encoded = await BackdropPhase0RecordCodec.encodeRecord(setting, setting.key, {
+          maxRecordBytes: MAX_RECORD_BYTES
+        });
+        for (const chunk of await settingsBuilder.push(setting.key, encoded)) await writer.writeChunk(chunk);
+        total.records++;
+      }
+      const settingsChunk = await settingsBuilder.finish();
+      if (settingsChunk) await writer.writeChunk(settingsChunk);
+      endCounts.push({
+        databaseName: STYLE_PACK_SETTINGS_DB,
+        storeName: STYLE_PACK_SETTINGS_STORE,
+        count: settingsAtStart.length
+      });
+
+      const namesAtEnd = await existingDatabaseNames();
+      if (namesAtEnd.has(STYLE_PACK_DB) !== Boolean(stylePackSchema)) {
+        fail('样式包数据库在备份期间被创建或删除。');
+      }
+      if (stylePackSchema) {
+        const ended = await BackdropPhase0CursorReader.inspectStore(STYLE_PACK_DB, STYLE_PACK_STORE);
+        validateStylePackSchema(ended);
+        if (ended.count !== stylePackSchema.count || stable(ended.indexes) !== stable(stylePackSchema.indexes)) {
+          fail('样式包数据库结构或记录数在备份期间发生变化。');
+        }
+      }
+      const settingsAtEnd = readStylePackSettings(storage);
+      if (stable(settingsAtEnd) !== stable(settingsAtStart)) fail('样式包分类或配置在备份期间发生变化，拒绝完成备份。');
+      if (total.records !== total.expected) fail('样式包备份记录总数与盘点值不一致。');
+
+      const state = writer.getState();
+      const result = await writer.finish({
+        complete: true,
+        chunkCount: state.chunkCount,
+        totalRecords: state.totalRecords,
+        finalChain: state.finalChain,
+        endCounts
+      });
+      return Object.freeze({
+        written: true,
+        category: 'style_packs',
+        backupId,
+        createdAt,
+        description,
+        recordCount: result.totalRecords,
+        chunkCount: result.chunkCount,
+        header
+      });
+    } catch (error) {
+      try { await writer.abort(error); } catch (_) {}
+      throw error;
+    }
+  }
+
   globalThis.LocalBackupCenterCore = Object.freeze({
     exportEffectsTo,
     exportBackdropsTo,
-    categories: Object.freeze(['effects', 'backdrops']),
+    exportStylePacksTo,
+    categories: Object.freeze(['effects', 'backdrops', 'style_packs']),
     effectSettingKeys: EFFECT_SETTING_KEYS
   });
 })();
