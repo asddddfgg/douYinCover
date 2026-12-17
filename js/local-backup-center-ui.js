@@ -1,0 +1,462 @@
+/* Local Backup Center UI — currently exposes the verified effects category. */
+(() => {
+  'use strict';
+
+  const PREFS_DB = 'douyin_local_backup_center_prefs_db';
+  const PREFS_STORE = 'prefs';
+  const DIRECTORY_KEY = 'backupDirectory';
+  const state = { directory: null, history: [], busy: false, lastProtection: null };
+
+  const el = (tag, attrs = {}, value = '') => {
+    const node = document.createElement(tag);
+    for (const [key, item] of Object.entries(attrs)) {
+      if (key === 'style') node.style.cssText = item;
+      else if (key.startsWith('on') && typeof item === 'function') node.addEventListener(key.slice(2), item);
+      else if (key === 'className') node.className = item;
+      else node.setAttribute(key, String(item));
+    }
+    if (value !== '') node.textContent = value;
+    return node;
+  };
+
+  const button = (label, action, primary = false) => {
+    const node = el('button', {
+      type: 'button',
+      style: 'padding:8px 12px;border:1px solid #64748b;border-radius:7px;background:' +
+        (primary ? '#1d4ed8;color:#fff' : '#fff;color:#172033') +
+        ';cursor:pointer;font-size:13px;'
+    }, label);
+    node.addEventListener('click', action);
+    return node;
+  };
+
+  const panel = el('section', {
+    role: 'dialog',
+    'aria-modal': 'true',
+    'aria-label': '本地备份中心',
+    style: 'display:none;position:fixed;z-index:2147483001;inset:0;background:#f8fafc;color:#172033;padding:18px;overflow:auto;font:14px/1.5 system-ui,sans-serif;'
+  });
+  const card = el('div', {
+    style: 'max-width:900px;margin:0 auto;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:18px;box-shadow:0 18px 60px #0003;'
+  });
+  const heading = el('h2', { style: 'margin:0 0 6px;font-size:21px;' }, '本地备份中心');
+  const intro = el('p', {
+    style: 'margin:0 0 14px;padding:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;'
+  }, '完全手动备份，不会自动备份，也不会上传云端。每次备份单独保存，不覆盖历史版本。');
+  const folderLine = el('p', { style: 'margin:8px 0;color:#475569;' }, '尚未选择本机备份文件夹。');
+  const status = el('p', {
+    role: 'status',
+    style: 'white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;color:#334155;'
+  }, '请选择本机备份文件夹，然后即可备份特效。');
+  const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;' });
+  const chooseFolderButton = button('选择备份文件夹', chooseFolder, true);
+  const refreshButton = button('刷新历史记录', refreshHistory);
+  const closeButton = button('关闭', () => { panel.style.display = 'none'; });
+  actions.append(chooseFolderButton, refreshButton, closeButton);
+
+  const categoryTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '主要备份');
+  const category = el('div', {
+    style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
+  });
+  category.append(
+    el('strong', {}, '特效'),
+    el('p', { style: 'margin:4px 0 8px;color:#475569;' },
+      '包含自定义特效定义，以及隐藏、置顶、排序和分类偏好；不包含作品、底衬、贴纸或样式包。')
+  );
+  const noteLabel = el('label', { style: 'display:block;font-weight:600;margin:12px 0 5px;' }, '备份说明（可选）');
+  const note = el('textarea', {
+    rows: '3',
+    maxlength: '500',
+    placeholder: '例如：新增20款金色描边特效，调整文字发光效果',
+    style: 'display:block;width:100%;box-sizing:border-box;border:1px solid #94a3b8;border-radius:7px;padding:9px;font:14px/1.5 system-ui,sans-serif;'
+  });
+  const backupButton = button('立即备份特效', backupEffects, true);
+  const backupActions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 18px;' });
+  backupActions.append(backupButton);
+
+  const laterTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '后续接入');
+  const later = el('p', {
+    style: 'margin:0;padding:10px;background:#f1f5f9;border-radius:8px;color:#475569;'
+  }, '底衬、样式包和其他本地数据会按类别逐项接入；在各自通过测试前，不显示可误操作的备份/恢复按钮。');
+
+  const historyTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '历史版本');
+  const history = el('div', { style: 'display:grid;gap:8px;' });
+  card.append(heading, intro, folderLine, actions, categoryTitle, category, noteLabel, note,
+    backupActions, laterTitle, later, historyTitle, history, status);
+  panel.append(card);
+
+  const launcher = button('本地备份中心', () => { panel.style.display = 'block'; });
+  launcher.style.cssText += 'position:fixed;right:16px;bottom:62px;z-index:2147483000;box-shadow:0 3px 12px #0003;';
+
+  function openPrefsDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(PREFS_DB, 1);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(PREFS_STORE)) {
+          request.result.createObjectStore(PREFS_STORE, { keyPath: 'id' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('无法打开备份中心设置区。'));
+      request.onblocked = () => reject(new Error('备份中心设置区被其他页面阻塞。'));
+    });
+  }
+
+  async function saveDirectoryHandle(handle) {
+    const db = await openPrefsDb();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(PREFS_STORE, 'readwrite');
+        tx.objectStore(PREFS_STORE).put({ id: DIRECTORY_KEY, handle, name: handle.name });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('保存备份文件夹授权失败。'));
+        tx.onabort = () => reject(tx.error || new Error('保存备份文件夹授权事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function loadDirectoryHandle() {
+    const db = await openPrefsDb();
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(PREFS_STORE, 'readonly');
+        const request = tx.objectStore(PREFS_STORE).get(DIRECTORY_KEY);
+        request.onsuccess = () => resolve(request.result?.handle || null);
+        request.onerror = () => reject(request.error || new Error('读取备份文件夹授权失败。'));
+      });
+    } finally { db.close(); }
+  }
+
+  async function requestDirectoryPermission(handle) {
+    if (!handle || handle.kind !== 'directory' || typeof handle.requestPermission !== 'function') {
+      throw new Error('备份文件夹授权不可用，请重新选择本机文件夹。');
+    }
+    const permissionRequest = handle.requestPermission({ mode: 'readwrite' });
+    const permission = await permissionRequest;
+    if (permission !== 'granted') throw new Error('没有获得备份文件夹读写权限。');
+    return handle;
+  }
+
+  async function chooseFolder() {
+    if (state.busy) return;
+    if (typeof window.showDirectoryPicker !== 'function') {
+      status.textContent = '当前浏览器不支持本机文件夹访问。请使用最新版Chrome或Edge；不会退回云端或整包Blob下载。';
+      return;
+    }
+    let picker;
+    try {
+      // Must be invoked synchronously from this button click.
+      picker = window.showDirectoryPicker({ mode: 'readwrite' });
+    } catch (error) {
+      status.textContent = '无法打开文件夹选择器：' + error.message;
+      return;
+    }
+    try {
+      const handle = await picker;
+      const permissionRequest = handle.requestPermission({ mode: 'readwrite' });
+      const permission = await permissionRequest;
+      if (permission !== 'granted') throw new Error('没有获得文件夹读写权限。');
+      await saveDirectoryHandle(handle);
+      state.directory = handle;
+      folderLine.textContent = '备份位置：' + handle.name;
+      status.textContent = '备份文件夹已保存。历史版本将保存在这个本机文件夹中。';
+      await refreshHistoryWithPermission(handle);
+    } catch (error) {
+      if (error && error.name === 'AbortError') {
+        status.textContent = '已取消选择文件夹，没有写入任何文件。';
+      } else status.textContent = '选择文件夹失败：' + error.message;
+    }
+  }
+
+  function localTimestamp(date = new Date()) {
+    const pad = value => String(value).padStart(2, '0');
+    return date.getFullYear() + pad(date.getMonth() + 1) + pad(date.getDate()) + '-' +
+      pad(date.getHours()) + pad(date.getMinutes()) + pad(date.getSeconds());
+  }
+
+  async function writeJsonFile(directory, name, value) {
+    const handle = await directory.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(JSON.stringify(value, null, 2));
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(error); } catch (_) {}
+      throw error;
+    }
+  }
+
+  async function createEffectsBackup(directory, description, isProtection = false) {
+    const backupId = crypto.randomUUID();
+    const createdAt = new Date().toISOString();
+    const fileName = localTimestamp() + '-effects-' + backupId + '.dycbak';
+    const metaName = fileName + '.meta.json';
+    let archiveCreated = false;
+    try {
+      const fileHandle = await directory.getFileHandle(fileName, { create: true });
+      const writable = await fileHandle.createWritable();
+      const written = await LocalBackupCenterCore.exportEffectsTo(writable, {
+        storage: localStorage,
+        description
+      });
+      archiveCreated = true;
+      if (written.backupId !== backupId || written.category !== 'effects' || written.written !== true) {
+        throw new Error('特效备份写入结果与本次任务不一致。');
+      }
+      const file = await fileHandle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
+          verified.header.categoryBackup?.category !== 'effects' ||
+          verified.header.categoryBackup?.backupId !== backupId) {
+        throw new Error('备份文件写入后完整性验证失败。');
+      }
+      const meta = {
+        version: 1,
+        category: 'effects',
+        backupId,
+        createdAt,
+        description: String(description || '').trim().slice(0, 500),
+        fileName,
+        byteLength: file.size,
+        recordCount: verified.recordCount,
+        chunkCount: verified.chunkCount,
+        verified: true,
+        verifiedAt: new Date().toISOString(),
+        isProtection: Boolean(isProtection)
+      };
+      await writeJsonFile(directory, metaName, meta);
+      return meta;
+    } catch (error) {
+      if (archiveCreated) {
+        try { await directory.removeEntry(fileName); } catch (_) {}
+      } else {
+        try { await directory.removeEntry(fileName); } catch (_) {}
+      }
+      try { await directory.removeEntry(metaName); } catch (_) {}
+      throw error;
+    }
+  }
+
+  async function backupEffects() {
+    if (state.busy) return;
+    if (!state.directory) {
+      status.textContent = '请先点击“选择备份文件夹”。';
+      return;
+    }
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      status.textContent = '正在备份特效……请暂时不要在其他设计器窗口修改特效。';
+      const meta = await createEffectsBackup(directory, note.value, false);
+      note.value = '';
+      status.textContent = '特效备份成功并通过完整性验证。
+时间：' + new Date(meta.createdAt).toLocaleString() +
+        '
+记录：' + meta.recordCount + '条
+说明：' + (meta.description || '（未填写）');
+      await refreshHistoryWithPermission(directory, true);
+    } catch (error) {
+      status.textContent = '特效备份失败：' + error.message + '
+没有把失败文件登记为有效备份。';
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+
+  function setButtons() {
+    chooseFolderButton.disabled = state.busy;
+    refreshButton.disabled = state.busy;
+    backupButton.disabled = state.busy || !state.directory;
+  }
+
+  async function refreshHistory() {
+    if (state.busy) return;
+    if (!state.directory) {
+      status.textContent = '请先选择本机备份文件夹。';
+      return;
+    }
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    try {
+      const directory = await permissionRequest;
+      await refreshHistoryWithPermission(directory, true);
+    } catch (error) {
+      status.textContent = '读取历史记录失败：' + error.message;
+    }
+  }
+
+  async function refreshHistoryWithPermission(directory, alreadyAuthorized = false) {
+    if (!alreadyAuthorized) await requestDirectoryPermission(directory);
+    const items = [];
+    for await (const [name, handle] of directory.entries()) {
+      if (!name.endsWith('.dycbak.meta.json') || handle.kind !== 'file') continue;
+      try {
+        const file = await handle.getFile();
+        const meta = JSON.parse(await file.text());
+        if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
+            typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
+            !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
+            typeof meta.description !== 'string' || name !== meta.fileName + '.meta.json') continue;
+        let exists = false;
+        let size = 0;
+        try {
+          const archiveHandle = await directory.getFileHandle(meta.fileName);
+          const archiveFile = await archiveHandle.getFile();
+          exists = archiveFile.size > 0;
+          size = archiveFile.size;
+        } catch (_) {}
+        items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+      } catch (_) {
+        // Ignore malformed sidecars; never interpret them as a recoverable backup.
+      }
+    }
+    items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    state.history = items;
+    renderHistory();
+    folderLine.textContent = '备份位置：' + directory.name + ' · 历史版本：' + items.length + '份';
+    status.textContent = '历史记录已刷新。恢复前仍会重新完整校验归档文件。';
+  }
+
+  function renderHistory() {
+    history.replaceChildren();
+    if (!state.history.length) {
+      history.appendChild(el('p', { style: 'color:#64748b;margin:0;' }, '这个文件夹中还没有特效备份记录。'));
+      return;
+    }
+    for (const meta of state.history) {
+      const row = el('div', {
+        style: 'border:1px solid #cbd5e1;border-radius:9px;padding:11px;display:grid;gap:6px;'
+      });
+      const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · 恢复保护点' : ' · 特效'));
+      const description = el('div', { style: 'color:#334155;overflow-wrap:anywhere;' },
+        meta.description || '（未填写备份说明）');
+      const details = el('div', { style: 'font-size:12px;color:#64748b;' },
+        (meta.recordCount || 0) + '条记录 · ' + (meta.exists ? '备份文件存在，恢复时完整校验' : '备份文件缺失或为空'));
+      const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
+      const verifyButton = button('验证', () => verifyHistoryItem(meta));
+      const restoreButton = button(meta.isProtection ? '撤销恢复' : '恢复', () => restoreHistoryItem(meta), true);
+      const deleteButton = button('删除备份', () => deleteHistoryItem(meta));
+      restoreButton.disabled = !meta.exists;
+      verifyButton.disabled = !meta.exists;
+      rowActions.append(verifyButton, restoreButton, deleteButton);
+      row.append(title, description, details, rowActions);
+      history.appendChild(row);
+    }
+  }
+
+  async function verifyHistoryItem(meta) {
+    if (state.busy || !state.directory) return;
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      const fileHandle = await directory.getFileHandle(meta.fileName);
+      const file = await fileHandle.getFile();
+      const result = await BackdropPhase0ArchiveRestore.verify(file);
+      if (!result.valid || result.headerIntegrity !== 'sha256' ||
+          result.header.categoryBackup?.category !== 'effects' ||
+          result.header.categoryBackup?.backupId !== meta.backupId) {
+        throw new Error('归档内容与历史索引不一致或完整性验证失败。');
+      }
+      const next = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
+      await writeJsonFile(directory, meta.metaFileName, next);
+      status.textContent = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
+      await refreshHistoryWithPermission(directory, true);
+    } catch (error) {
+      status.textContent = '备份验证失败：' + error.message;
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+
+  async function restoreHistoryItem(meta) {
+    if (state.busy || !state.directory || !meta.exists) return;
+    if (!window.confirm('确定恢复这份特效备份吗？
+
+同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。')) return;
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      const fileHandle = await directory.getFileHandle(meta.fileName);
+      const file = await fileHandle.getFile();
+      status.textContent = '正在验证备份并创建恢复前保护点……';
+      const restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+        storage: localStorage,
+        createProtection: async () => {
+          const protection = await createEffectsBackup(directory, '恢复前保护点 · 特效', true);
+          state.lastProtection = protection;
+          return { ...protection, verified: true, category: 'effects' };
+        }
+      });
+      status.textContent = '特效恢复成功。
+恢复版本：' + meta.fileName +
+        '
+恢复特效：' + restored.restoredEffectCount + '款' +
+        '
+当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' +
+        '
+恢复前保护点：' + restored.protection.fileName +
+        '
+如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
+      await refreshHistoryWithPermission(directory, true);
+    } catch (error) {
+      status.textContent = '特效恢复未完成：' + error.message;
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+
+  async function deleteHistoryItem(meta) {
+    if (state.busy || !state.directory) return;
+    if (!window.confirm('永久删除这份本机特效备份文件？
+不会删除当前特效库，也不会影响其他备份。')) return;
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      try { await directory.removeEntry(meta.fileName); } catch (error) {
+        if (error.name !== 'NotFoundError') throw error;
+      }
+      try { await directory.removeEntry(meta.metaFileName); } catch (error) {
+        if (error.name !== 'NotFoundError') throw error;
+      }
+      status.textContent = '所选备份文件已删除；当前特效数据未修改。';
+      await refreshHistoryWithPermission(directory, true);
+    } catch (error) {
+      status.textContent = '删除备份失败：' + error.message;
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+
+  async function mount() {
+    document.body.append(launcher, panel);
+    try {
+      const handle = await loadDirectoryHandle();
+      if (handle && handle.kind === 'directory' && typeof handle.requestPermission === 'function') {
+        state.directory = handle;
+        folderLine.textContent = '已保存备份位置：' + handle.name + '（点击刷新历史时检查授权）';
+      } else if (handle) {
+        folderLine.textContent = '原备份文件夹授权需要重新选择；历史备份文件不会因此被删除。';
+      }
+    } catch (error) {
+      folderLine.textContent = '尚未读取备份文件夹设置：' + error.message;
+    }
+    setButtons();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', mount, { once: true });
+  } else {
+    mount();
+  }
+})();
