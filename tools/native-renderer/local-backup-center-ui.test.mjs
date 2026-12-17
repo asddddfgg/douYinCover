@@ -135,13 +135,22 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
   const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-pending-lock-'));
   const html = path.join(root, 'fixture.html');
   const browser = await chromium.launch({ headless: true });
+  const step = async (name, action) => {
+    let timer;
+    try {
+      return await Promise.race([
+        action,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('pending UI step timed out: ' + name)), 5000); })
+      ]);
+    } finally { clearTimeout(timer); }
+  };
   try {
-    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center pending lock</title>');
+    await step('write fixture', writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center pending lock</title>'));
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
     page.setDefaultNavigationTimeout(5000);
-    await page.goto(pathToFileURL(html).href);
-    await page.evaluate(() => {
+    await step('navigate', page.goto(pathToFileURL(html).href));
+    await step('seed synthetic files and journal', page.evaluate(() => {
       const target = {
         version: 1, category: 'style_packs', backupId: 'synthetic-style-pack-target',
         createdAt: '2026-12-17T00:00:00.000Z', description: '普通历史版本',
@@ -196,30 +205,26 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
       window.LocalBackupCenterStylePacksRestore = {
         async restoreStylePacksFrom() { window.__restoreCalls++; }
       };
-    });
-    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
-    await page.getByRole('button', { name: '本地备份中心' }).click();
+    }));
+    await step('load UI script', page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') }));
+    await step('open panel', page.getByRole('button', { name: '本地备份中心' }).click());
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
-    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByRole('button', { name: '样式包' }).click();
+    await step('choose backup folder', panel.getByRole('button', { name: '选择备份文件夹' }).click());
+    await step('select style-pack category', panel.getByRole('button', { name: '样式包' }).click());
     const targetRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '普通历史版本' }).last();
     const protectionRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '恢复前保护点' }).last();
-    await panel.getByText('普通历史版本').waitFor({ timeout: 5000 }).catch(async () => {
-      throw new Error('普通历史记录未加载；当前界面：' + await panel.innerText());
-    });
-    await panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }).catch(async () => {
-      throw new Error('匹配的保护点按钮未显示；当前界面：' + await panel.innerText());
-    });
+    await step('wait for history row', panel.getByText('普通历史版本').waitFor({ timeout: 5000 }));
+    await step('wait for matching protection button', panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }));
     assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
     assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
     assert.equal(await protectionRow.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
     assert.equal(await protectionRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
-    await protectionRow.getByRole('button', { name: '恢复保护点' }).click();
-    const result = await page.evaluate(() => ({
+    await step('click matching protection button', protectionRow.getByRole('button', { name: '恢复保护点' }).click());
+    const result = await step('read confirmation result', page.evaluate(() => ({
       confirmMessage: window.__confirmMessage,
       restoreCalls: window.__restoreCalls
-    }));
+    })));
     assert.match(result.confirmMessage, /上次样式包恢复中断/);
     assert.equal(result.restoreCalls, 0, '取消保护点确认不得启动恢复');
   } finally {
