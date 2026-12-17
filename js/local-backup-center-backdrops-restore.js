@@ -503,7 +503,8 @@
 
     const isJournalRecovery = options.isJournalRecovery === true &&
       pendingJournal && pendingJournal.protectionBackupId === headerMeta.backupId &&
-      pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName);
+      pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName) &&
+      pendingJournal.protectionDescription === headerMeta.description && headerMeta.isProtection === true;
     if (options.isJournalRecovery && !isJournalRecovery) {
       fail('所选文件不是上次未完成恢复对应的保护版本。');
     }
