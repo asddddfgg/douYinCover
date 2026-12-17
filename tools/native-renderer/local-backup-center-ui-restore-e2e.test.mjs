@@ -22,6 +22,7 @@ const MODULE_SCRIPTS = [
   'style-pack-local-dependency-resolver.js',
   'style-pack-dependency-restore.js',
   'local-backup-center.js',
+  'local-backup-center-effects-restore.js',
   'local-backup-center-style-packs-restore.js'
 ];
 
@@ -114,11 +115,13 @@ const HARNESS = String.raw`
       this.name = name;
       this._files = new Map(Object.entries(files || {}).map(([key, value]) => [key, value instanceof Uint8Array ? value.slice() : enc.encode(value)]));
       this._closedWrites = [];
+      this._entriesCalls = 0;
       this._permission = 'granted';
       this._removeCalls = [];
     }
     async requestPermission() { return this._permission; }
     async *entries() {
+      this._entriesCalls++;
       for (const name of Array.from(this._files.keys()).sort()) yield [name, new FakeFileHandle(this, name)];
     }
     async getFileHandle(name, options = {}) {
@@ -150,6 +153,39 @@ const HARNESS = String.raw`
     const verified = await BackdropPhase0ArchiveRestore.verify(file);
     return { bytes, fileName, written, verified };
   };
+  const makeEffectsArchive = async (description, rows, settings, isProtection = false) => {
+    await putRows('douyin_effects_db', 'effects', rows, { keyPath: 'id' }, true);
+    for (const [key, value] of Object.entries(settings || {})) localStorage.setItem(key, value);
+    const parts = [];
+    const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+    const written = await LocalBackupCenterCore.exportEffectsTo(sink, {
+      storage: localStorage, description, isProtection
+    });
+    const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+    const fileName = '20261217-100000-effects-' + written.backupId + '.dycbak';
+    const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    if (!verified.valid || verified.headerIntegrity !== 'sha256') throw new Error('synthetic effects archive did not verify');
+    return { bytes, fileName, written, verified };
+  };
+  const effectsArchiveMeta = (archive, isProtection = false) => ({
+    version: 1,
+    category: 'effects',
+    backupId: archive.written.backupId,
+    createdAt: archive.written.createdAt,
+    description: archive.written.description,
+    fileName: archive.fileName,
+    byteLength: archive.bytes.byteLength,
+    recordCount: archive.verified.recordCount,
+    chunkCount: archive.verified.chunkCount,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    isProtection
+  });
+
   const archiveMeta = (archive, isProtection = false) => ({
     version: 1,
     category: 'style_packs',
@@ -261,6 +297,113 @@ async function openPanelAndChooseFolder(page) {
   await panel.getByText('目标样式包版本').waitFor();
   await panel.getByRole('button', { name: '样式包' }).click();
   return panel;
+}
+
+
+async function openPanelAndChooseCategory(page, categoryName, description) {
+  await page.getByRole('button', { name: '本地备份中心' }).click();
+  const panel = page.getByRole('dialog', { name: '本地备份中心' });
+  await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+  await panel.getByText(description, { exact: true }).waitFor();
+  await panel.getByRole('button', { name: categoryName }).click();
+  return panel;
+}
+
+async function seedEffectsSyntheticState(page) {
+  await page.evaluate(async () => {
+    const H = window.__lb;
+    const targetRows = [
+      { id: 'effect-existing', name: '现有特效', template: 'color:#111111;', params: {} },
+      { id: 'effect-backup-only', name: '备份中的特效', template: 'color:#222222;', params: {} }
+    ];
+    const targetSettings = {
+      douyin_effects_states_v3: JSON.stringify({
+        'effect-existing': { hidden: false, pinned: true },
+        'builtin-a': { hidden: false, pinned: true }
+      }),
+      douyin_effects_pinned_order_text: JSON.stringify(['effect-existing', 'builtin-a']),
+      douyin_effect_no_stroke: '1'
+    };
+    const archive = await H.makeEffectsArchive('目标版本特效', targetRows, targetSettings, false);
+    const meta = H.effectsArchiveMeta(archive, false);
+    await H.putRows('douyin_effects_db', 'effects', [
+      { id: 'effect-existing', name: '现有特效新版', template: 'color:#ff0000;', params: {} },
+      { id: 'effect-current-only', name: '后来新增特效', template: 'color:#00ff00;', params: {} }
+    ], { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_effects_states_v3', JSON.stringify({
+      'effect-existing': { hidden: false, pinned: false },
+      'effect-current-only': { hidden: false, pinned: true },
+      'builtin-a': { hidden: true, pinned: false }
+    }));
+    localStorage.setItem('douyin_effects_pinned_order_text', JSON.stringify(['effect-current-only', 'builtin-a']));
+    localStorage.setItem('douyin_effect_no_stroke', '0');
+    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
+    await H.putRows('douyin_backdrops_db', 'backdrops', [
+      { id: 9, name: 'BACKDROP_UNTOUCHED', dataUrl: 'synthetic' }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_assets_db', 'assets', [
+      { id: 'sticker-sentinel', type: 'sticker', name: 'ASSET_UNTOUCHED', data: 'synthetic' }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_cover_projects_db', 'projects', [
+      { id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [{ effectId: 'effect-existing' }] }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_style_packs_db', 'packs', [
+      { id: 'style-sentinel', name: 'STYLE_UNTOUCHED' }
+    ], { keyPath: 'id' });
+    window.getAllEffectsMaster = () => [
+      { id: 'builtin-a', isCustom: false },
+      { id: 'effect-existing', isCustom: true },
+      { id: 'effect-current-only', isCustom: true }
+    ];
+    window.__dir = new H.FakeDirectoryHandle('Synthetic effects backup folder', {});
+    H.seedDirWithArchive(window.__dir, archive, meta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  });
+}
+
+async function collectEffectsUiState(page) {
+  return page.evaluate(async () => {
+    const H = window.__lb;
+    const rows = await H.readAll('douyin_effects_db', 'effects');
+    const byId = Object.fromEntries(rows.map(row => [row.id, row]));
+    const states = JSON.parse(localStorage.getItem('douyin_effects_states_v3'));
+    const order = JSON.parse(localStorage.getItem('douyin_effects_pinned_order_text'));
+    const { names, metas } = H.readDirMeta(window.__dir);
+    const protection = metas.find(item => item.isProtection);
+    let protectionVerify = null;
+    if (protection) {
+      const file = await (await window.__dir.getFileHandle(protection.fileName)).getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protection.backupId
+      };
+    }
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      confirms: window.__confirmMessages,
+      rows: byId,
+      states,
+      order,
+      noStroke: localStorage.getItem('douyin_effect_no_stroke'),
+      unrelated: localStorage.getItem('douyin_autosave_project_id'),
+      backdrop: (await H.readAll('douyin_backdrops_db', 'backdrops'))[0]?.name,
+      asset: (await H.readAll('douyin_assets_db', 'assets'))[0]?.name,
+      project: (await H.readAll('douyin_cover_projects_db', 'projects'))[0]?.title,
+      style: (await H.readAll('douyin_style_packs_db', 'packs'))[0]?.name,
+      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+      names,
+      metas,
+      protection,
+      protectionVerify,
+      entriesCalls: window.__dir._entriesCalls
+    };
+  });
 }
 
 async function waitForRestoreStatus(page, pattern) {
@@ -703,5 +846,107 @@ test('interrupted restore before live writes leaves no journal or partial state 
     assert.equal(retried.journal, null);
     assert.equal(retried.metas.filter(item => item.isProtection).length, 1);
     assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+
+test('effects restore succeeds through real UI clicks, preserves unrelated categories and exposes a verified protection point', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedEffectsSyntheticState(page);
+    const panel = await openPanelAndChooseCategory(page, '特效', '目标版本特效');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复成功');
+    const state = await collectEffectsUiState(page);
+
+    assert.match(state.status, /特效恢复成功/);
+    assert.match(state.status, /恢复特效：2款/);
+    assert.match(state.status, /当前新增特效：1款（已隐藏保留）/);
+    assert.equal(state.confirms.length, 1);
+    assert.match(state.confirms[0], /同ID特效会恢复到备份时的定义/);
+    assert.equal(state.rows['effect-existing'].template, 'color:#111111;');
+    assert.equal(state.rows['effect-backup-only'].name, '备份中的特效');
+    assert.equal(state.rows['effect-current-only'].hidden, true);
+    assert.deepEqual(state.states['effect-current-only'], { hidden: true, deleted: false, pinned: false });
+    assert.deepEqual(state.states['builtin-a'], { hidden: false, pinned: true });
+    assert.deepEqual(state.order, ['effect-existing', 'builtin-a']);
+    assert.equal(state.noStroke, '1');
+    assert.equal(state.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(state.backdrop, 'BACKDROP_UNTOUCHED');
+    assert.equal(state.asset, 'ASSET_UNTOUCHED');
+    assert.equal(state.project, 'PROJECT_UNTOUCHED');
+    assert.equal(state.style, 'STYLE_UNTOUCHED');
+    assert.equal(state.journal, null);
+    assert.equal(state.protection.category, 'effects');
+    assert.equal(state.protection.description, '恢复前保护点 · 特效');
+    assert.equal(state.protection.isProtection, true);
+    assert.equal(state.protectionVerify.valid, true);
+    assert.equal(state.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(state.protectionVerify.category, 'effects');
+    assert.equal(state.protectionVerify.isProtection, true);
+    assert.equal(state.protectionVerify.backupIdMatches, true);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+  });
+});
+
+test('effects restore permission denial performs no restore and can be retried after permission is granted', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedEffectsSyntheticState(page);
+    const panel = await openPanelAndChooseCategory(page, '特效', '目标版本特效');
+    const before = await collectEffectsUiState(page);
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复未完成');
+    const denied = await collectEffectsUiState(page);
+    assert.match(denied.status, /没有获得备份文件夹读写权限/);
+    assert.equal(denied.entriesCalls, before.entriesCalls, 'permission denial must not trigger a directory rescan');
+    assert.equal(denied.rows['effect-existing'].template, 'color:#ff0000;');
+    assert.equal(denied.rows['effect-current-only'].hidden, undefined);
+    assert.equal(denied.noStroke, '0');
+    assert.equal(denied.protection, undefined);
+
+    await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复成功');
+    const retried = await collectEffectsUiState(page);
+    assert.equal(retried.rows['effect-existing'].template, 'color:#111111;');
+    assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+test('effects restore failure rolls back through the UI and keeps its protection point visible', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedEffectsSyntheticState(page);
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      let failed = false;
+      Storage.prototype.setItem = function(key, value) {
+        if (!failed && key === 'douyin_effect_no_stroke') {
+          failed = true;
+          window.__effectsWriteFailureInjected = true;
+          throw new Error('synthetic effects setting write failure');
+        }
+        return original.call(this, key, value);
+      };
+    });
+    const panel = await openPanelAndChooseCategory(page, '特效', '目标版本特效');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复未完成');
+    const state = await collectEffectsUiState(page);
+    assert.match(state.status, /synthetic effects setting write failure/);
+    assert.equal(state.rows['effect-existing'].template, 'color:#ff0000;');
+    assert.equal(state.rows['effect-current-only'].template, 'color:#00ff00;');
+    assert.equal(state.noStroke, '0');
+    assert.deepEqual(state.states['effect-current-only'], { hidden: false, pinned: true });
+    assert.equal(state.journal, null);
+    assert.equal(state.protection.category, 'effects');
+    assert.equal(state.protectionVerify.valid, true);
+    assert.equal(state.protectionVerify.isProtection, true);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(/特效恢复成功/.test(state.status), false);
   });
 });
