@@ -687,13 +687,20 @@ test('restores missing and conflicting style-pack dependencies across all custom
         id: 'bgImage-original', type: 'bgImage', name: '原始背景图',
         data: originalPng, tags: ['bgImage'], source: 'user', colorable: false, createdAt: 100
       };
-      await seed('douyin_style_packs_db', 'packs', [{
-        id: 'pack-dependency-closure', name: '四类依赖测试包',
-        effects: [{ id: 'effect-one', params: { intensity: 0.4 } }],
-        backdrop: { type: 'custom', customId: 9, customStyleId: 'bcs-12345678', opacity: 1 },
-        background: { type: 'image', customImageId: 17 },
-        createdAt: 1, updatedAt: 1
-      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await seed('douyin_style_packs_db', 'packs', [
+        {
+          id: 'pack-dependency-closure', name: '图片依赖测试包',
+          effects: [{ id: 'effect-one', params: { intensity: 0.4 } }],
+          backdrop: { type: 'custom', customId: 9, opacity: 1 },
+          background: { type: 'image', customImageId: 17 },
+          createdAt: 1, updatedAt: 1
+        },
+        {
+          id: 'pack-css-closure', name: 'CSS底衬依赖测试包',
+          effects: [], backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678', opacity: 1 },
+          background: null, createdAt: 2, updatedAt: 2
+        }
+      ], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
       await seed('douyin_effects_db', 'effects', [originalEffect]);
       await seed('douyin_backdrops_db', 'backdrops', [originalBackdrop], { autoIncrement: true });
       await seed('douyin_custom_backdrop_styles_db', 'styles', [originalCss]);
@@ -744,11 +751,12 @@ test('restores missing and conflicting style-pack dependencies across all custom
       });
 
       const pack = await read('douyin_style_packs_db', 'packs', 'pack-dependency-closure');
+      const cssPack = await read('douyin_style_packs_db', 'packs', 'pack-css-closure');
       const effect = await read('douyin_effects_db', 'effects', pack.effects[0].id);
       const oldEffect = await read('douyin_effects_db', 'effects', 'effect-one');
       const backdrop = await read('douyin_backdrops_db', 'backdrops', pack.backdrop.customId);
       const oldBackdrop = await read('douyin_backdrops_db', 'backdrops', 9);
-      const css = await read('douyin_custom_backdrop_styles_db', 'styles', pack.backdrop.customStyleId);
+      const css = await read('douyin_custom_backdrop_styles_db', 'styles', cssPack.backdrop.customStyleId);
       const oldCss = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-12345678');
       const asset = await read('douyin_assets_db', 'assets', pack.background.customImageId);
       const oldAsset = await read('douyin_assets_db', 'assets', 'bgImage-original');
