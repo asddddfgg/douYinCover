@@ -213,7 +213,7 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await step('select style-pack category', panel.getByRole('button', { name: '样式包' }).click());
     await step('wait for history row', panel.getByText('普通历史版本').waitFor({ timeout: 5000 }));
     await step('wait for matching protection button', panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }));
-    assert.equal(await panel.getByRole('button', { name: '恢复' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     const deleteButtons = panel.getByRole('button', { name: '删除备份' });
     assert.equal(await deleteButtons.count(), 2);
     assert.equal(await deleteButtons.nth(0).isDisabled(), true);
