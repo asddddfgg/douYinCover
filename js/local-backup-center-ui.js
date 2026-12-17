@@ -556,8 +556,8 @@
     const isEffects = meta.category === 'effects';
     const categoryLabel = isEffects ? '特效' : '底衬';
     const confirmMessage = isEffects
-      ? '确定恢复这份特效备份吗？\\n\\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。'
-      : '确定恢复这份底衬备份吗？\\n\\n底衬图片、形状遮罩和CSS材质会恢复到备份时的版本。当前版本新增的底衬资源会隐藏保留，不直接删除；已有作品引用继续可用。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。';
+      ? '确定恢复这份特效备份吗？\n\n同ID特效会恢复到备份时的定义，可能改变作品中使用这些特效的显示。当前版本中新增的特效会隐藏保留，不直接删除。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。'
+      : '确定恢复这份底衬备份吗？\n\n底衬图片、形状遮罩和CSS材质会恢复到备份时的版本。当前版本新增的底衬资源会隐藏保留，不直接删除；已有作品引用继续可用。其他类别和作品记录不会被覆盖。恢复前会自动生成并验证保护版本。';
     if (!window.confirm(confirmMessage)) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
@@ -593,15 +593,15 @@
       }
       let successMessage;
       if (isEffects) {
-        successMessage = '特效恢复成功。\\n恢复版本：' + meta.fileName + '\\n恢复特效：' + restored.restoredEffectCount + '款' +
-          '\\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' +
-          '\\n恢复前保护点：' + restored.protection.fileName + '\\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
+        successMessage = '特效恢复成功。\n恢复版本：' + meta.fileName + '\n恢复特效：' + restored.restoredEffectCount + '款' +
+          '\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' +
+          '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
       } else {
-        successMessage = '底衬恢复成功。\\n图片/遮罩：' + restored.backdropCount + '项，CSS材质：' + restored.styleCount + '项' +
-          '\\n当前新增资源：' + restored.retainedHiddenBackdropCount + '项底衬、' + restored.retainedHiddenStyleCount + '项CSS材质（已隐藏保留）' +
-          '\\n恢复前保护点：' + restored.protection.fileName + '\\n如需撤销，可在历史版本中选择刚生成的“底衬恢复保护点”。';
-        if (restored.cleanupWarnings?.length) successMessage += '\\n提示：有隔离暂存库未自动清理，请在阶段0隔离数据库管理中核对。';
-        if (restored.uiWarning) successMessage += '\\n数据已恢复，但界面刷新提示：' + restored.uiWarning;
+        successMessage = '底衬恢复成功。\n图片/遮罩：' + restored.backdropCount + '项，CSS材质：' + restored.styleCount + '项' +
+          '\n当前新增资源：' + restored.retainedHiddenBackdropCount + '项底衬、' + restored.retainedHiddenStyleCount + '项CSS材质（已隐藏保留）' +
+          '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“底衬恢复保护点”。';
+        if (restored.cleanupWarnings?.length) successMessage += '\n提示：有隔离暂存库未自动清理，请在阶段0隔离数据库管理中核对。';
+        if (restored.uiWarning) successMessage += '\n数据已恢复，但界面刷新提示：' + restored.uiWarning;
       }
       await refreshHistoryWithPermission(directory, true);
       status.textContent = successMessage;
@@ -614,7 +614,7 @@
   }
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
-    if (!window.confirm('永久删除这份本机特效备份文件？\n不会删除当前特效库，也不会影响其他备份。')) return;
+    if (!window.confirm('永久删除这份本机备份文件？\n不会删除当前项目数据，也不会影响其他备份。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
