@@ -425,14 +425,16 @@
     return true;
   }
 
-  async function applyPlan(stage, plan) {
+  async function applyPlan(stage, plan, options = {}) {
     const written = [];
+    const onWriteState = typeof options.onWriteState === 'function' ? options.onWriteState : null;
     for (const item of plan.writes) {
       const record = await readStagePayload(stage, item.payloadKey);
       const targetRecord = { ...record, id: item.id };
       if (await hashApi()(targetRecord) !== item.expectedHash) fail('依赖载荷在计划与写入之间发生变化：' + item.payloadKey);
       const descriptor = DB[item.type];
       const db = await openWritable(descriptor);
+      let transactionCommitted = false;
       try {
         await new Promise((resolve, reject) => {
           const tx = db.transaction(descriptor.store, 'readwrite');
@@ -441,7 +443,17 @@
           tx.onerror = () => reject(tx.error || new Error('写入依赖失败：' + item.type + '/' + String(item.id)));
           tx.onabort = () => reject(tx.error || new Error('依赖写入事务中止：' + item.type + '/' + String(item.id)));
         });
+        transactionCommitted = true;
+      } catch (error) {
+        // The add transaction did not commit. Persist this fact before proceeding to rollback.
+        if (onWriteState) await onWriteState(item, 'not-written');
+        throw error;
       } finally { db.close(); }
+      if (transactionCommitted && onWriteState) {
+        // A crash before this acknowledgement leaves the journal in "pending" state.
+        // Recovery must then preserve any matching live record rather than guess ownership.
+        await onWriteState(item, 'committed');
+      }
       const verify = await readRecord(descriptor.name, descriptor.store, item.id);
       if (!verify || await hashApi()(verify) !== item.expectedHash) fail('依赖写入后回读校验失败：' + item.type + '/' + String(item.id));
       written.push({ type: item.type, id: item.id, expectedHash: item.expectedHash });
@@ -484,8 +496,12 @@
           const request = store.get(item.id);
           request.onsuccess = () => {
             const current = request.result;
-            if (!current) return;
+            if (!current || item.state === 'not-written') return;
             try {
+              if (item.state !== 'committed') {
+                failures.push('依赖写入提交状态不明确，拒绝自动删除：' + item.type + '/' + String(item.id));
+                return;
+              }
               // Hash and conditional delete run inside the same readwrite transaction.
               // No other tab can replace this primary key between the check and delete.
               if (digest(current) !== item.expectedHash) {
