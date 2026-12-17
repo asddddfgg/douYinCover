@@ -36,6 +36,7 @@ jobs:
           node --check js/local-backup-center.js
           node --check js/local-backup-center-effects-restore.js
           node --check js/local-backup-center-ui.js
+          node --check js/local-backup-center-backdrops-restore.js
           node --check js/backdrop-phase0-cursor-reader.js
           node --check js/backdrop-phase0-record-codec.js
           node --check js/backdrop-phase0-chunk-builder.js
