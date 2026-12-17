@@ -557,7 +557,7 @@
               ? VisualRegistry.getPreset(ref.id) : null;
             if (!preset || preset.custom !== false) fail('归档内置特效当前不存在或身份已变化：' + key);
           } else if (ref.type === 'embeddedImage') {
-            const localPath = ref.id.replace(/^packs\\[\\d+\\]/, 'packs[0]');
+            const localPath = ref.id.replace(/^packs\[\d+\]/, 'packs[0]');
             const resolved = await resolver.resolve({
               type: ref.type, id: localPath, paths: [localPath]
             });
