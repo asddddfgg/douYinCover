@@ -520,23 +520,20 @@ test('refuses style-pack restore before live writes when a referenced custom eff
       const liveManifest = await StylePackDependencyClosure.createManifest([livePack], liveResolver.resolve);
 
       let protection;
-      let error = '';
-      try {
-        await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
-          storage: localStorage,
-          createProtection: async () => {
-            protection = await makeArchive('恢复前保护点', true);
-            return {
-              file: protection.file,
-              backupId: protection.backupId,
-              fileName: 'protection.dycbak',
-              description: protection.description,
-              verified: true,
-              category: 'style_packs'
-            };
-          }
-        });
-      } catch (caught) { error = caught.message; }
+      const restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
+        storage: localStorage,
+        createProtection: async () => {
+          protection = await makeArchive('恢复前保护点', true);
+          return {
+            file: protection.file,
+            backupId: protection.backupId,
+            fileName: 'protection.dycbak',
+            description: protection.description,
+            verified: true,
+            category: 'style_packs'
+          };
+        }
+      });
 
       const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('douyin_style_packs_db');
@@ -556,21 +553,25 @@ test('refuses style-pack restore before live writes when a referenced custom eff
         request.onerror = () => reject(request.error);
       });
       db.close();
+      const effects = await EffectsDB.getAllEffects();
+      const originalEffect = effects.find(item => item.id === 'effect-one');
+      const restoredEffect = effects.find(item => item.id === targetLive?.effects?.[0]?.id);
       const pending = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
       return {
-        rejected: Boolean(error),
-        error,
-        liveDependencyHash: liveManifest.dependencies[0]?.contentHash,
+        restored: restored.restored,
+        dependencyIdRemapped: targetLive?.effects?.[0]?.id !== 'effect-one',
+        targetEffectTemplate: restoredEffect?.template,
+        originalEffectTemplate: originalEffect?.template,
         currentPackPreserved: current?.id === 'pack-current',
-        targetPackNotApplied: targetLive?.name === '带自定义特效的备份包' && targetLive?.effects?.[0]?.id === 'effect-one',
         noJournalWritten: pending === null
       };
     });
 
-    if (!result.rejected) assert.fail('依赖冲突未阻止恢复：' + JSON.stringify(result));
-    assert.match(result.error, /当前本地依赖与备份时的依赖内容不一致或已缺失/);
+    assert.equal(result.restored, true);
+    assert.equal(result.dependencyIdRemapped, true);
+    assert.equal(result.targetEffectTemplate, '.original{}');
+    assert.equal(result.originalEffectTemplate, '.changed{}');
     assert.equal(result.currentPackPreserved, true);
-    assert.equal(result.targetPackNotApplied, true);
     assert.equal(result.noJournalWritten, true);
   });
 });
