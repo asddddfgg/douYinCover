@@ -15,6 +15,7 @@
   const BATCH_BYTES = 1024 * 1024;
   const MAX_RECORD_BYTES = 64 * 1024 * 1024;
   const MAX_KEYS = 10000;
+  const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
 
   const fail = message => { throw new Error(message); };
   const stable = value => JSON.stringify(value);
@@ -438,11 +439,54 @@
     return null;
   }
 
+  function readPendingJournal(storage) {
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) return null;
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) { fail('发现无法读取的底衬恢复操作记录；为保护数据，已停止新的恢复操作。'); }
+    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
+        typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
+        !Array.isArray(journal.stageDatabaseNames) ||
+        !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
+      fail('底衬恢复操作记录格式无效；为保护数据，已停止新的恢复操作。');
+    }
+    if (journal.phase === 'completed' || journal.phase === 'rolled-back') {
+      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+      return null;
+    }
+    return journal;
+  }
+
+  function writePendingJournal(storage, journal) {
+    storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+  }
+
+  function clearPendingJournal(storage, journal, finalPhase) {
+    const completed = { ...journal, phase: finalPhase || 'completed', finishedAt: new Date().toISOString() };
+    try {
+      storage.removeItem(JOURNAL_KEY);
+      return null;
+    } catch (error) {
+      try { storage.setItem(JOURNAL_KEY, JSON.stringify(completed)); } catch (_) {}
+      return error.message;
+    }
+  }
+
+  async function cleanupStageNames(names) {
+    const failures = [];
+    for (const name of Array.isArray(names) ? names : []) {
+      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
+      try { await BackdropPhase0Quarantine.deleteOne(name, name); }
+      catch (error) { failures.push(name + '：' + error.message); }
+    }
+    return failures;
+  }
+
   async function restoreBackdropsFrom(file, options = {}) {
     assertDependencies();
     const storage = options.storage || localStorage;
-    if (typeof options.createProtection !== 'function') fail('恢复前必须先创建并验证当前底衬保护备份。');
-
+    const pendingJournal = readPendingJournal(storage);
     const verified = await BackdropPhase0ArchiveRestore.verify(file);
     const headerMeta = verified.header && verified.header.categoryBackup;
     if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
@@ -457,15 +501,65 @@
       fail('所选历史记录说明与底衬备份文件不一致，拒绝恢复。');
     }
 
+    const isJournalRecovery = options.isJournalRecovery === true &&
+      pendingJournal && pendingJournal.protectionBackupId === headerMeta.backupId &&
+      pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName);
+    if (options.isJournalRecovery && !isJournalRecovery) {
+      fail('所选文件不是上次未完成恢复对应的保护版本。');
+    }
+    if (pendingJournal && !isJournalRecovery) {
+      fail('发现上次未完成的底衬恢复。请先从历史记录中恢复对应的保护版本。');
+    }
+
+    if (isJournalRecovery) {
+      let recoveryStage = null;
+      try {
+        recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
+          confirm: header => header.categoryBackup?.category === 'backdrops' &&
+            header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
+            header.categoryBackup?.description === headerMeta.description
+        });
+        const applied = await applyStage(recoveryStage, storage);
+        const uiWarning = await refreshBackdropUi();
+        const cleanupWarnings = [
+          ...(await cleanupStage(recoveryStage)),
+          ...(await cleanupStageNames(pendingJournal.stageDatabaseNames))
+        ];
+        const journalWarning = clearPendingJournal(storage, pendingJournal, 'completed');
+        return Object.freeze({
+          restored: true,
+          recovery: true,
+          category: 'backdrops',
+          backupId: headerMeta.backupId,
+          description: headerMeta.description,
+          protection: { fileName: pendingJournal.protectionFileName },
+          ...applied,
+          cleanupWarnings,
+          uiWarning,
+          journalWarning
+        });
+      } catch (error) {
+        const names = recoveryStage && recoveryStage.databases
+          ? recoveryStage.databases.map(item => item.name) : (error.restoreDatabases || []).map(item => item.name);
+        throw new Error('保护版本恢复尚未完成。请不要编辑底衬，可再次选择同一保护版本重试。' +
+          '原因：' + error.message + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
+      }
+    }
+
+    if (typeof options.createProtection !== 'function') {
+      fail('恢复前必须先创建并验证当前底衬保护备份。');
+    }
     const protection = await options.createProtection({ description: '恢复前保护点 · 底衬' });
     if (!protection || protection.verified !== true || protection.category !== 'backdrops' ||
-        !(protection.file instanceof Blob)) {
+        !(protection.file instanceof Blob) || typeof protection.backupId !== 'string' ||
+        typeof protection.fileName !== 'string' || typeof protection.description !== 'string') {
       fail('恢复前底衬保护备份未通过验证，已取消恢复。');
     }
 
     let protectionStage = null;
     let targetStage = null;
     let liveChanged = false;
+    let journal = null;
     try {
       protectionStage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
         confirm: header => header.categoryBackup?.category === 'backdrops' &&
@@ -478,9 +572,27 @@
           header.categoryBackup?.description === headerMeta.description
       });
       await assertLiveMatchesStage(protectionStage, storage);
+      journal = {
+        version: 1,
+        category: 'backdrops',
+        operationId: crypto.randomUUID(),
+        phase: 'applying',
+        targetBackupId: headerMeta.backupId,
+        targetFileName: options.expectedFileName || '',
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: [
+          ...targetStage.databases.map(item => item.name),
+          ...protectionStage.databases.map(item => item.name)
+        ],
+        startedAt: new Date().toISOString()
+      };
+      writePendingJournal(storage, journal);
       liveChanged = true;
       const applied = await applyStage(targetStage, storage);
       const uiWarning = await refreshBackdropUi();
+      const journalWarning = clearPendingJournal(storage, journal, 'completed');
       const cleanupWarnings = [
         ...(await cleanupStage(targetStage)),
         ...(await cleanupStage(protectionStage))
@@ -493,7 +605,8 @@
         protection,
         ...applied,
         cleanupWarnings,
-        uiWarning
+        uiWarning,
+        journalWarning
       });
     } catch (error) {
       let rollbackSucceeded = false;
@@ -503,8 +616,18 @@
           await applyStage(protectionStage, storage);
           rollbackSucceeded = true;
           await refreshBackdropUi();
+          const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
+          if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
         } catch (failure) {
           rollbackError = failure;
+          try {
+            writePendingJournal(storage, {
+              ...journal,
+              phase: 'rollback-required',
+              lastError: failure.message,
+              failedAt: new Date().toISOString()
+            });
+          } catch (_) {}
         }
       }
       if (rollbackSucceeded) {
