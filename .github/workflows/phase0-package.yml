@@ -9,6 +9,8 @@ on:
       - "js/backdrop-phase0-audit.js"
       - "js/local-backup-center.js"
       - "tools/native-renderer/local-backup-effects.test.mjs"
+      - "tools/native-renderer/local-backup-effects-restore.test.mjs"
+      - "js/local-backup-center-effects-restore.js"
       - "本地备份中心开发总纲.md"
       - "js/backdrop-phase0-cursor-reader.js"
       - "js/backdrop-phase0-record-codec.js"
