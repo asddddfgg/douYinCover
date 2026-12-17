@@ -53,7 +53,7 @@ test('rejects MIME spoofing, truncated signatures, malformed Base64 and non-cano
         catch (error) { return error.message; }
       };
       return {
-        spoofed: capture('data:image/png;base64,/9j/'),
+        spoofed: capture('data:image/jpeg;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='),
         truncated: capture('data:image/png;base64,AAAA'),
         invalidGifVersion: capture('data:image/gif;base64,R0lGODhh'),
         invalidCharacter: capture('data:image/png;base64,AA*A'),
@@ -132,18 +132,18 @@ test('rejects active, external, malformed and oversized SVG mask content', async
   });
 });
 
-test('fails closed when the SVG application sanitizer is unavailable', async () => {
+test('fails closed when secure XML parsing is unavailable', async () => {
   await withPage(async page => {
     const message = await page.evaluate(() => {
-      const sanitizer = window._sanitizeSvg;
-      delete window._sanitizeSvg;
+      const parser = window.DOMParser;
+      window.DOMParser = undefined;
       const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
       let result = '';
       try { StylePackImageData.validateSvgMaskDataUrl('data:image/svg+xml;utf8,' + encodeURIComponent(svg)); }
       catch (error) { result = error.message; }
-      window._sanitizeSvg = sanitizer;
+      window.DOMParser = parser;
       return result;
     });
-    assert.match(message, /缺少应用SVG安全白名单校验器/);
+    assert.match(message, /不支持安全SVG解析/);
   });
 });
