@@ -144,7 +144,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
         protectionMarked: restored.protection.header.categoryBackup.isProtection,
         pack1Name: pack1.name,
         pack1Color: pack1.style.color,
-        pack1BackgroundLength: pack1.background.dataUrl.length,
+        pack1BackgroundLength: pack1.background.imageUrl.length,
         pack2Name: pack2.name,
         pack3Name: pack3.name,
         categories: JSON.parse(localStorage.getItem('douyin_style_pack_categories_v1')),
