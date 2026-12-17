@@ -138,17 +138,20 @@
       fail('SVG形状蒙版根节点无效。');
     }
     const allowedTags = new Set([
-      'svg', 'g', 'path', 'image', 'circle', 'ellipse', 'rect',
-      'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc'
+      'svg', 'g', 'defs', 'path', 'image', 'circle', 'ellipse', 'rect',
+      'polygon', 'polyline', 'line', 'lineargradient', 'radialgradient', 'stop', 'text', 'tspan', 'title', 'desc'
     ]);
     const allowedAttrs = new Set([
       'xmlns', 'viewbox', 'preserveaspectratio', 'd', 'fill', 'stroke',
       'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'fill-opacity',
-      'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'cx', 'cy',
-      'r', 'rx', 'ry', 'points', 'transform', 'font-size', 'font-family',
-      'font-weight', 'text-anchor', 'dominant-baseline'
+      'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy',
+      'r', 'rx', 'ry', 'points', 'transform', 'id', 'gradientunits', 'offset',
+      'stop-color', 'stop-opacity', 'font-size', 'font-family', 'font-weight',
+      'text-anchor', 'dominant-baseline'
     ]);
     const stack = [{ node: svg, depth: 0 }];
+    const definedIds = new Set();
+    const referencedIds = [];
     let nodes = 0;
     while (stack.length) {
       const current = stack.pop();
@@ -181,8 +184,17 @@
           if (!allowedAttrs.has(name)) fail('SVG形状蒙版包含不允许的属性：' + name);
           if (name === 'xmlns') {
             if (value !== 'http://www.w3.org/2000/svg') fail('SVG形状蒙版命名空间无效。');
+          } else if (name === 'id') {
+            if (!/^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(value) || definedIds.has(value)) {
+              fail('SVG形状蒙版包含无效或重复的内部ID。');
+            }
+            definedIds.add(value);
           } else if (/url\s*\(|javascript:|https?:\/\/|data:/i.test(value)) {
-            fail('SVG形状蒙版属性值包含外部资源或主动内容。');
+            const internalUrl = /^url\(\s*#([A-Za-z_][A-Za-z0-9_.:-]*)\s*\)$/i.exec(value);
+            if (!internalUrl || (name !== 'fill' && name !== 'stroke')) {
+              fail('SVG形状蒙版属性值包含外部资源或主动内容。');
+            }
+            referencedIds.push(internalUrl[1]);
           }
         }
         if (tag === 'image' && rasterHrefCount !== 1) {
@@ -202,6 +214,9 @@
       }
     }
 
+    for (const id of referencedIds) {
+      if (!definedIds.has(id)) fail('SVG形状蒙版引用了不存在的内部渐变ID：' + id);
+    }
     return Object.freeze({ kind: 'svg-mask', mime: 'image/svg+xml', characterLength: source.length });
   }
 
