@@ -569,6 +569,8 @@
     const indexedArchives = new Set();
     let recoveredOrphans = 0;
     let unreadableSidecars = 0;
+    let incompleteArchives = 0;
+    let invalidArchives = 0;
     for await (const [name, handle] of directory.entries()) {
       if (name.endsWith('.dycbak.meta.json') && handle.kind === 'file') {
         sidecarNames.add(name);
@@ -602,12 +604,20 @@
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind !== 'file' || !name.endsWith('.dycbak') ||
           (!name.includes('-effects-') && !name.includes('-backdrops-') && !name.includes('-style-packs-')) || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
+      let file = null;
       try {
-        const file = await handle.getFile();
+        file = await handle.getFile();
+        if (!file || file.size === 0) {
+          incompleteArchives++;
+          continue;
+        }
         const verified = await BackdropPhase0ArchiveRestore.verify(file);
         const archiveMeta = verified.header?.categoryBackup;
-        if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
-            !['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
+        if (!verified.valid || verified.headerIntegrity !== 'sha256') {
+          invalidArchives++;
+          continue;
+        }
+        if (!['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
             (archiveMeta.category === 'effects' && !name.includes('-effects-')) ||
             (archiveMeta.category === 'backdrops' && !name.includes('-backdrops-')) ||
             (archiveMeta.category === 'style_packs' && !name.includes('-style-packs-')) ||
@@ -633,16 +643,21 @@
         recoveredOrphans++;
         items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
       } catch (_) {
-        unreadableSidecars++;
+        if (file && file.size === 0) incompleteArchives++;
+        else invalidArchives++;
       }
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     state.history = items;
     renderHistory();
     folderLine.textContent = '备份位置：' + directory.name + ' · 历史版本：' + items.length + '份';
+    const scanWarnings = [];
+    if (recoveredOrphans) scanWarnings.push('已自动找回' + recoveredOrphans + '份缺少索引的完整备份。');
+    if (incompleteArchives) scanWarnings.push('有' + incompleteArchives + '个未完成或空归档文件无法验证，未将其当作可恢复备份。');
+    if (invalidArchives) scanWarnings.push('有' + invalidArchives + '个无法验证的归档文件，未将其当作可恢复备份。');
+    if (unreadableSidecars) scanWarnings.push('有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。');
     status.textContent = '历史记录已刷新。恢复前仍会重新完整校验归档文件。' +
-      (recoveredOrphans ? ' 已自动找回' + recoveredOrphans + '份缺少索引的完整备份。' : '') +
-      (unreadableSidecars ? ' 有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。' : '');
+      (scanWarnings.length ? ' ' + scanWarnings.join(' ') : '');
   }
   function renderHistory() {
     history.replaceChildren();

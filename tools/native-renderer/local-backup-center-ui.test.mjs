@@ -594,3 +594,138 @@ test('backup deletion failure status uses a real newline and leaves files and li
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('empty orphan archive is reported as an incomplete archive, not an unreadable index, and is left untouched', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-empty-archive-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center empty archive</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const orphanName = '20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak';
+      class FakeFileHandle {
+        constructor(name, bytes) { this.kind = 'file'; this.name = name; this.bytes = bytes; }
+        async getFile() { return new File([this.bytes], this.name, { type: 'application/octet-stream' }); }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic empty archive folder';
+          this.handles = new Map([[orphanName, new FakeFileHandle(orphanName, new Uint8Array(0))]]);
+          this.removeCalls = [];
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() {
+          for (const [name, handle] of this.handles) yield [name, handle];
+        }
+        async getFileHandle(name) {
+          const handle = this.handles.get(name);
+          if (!handle) throw new DOMException('file not found', 'NotFoundError');
+          return handle;
+        }
+        async removeEntry(name) { this.removeCalls.push(name); this.handles.delete(name); }
+      }
+      window.__emptyArchiveDirectory = new FakeDirectoryHandle();
+      window.__emptyArchiveOrphanName = orphanName;
+      window.showDirectoryPicker = async () => window.__emptyArchiveDirectory;
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent.includes('历史记录已刷新'));
+    const result = await page.evaluate(() => {
+      const status = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const buttons = Array.from(panelNode.querySelectorAll('button')).map(button => button.textContent);
+      return {
+        status: status.textContent,
+        orphanStillExists: window.__emptyArchiveDirectory.handles.has(window.__emptyArchiveOrphanName),
+        orphanSize: window.__emptyArchiveDirectory.handles.get(window.__emptyArchiveOrphanName)?.bytes?.byteLength,
+        removeCalls: window.__emptyArchiveDirectory.removeCalls.slice(),
+        deleteButtonCount: buttons.filter(text => text === '删除备份').length,
+        verifyButtonCount: buttons.filter(text => text === '验证').length,
+        backupButtonDisabled: Array.from(panelNode.querySelectorAll('button')).find(button => button.textContent === '立即备份特效')?.disabled
+      };
+    });
+    assert.match(result.status, /有1个未完成或空归档文件无法验证，未将其当作可恢复备份。/);
+    assert.doesNotMatch(result.status, /索引文件无法读取/);
+    assert.doesNotMatch(result.status, /个无法验证的归档文件/);
+    assert.equal(result.orphanStillExists, true, '空归档不得被自动删除');
+    assert.equal(result.orphanSize, 0);
+    assert.deepEqual(result.removeCalls, []);
+    assert.equal(result.deleteButtonCount, 0, '空归档不得进入可恢复历史');
+    assert.equal(result.verifyButtonCount, 0);
+    assert.equal(result.backupButtonDisabled, false, '存在空归档时后续正常备份仍应可用');
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('corrupted sidecar and orphan archives are counted and reported separately', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-mixed-warnings-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center mixed warnings</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const files = new Map([
+        ['20261217-000002-effects-22222222-2222-4222-8222-222222222222.dycbak', new Uint8Array(0)],
+        ['20261217-000003-effects-33333333-3333-4333-8333-333333333333.dycbak', new TextEncoder().encode('not-a-valid-archive')],
+        ['20261217-000004-effects-44444444-4444-4444-8444-444444444444.dycbak.meta.json', new TextEncoder().encode('{broken json')]
+      ]);
+      class FakeFileHandle {
+        constructor(name, bytes) { this.kind = 'file'; this.name = name; this.bytes = bytes; }
+        async getFile() { return new File([this.bytes], this.name, { type: 'application/octet-stream' }); }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic mixed warnings folder';
+          this.handles = new Map(Array.from(files.entries()).map(([name, bytes]) => [name, new FakeFileHandle(name, bytes)]));
+          this.removeCalls = [];
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() {
+          for (const [name, handle] of this.handles) yield [name, handle];
+        }
+        async getFileHandle(name) {
+          const handle = this.handles.get(name);
+          if (!handle) throw new DOMException('file not found', 'NotFoundError');
+          return handle;
+        }
+        async removeEntry(name) { this.removeCalls.push(name); this.handles.delete(name); }
+      }
+      window.__mixedWarningDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__mixedWarningDirectory;
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent.includes('历史记录已刷新'));
+    const result = await page.evaluate(() => ({
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      fileNames: Array.from(window.__mixedWarningDirectory.handles.keys()).sort(),
+      removeCalls: window.__mixedWarningDirectory.removeCalls.slice()
+    }));
+    assert.match(result.status, /有1个未完成或空归档文件无法验证，未将其当作可恢复备份。/);
+    assert.match(result.status, /有1个无法验证的归档文件，未将其当作可恢复备份。/);
+    assert.match(result.status, /有1个索引文件无法读取，未将其当作可恢复备份。/);
+    assert.doesNotMatch(result.status, /有3个/);
+    assert.equal(result.fileNames.length, 3, '所有异常文件均不得被自动删除');
+    assert.deepEqual(result.removeCalls, []);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

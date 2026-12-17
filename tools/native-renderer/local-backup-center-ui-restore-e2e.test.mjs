@@ -714,7 +714,8 @@ test('interrupted restore before live writes leaves no journal or partial state 
     await reopened.getByRole('button', { name: '样式包' }).click();
     const interrupted = await collectState(page);
     assert.match(refreshStatus, /历史记录已刷新/);
-    assert.match(refreshStatus, /有1个索引文件无法读取/);
+    assert.match(refreshStatus, /有1个未完成或空归档文件无法验证/);
+    assert.doesNotMatch(refreshStatus, /索引文件无法读取/);
     assert.deepEqual(interrupted.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)));
     assert.deepEqual(interrupted.categories, CURRENT_CATEGORIES);
     assert.deepEqual(interrupted.evolve, CURRENT_EVOLVE);
@@ -736,6 +737,60 @@ test('interrupted restore before live writes leaves no journal or partial state 
     assert.equal(retried.journal, null);
     assert.equal(retried.metas.filter(item => item.isProtection).length, 1);
     assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+test('empty orphan archive is reported accurately and does not block a later real effects backup', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    await page.evaluate(() => {
+      window.__dir._files.set('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak', new Uint8Array(0));
+    });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('目标样式包版本').waitFor();
+    const initialStatus = await panel.getByRole('status').innerText();
+    assert.match(initialStatus, /有1个未完成或空归档文件无法验证/);
+    assert.doesNotMatch(initialStatus, /索引文件无法读取/);
+    const before = await page.evaluate(() => ({
+      orphanSize: window.__dir._files.get('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+      deleteCount: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
+    }));
+    assert.equal(before.orphanSize, 0);
+    assert.equal(before.deleteCount, 1, '只有有效目标备份进入历史');
+    await panel.getByRole('button', { name: '特效', exact: true }).click();
+    await panel.locator('textarea').fill('QA05后续正常特效备份');
+    await panel.getByRole('button', { name: '立即备份特效' }).click();
+    await waitForRestoreStatus(page, '特效备份成功');
+    await page.waitForFunction(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const button = Array.from(panelNode.querySelectorAll('button')).find(item => item.textContent === '刷新历史记录');
+      return button && !button.disabled;
+    });
+    const afterBackup = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir);
+      const effectsMetas = meta.metas.filter(item => item.category === 'effects');
+      return {
+        effectsMetaCount: effectsMetas.length,
+        effectsArchiveSize: effectsMetas[0] ? window.__dir._files.get(effectsMetas[0].fileName)?.byteLength : 0,
+        orphanStillExists: window.__dir._files.has('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak'),
+        orphanSize: window.__dir._files.get('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+        removeCalls: window.__dir._removeCalls.slice()
+      };
+    });
+    assert.equal(afterBackup.effectsMetaCount, 1);
+    assert.ok(afterBackup.effectsArchiveSize > 0, '后续正常备份归档必须写入非空内容');
+    assert.equal(afterBackup.orphanStillExists, true, '空归档不得被自动删除');
+    assert.equal(afterBackup.orphanSize, 0);
+    assert.equal(afterBackup.removeCalls.some(name => name.includes('11111111-1111-4111-8111-111111111111')), false);
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent.includes('历史记录已刷新'));
+    const refreshedStatus = await panel.getByRole('status').innerText();
+    assert.match(refreshedStatus, /有1个未完成或空归档文件无法验证/);
+    assert.doesNotMatch(refreshedStatus, /索引文件无法读取/);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 2, '后续正常备份应出现在历史中');
   });
 });
 
