@@ -13,7 +13,9 @@ test('local backup center UI is manual-only and does not create a category backu
   try {
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center ui</title>');
     const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
     await page.goto(pathToFileURL(html).href);
+    console.log('[pending-lock] page ready');
     await page.evaluate(() => { window.showDirectoryPicker = undefined; });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).waitFor();
@@ -101,7 +103,9 @@ test('style-pack restore confirmation explains dependency closure and cancel per
       };
     });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    console.log('[pending-lock] UI script loaded');
     await page.getByRole('button', { name: '本地备份中心' }).click();
+    console.log('[pending-lock] launcher clicked');
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
     await panel.getByRole('button', { name: '恢复' }).waitFor();
@@ -198,15 +202,20 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    console.log('[pending-lock] folder selected');
     await panel.getByRole('button', { name: '样式包' }).click();
+    console.log('[pending-lock] category selected');
     const targetRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '普通历史版本' }).last();
     const protectionRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '恢复前保护点' }).last();
+    console.log('[pending-lock] waiting for history rows');
     await panel.getByText('普通历史版本').waitFor({ timeout: 5000 }).catch(async () => {
       throw new Error('普通历史记录未加载；当前界面：' + await panel.innerText());
     });
+    console.log('[pending-lock] history row visible; waiting for protection button');
     await panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }).catch(async () => {
       throw new Error('匹配的保护点按钮未显示；当前界面：' + await panel.innerText());
     });
+    console.log('[pending-lock] protection button visible');
     assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
     assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
     assert.equal(await protectionRow.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
