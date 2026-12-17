@@ -261,8 +261,9 @@
       status.textContent = '正在备份特效……请暂时不要在其他设计器窗口修改特效。';
       const meta = await createEffectsBackup(directory, note.value, false);
       note.value = '';
-      status.textContent = '特效备份成功并通过完整性验证。\n时间：' + new Date(meta.createdAt).toLocaleString() + '\n记录：' + meta.recordCount + '条\n说明：' + (meta.description || '（未填写）');
+      const successMessage = '特效备份成功并通过完整性验证。\n时间：' + new Date(meta.createdAt).toLocaleString() + '\n记录：' + meta.recordCount + '条\n说明：' + (meta.description || '（未填写）');
       await refreshHistoryWithPermission(directory, true);
+      status.textContent = successMessage;
     } catch (error) {
       status.textContent = '特效备份失败：' + error.message + '\n没有把失败文件登记为有效备份。';
     } finally {
@@ -414,8 +415,9 @@
       }
       const next = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
       await writeJsonFile(directory, meta.metaFileName, next);
-      status.textContent = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
+      const successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       await refreshHistoryWithPermission(directory, true);
+      status.textContent = successMessage;
     } catch (error) {
       status.textContent = '备份验证失败：' + error.message;
     } finally {
@@ -445,8 +447,9 @@
           return { ...protection, verified: true, category: 'effects' };
         }
       });
-      status.textContent = '特效恢复成功。\n恢复版本：' + meta.fileName + '\n恢复特效：' + restored.restoredEffectCount + '款' + '\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' + '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
+      const successMessage = '特效恢复成功。\n恢复版本：' + meta.fileName + '\n恢复特效：' + restored.restoredEffectCount + '款' + '\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' + '\n恢复前保护点：' + restored.protection.fileName + '\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
       await refreshHistoryWithPermission(directory, true);
+      status.textContent = successMessage;
     } catch (error) {
       status.textContent = '特效恢复未完成：' + error.message;
     } finally {
@@ -469,8 +472,8 @@
       try { await directory.removeEntry(meta.metaFileName); } catch (error) {
         if (error.name !== 'NotFoundError') throw error;
       }
-      status.textContent = '所选备份文件已删除；当前特效数据未修改。';
       await refreshHistoryWithPermission(directory, true);
+      status.textContent = '所选备份文件已删除；当前特效数据未修改。';
     } catch (error) {
       status.textContent = '删除备份失败：' + error.message;
     } finally {
