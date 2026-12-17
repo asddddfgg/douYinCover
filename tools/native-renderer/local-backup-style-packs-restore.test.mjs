@@ -1091,6 +1091,7 @@ test('interrupted dependency insertion is removed from its persisted journal dur
         });
         await new Promise((resolve, reject) => {
           const tx = db.transaction('packs', 'readwrite');
+          tx.objectStore('packs').clear();
           tx.objectStore('packs').put(protectionPack);
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error);
