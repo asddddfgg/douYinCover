@@ -24,6 +24,10 @@ async function withPage(run) {
       'style-pack-store.js',
       'style-pack-evolve.js',
       'style-pack-policy.js',
+      'style-pack-image-data.js',
+      'style-pack-streaming-hash.js',
+      'style-pack-dependency-closure.js',
+      'style-pack-local-dependency-resolver.js',
       'local-backup-center.js',
       'local-backup-center-style-packs-restore.js'
     ]) {
@@ -90,7 +94,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
           file: new File([bytes], 'style-pack-synthetic.dycbak', { type: 'application/octet-stream' }) };
       };
       const target = await archive('目标样式包版本', [
-        { id: 'pack-1', version: 1, name: '目标版本风格包', categoryId: 'cat-old', style: { color: '#123456' }, effects: [], backdrop: null, background: { type: 'image', dataUrl: 'data:image/png;base64,' + 'C'.repeat(30 * 1024 * 1024) }, createdAt: 100, updatedAt: 100 },
+        { id: 'pack-1', version: 1, name: '目标版本风格包', categoryId: 'cat-old', style: { color: '#123456' }, effects: [], backdrop: null, background: { type: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgoA' + 'AAAA'.repeat(10 * 1024 * 1024) }, createdAt: 100, updatedAt: 100 },
         { id: 'pack-3', version: 1, name: '目标新增风格包', categoryId: 'cat-old', style: { color: '#654321' }, effects: [], backdrop: null, background: null, createdAt: 101, updatedAt: 101 }
       ], [
         { id: 'uncategorized', name: '未分类', builtin: true },
