@@ -1127,7 +1127,8 @@ test('interrupted dependency insertion is removed from its persisted journal dur
         dependencyWrites: [{
           type: 'effect',
           id: effect.id,
-          expectedHash
+          expectedHash,
+          state: 'committed'
         }],
         startedAt: new Date().toISOString()
       }));
@@ -1203,7 +1204,8 @@ test('dependency rollback succeeds when only the application cache refresh fails
         rollback = await StylePackDependencyRestore.rollbackWrites([{
           type: 'effect',
           id: record.id,
-          expectedHash: await StylePackStreamingHash.hashRecord(record)
+          expectedHash: await StylePackStreamingHash.hashRecord(record),
+          state: 'committed'
         }]);
       } catch (caught) {
         error = caught && caught.message ? caught.message : String(caught);
@@ -1277,7 +1279,8 @@ test('dependency compensation refuses to delete a resource changed after the int
         await StylePackDependencyRestore.rollbackWrites([{
           type: 'effect',
           id: original.id,
-          expectedHash: await StylePackStreamingHash.hashRecord(original)
+          expectedHash: await StylePackStreamingHash.hashRecord(original),
+          state: 'committed'
         }]);
       } catch (caught) { error = caught && caught.message ? caught.message : String(caught); }
       finally { globalThis.EffectsDB = originalEffectsDB; }
@@ -1303,6 +1306,80 @@ test('dependency compensation refuses to delete a resource changed after the int
     });
     assert.match(result.error, /依赖内容已变化，拒绝自动删除/);
     assert.equal(result.preserved, true, '用户在中断后修改的依赖必须保留');
+  });
+});
+
+
+test('dependency rollback preserves matching records when journal ownership is pending or not-written', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const record = {
+        id: 'effect-rollback-ambiguous-owner',
+        name: '必须保留的同哈希资源',
+        template: '.preserve{}',
+        params: { strength: 1 },
+        hidden: false,
+        deleted: false
+      };
+      const request = indexedDB.open('douyin_effects_db', 1);
+      const db = await new Promise((resolve, reject) => {
+        request.onupgradeneeded = () => request.result.createObjectStore('effects', { keyPath: 'id' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        tx.objectStore('effects').put(record);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+
+      const originalEffectsDB = globalThis.EffectsDB;
+      globalThis.EffectsDB = { async getAllEffects() { return [record]; } };
+      const expectedHash = await StylePackStreamingHash.hashRecord(record);
+      let pendingError = '';
+      try {
+        await StylePackDependencyRestore.rollbackWrites([{
+          type: 'effect', id: record.id, expectedHash, state: 'pending'
+        }]);
+      } catch (error) { pendingError = error.message; }
+
+      const checkRequest = indexedDB.open('douyin_effects_db');
+      const checkDb = await new Promise((resolve, reject) => {
+        checkRequest.onsuccess = () => resolve(checkRequest.result);
+        checkRequest.onerror = () => reject(checkRequest.error);
+      });
+      const afterPending = await new Promise((resolve, reject) => {
+        const tx = checkDb.transaction('effects', 'readonly');
+        const get = tx.objectStore('effects').get(record.id);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error);
+      });
+      const notWritten = await StylePackDependencyRestore.rollbackWrites([{
+        type: 'effect', id: record.id, expectedHash, state: 'not-written'
+      }]);
+      const afterNotWritten = await new Promise((resolve, reject) => {
+        const tx = checkDb.transaction('effects', 'readonly');
+        const get = tx.objectStore('effects').get(record.id);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error);
+      });
+      checkDb.close();
+      globalThis.EffectsDB = originalEffectsDB;
+      const del = indexedDB.deleteDatabase('douyin_effects_db');
+      await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      return {
+        pendingError,
+        preservedAfterPending: afterPending?.template === record.template,
+        notWrittenRolledBack: notWritten.rolledBack === true,
+        preservedAfterNotWritten: afterNotWritten?.template === record.template
+      };
+    });
+    assert.match(result.pendingError, /提交状态不明确/);
+    assert.equal(result.preservedAfterPending, true);
+    assert.equal(result.notWrittenRolledBack, true);
+    assert.equal(result.preservedAfterNotWritten, true);
   });
 });
 
