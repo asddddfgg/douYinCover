@@ -305,7 +305,7 @@ async function openPanelAndChooseCategory(page, categoryName, description) {
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
   await panel.getByText(description, { exact: true }).waitFor();
-  await panel.getByRole('button', { name: categoryName }).click();
+  await panel.getByRole('button', { name: categoryName, exact: true }).click();
   return panel;
 }
 
