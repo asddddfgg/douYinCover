@@ -462,8 +462,10 @@
     }
     const verified = await BackdropPhase0ArchiveRestore.verify(file);
     const headerMeta = verified.header && verified.header.categoryBackup;
-    if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
-        !headerMeta || headerMeta.category !== 'style_packs' ||
+    if (!verified.valid || verified.headerIntegrity !== 'sha256' || verified.header.formatVersion !== 3 ||
+        !headerMeta || headerMeta.version !== 1 || headerMeta.category !== 'style_packs' ||
+        stable(headerMeta.settingsKeys) !== stable(SETTINGS_KEYS) ||
+        headerMeta.restoreMode !== 'merge-preserve-current-only' ||
         typeof headerMeta.backupId !== 'string' || typeof headerMeta.description !== 'string') {
       fail('所选文件不是完整有效的样式包分类备份。');
     }
