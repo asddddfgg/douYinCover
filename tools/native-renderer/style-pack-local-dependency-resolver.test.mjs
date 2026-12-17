@@ -14,6 +14,11 @@ async function withPage(run) {
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>local dependency resolver</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      window.SVG_ALLOWED_TAGS = new Set(['svg', 'g', 'path', 'image', 'circle', 'ellipse', 'rect', 'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc']);
+      window.SVG_ALLOWED_ATTRS = new Set(['xmlns', 'viewbox', 'preserveaspectratio', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'fill-opacity', 'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'transform']);
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-panel.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-image-data.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-streaming-hash.js') });
@@ -229,5 +234,28 @@ test('uses the bundled streaming SHA-256 by default for a real dependency manife
       return manifest.dependencies[0].contentHash;
     });
     assert.match(result, /^[a-f0-9]{64}$/);
+  });
+});
+
+
+test('resolves safe SVG shape masks but rejects SVG data for ordinary backdrops', async () => {
+  await withPage(async page => {
+    const safeSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M0 0L100 100" fill="#fff"/></svg>';
+    const svgDataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(safeSvg);
+    await seedDb(page, 'douyin_backdrops_db', 'backdrops', [
+      { id: 21, name: '安全形状蒙版', dataUrl: svgDataUrl, isMask: true, createdAt: 1 },
+      { id: 22, name: '不允许的普通SVG底衬', dataUrl: svgDataUrl, isMask: false, createdAt: 1 }
+    ], 'id', true);
+    const result = await page.evaluate(async () => {
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'e'.repeat(64) });
+      const mask = await resolver.resolve({ type: 'backdrop', id: 21 });
+      let ordinaryError = '';
+      try { await resolver.resolve({ type: 'backdrop', id: 22 }); }
+      catch (error) { ordinaryError = error.message; }
+      return { mask, ordinaryError };
+    });
+    assert.equal(result.mask.kind, 'custom');
+    assert.equal(result.mask.record.isMask, true);
+    assert.match(result.ordinaryError, /格式或MIME类型不受支持/);
   });
 });
