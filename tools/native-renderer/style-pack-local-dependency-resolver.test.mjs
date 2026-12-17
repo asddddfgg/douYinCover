@@ -15,6 +15,7 @@ async function withPage(run) {
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-streaming-hash.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-local-dependency-resolver.js') });
     await run(page);
   } finally {
@@ -214,5 +215,18 @@ test('embedded dependency path parser rejects malformed separators and supports 
     });
     assert.equal(result.valid.kind, 'embedded');
     assert.match(result.malformed, /内嵌图片数据缺失或格式不受支持/);
+  });
+});
+
+
+test('uses the bundled streaming SHA-256 by default for a real dependency manifest', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,AAECAwQ=' } } }];
+      const resolver = StylePackLocalDependencyResolver.create({ packs });
+      const manifest = await StylePackDependencyClosure.createManifest(packs, resolver.resolve);
+      return manifest.dependencies[0].contentHash;
+    });
+    assert.match(result, /^[a-f0-9]{64}$/);
   });
 });
