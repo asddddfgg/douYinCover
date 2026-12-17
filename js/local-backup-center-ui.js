@@ -821,10 +821,48 @@
     }
     const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
     const protectionWarning = meta.isProtection
-      ? '\\n\\n注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
+      ? '\n\n注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
       : '';
-    const confirmMessage = '永久删除这份本机' + categoryLabel + '备份？\\n' +
-      '文件：' + meta.fileName + '\\n' +
+    const confirmMessage = '永久删除这份本机' + categoryLabel + '备份？\n' +
+      '文件：' + meta.fileName + '\n' +
+      '不会删除当前项目数据，也不会影响其他备份。' + protectionWarning;
+    if (!window.confirm(confirmMessage)) return;
+    const permissionRequest = requestDirectoryPermission(state.directory);
+    let authorizedDirectory = null;
+    state.busy = true;
+    setButtons();
+    try {
+      const directory = await permissionRequest;
+      authorizedDirectory = directory;
+      if (!globalThis.LocalBackupCenterDelete ||
+          typeof globalThis.LocalBackupCenterDelete.deleteBackupFiles !== 'function') {
+        throw new Error('安全删除组件未加载，已停止删除。');
+      }
+      await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
+      await refreshHistoryWithPermission(directory, true);
+      status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。';
+    } catch (error) {
+      let historyRefreshWarning = '';
+      if (authorizedDirectory) {
+        try {
+          await refreshHistoryWithPermission(authorizedDirectory, true);
+        } catch (refreshError) {
+          historyRefreshWarning = '；历史列表刷新失败：' + refreshError.message;
+        }
+      }
+      status.textContent = '删除备份未完成：' + error.message + historyRefreshWarning +
+        '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
+    } finally {
+      state.busy = false;
+      setButtons();
+    }
+  }
+    const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
+    const protectionWarning = meta.isProtection
+      ? '\n\n注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
+      : '';
+    const confirmMessage = '永久删除这份本机' + categoryLabel + '备份？\n' +
+      '文件：' + meta.fileName + '\n' +
       '不会删除当前项目数据，也不会影响其他备份。' + protectionWarning;
     if (!window.confirm(confirmMessage)) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
