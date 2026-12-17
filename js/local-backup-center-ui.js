@@ -59,8 +59,7 @@
   const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
   const effectsTab = button('特效', () => selectCategory('effects'), true);
   const backdropsTab = button('底衬', () => selectCategory('backdrops'));
-  const stylePackTab = button('样式包（下一步接入）', () => {}, false);
-  stylePackTab.disabled = true;
+  const stylePackTab = button('样式包', () => selectCategory('style_packs'));
   categoryTabs.append(effectsTab, backdropsTab, stylePackTab);
   const category = el('div', {
     style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
@@ -226,30 +225,35 @@
   }
 
   function selectCategory(categoryName) {
-    if (state.busy || !['effects', 'backdrops'].includes(categoryName)) return;
+    if (state.busy || !['effects', 'backdrops', 'style_packs'].includes(categoryName)) return;
     state.category = categoryName;
     const isEffects = categoryName === 'effects';
+    const isBackdrops = categoryName === 'backdrops';
+    const isStylePacks = categoryName === 'style_packs';
+    const categoryLabel = isEffects ? '特效' : (isBackdrops ? '底衬' : '样式包');
+    const description = isEffects
+      ? '包含自定义特效定义，以及隐藏、置顶、排序和分类偏好；不包含作品、底衬、贴纸或样式包。'
+      : (isBackdrops
+        ? '包含用户图片底衬、形状遮罩、自定义CSS底衬及底衬资源映射；当前新增资源在恢复时隐藏保留，作品引用继续可用。'
+        : '包含风格包、分类、进化设置和策略基线。风格包引用的特效与底衬库不会被修改；当前独有风格包会保留。');
     category.replaceChildren(
-      el('strong', {}, isEffects ? '特效' : '底衬'),
-      el('p', { style: 'margin:4px 0 8px;color:#475569;' }, isEffects
-        ? '包含自定义特效定义，以及隐藏、置顶、排序和分类偏好；不包含作品、底衬、贴纸或样式包。'
-        : '包含用户图片底衬、形状遮罩、自定义CSS底衬及底衬资源映射；当前新增资源在恢复时隐藏保留，作品引用继续可用。')
+      el('strong', {}, categoryLabel),
+      el('p', { style: 'margin:4px 0 8px;color:#475569;' }, description)
     );
-    backupButton.textContent = isEffects ? '立即备份特效' : '立即备份底衬';
+    backupButton.textContent = '立即备份' + categoryLabel;
     note.placeholder = isEffects
       ? '例如：新增20款金色描边特效，调整文字发光效果'
-      : '例如：新增5款渐变底衬，修改遮罩和CSS材质';
-    effectsTab.style.background = isEffects ? '#1d4ed8' : '#fff';
-    effectsTab.style.color = isEffects ? '#fff' : '#172033';
-    backdropsTab.style.background = isEffects ? '#fff' : '#1d4ed8';
-    backdropsTab.style.color = isEffects ? '#172033' : '#fff';
-    status.textContent = isEffects
-      ? '当前类别：特效。只会备份或恢复特效数据。'
-      : '当前类别：底衬。只会备份或恢复底衬图片、遮罩、CSS材质及其映射。';
+      : (isBackdrops ? '例如：新增5款渐变底衬，修改遮罩和CSS材质' : '例如：新增装修暖色风格包，调整分类和进化参数');
+    for (const [tab, active] of [[effectsTab,isEffects],[backdropsTab,isBackdrops],[stylePackTab,isStylePacks]]) {
+      tab.style.background = active ? '#1d4ed8' : '#fff';
+      tab.style.color = active ? '#fff' : '#172033';
+    }
+    status.textContent = '当前类别：' + categoryLabel + '。只会备份或恢复本类别数据。';
   }
 
   function backupSelectedCategory() {
     if (state.category === 'backdrops') return backupBackdrops();
+    if (state.category === 'style_packs') return backupStylePacks();
     return backupEffects();
   }
 
