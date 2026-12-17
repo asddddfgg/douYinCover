@@ -419,12 +419,11 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.equal(failedProtections.length, 1);
     assert.equal(failed.protectionVerify.valid, true);
     assert.equal(failed.protectionVerify.isProtection, true);
-    const undoBeforeRefresh = await panel.getByRole('button', { name: '撤销恢复' }).count();
-    assert.ok(undoBeforeRefresh <= 1, '失败后撤销入口不得重复出现');
-    await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await panel.getByText('样式包恢复保护点', { exact: false }).waitFor();
-    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
-    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1,
+      '失败回滚完成后应自动刷新历史并显示唯一撤销入口');
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false,
+      '自动显示的保护点必须可用于撤销恢复');
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '删除备份' }).first().isDisabled(), false);
 
@@ -444,6 +443,43 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.deepEqual(retried.stageDbs, []);
     assert.equal(retried.metas.filter(item => item.isProtection).length, 2, '失败尝试的保护点与重试的保护点都保留');
     assert.equal(retried.confirmMessages.length, 2);
+  });
+});
+
+test('history refresh failure does not mask the original restore failure', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    await page.evaluate(() => {
+      window.__failPolicyOnce = false;
+      const originalSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (window.__failPolicyOnce && key === 'douyin_style_pack_policy_baseline_v1') {
+          window.__failPolicyOnce = false;
+          throw new Error('synthetic policy baseline quota failure');
+        }
+        return originalSetItem.call(this, key, value);
+      };
+      window.__dir.entries = async function* () {
+        throw new Error('synthetic history directory scan failure');
+      };
+      window.__failPolicyOnce = true;
+    });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '样式包恢复未完成');
+    const failed = await collectState(page);
+
+    assert.match(failed.status, /样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
+    assert.match(failed.status, /原因：synthetic policy baseline quota failure/);
+    assert.match(failed.status, /历史列表刷新失败：synthetic history directory scan failure/);
+    assert.equal(/样式包恢复成功/.test(failed.status), false);
+    assert.equal(failed.metas.filter(item => item.isProtection).length, 1,
+      '即使目录枚举失败，已写入的保护归档仍应保留');
+    assert.equal(failed.protectionVerify.valid, true,
+      '保护归档本身仍须独立验证通过');
+    assert.equal(failed.journal, null);
+    assert.deepEqual(failed.stageDbs, []);
   });
 });
 

@@ -723,10 +723,12 @@
           : '确定恢复这份样式包备份吗？\n\n备份中的样式包会恢复；当前独有风格包和分类会保留。只补齐这些样式包实际引用的自定义特效、图片/形状底衬、CSS底衬和背景图片。已有同内容资源优先复用；同ID不同内容不会覆盖当前资源，而会分配新ID并同步改写样式包引用；缺失资源从归档补齐。不会删除当前独有资源或改动作品数据。恢复前会自动生成并验证保护版本。'));
     if (!window.confirm(confirmMessage)) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
+    let authorizedDirectory = null;
     state.busy = true;
     setButtons();
     try {
       const directory = await permissionRequest;
+      authorizedDirectory = directory;
       const fileHandle = await directory.getFileHandle(meta.fileName);
       const file = await fileHandle.getFile();
       status.textContent = isJournalRecovery ? '正在恢复上次操作前的' + categoryLabel + '保护版本……' : '正在验证' + categoryLabel + '备份并创建恢复前保护点……';
@@ -797,7 +799,15 @@
       status.textContent = successMessage;
     } catch (error) {
       refreshPendingJournal();
-      status.textContent = categoryLabel + '恢复未完成：' + error.message;
+      let historyRefreshWarning = '';
+      if (authorizedDirectory) {
+        try {
+          await refreshHistoryWithPermission(authorizedDirectory, true);
+        } catch (refreshError) {
+          historyRefreshWarning = '；历史列表刷新失败：' + refreshError.message;
+        }
+      }
+      status.textContent = categoryLabel + '恢复未完成：' + error.message + historyRefreshWarning;
     } finally {
       state.busy = false;
       setButtons();
