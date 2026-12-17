@@ -464,7 +464,10 @@
       type: item.type,
       id: item.id,
       paths: Array.from(item.paths).sort()
-    })).sort((a, b) => stylePackDependencyKey(a).localeCompare(stylePackDependencyKey(b)));
+    })).sort((a, b) => {
+      const left = stylePackDependencyKey(a), right = stylePackDependencyKey(b);
+      return left < right ? -1 : (left > right ? 1 : 0);
+    });
   }
 
   function mergeStylePackDependencyMetadata(metadataByKey, item) {
