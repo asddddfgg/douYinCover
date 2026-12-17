@@ -481,9 +481,10 @@
     return true;
   }
 
-  async function rollbackWrites(writes) {
+  async function rollbackWrites(writes, options = {}) {
     const failures = [];
     const preserved = [];
+    const preserveAll = options.preserveAll === true;
     const digest = hashApiSync();
     for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
       const descriptor = DB[item.type];
@@ -499,9 +500,10 @@
             const current = request.result;
             if (!current || item.state === 'not-written') return;
             try {
-              if (item.state !== 'committed') {
-                // The write may have committed before its journal acknowledgement.
-                // Preserve it and report the ambiguity; never guess ownership from a hash.
+              if (preserveAll || item.state !== 'committed') {
+                // After a browser restart the user may already have referenced a newly
+                // committed dependency. Preserve all crash-recovery writes, and preserve
+                // any write whose commit acknowledgement is ambiguous.
                 preserved.push(item.type + '/' + String(item.id));
                 return;
               }
