@@ -209,7 +209,8 @@
       const writable = await fileHandle.createWritable();
       const written = await LocalBackupCenterCore.exportEffectsTo(writable, {
         storage: localStorage,
-        description
+        description,
+        isProtection
       });
       if (written.category !== 'effects' || written.written !== true) {
         throw new Error('特效备份写入结果与本次任务不一致。');
