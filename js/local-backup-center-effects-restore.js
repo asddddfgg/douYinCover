@@ -123,6 +123,17 @@
           new Set(names).size !== names.length) {
         fail('特效备份Header包含未授权数据库。');
       }
+      const settingsDb = value.databases.find(database => database.name === SETTINGS_DB);
+      if (!settingsDb || settingsDb.stores.length !== 1 ||
+          settingsDb.stores[0].name !== SETTINGS_STORE || settingsDb.stores[0].keyPath !== 'key' ||
+          settingsDb.stores[0].autoIncrement !== false) {
+        fail('特效备份设置仓库结构不符合契约。');
+      }
+      const effectsDb = value.databases.find(database => database.name === DB_NAME);
+      if (effectsDb && (effectsDb.stores.length !== 1 || effectsDb.stores[0].name !== STORE_NAME ||
+          effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false)) {
+        fail('特效备份数据仓库结构不符合契约。');
+      }
     });
 
     if (result.headerIntegrity !== 'sha256') fail('特效备份Header缺少完整性锚定。');
@@ -234,6 +245,12 @@
       });
     }
 
+    const builtInIds = new Set(
+      typeof globalThis.getAllEffectsMaster === 'function'
+        ? globalThis.getAllEffectsMaster().filter(effect => effect && !effect.isCustom).map(effect => effect.id)
+        : []
+    );
+    const validOrderIds = new Set([...targetIds, ...builtInIds]);
     const orderKeys = [
       'douyin_effects_pinned_order_text',
       'douyin_effects_pinned_order_whole',
@@ -247,7 +264,7 @@
       try {
         const order = JSON.parse(item.value);
         if (Array.isArray(order)) {
-          item.value = JSON.stringify(order.filter(id => targetIds.has(id)));
+          item.value = JSON.stringify(order.filter(id => validOrderIds.has(id)));
         }
       } catch (_) {
         // Preserve malformed historical settings exactly; app-level readers already fail closed.
@@ -338,7 +355,9 @@
 
     const latest = await readCurrentEffects(storage);
     if (stable(normalizeRows(latest.rows)) !== stable(currentRowsBefore) ||
-        stable(latest.settings) !== stable(currentSettingsBefore)) {
+        stable(latest.settings) !== stable(currentSettingsBefore) ||
+        stable(latest.schema) !== stable(current.schema) ||
+        latest.databasePresent !== current.databasePresent) {
       fail('创建保护备份期间特效数据发生变化，已取消恢复。');
     }
 
