@@ -70,9 +70,6 @@
       addReference(map, 'backgroundImage', background.customImageId, packPath + '.customImageId');
     } else if (background.type === 'image' && typeof background.imageUrl === 'string' && background.imageUrl) {
       try { imageDataApi().validateRasterDataUrl(background.imageUrl); } catch (error) { fail('样式包旧版背景图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
-      if (false) {
-        fail('样式包旧版背景包含非内嵌或不受支持的图片地址：' + packPath + '.imageUrl');
-      }
       addReference(map, 'embeddedImage', packPath + '.imageUrl', packPath + '.imageUrl');
     } else if (background.type === 'image') {
       fail('样式包旧版图片背景缺少本地图片ID或内嵌图片数据：' + packPath);
@@ -89,9 +86,6 @@
           fail('样式包V2图片背景缺少本地图片ID或内嵌图片数据：' + packPath + '.base');
         }
         try { imageDataApi().validateRasterDataUrl(base.imageUrl); } catch (error) { fail('样式包V2背景图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
-        if (false) {
-          fail('样式包背景包含非内嵌或不受支持的图片地址：' + packPath + '.base.imageUrl');
-        }
         addReference(map, 'embeddedImage', packPath + '.base.imageUrl', packPath + '.base.imageUrl');
       }
     }
@@ -107,9 +101,6 @@
             fail('样式包图片背景图层缺少本地图片ID或内嵌图片数据：' + packPath + '.layers[' + index + ']');
           }
           try { imageDataApi().validateRasterDataUrl(layer.imageUrl); } catch (error) { fail('样式包背景图层图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
-          if (false) {
-            fail('样式包背景图层包含非内嵌或不受支持的图片地址：' + packPath + '.layers[' + index + '].imageUrl');
-          }
           addReference(map, 'embeddedImage', packPath + '.layers[' + index + '].imageUrl', packPath + '.layers[' + index + '].imageUrl');
         }
       });
