@@ -392,6 +392,7 @@
 
   async function backupEffects() {
     if (state.busy) return;
+    if (state.pendingJournal) { status.textContent = '存在未完成的底衬恢复，请先恢复保护版本。'; return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”。';
       return;
@@ -417,6 +418,7 @@
 
   async function backupBackdrops() {
     if (state.busy) return;
+    if (state.pendingJournal) { status.textContent = '存在未完成的底衬恢复，请先恢复保护版本。'; return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”。';
       return;
@@ -664,6 +666,7 @@
   }
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
+    if (state.pendingJournal) { status.textContent = '存在未完成的底衬恢复，暂时禁止删除历史备份。'; return; }
     if (!window.confirm('永久删除这份本机备份文件？\n不会删除当前项目数据，也不会影响其他备份。')) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
