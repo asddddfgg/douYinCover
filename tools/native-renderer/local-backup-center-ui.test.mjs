@@ -530,7 +530,7 @@ test('deleting a selected backup through the UI removes only its archive and sid
       removed: window.__deleteDirectory.removeCalls
     }));
     assert.match(result.confirmMessage, /永久删除这份本机样式包备份/);
-    assert.match(result.confirmMessage, /\\n文件：/);
+    assert.ok(result.confirmMessage.includes('\n文件：'));
     await harness.page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('所选备份及其历史索引已删除'));
     const final = await harness.page.evaluate(() => ({
       files: Array.from(window.__deleteDirectory.handles.keys()),
@@ -567,7 +567,7 @@ test('deleting a protection point requires an explicit warning and cancellation 
     }));
     assert.match(result.message, /恢复前保护点/);
     assert.match(result.message, /无法通过它撤销对应的恢复操作/);
-    assert.match(result.message, /\\n文件：/);
+    assert.ok(result.message.includes('\n文件：'));
     assert.deepEqual(result.removed, []);
     assert.ok(result.files.includes(protection.fileName));
     assert.ok(result.files.includes(protection.fileName + '.meta.json'));
