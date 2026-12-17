@@ -840,3 +840,86 @@ test('restores missing and conflicting style-pack dependencies across all custom
     assert.equal(result.noJournal, true);
   });
 });
+
+
+test('fails closed before writing when a required AssetRegistry index is missing', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const makePng = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1; canvas.height = 1;
+        return canvas.toDataURL('image/png');
+      };
+      const seed = async (name, storeName, rows, options = {}) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, {
+              keyPath: options.keyPath || 'id',
+              autoIncrement: options.autoIncrement === true
+            });
+            (options.indexes || []).forEach(index => store.createIndex(index.name, index.keyPath, {
+              unique: index.unique === true,
+              multiEntry: index.multiEntry === true
+            }));
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const sourceRecord = { id: 'bgImage-source', type: 'bgImage', data: makePng() };
+      const targetRecord = { ...sourceRecord, id: 'bgImage-target' };
+      const payloadKey = 'backgroundImage:string:bgImage-source';
+      await seed('douyin_assets_db', 'assets', [], {
+        indexes: [
+          { name: 'type', keyPath: 'type' },
+          { name: 'source', keyPath: 'source' }
+        ]
+      });
+      await seed('synthetic_style_pack_dependency_stage', 'dependencies', [{
+        key: payloadKey,
+        record: sourceRecord
+      }], { keyPath: 'key' });
+      let error = null;
+      try {
+        await StylePackDependencyRestore.applyPlan({
+          databases: [{
+            sourceName: '__local_backup_center_style_pack_dependencies__',
+            name: 'synthetic_style_pack_dependency_stage'
+          }]
+        }, {
+          writes: [{
+            type: 'backgroundImage',
+            id: 'bgImage-target',
+            payloadKey,
+            expectedHash: await StylePackStreamingHash.hashRecord(targetRecord)
+          }]
+        });
+      } catch (caught) {
+        error = caught && caught.message ? caught.message : String(caught);
+      }
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_assets_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const target = await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readonly');
+        const request = tx.objectStore('assets').get('bgImage-target');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return { error, targetWasNotWritten: target === undefined };
+    });
+    assert.match(result.error || '', /缺少必需索引/);
+    assert.equal(result.targetWasNotWritten, true);
+  });
+});
