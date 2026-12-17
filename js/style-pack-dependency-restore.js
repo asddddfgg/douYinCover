@@ -485,48 +485,53 @@
     const failures = [];
     const preserved = [];
     const preserveAll = options.preserveAll === true;
-    const digest = preserveAll ? null : hashApiSync();
-    for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
+    const items = Array.isArray(writes) ? writes.slice().reverse() : [];
+    const needsDigest = !preserveAll && items.some(item => item && item.state === 'committed');
+    const digest = needsDigest ? hashApiSync() : null;
+    for (const item of items) {
       const descriptor = DB[item.type];
       if (!descriptor) { failures.push('未知依赖类型：' + item.type); continue; }
-      let db;
+      if (item.state === 'not-written') continue;
       try {
-        db = await openWritable(descriptor);
-        await new Promise((resolve, reject) => {
-          const tx = db.transaction(descriptor.store, 'readwrite');
-          const store = tx.objectStore(descriptor.store);
-          const request = store.get(item.id);
-          request.onsuccess = () => {
-            const current = request.result;
-            if (!current || item.state === 'not-written') return;
-            try {
-              if (preserveAll || item.state !== 'committed') {
-                // After a browser restart the user may already have referenced a newly
-                // committed dependency. Preserve all crash-recovery writes, and preserve
-                // any write whose commit acknowledgement is ambiguous.
-                preserved.push(item.type + '/' + String(item.id));
-                return;
+        if (preserveAll || item.state !== 'committed') {
+          // No write is permitted for crash-recovery or ambiguous entries. Use a
+          // read-only lookup so recovery never creates an empty dependency database.
+          const current = await readRecord(descriptor.name, descriptor.store, item.id);
+          if (current) preserved.push(item.type + '/' + String(item.id));
+          continue;
+        }
+        let db;
+        try {
+          db = await openWritable(descriptor);
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(descriptor.store, 'readwrite');
+            const store = tx.objectStore(descriptor.store);
+            const request = store.get(item.id);
+            request.onsuccess = () => {
+              const current = request.result;
+              if (!current) return;
+              try {
+                // Hash and conditional delete run inside the same readwrite transaction.
+                // No other tab can replace this primary key between the check and delete.
+                if (digest(current) !== item.expectedHash) {
+                  failures.push('依赖内容已变化，拒绝自动删除：' + item.type + '/' + String(item.id));
+                  return;
+                }
+                store.delete(item.id);
+              } catch (error) {
+                failures.push(item.type + '/' + String(item.id) + '：' + error.message);
               }
-              // Hash and conditional delete run inside the same readwrite transaction.
-              // No other tab can replace this primary key between the check and delete.
-              if (digest(current) !== item.expectedHash) {
-                failures.push('依赖内容已变化，拒绝自动删除：' + item.type + '/' + String(item.id));
-                return;
-              }
-              store.delete(item.id);
-            } catch (error) {
-              failures.push(item.type + '/' + String(item.id) + '：' + error.message);
-            }
-          };
-          request.onerror = () => reject(request.error || new Error('读取回滚目标依赖失败。'));
-          tx.oncomplete = resolve;
-          tx.onerror = () => reject(tx.error || new Error('依赖补偿回滚事务失败。'));
-          tx.onabort = () => reject(tx.error || new Error('依赖补偿回滚事务中止。'));
-        });
+            };
+            request.onerror = () => reject(request.error || new Error('读取回滚目标依赖失败。'));
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error || new Error('依赖补偿回滚事务失败。'));
+            tx.onabort = () => reject(tx.error || new Error('依赖补偿回滚事务中止。'));
+          });
+        } finally {
+          if (db) db.close();
+        }
       } catch (error) {
         failures.push(item.type + '/' + String(item.id) + '：' + error.message);
-      } finally {
-        if (db) db.close();
       }
     }
     let cacheWarning = null;
