@@ -173,16 +173,17 @@
     function sanitizeStoredRecord(item) {
         if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
         try {
-            return {
+            const normalized = {
                 id: item.id, format: FORMAT, version: VERSION,
                 name: cleanName(item.name),
                 css: normalizeDeclarations(item.css, false),
                 before: item.before ? normalizeDeclarations(item.before, true) : '',
                 after: item.after ? normalizeDeclarations(item.after, true) : '',
                 createdAt: Number(item.createdAt) || Date.now(),
-                updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
-                backupArchived: item.backupArchived === true
+                updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
             };
+            if (item.backupArchived === true) normalized.backupArchived = true;
+            return normalized;
         } catch (e) {
             console.warn('[BackdropWorkshop] 已隔离无效的本地底衬记录', item && item.id, e.message);
             return null;
