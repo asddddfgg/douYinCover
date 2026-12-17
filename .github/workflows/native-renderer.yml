@@ -34,6 +34,7 @@ jobs:
           node --check tools/native-renderer/server.mjs
           node --check js/backdrop-phase0-audit.js
           node --check js/local-backup-center.js
+          node --check js/local-backup-center-effects-restore.js
           node --check js/backdrop-phase0-cursor-reader.js
           node --check js/backdrop-phase0-record-codec.js
           node --check js/backdrop-phase0-chunk-builder.js
