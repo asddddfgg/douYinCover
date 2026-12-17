@@ -1305,3 +1305,34 @@ test('dependency compensation refuses to delete a resource changed after the int
     assert.equal(result.preserved, true, '用户在中断后修改的依赖必须保留');
   });
 });
+
+
+test('malformed persisted dependency rollback entries fail closed before protection restore', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const error = await page.evaluate(async () => {
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1,
+        category: 'style_packs',
+        operationId: 'synthetic-malformed-journal',
+        phase: 'applying',
+        protectionBackupId: 'protection-id',
+        protectionFileName: 'protection.dycbak',
+        stageDatabaseNames: [],
+        dependencyWrites: [{
+          type: 'effect',
+          id: '',
+          expectedHash: 'a'.repeat(64)
+        }]
+      }));
+      try {
+        await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(new Blob([]), {
+          storage: localStorage
+        });
+        return '';
+      } catch (caught) {
+        return caught && caught.message ? caught.message : String(caught);
+      }
+    });
+    assert.match(error, /恢复日志中的依赖回滚记录ID无效/);
+  });
+});
