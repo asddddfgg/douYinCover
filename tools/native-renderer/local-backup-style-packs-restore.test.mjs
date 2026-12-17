@@ -761,7 +761,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
       });
       // Same semantic backdrop content under another ID must be reused, not duplicated.
       await put('douyin_backdrops_db', 'backdrops', {
-        ...originalBackdrop, id: 10, createdAt: 200
+        ...originalBackdrop, id: 10, name: '本地同内容但不同名称的底衬', createdAt: 200
       });
       await put('douyin_custom_backdrop_styles_db', 'styles', {
         ...originalCss, name: '当前CSS底衬', css: 'background-color:#000'
@@ -921,5 +921,116 @@ test('fails closed before writing when a required AssetRegistry index is missing
     });
     assert.match(result.error || '', /缺少必需索引/);
     assert.equal(result.targetWasNotWritten, true);
+  });
+});
+
+
+test('treats hidden and cross-type dependency records as occupied IDs, not missing resources', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const makePng = color => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1; canvas.height = 1;
+        const context = canvas.getContext('2d');
+        context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+        return canvas.toDataURL('image/png');
+      };
+      const seed = async (name, storeName, rows, options = {}) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, {
+              keyPath: options.keyPath || 'id',
+              autoIncrement: options.autoIncrement === true
+            });
+            (options.indexes || []).forEach(index => store.createIndex(index.name, index.keyPath, {
+              unique: index.unique === true,
+              multiEntry: index.multiEntry === true
+            }));
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const hiddenBackdrop = {
+        id: 9, name: '已隐藏的当前底衬', dataUrl: makePng('#1565c0'),
+        isMask: false, backupArchived: true
+      };
+      const wrongTypeAsset = {
+        id: 'bgImage-occupied', type: 'sticker', name: '当前贴纸占用ID',
+        data: makePng('#2e7d32'), tags: ['sticker'], source: 'user'
+      };
+      const archivedBackdrop = {
+        id: 9, name: '归档底衬', dataUrl: makePng('#c62828'), isMask: false
+      };
+      const archivedBackground = {
+        id: 'bgImage-occupied', type: 'bgImage', name: '归档背景图',
+        data: makePng('#f9a825')
+      };
+      const backdropKey = 'backdrop:number:9';
+      const backgroundKey = 'backgroundImage:string:bgImage-occupied';
+      await seed('douyin_backdrops_db', 'backdrops', [hiddenBackdrop], { autoIncrement: true });
+      await seed('douyin_assets_db', 'assets', [wrongTypeAsset], {
+        indexes: [
+          { name: 'type', keyPath: 'type' },
+          { name: 'tags', keyPath: 'tags', multiEntry: true },
+          { name: 'source', keyPath: 'source' }
+        ]
+      });
+      await seed('synthetic_occupied_dependency_stage', 'dependencies', [
+        { key: backdropKey, record: archivedBackdrop },
+        { key: backgroundKey, record: archivedBackground }
+      ], { keyPath: 'key' });
+      const plan = await StylePackDependencyRestore.createPlan({
+        databases: [{
+          sourceName: '__local_backup_center_style_pack_dependencies__',
+          name: 'synthetic_occupied_dependency_stage'
+        }]
+      }, {
+        version: 1,
+        dependencies: [
+          { kind: 'custom', type: 'backdrop', id: 9, paths: ['packs[0].backdrop.customId'] },
+          { kind: 'custom', type: 'backgroundImage', id: 'bgImage-occupied', sourceId: 'bgImage-occupied', paths: ['packs[1].background.customImageId'] }
+        ]
+      });
+      const hiddenAfter = await read('douyin_backdrops_db', 'backdrops', 9);
+      const wrongTypeAfter = await read('douyin_assets_db', 'assets', 'bgImage-occupied');
+      const backdropMap = plan.mappings.find(item => item.type === 'backdrop');
+      const assetMap = plan.mappings.find(item => item.type === 'backgroundImage');
+      return {
+        backdropRemapped: backdropMap.toId !== 9 && backdropMap.toId > 9,
+        backgroundRemapped: assetMap.toId !== 'bgImage-occupied',
+        twoWrites: plan.writes.length === 2,
+        hiddenRecordPreserved: hiddenAfter.backupArchived === true && hiddenAfter.dataUrl === hiddenBackdrop.dataUrl,
+        wrongTypeRecordPreserved: wrongTypeAfter.type === 'sticker' && wrongTypeAfter.data === wrongTypeAsset.data
+      };
+    });
+    assert.equal(result.backdropRemapped, true);
+    assert.equal(result.backgroundRemapped, true);
+    assert.equal(result.twoWrites, true);
+    assert.equal(result.hiddenRecordPreserved, true);
+    assert.equal(result.wrongTypeRecordPreserved, true);
   });
 });
