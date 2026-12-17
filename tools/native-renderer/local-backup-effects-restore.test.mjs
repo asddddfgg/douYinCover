@@ -318,3 +318,86 @@ test('effects restore rolls back database and settings if localStorage write fai
     assert.equal(result.finalState, 'current-state');
   });
 });
+
+
+test('effects restore refuses to write when the pre-restore protection point is not verified', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const openDb = () => new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_effects_db', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('effects', { keyPath: 'id' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const writeRow = async value => {
+        const db = await openDb();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('effects', 'readwrite');
+          tx.objectStore('effects').put(value);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const readRow = async () => {
+        const db = await openDb();
+        const row = await new Promise((resolve, reject) => {
+          const tx = db.transaction('effects', 'readonly');
+          const request = tx.objectStore('effects').get('effect-one');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return row;
+      };
+
+      await writeRow({ id: 'effect-one', name: '备份版本', template: 'color:#111111;' });
+      localStorage.setItem('douyin_effects_states_v3', 'backup-state');
+      const writes = [];
+      const sink = {
+        async write(bytes) { writes.push(bytes.slice()); },
+        async close() {},
+        async abort() {}
+      };
+      await LocalBackupCenterCore.exportEffectsTo(sink, {
+        storage: localStorage,
+        description: 'protection gate'
+      });
+      const length = writes.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(length);
+      let offset = 0;
+      for (const part of writes) { bytes.set(part, offset); offset += part.byteLength; }
+      const file = new File([bytes], 'protection-gate.dycbak', { type: 'application/octet-stream' });
+
+      await writeRow({ id: 'effect-one', name: '当前版本', template: 'color:#ff0000;' });
+      localStorage.setItem('douyin_effects_states_v3', 'current-state');
+      let protectionCalls = 0;
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage,
+          async createProtection() {
+            protectionCalls++;
+            return { verified: false, category: 'effects', backupId: 'unverified' };
+          }
+        });
+      } catch (error) {
+        message = error.message;
+      }
+
+      const finalRow = await readRow();
+      const finalState = localStorage.getItem('douyin_effects_states_v3');
+      await new Promise(resolve => {
+        const request = indexedDB.deleteDatabase('douyin_effects_db');
+        request.onsuccess = request.onerror = request.onblocked = resolve;
+      });
+      return { message, protectionCalls, name: finalRow?.name, template: finalRow?.template, finalState };
+    });
+
+    assert.match(result.message, /保护备份未通过验证/);
+    assert.equal(result.protectionCalls, 1);
+    assert.equal(result.name, '当前版本');
+    assert.equal(result.template, 'color:#ff0000;');
+    assert.equal(result.finalState, 'current-state');
+  });
+});
