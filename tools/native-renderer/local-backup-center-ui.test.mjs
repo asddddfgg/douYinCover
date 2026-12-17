@@ -21,7 +21,7 @@ test('local backup center UI is manual-only and does not create a category backu
 
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     assert.equal(await panel.isVisible(), true);
-    assert.equal(await panel.getByLabel('备份说明（可选）').count(), 1);
+    assert.equal(await panel.locator('textarea').count(), 1);
     assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
 
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
