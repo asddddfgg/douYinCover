@@ -128,3 +128,21 @@ test('unsupported values, cycles, accessors, excessive depth and byte limits fai
     assert.match(result.bytes, /字节上限/);
   });
 });
+
+
+test('synchronous canonical digest matches the async API for atomic IndexedDB transaction checks', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const record = {
+        id: 'atomic-check',
+        dataUrl: 'data:image/png;base64,' + 'A'.repeat(128 * 1024),
+        nested: { z: 2, a: ['中文', '😀'] }
+      };
+      return {
+        sync: StylePackStreamingHash.hashRecordSync(record),
+        async: await StylePackStreamingHash.hashRecord(record)
+      };
+    });
+    assert.equal(result.sync, result.async);
+  });
+});
