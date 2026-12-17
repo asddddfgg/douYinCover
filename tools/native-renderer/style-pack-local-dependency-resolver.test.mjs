@@ -51,7 +51,7 @@ test('resolves custom effect, backdrop and CSS records by exact primary key usin
         css: 'background-color:#fff', before: '', after: '', createdAt: 1, updatedAt: 1 }
     ]);
     const result = await page.evaluate(async () => {
-      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64), isBuiltinEffect: () => false });
       const [effect, backdrop, css] = await Promise.all([
         resolver.resolve({ type: 'effect', id: 'fx-user-1' }),
         resolver.resolve({ type: 'backdrop', id: 12 }),
@@ -178,5 +178,24 @@ test('default effect classifier resolves custom effects only when VisualRegistry
     assert.equal(result.custom.kind, 'custom');
     assert.equal(result.custom.record.id, 'fx-user-default');
     assert.match(result.unknown, /无法确认特效是内置还是自定义/);
+  });
+});
+
+
+test('creates a complete dependency manifest through the real local resolver', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' } } }];
+      const resolver = StylePackLocalDependencyResolver.create({
+        hashRecord: async () => 'c'.repeat(64),
+        packs
+      });
+      const manifest = await StylePackDependencyClosure.createManifest(packs, resolver.resolve);
+      return { manifest, validation: StylePackDependencyClosure.validateManifest(manifest, packs) };
+    });
+    assert.equal(result.validation.valid, true);
+    assert.equal(result.validation.dependencyCount, 1);
+    assert.equal(result.manifest.dependencies[0].kind, 'embedded');
+    assert.equal(result.manifest.dependencies[0].data.startsWith('data:image/png;base64,'), true);
   });
 });
