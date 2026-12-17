@@ -1,5 +1,23 @@
 // Database & Presets
 const DB = { presets: [] };
+function assertBackdropRestoreUnlocked() {
+    const key = 'douyin_local_backup_center_pending_restore_v1';
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch (_) { throw new Error('无法确认底衬恢复状态，暂时禁止修改底衬。请打开本地备份中心检查。'); }
+    if (raw === null) return;
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) { throw new Error('底衬恢复状态记录异常，暂时禁止修改底衬。请打开本地备份中心恢复保护版本。'); }
+    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
+        !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
+        throw new Error('底衬恢复状态记录无法识别，暂时禁止修改底衬。请打开本地备份中心检查。');
+    }
+    if (journal.phase === 'applying' || journal.phase === 'rollback-required') {
+        throw new Error('底衬恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑。');
+    }
+}
+
 
 // ============================================================
 // 底衬自定义上传存储（IndexedDB，永久保存）
@@ -23,6 +41,7 @@ const BackdropDB = (function () {
     }
 
             async function addBackdrop(name, dataUrl, isMask = false) {          // ⭐ 加了第三个参数
+    assertBackdropRestoreUnlocked();
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction('backdrops', 'readwrite');
@@ -58,6 +77,7 @@ const BackdropDB = (function () {
     }
 
     async function deleteBackdrop(id) {
+        assertBackdropRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readwrite');
@@ -69,6 +89,7 @@ const BackdropDB = (function () {
 
 
        async function upsertBackdropByName(name, dataUrl, isMask = true) {   // ⭐ 加参数，默认 true
+    assertBackdropRestoreUnlocked();
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction('backdrops', 'readwrite');
@@ -204,6 +225,7 @@ const CustomBackdropStyleDB = (function () {
         });
     }
     async function put(item) {
+        assertBackdropRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
@@ -214,6 +236,7 @@ const CustomBackdropStyleDB = (function () {
         });
     }
     async function deleteItem(id) {
+        assertBackdropRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
