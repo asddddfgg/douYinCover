@@ -226,7 +226,16 @@
     const storage = options.localStorage || root.localStorage;
     const cssApi = options.CSS || root.CSS;
     const hashRecord = options.hashRecord;
-    const isBuiltinEffect = options.isBuiltinEffect;
+    const isBuiltinEffect = typeof options.isBuiltinEffect === 'function'
+      ? options.isBuiltinEffect
+      : async id => {
+        const registry = root.VisualRegistry;
+        if (!registry || typeof registry.getPreset !== 'function') return null;
+        let preset;
+        try { preset = registry.getPreset(id); } catch (_) { return null; }
+        if (!preset || typeof preset.custom !== 'boolean') return null;
+        return preset.custom === false;
+      };
     const packs = options.packs;
     if (typeof hashRecord !== 'function') fail('必须注入有界内存的内容哈希函数；未提供时拒绝生成依赖清单。');
 
