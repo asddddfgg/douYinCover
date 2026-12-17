@@ -15,6 +15,8 @@ on:
       - "js/backdrop-workshop.js"
       - "js/db.js"
       - "js/local-backup-center-backdrops-restore.js"
+      - "js/local-backup-center-style-packs-restore.js"
+      - "tools/native-renderer/local-backup-style-packs-restore.test.mjs"
       - "js/style-pack-policy.js"
       - "js/style-pack-evolve.js"
       - "js/style-pack-store.js"
