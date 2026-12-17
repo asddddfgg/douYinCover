@@ -906,14 +906,17 @@
       if (liveChanged && protectionStage) {
         try {
           await applyStage(protectionStage, storage, 'replace');
-          const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(journal && journal.dependencyWrites || []);
+          const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(
+            journal && journal.dependencyWrites || [], { preserveAll: true }
+          );
           rollbackSucceeded = true;
           if (dependencyRollback && dependencyRollback.cacheWarning) {
             error.message += '；新增依赖已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning;
           }
           if (dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length) {
-            error.message += '；另有' + dependencyRollback.preserved.length +
-              '项依赖的写入归属无法确认，已安全保留且未删除：' + dependencyRollback.preserved.join('、');
+            error.message += '；为防止误删其他窗口或作品可能已引用的素材，另有' +
+              dependencyRollback.preserved.length + '项新增依赖已安全保留、未自动删除：' +
+              dependencyRollback.preserved.join('、');
           }
           await refreshStylePackUi();
           const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
