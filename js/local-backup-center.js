@@ -642,7 +642,7 @@
   // This catches edits that occur after an individual resource was first resolved.
   // IndexedDB has no cross-database snapshot transaction, so this remains an
   // operational-freeze check rather than a claim of atomic snapshot isolation.
-  async function verifyStylePackBackupSnapshot(schema, references, packHashes, manifest) {
+  async function verifyStylePackBackupSnapshot(schema, references, packHashes, packKeys, manifest) {
     let verifiedPackCount = 0;
     await scanStylePackRecords(schema, async (pack, _key, packIndex) => {
       const currentHash = await StylePackStreamingHash.hashRecord(pack);
@@ -664,7 +664,7 @@
       if (reference.type === 'embeddedImage') {
         const match = /^packs\\[(\\d+)\\]\\./.exec(reference.id);
         if (!match) fail('内嵌图片依赖路径无法定位样式包记录：' + reference.id);
-        const packKey = (await scanStylePackKeyAtIndex(schema, Number(match[1])));
+        const packKey = packKeys[Number(match[1])];
         if (packKey === undefined) fail('内嵌图片依赖指向不存在的样式包：' + reference.id);
         const pack = await readStylePackRecordByKey(packKey);
         if (!pack) fail('内嵌图片依赖对应的样式包记录已消失：' + reference.id);
@@ -686,15 +686,6 @@
     }
     return true;
   }
-
-  async function scanStylePackKeyAtIndex(schema, targetIndex) {
-    let found;
-    await scanStylePackRecords(schema, async (_pack, key, packIndex) => {
-      if (packIndex === targetIndex) found = key;
-    });
-    return found;
-  }
-
 
   async function exportBackdropsTo(writable, options = {}) {
     assertDependencies();
@@ -959,9 +950,13 @@
     try {
       await writer.start();
       const packHashes = [];
+      const packKeys = [];
       const packCount = await writeSegmentedStore(
         writer, STYLE_PACK_DB, STYLE_PACK_STORE, stylePackSchema, total, options.onProgress, 'style_packs',
-        async pack => { packHashes.push(await StylePackStreamingHash.hashRecord(pack)); }
+        async (pack, key) => {
+          packHashes.push(await StylePackStreamingHash.hashRecord(pack));
+          packKeys.push(key);
+        }
       );
       endCounts.push({ databaseName: STYLE_PACK_DB, storeName: STYLE_PACK_STORE, count: packCount });
 
@@ -992,7 +987,7 @@
         writer, stylePackSchema, dependencyReferences, packHashes, total, options.onProgress
       );
       await verifyStylePackBackupSnapshot(
-        stylePackSchema, dependencyReferences, packHashes, dependencyResult.manifest
+        stylePackSchema, dependencyReferences, packHashes, packKeys, dependencyResult.manifest
       );
       endCounts.push({
         databaseName: STYLE_PACK_DEPENDENCY_DB,
