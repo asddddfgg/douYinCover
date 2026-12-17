@@ -20,6 +20,10 @@ async function withPage(run) {
       'backdrop-phase0-archive-frames.js',
       'backdrop-phase0-cursor-reader.js',
       'backdrop-phase0-archive-restore.js',
+      'style-pack-image-data.js',
+      'style-pack-streaming-hash.js',
+      'style-pack-dependency-closure.js',
+      'style-pack-local-dependency-resolver.js',
       'local-backup-center.js'
     ]) {
       await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
@@ -43,7 +47,7 @@ test('style pack category backup streams large embedded backgrounds and excludes
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
-      const largeBackground = 'data:image/png;base64,' + 'B'.repeat(30 * 1024 * 1024);
+      const largeBackground = 'data:image/png;base64,iVBORw0KGgoA' + 'AAAA'.repeat(10 * 1024 * 1024);
       const pack = {
         id: 'stylepack-synthetic-1',
         version: 1,
@@ -55,7 +59,7 @@ test('style pack category backup streams large embedded backgrounds and excludes
         effects: [{ id: 'synthetic-effect-id', params: { intensity: 0.5 } }],
         backdrop: { type: 'custom', customId: 17, opacity: 0.9 },
         inline: [{ startPct: 0, endPct: 1, styles: { color: '#123456' } }],
-        background: { type: 'image', dataUrl: largeBackground },
+        background: { type: 'image', imageUrl: largeBackground },
         createdAt: 123456,
         updatedAt: 123456,
         tags: ['synthetic']
@@ -95,8 +99,18 @@ test('style pack category backup streams large embedded backgrounds and excludes
         });
         other.close();
       };
-      await seedUnrelated('douyin_effects_db', 'effects', 'id', { id: 'effect-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL' });
-      await seedUnrelated('douyin_backdrops_db', 'backdrops', 'id', { id: 17, name: 'STYLE_PACK_MUST_NOT_BACKUP_BACKDROP_SENTINEL' });
+      await seedUnrelated('douyin_effects_db', 'effects', 'id', [
+        { id: 'synthetic-effect-id', name: '合成自定义特效', template: '.synthetic{}', params: { intensity: 0.5 } },
+        { id: 'effect-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL' }
+      ]);
+      await seedUnrelated('douyin_backdrops_db', 'backdrops', 'id', {
+        id: 17, name: '合成底衬依赖',
+        dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=',
+        isMask: false, createdAt: 123456
+      });
+      window.VisualRegistry = {
+        getPreset(id) { return id === 'synthetic-effect-id' ? { custom: true } : null; }
+      };
       await seedUnrelated('douyin_assets_db', 'assets', 'id', { id: 'asset-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_ASSET_SENTINEL' });
       await seedUnrelated('douyin_cover_projects_db', 'projects', 'id', { id: 'project-sentinel', title: 'STYLE_PACK_MUST_NOT_BACKUP_PROJECT_SENTINEL' });
 
@@ -142,7 +156,9 @@ test('style pack category backup streams large embedded backgrounds and excludes
         recordSegmentBytes: verified.header.limits.recordSegmentBytes,
         chunkCount: verified.chunkCount,
         databaseNames: verified.header.databases.map(db => db.name).sort(),
-        sourceBackgroundLength: sourcePack.background.dataUrl.length,
+        sourceBackgroundLength: sourcePack.background.imageUrl.length,
+        dependencyCount: verified.header.categoryBackup.dependencies?.dependencyCount,
+        dependencyDatabase: verified.header.databases.find(db => db.name === '__local_backup_center_style_pack_dependencies__'),
         settingsKeys: verified.header.categoryBackup.settingsKeys,
         unrelatedSentinelsAbsent: ![
           'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL',
@@ -167,7 +183,8 @@ test('style pack category backup streams large embedded backgrounds and excludes
     assert.equal(result.written, true);
     assert.equal(result.category, 'style_packs');
     assert.equal(result.description, '30MiB合成背景风格包备份');
-    assert.equal(result.recordCount, 4);
+    assert.equal(result.recordCount, 8);
+    assert.equal(result.dependencyCount, 3);
     assert.equal(result.verified, true);
     assert.equal(result.headerIntegrity, 'sha256');
     assert.equal(result.formatVersion, 3);
@@ -175,10 +192,14 @@ test('style pack category backup streams large embedded backgrounds and excludes
     assert.equal(result.recordSegmentBytes, 256 * 1024);
     assert.ok(result.chunkCount > 100);
     assert.deepEqual(result.databaseNames, [
+      '__local_backup_center_style_pack_dependencies__',
       '__local_backup_center_style_pack_settings__',
       'douyin_style_packs_db'
     ]);
-    assert.equal(result.sourceBackgroundLength, 30 * 1024 * 1024 + 'data:image/png;base64,'.length);
+    assert.equal(result.sourceBackgroundLength, 'data:image/png;base64,iVBORw0KGgoA'.length + 4 * 10 * 1024 * 1024);
+    assert.deepEqual(result.dependencyDatabase.stores.map(store => ({ name: store.name, count: store.count })).sort((a,b) => a.name.localeCompare(b.name)), [
+      { name: 'dependencies', count: 3 }, { name: 'manifest', count: 1 }
+    ]);
     assert.deepEqual(result.settingsKeys, [
       'douyin_style_pack_categories_v1',
       'douyin_style_pack_evolve_settings_v1',
