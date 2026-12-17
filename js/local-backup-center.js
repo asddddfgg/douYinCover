@@ -731,9 +731,15 @@
     }
 
     const settingsAtStart = readStylePackSettings(storage);
-    const dependencyReferences = stylePackSchema
-      ? await scanStylePackReferences(stylePackSchema)
-      : [];
+    let dependencyReferences;
+    try {
+      dependencyReferences = stylePackSchema
+        ? await scanStylePackReferences(stylePackSchema)
+        : [];
+    } catch (error) {
+      try { await writable.abort(error); } catch (_) {}
+      throw error;
+    }
     const dependencyDatabaseSpec = {
       name: STYLE_PACK_DEPENDENCY_DB,
       version: 1,
