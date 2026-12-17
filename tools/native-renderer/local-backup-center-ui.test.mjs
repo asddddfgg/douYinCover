@@ -205,3 +205,71 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('canceling backup deletion performs no file or index writes', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-delete-cancel-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center delete cancellation</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const meta = {
+        version: 1,
+        category: 'style_packs',
+        backupId: 'synthetic-delete-cancel',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        description: '删除取消测试',
+        fileName: 'synthetic-style-packs-delete-cancel.dycbak',
+        byteLength: 8,
+        recordCount: 1,
+        verified: true,
+        isProtection: false
+      };
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
+      const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic delete folder';
+          this.sidecarHandle = new FakeFileHandle(sidecarFile);
+          this.archiveHandle = new FakeFileHandle(archiveFile);
+          this.deleteCalls = [];
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() { yield [sidecarName, this.sidecarHandle]; }
+        async getFileHandle(name) {
+          if (name === meta.fileName) return this.archiveHandle;
+          throw new Error('synthetic file not found: ' + name);
+        }
+        async removeEntry(name) { this.deleteCalls.push(name); }
+      }
+      window.__deleteDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__deleteDirectory;
+      window.__confirmMessage = '';
+      window.confirm = message => { window.__confirmMessage = message; return false; };
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByRole('button', { name: '删除备份' }).waitFor();
+    await panel.getByRole('button', { name: '删除备份' }).click();
+    const result = await page.evaluate(() => ({
+      message: window.__confirmMessage,
+      deleteCalls: window.__deleteDirectory.deleteCalls
+    }));
+    assert.match(result.message, /永久删除这份本机样式包备份/);
+    assert.deepEqual(result.deleteCalls, []);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
