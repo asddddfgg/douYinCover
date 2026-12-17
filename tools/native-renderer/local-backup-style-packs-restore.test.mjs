@@ -198,6 +198,7 @@ test('style pack restore automatically rolls back exact pack/category/config sta
         });
         await new Promise((resolve, reject) => {
           const tx = db.transaction('packs', 'readwrite');
+          tx.objectStore('packs').clear();
           rows.forEach(row => tx.objectStore('packs').put(row));
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error);
@@ -322,6 +323,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
         });
         await new Promise((resolve, reject) => {
           const tx = db.transaction('packs', 'readwrite');
+          tx.objectStore('packs').clear();
           rows.forEach(row => tx.objectStore('packs').put(row));
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error);
