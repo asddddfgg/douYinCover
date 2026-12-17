@@ -35,9 +35,17 @@
     if (!background || typeof background !== 'object' || Array.isArray(background)) {
       fail('样式包背景结构无效：' + packPath);
     }
-    if (Object.prototype.hasOwnProperty.call(background, 'customImageId') &&
-        background.customImageId !== null && background.customImageId !== undefined) {
+    const hasLegacyImageId = Object.prototype.hasOwnProperty.call(background, 'customImageId') &&
+      background.customImageId !== null && background.customImageId !== undefined;
+    if (hasLegacyImageId) {
       addReference(map, 'backgroundImage', background.customImageId, packPath + '.customImageId');
+    } else if (background.type === 'image' && typeof background.imageUrl === 'string' && background.imageUrl) {
+      if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(background.imageUrl)) {
+        fail('样式包旧版背景包含非内嵌或不受支持的图片地址：' + packPath + '.imageUrl');
+      }
+      addReference(map, 'embeddedImage', packPath + '.imageUrl', packPath + '.imageUrl');
+    } else if (background.type === 'image') {
+      fail('样式包旧版图片背景缺少本地图片ID或内嵌图片数据：' + packPath);
     }
     if (background.base && typeof background.base === 'object') {
       const base = background.base;
@@ -45,7 +53,11 @@
           base.customImageId !== null && base.customImageId !== undefined) {
         addReference(map, 'backgroundImage', base.customImageId, packPath + '.base.customImageId');
       }
-      if (base.kind === 'image' && !base.customImageId && typeof base.imageUrl === 'string' && base.imageUrl) {
+      const hasBaseImageId = base.customImageId !== null && base.customImageId !== undefined;
+      if (base.kind === 'image' && !hasBaseImageId) {
+        if (typeof base.imageUrl !== 'string' || !base.imageUrl) {
+          fail('样式包V2图片背景缺少本地图片ID或内嵌图片数据：' + packPath + '.base');
+        }
         if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(base.imageUrl)) {
           fail('样式包背景包含非内嵌或不受支持的图片地址：' + packPath + '.base.imageUrl');
         }
@@ -58,7 +70,11 @@
         if (layer.customImageId !== null && layer.customImageId !== undefined) {
           addReference(map, 'backgroundImage', layer.customImageId, packPath + '.layers[' + index + '].customImageId');
         }
-        if (layer.kind === 'image' && typeof layer.imageUrl === 'string' && layer.imageUrl) {
+        if (layer.kind === 'image' &&
+            (layer.customImageId === null || layer.customImageId === undefined)) {
+          if (typeof layer.imageUrl !== 'string' || !layer.imageUrl) {
+            fail('样式包图片背景图层缺少本地图片ID或内嵌图片数据：' + packPath + '.layers[' + index + ']');
+          }
           if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(layer.imageUrl)) {
             fail('样式包背景图层包含非内嵌或不受支持的图片地址：' + packPath + '.layers[' + index + '].imageUrl');
           }
