@@ -438,3 +438,134 @@ test('interrupted style pack restore is recovered from its persisted protection 
     assert.deepEqual(result.stageNames, []);
   });
 });
+
+
+test('refuses style-pack restore before live writes when a referenced custom effect changed', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, rows, withIndex = false) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, { keyPath: 'id' });
+            if (withIndex) store.createIndex('createdAt', 'createdAt', { unique: false });
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const put = async (name, storeName, row) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(row);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const makeArchive = async (description, isProtection = false) => {
+        const writes = [];
+        const sink = {
+          async write(bytes) { writes.push(bytes.slice()); },
+          async close() {},
+          async abort() {}
+        };
+        const result = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage, description, isProtection
+        });
+        const size = writes.reduce((sum, part) => sum + part.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of writes) { bytes.set(part, offset); offset += part.byteLength; }
+        return {
+          file: new File([bytes], description + '.dycbak', { type: 'application/octet-stream' }),
+          backupId: result.backupId,
+          description
+        };
+      };
+
+      await seed('douyin_style_packs_db', 'packs', [
+        { id: 'pack-target', name: '带自定义特效的备份包', effects: [{ id: 'effect-one' }], backdrop: null, background: null, createdAt: 1, updatedAt: 1 }
+      ], true);
+      await seed('douyin_effects_db', 'effects', [
+        { id: 'effect-one', name: '原始特效', template: '.original{}', params: { intensity: 0.4 } }
+      ]);
+      window.VisualRegistry = { getPreset(id) { return id === 'effect-one' ? { custom: true } : null; } };
+      localStorage.setItem('douyin_style_pack_categories_v1', '[{"id":"uncategorized","name":"未分类","builtin":true}]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{"enabled":true}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{"samples":1}');
+
+      const target = await makeArchive('目标依赖版本');
+      await put('douyin_style_packs_db', 'packs', {
+        id: 'pack-current', name: '当前本地包', effects: [], backdrop: null, background: null, createdAt: 2, updatedAt: 2
+      });
+      await put('douyin_effects_db', 'effects', {
+        id: 'effect-one', name: '同ID但内容已变', template: '.changed{}', params: { intensity: 0.9 }
+      });
+
+      let protection;
+      let error = '';
+      try {
+        await LocalBackupCenterStylePacksRestore.restoreFrom(target.file, {
+          storage: localStorage,
+          createProtection: async () => {
+            protection = await makeArchive('恢复前保护点', true);
+            return {
+              file: protection.file,
+              backupId: protection.backupId,
+              fileName: 'protection.dycbak',
+              description: protection.description,
+              verified: true,
+              category: 'style_packs'
+            };
+          }
+        });
+      } catch (caught) { error = caught.message; }
+
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const current = await new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readonly');
+        const request = tx.objectStore('packs').get('pack-current');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const targetLive = await new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readonly');
+        const request = tx.objectStore('packs').get('pack-target');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      const pending = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+      return {
+        rejected: Boolean(error),
+        error,
+        currentPackPreserved: current?.id === 'pack-current',
+        targetPackNotApplied: !targetLive,
+        noJournalWritten: pending === null
+      };
+    });
+
+    assert.equal(result.rejected, true);
+    assert.match(result.error, /当前本地依赖与备份时的依赖内容不一致或已缺失/);
+    assert.equal(result.currentPackPreserved, true);
+    assert.equal(result.targetPackNotApplied, true);
+    assert.equal(result.noJournalWritten, true);
+  });
+});
