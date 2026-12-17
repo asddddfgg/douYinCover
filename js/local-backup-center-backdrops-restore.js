@@ -445,7 +445,7 @@
     let journal;
     try { journal = JSON.parse(raw); }
     catch (_) { fail('发现无法读取的底衬恢复操作记录；为保护数据，已停止新的恢复操作。'); }
-    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
+    if (!journal || journal.version !== 1 || !['backdrops', 'style_packs'].includes(journal.category) ||
         typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
         !Array.isArray(journal.stageDatabaseNames) ||
         !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
@@ -502,11 +502,14 @@
     }
 
     const isJournalRecovery = options.isJournalRecovery === true &&
-      pendingJournal && pendingJournal.protectionBackupId === headerMeta.backupId &&
+      pendingJournal && pendingJournal.category === 'backdrops' && pendingJournal.protectionBackupId === headerMeta.backupId &&
       pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName) &&
       pendingJournal.protectionDescription === headerMeta.description && headerMeta.isProtection === true;
     if (options.isJournalRecovery && !isJournalRecovery) {
       fail('所选文件不是上次未完成恢复对应的保护版本。');
+    }
+    if (pendingJournal && pendingJournal.category !== 'backdrops') {
+      fail('发现样式包恢复尚未完成，请先恢复样式包对应的保护版本。');
     }
     if (pendingJournal && !isJournalRecovery) {
       fail('发现上次未完成的底衬恢复。请先从历史记录中恢复对应的保护版本。');
