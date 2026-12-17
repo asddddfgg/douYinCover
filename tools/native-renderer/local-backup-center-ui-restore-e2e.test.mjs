@@ -22,6 +22,8 @@ const MODULE_SCRIPTS = [
   'style-pack-local-dependency-resolver.js',
   'style-pack-dependency-restore.js',
   'local-backup-center.js',
+  'local-backup-center-effects-restore.js',
+  'local-backup-center-backdrops-restore.js',
   'local-backup-center-style-packs-restore.js'
 ];
 
@@ -34,7 +36,7 @@ const HARNESS = String.raw`
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(storeName)) {
-        const store = db.createObjectStore(storeName, { keyPath: opts.keyPath || 'id' });
+        const store = db.createObjectStore(storeName, { keyPath: opts.keyPath || 'id', autoIncrement: !!opts.autoIncrement });
         if (opts.index) store.createIndex(opts.index, opts.index, { unique: false });
       }
     };
@@ -116,9 +118,16 @@ const HARNESS = String.raw`
       this._closedWrites = [];
       this._permission = 'granted';
       this._removeCalls = [];
+      this._entriesCalls = 0;
+      this._failEntriesOnce = false;
     }
     async requestPermission() { return this._permission; }
     async *entries() {
+      this._entriesCalls++;
+      if (this._failEntriesOnce) {
+        this._failEntriesOnce = false;
+        throw new Error('synthetic history scan failure');
+      }
       for (const name of Array.from(this._files.keys()).sort()) yield [name, new FakeFileHandle(this, name)];
     }
     async getFileHandle(name, options = {}) {
@@ -183,9 +192,65 @@ const HARNESS = String.raw`
     const metas = names.filter(name => name.endsWith('.meta.json')).map(name => JSON.parse(dec.decode(dir._files.get(name))));
     return { names, metas };
   };
+  const makeCategoryArchive = async (category, description, isProtection = false) => {
+    const parts = [];
+    const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+    const exporter = category === 'effects'
+      ? LocalBackupCenterCore.exportEffectsTo
+      : LocalBackupCenterCore.exportBackdropsTo;
+    const written = await exporter(sink, { storage: localStorage, description, isProtection });
+    const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+    const fileName = '20261217-100000-' + (category === 'effects' ? 'effects' : 'backdrops') + '-' +
+      (isProtection ? 'protection' : 'target') + '.dycbak';
+    const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    return { bytes, fileName, written, verified };
+  };
+  const categoryMeta = (category, archive, isProtection = false) => ({
+    version: 1,
+    category,
+    backupId: archive.written.backupId,
+    createdAt: archive.written.createdAt,
+    description: archive.written.description,
+    fileName: archive.fileName,
+    byteLength: archive.bytes.byteLength,
+    recordCount: archive.verified.recordCount,
+    chunkCount: archive.verified.chunkCount,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    isProtection
+  });
+  const seedAssets = async rows => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('douyin_assets_db', 1);
+      request.onupgradeneeded = () => {
+        const d = request.result;
+        if (!d.objectStoreNames.contains('assets')) {
+          const s = d.createObjectStore('assets', { keyPath: 'id' });
+          s.createIndex('type', 'type', { unique: false });
+          s.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+          s.createIndex('source', 'source', { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readwrite');
+        for (const row of rows) tx.objectStore('assets').put(row);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  };
   window.__lb = {
     enc, dec, openDb, putRows, readAll, readKey, listDbs, FakeDirectoryHandle,
-    makeArchive, archiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta
+    makeArchive, archiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta,
+    makeCategoryArchive, categoryMeta, seedAssets
   };
 })();
 `;
@@ -419,14 +484,15 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.equal(failedProtections.length, 1);
     assert.equal(failed.protectionVerify.valid, true);
     assert.equal(failed.protectionVerify.isProtection, true);
-    const undoBeforeRefresh = await panel.getByRole('button', { name: '撤销恢复' }).count();
-    assert.ok(undoBeforeRefresh <= 1, '失败后撤销入口不得重复出现');
-    await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await panel.getByText('样式包恢复保护点', { exact: false }).waitFor();
-    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    // QA-02: the failure path must refresh the history list automatically; no manual refresh click here.
+    await panel.getByText('样式包恢复保护点', { exact: false }).first().waitFor();
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1, '失败回滚后保护点必须自动出现且只出现一次');
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '删除备份' }).first().isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+    assert.equal(await panel.getByRole('status').isVisible(), true);
 
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复成功');
@@ -492,12 +558,15 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     await panel.getByText('目标样式包版本').waitFor();
     await panel.getByRole('button', { name: '样式包' }).click();
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    const entriesBeforeDeniedRestore = await page.evaluate(() => window.__dir._entriesCalls);
 
     await page.evaluate(() => { window.__dir._permission = 'denied'; });
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const deniedRestore = await collectState(page);
     assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹读写权限/);
+    assert.equal(/历史列表自动刷新失败/.test(deniedRestore.status), false, '权限拒绝时不得追加历史刷新失败提示');
+    assert.equal(await page.evaluate(() => window.__dir._entriesCalls), entriesBeforeDeniedRestore, '权限拒绝时不得触发自动历史刷新');
     assert.equal(deniedRestore.confirmMessages.length, 1);
     assert.deepEqual(deniedRestore.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)));
     assert.deepEqual(deniedRestore.categories, CURRENT_CATEGORIES);
@@ -667,5 +736,427 @@ test('interrupted restore before live writes leaves no journal or partial state 
     assert.equal(retried.journal, null);
     assert.equal(retried.metas.filter(item => item.isProtection).length, 1);
     assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+const BACKDROP_ASSET_TARGET = 'backdrop-1700000000000-111111';
+const BACKDROP_ASSET_CURRENT = 'backdrop-1700000000001-222222';
+const BACKDROP_ASSET_SENTINEL = 'backdrop-1700000000005-666666';
+const STICKER_ASSET_SENTINEL = 'sticker-1700000000002-333333';
+const SENTINEL_ASSET_IDS = [BACKDROP_ASSET_SENTINEL, STICKER_ASSET_SENTINEL];
+
+async function openPanelForCategory(page, descriptionText, categoryButton) {
+  await page.getByRole('button', { name: '本地备份中心' }).click();
+  const panel = page.getByRole('dialog', { name: '本地备份中心' });
+  await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+  await panel.getByText(descriptionText).waitFor();
+  await panel.getByRole('button', { name: categoryButton, exact: true }).click();
+  return panel;
+}
+
+async function seedEffectsSyntheticState(page) {
+  await page.evaluate(async () => {
+    const H = window.__lb;
+    const targetEffects = [{ id: 'eff-target', name: '目标特效', template: '<div class="t"></div>', css: '.t{}' }];
+    const currentEffects = [{ id: 'eff-current', name: '当前特效', css: '.c{}' }];
+    await H.putRows('douyin_effects_db', 'effects', targetEffects, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['target-custom']));
+    localStorage.setItem('douyin_effects_states_v3', JSON.stringify({ 'eff-target': { hidden: false } }));
+    const target = await H.makeCategoryArchive('effects', '目标特效版本', false);
+    const meta = H.categoryMeta('effects', target, false);
+    await H.putRows('douyin_effects_db', 'effects', currentEffects, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['current-custom']));
+    localStorage.setItem('douyin_effects_states_v3', JSON.stringify({ 'eff-current': { hidden: false } }));
+    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
+    await H.putRows('douyin_backdrops_db', 'backdrops', [{ id: 9, name: 'BACKDROP_UNTOUCHED' }]);
+    await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [] }]);
+    window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
+    H.seedDirWithArchive(window.__dir, target, meta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  });
+}
+
+async function collectEffectsState(page) {
+  return await page.evaluate(async () => {
+    const H = window.__lb;
+    const effects = await H.readAll('douyin_effects_db', 'effects');
+    const { names, metas } = H.readDirMeta(window.__dir);
+    const protectionMeta = metas.find(item => item.isProtection);
+    let protectionVerify = null;
+    if (protectionMeta) {
+      const handle = await window.__dir.getFileHandle(protectionMeta.fileName);
+      const file = await handle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protectionMeta.backupId
+      };
+    }
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      confirmMessages: window.__confirmMessages,
+      effects: effects.map(row => ({ id: row.id, name: row.name, hidden: row.hidden === true })).sort((a, b) => a.id.localeCompare(b.id)),
+      customEffects: localStorage.getItem('douyin_custom_effects_v3'),
+      states: localStorage.getItem('douyin_effects_states_v3'),
+      unrelated: localStorage.getItem('douyin_autosave_project_id'),
+      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+      backdropSentinel: (await H.readKey('douyin_backdrops_db', 'backdrops', 9))?.name,
+      projectSentinel: (await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel'))?.title,
+      fileNames: names,
+      metas,
+      protectionVerify
+    };
+  });
+}
+
+async function seedBackdropsSyntheticState(page) {
+  await page.evaluate(async ({ assetTarget, assetCurrent, assetSentinel, stickerSentinel }) => {
+    const H = window.__lb;
+    const targetBackdrops = [{ id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 111 }];
+    const targetStyles = [{ id: 'style-target', name: '目标CSS材质', css: '.target{}', createdAt: 111 }];
+    const currentBackdrops = [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', isMask: false, createdAt: 222 }];
+    const currentStyles = [{ id: 'style-current', name: '当前CSS材质', css: '.current{}', createdAt: 222 }];
+    await H.putRows('douyin_backdrops_db', 'backdrops', targetBackdrops, { keyPath: 'id', autoIncrement: true }, true);
+    await H.putRows('douyin_custom_backdrop_styles_db', 'styles', targetStyles, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
+    const target = await H.makeCategoryArchive('backdrops', '目标底衬版本', false);
+    const meta = H.categoryMeta('backdrops', target, false);
+    await H.putRows('douyin_backdrops_db', 'backdrops', currentBackdrops, { keyPath: 'id', autoIncrement: true }, true);
+    await H.putRows('douyin_custom_backdrop_styles_db', 'styles', currentStyles, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetCurrent }));
+    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
+    await H.seedAssets([
+      { id: assetSentinel, type: 'backdrop', name: 'OTHER_BACKDROP_SENTINEL', data: 'data:image/png;base64,OTHER', tags: ['backdrop', 'uploaded'], source: 'user', colorable: false, createdAt: 4 },
+      { id: stickerSentinel, type: 'sticker', name: 'STICKER_SENTINEL', data: 'data:image/png;base64,STICKER', tags: ['sticker'], source: 'user', colorable: false, createdAt: 1 }
+    ]);
+    await H.putRows('douyin_effects_db', 'effects', [{ id: 'effect-sentinel', name: 'EFFECT_UNTOUCHED' }]);
+    await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [] }]);
+    window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
+    H.seedDirWithArchive(window.__dir, target, meta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  }, {
+    assetTarget: BACKDROP_ASSET_TARGET, assetCurrent: BACKDROP_ASSET_CURRENT,
+    assetSentinel: BACKDROP_ASSET_SENTINEL, stickerSentinel: STICKER_ASSET_SENTINEL
+  });
+}
+
+async function collectBackdropsState(page) {
+  return await page.evaluate(async () => {
+    const H = window.__lb;
+    const backdrops = await H.readAll('douyin_backdrops_db', 'backdrops');
+    const styles = await H.readAll('douyin_custom_backdrop_styles_db', 'styles');
+    const assets = await H.readAll('douyin_assets_db', 'assets');
+    const { names, metas } = H.readDirMeta(window.__dir);
+    const protectionMeta = metas.find(item => item.isProtection);
+    let protectionVerify = null;
+    if (protectionMeta) {
+      const handle = await window.__dir.getFileHandle(protectionMeta.fileName);
+      const file = await handle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        formatVersion: verified.header?.formatVersion,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protectionMeta.backupId
+      };
+    }
+    const journalRaw = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      panelText: document.querySelector('[role="dialog"][aria-label="本地备份中心"]').innerText,
+      confirmMessages: window.__confirmMessages,
+      backdrops: backdrops.map(row => ({ id: row.id, name: row.name, dataUrl: row.dataUrl, archived: row.backupArchived === true })).sort((a, b) => a.id - b.id),
+      styles: styles.map(row => ({ id: row.id, name: row.name, archived: row.backupArchived === true })).sort((a, b) => a.id.localeCompare(b.id)),
+      assets: assets.map(row => ({ id: row.id, type: row.type, name: row.name, data: row.data })).sort((a, b) => a.id.localeCompare(b.id)),
+      map: JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || 'null'),
+      unrelated: localStorage.getItem('douyin_autosave_project_id'),
+      journal: journalRaw ? JSON.parse(journalRaw) : null,
+      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+      effectSentinel: (await H.readKey('douyin_effects_db', 'effects', 'effect-sentinel'))?.name,
+      projectSentinel: (await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel'))?.title,
+      fileNames: names,
+      metas,
+      protectionVerify,
+      removeCalls: window.__dir._removeCalls.slice()
+    };
+  });
+}
+
+async function installBackdropMapFailureHook(page) {
+  await page.evaluate(() => {
+    window.__failBackdropMap = false;
+    window.__failBackdropMapOnce = false;
+    const originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'douyin_backdrop_asset_map') {
+        if (window.__failBackdropMap) throw new Error('synthetic backdrop map failure');
+        if (window.__failBackdropMapOnce) {
+          window.__failBackdropMapOnce = false;
+          throw new Error('synthetic backdrop map failure');
+        }
+      }
+      return originalSetItem.call(this, key, value);
+    };
+  });
+}
+
+test('effects restore failure rolls back data and auto-refreshes history to show the protection point', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedEffectsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标特效版本', '特效');
+    await page.evaluate(() => {
+      window.__failEffectsSettingsOnce = false;
+      const originalSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (window.__failEffectsSettingsOnce && key === 'douyin_custom_effects_v3') {
+          window.__failEffectsSettingsOnce = false;
+          throw new Error('synthetic effects settings failure');
+        }
+        return originalSetItem.call(this, key, value);
+      };
+      window.__failEffectsSettingsOnce = true;
+    });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复未完成');
+    const failed = await collectEffectsState(page);
+
+    assert.match(failed.status, /特效恢复未完成：特效恢复失败，当前数据已回滚；恢复前保护备份仍保留/);
+    assert.match(failed.status, /原因：synthetic effects settings failure/);
+    assert.equal(/特效恢复成功/.test(failed.status), false);
+    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
+    assert.deepEqual(failed.effects, [{ id: 'eff-current', name: '当前特效', hidden: false }]);
+    assert.equal(failed.customEffects, JSON.stringify(['current-custom']));
+    assert.equal(failed.states, JSON.stringify({ 'eff-current': { hidden: false } }));
+    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(failed.backdropSentinel, 'BACKDROP_UNTOUCHED');
+    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(failed.journal, null);
+    assert.deepEqual(failed.stageDbs, []);
+    assert.equal(failed.confirmMessages.length, 1);
+    assert.equal(failed.confirmMessages[0].includes('确定恢复这份特效备份吗'), true);
+
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1);
+    assert.equal(protections[0].category, 'effects');
+    assert.equal(protections[0].description, '恢复前保护点 · 特效');
+    assert.equal(protections[0].verified, true);
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.equal(failed.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(failed.protectionVerify.category, 'effects');
+    assert.equal(failed.protectionVerify.isProtection, true);
+    assert.equal(failed.protectionVerify.backupIdMatches, true);
+
+    // QA-02: no manual refresh click; the protection point must already be listed as undoable.
+    await panel.getByText('特效恢复保护点', { exact: false }).first().waitFor();
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+  });
+});
+
+test('backdrop restore failure auto-rolls back, compensates created assets and auto-refreshes history', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => { window.__failBackdropMapOnce = true; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留/);
+    assert.match(failed.status, /原因：synthetic backdrop map failure/);
+    assert.equal(/底衬恢复成功/.test(failed.status), false);
+    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
+    assert.deepEqual(failed.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(failed.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(failed.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(failed.assets.find(row => row.id === STICKER_ASSET_SENTINEL).data, 'data:image/png;base64,STICKER');
+    assert.equal(failed.assets.find(row => row.id === BACKDROP_ASSET_SENTINEL).data, 'data:image/png;base64,OTHER');
+    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(failed.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(failed.journal, null);
+    assert.deepEqual(failed.stageDbs, []);
+    assert.equal(failed.confirmMessages.length, 1);
+    assert.equal(failed.confirmMessages[0].includes('确定恢复这份底衬备份吗'), true);
+
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1);
+    assert.equal(protections[0].category, 'backdrops');
+    assert.equal(protections[0].description, '恢复前保护点 · 底衬');
+    assert.equal(protections[0].verified, true);
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.equal(failed.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(failed.protectionVerify.formatVersion, 3);
+    assert.equal(failed.protectionVerify.category, 'backdrops');
+    assert.equal(failed.protectionVerify.isProtection, true);
+    assert.equal(failed.protectionVerify.backupIdMatches, true);
+
+    // QA-02: no manual refresh click; the protection point must already be listed as undoable.
+    await panel.getByText('底衬恢复保护点', { exact: false }).first().waitFor();
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+  });
+});
+
+test('backdrop rollback-required keeps journal and quarantine, auto-refreshes history and allows protection-point recovery', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => { window.__failBackdropMap = true; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
+    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
+    assert.ok(failed.journal, 'rollback-required journal must be kept');
+    assert.equal(failed.journal.phase, 'rollback-required');
+    assert.equal(failed.journal.category, 'backdrops');
+    assert.equal(failed.journal.assetRepair.creates.length, 1);
+    assert.equal(failed.journal.assetRepair.creates[0].assetId, BACKDROP_ASSET_TARGET);
+    assert.ok(failed.stageDbs.length >= 2, 'quarantine stage databases must be kept');
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS, 'created asset must be compensated even when rollback fails');
+    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(failed.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
+
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1);
+    assert.equal(failed.journal.protectionBackupId, protections[0].backupId);
+    assert.equal(failed.journal.protectionFileName, protections[0].fileName);
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.equal(failed.protectionVerify.category, 'backdrops');
+    assert.equal(failed.protectionVerify.isProtection, true);
+    assert.equal(failed.protectionVerify.backupIdMatches, true);
+
+    // QA-02: history must be refreshed automatically; only the protection point is actionable.
+    await panel.getByText('底衬恢复保护点', { exact: false }).first().waitFor();
+    assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true, true]);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
+
+    await page.evaluate(() => { window.__failBackdropMap = false; });
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    await waitForRestoreStatus(page, '上次中断的底衬恢复已安全回到保护版本');
+    const recovered = await collectBackdropsState(page);
+
+    assert.match(recovered.status, /上次中断的底衬恢复已安全回到保护版本/);
+    assert.match(recovered.status, /原保护备份：\d{8}-\d{6}-backdrops-[0-9a-f-]+\.dycbak/);
+    assert.equal(recovered.confirmMessages.length, 2);
+    assert.equal(recovered.confirmMessages[1].includes('检测到上次底衬恢复中断'), true);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageDbs, []);
+    assert.deepEqual(recovered.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(recovered.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(recovered.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(recovered.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(recovered.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(recovered.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(recovered.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(recovered.metas.filter(item => item.isProtection).length, 1);
+    assert.equal(recovered.protectionVerify.valid, true);
+
+    assert.equal(/检测到上次底衬恢复未正常结束/.test(recovered.panelText), false, 'pending banner must disappear after recovery');
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+  });
+});
+
+test('history refresh failure after restore failure preserves original error, journal and quarantine, then manual refresh recovers', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => {
+      window.__failBackdropMap = true;
+      window.__dir._failEntriesOnce = true;
+    });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
+    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
+    assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
+    assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1, 'protection backup on disk must survive refresh failure');
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(failed.removeCalls.length, 0);
+
+    // History list is stale because the automatic refresh failed; the pending banner is already shown.
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
+    assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true]);
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
+    const refreshed = await collectBackdropsState(page);
+    assert.match(refreshed.status, /历史记录已刷新/);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
+    assert.match(refreshed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.ok(refreshed.journal && refreshed.journal.phase === 'rollback-required');
+    assert.ok(refreshed.stageDbs.length >= 2);
+    assert.equal(refreshed.metas.filter(item => item.isProtection).length, 1);
+
+    await page.evaluate(() => { window.__failBackdropMap = false; });
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    await waitForRestoreStatus(page, '上次中断的底衬恢复已安全回到保护版本');
+    const recovered = await collectBackdropsState(page);
+    assert.match(recovered.status, /上次中断的底衬恢复已安全回到保护版本/);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageDbs, []);
+    assert.deepEqual(recovered.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(recovered.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(recovered.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(recovered.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(recovered.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(recovered.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(recovered.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
   });
 });

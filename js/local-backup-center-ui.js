@@ -725,8 +725,9 @@
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
+    let directory = null;
     try {
-      const directory = await permissionRequest;
+      directory = await permissionRequest;
       const fileHandle = await directory.getFileHandle(meta.fileName);
       const file = await fileHandle.getFile();
       status.textContent = isJournalRecovery ? '正在恢复上次操作前的' + categoryLabel + '保护版本……' : '正在验证' + categoryLabel + '备份并创建恢复前保护点……';
@@ -802,7 +803,18 @@
       status.textContent = successMessage;
     } catch (error) {
       refreshPendingJournal();
-      status.textContent = categoryLabel + '恢复未完成：' + error.message;
+      let historyRefreshWarning = null;
+      if (directory) {
+        try {
+          await refreshHistoryWithPermission(directory, true);
+        } catch (refreshError) {
+          historyRefreshWarning = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+        }
+      }
+      status.textContent = categoryLabel + '恢复未完成：' + error.message +
+        (historyRefreshWarning
+          ? '\n历史列表自动刷新失败：' + historyRefreshWarning + '。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。'
+          : '');
     } finally {
       state.busy = false;
       setButtons();
