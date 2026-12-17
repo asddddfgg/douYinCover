@@ -175,7 +175,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
     assert.equal(result.protectionMarked, true);
     assert.equal(result.pack1Name, '目标版本风格包');
     assert.equal(result.pack1Color, '#123456');
-    assert.equal(result.pack1BackgroundLength, 30 * 1024 * 1024 + 'data:image/png;base64,'.length);
+    assert.equal(result.pack1BackgroundLength, 'data:image/png;base64,iVBORw0KGgoA'.length + 4 * 10 * 1024 * 1024);
     assert.equal(result.pack2Name, '当前独有风格包');
     assert.equal(result.pack3Name, '目标新增风格包');
     assert.deepEqual(result.categories.map(item => item.id), ['uncategorized','cat-old','cat-current']);
@@ -514,6 +514,9 @@ test('refuses style-pack restore before live writes when a referenced custom eff
       await put('douyin_effects_db', 'effects', {
         id: 'effect-one', name: '同ID但内容已变', template: '.changed{}', params: { intensity: 0.9 }
       });
+      const livePack = { effects: [{ id: 'effect-one' }] };
+      const liveResolver = StylePackLocalDependencyResolver.create({ packs: [livePack] });
+      const liveManifest = await StylePackDependencyClosure.createManifest([livePack], liveResolver.resolve);
 
       let protection;
       let error = '';
@@ -556,13 +559,14 @@ test('refuses style-pack restore before live writes when a referenced custom eff
       return {
         rejected: Boolean(error),
         error,
+        liveDependencyHash: liveManifest.dependencies[0]?.contentHash,
         currentPackPreserved: current?.id === 'pack-current',
         targetPackNotApplied: !targetLive,
         noJournalWritten: pending === null
       };
     });
 
-    assert.equal(result.rejected, true);
+    assert.equal(result.rejected, true, JSON.stringify(result));
     assert.match(result.error, /当前本地依赖与备份时的依赖内容不一致或已缺失/);
     assert.equal(result.currentPackPreserved, true);
     assert.equal(result.targetPackNotApplied, true);
