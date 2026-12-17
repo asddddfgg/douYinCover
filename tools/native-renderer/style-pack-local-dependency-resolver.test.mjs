@@ -136,3 +136,26 @@ test('resolves embedded image payload from the exact pack reference path', async
     assert.ok(result.contentHash);
   });
 });
+
+
+test('CSS dependency validation respects quoted semicolons and nested function parentheses', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(() => {
+      const valid = StylePackLocalDependencyResolver.validateCssBackdrop({
+        id: 'bcs-style-87654321', format: 'douyin-custom-backdrop', version: 1, name: '合法渐变',
+        css: 'background:linear-gradient(90deg, rgb(1, 2, 3) 0%, rgb(4, 5, 6) 100%)',
+        before: 'content:"a;b";opacity:0.5', after: ''
+      }, CSS);
+      let malformed = '';
+      try {
+        StylePackLocalDependencyResolver.validateCssBackdrop({
+          id: 'bcs-style-87654322', format: 'douyin-custom-backdrop', version: 1, name: '引号错误',
+          css: 'background-color:#fff', before: 'content:"unterminated', after: ''
+        }, CSS);
+      } catch (error) { malformed = error.message; }
+      return { valid, malformed };
+    });
+    assert.equal(result.valid, true);
+    assert.match(result.malformed, /引号未闭合/);
+  });
+});
