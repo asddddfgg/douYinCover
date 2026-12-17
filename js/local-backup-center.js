@@ -662,14 +662,14 @@
 
       let resolved;
       if (reference.type === 'embeddedImage') {
-        const match = /^packs\\[(\\d+)\\]\\./.exec(reference.id);
+        const match = /^packs\[(\d+)\]\./.exec(reference.id);
         if (!match) fail('内嵌图片依赖路径无法定位样式包记录：' + reference.id);
         const packKey = packKeys[Number(match[1])];
         if (packKey === undefined) fail('内嵌图片依赖指向不存在的样式包：' + reference.id);
         const pack = await readStylePackRecordByKey(packKey);
         if (!pack) fail('内嵌图片依赖对应的样式包记录已消失：' + reference.id);
-        const localId = reference.id.replace(/^packs\\[\\d+\\]/, 'packs[0]');
-        const localPaths = reference.paths.map(path => path.replace(/^packs\\[\\d+\\]/, 'packs[0]'));
+        const localId = reference.id.replace(/^packs\[\d+\]/, 'packs[0]');
+        const localPaths = reference.paths.map(path => path.replace(/^packs\[\d+\]/, 'packs[0]'));
         const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
         resolved = await resolver.resolve({ type: reference.type, id: localId, paths: localPaths });
       } else {
