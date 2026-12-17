@@ -60,7 +60,7 @@
       const request = indexedDB.open(name);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(storeName)) {
+        if (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(storeName)) {
           db.createObjectStore(storeName, { keyPath, autoIncrement });
         }
       };
