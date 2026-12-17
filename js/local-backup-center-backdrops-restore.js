@@ -599,6 +599,7 @@
         startedAt: new Date().toISOString()
       };
       writePendingJournal(storage, journal);
+      await assertLiveMatchesStage(protectionStage, storage);
       liveChanged = true;
       const applied = await applyStage(targetStage, storage);
       const uiWarning = await refreshBackdropUi();
@@ -650,6 +651,7 @@
           '原因：' + error.message);
       }
       if (!liveChanged) {
+        if (journal) clearPendingJournal(storage, journal, 'rolled-back');
         await cleanupStage(targetStage);
         await cleanupStage(protectionStage);
       }
