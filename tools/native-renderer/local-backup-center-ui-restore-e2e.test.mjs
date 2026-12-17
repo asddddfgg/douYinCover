@@ -400,8 +400,8 @@ async function collectBackdropsUiState(page) {
     const oldBackdrop = await BackdropDB.getBackdropById(1);
     const currentOnlyBackdrop = await BackdropDB.getBackdropById(2);
     const visibleBackdrops = await BackdropDB.getAllBackdrops();
-    const oldStyle = await CustomBackdropStyleDB.get('bcs-old0001');
-    const currentOnlyStyle = await CustomBackdropStyleDB.get('bcs-new0002');
+    const oldStyle = styles.find(item => item.id === 'bcs-old0001');
+    const currentOnlyStyle = styles.find(item => item.id === 'bcs-new0002');
     const { names, metas } = H.readDirMeta(window.__dir);
     const protection = metas.find(item => item.isProtection);
     let protectionVerify = null;
