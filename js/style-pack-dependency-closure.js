@@ -147,12 +147,20 @@
       };
       if (resolved.kind === 'custom') {
         if (!resolved.record || typeof resolved.record !== 'object' || Array.isArray(resolved.record) ||
-            String(resolved.record.id) !== String(reference.id)) {
+            String(resolved.record.id) !== String(resolved.sourceId !== undefined ? resolved.sourceId : reference.id)) {
           fail('自定义依赖记录身份与引用ID不一致：' + reference.type + '/' + String(reference.id));
         }
         item.record = resolved.record;
+        if (resolved.sourceId !== undefined) {
+          if (reference.type !== 'backgroundImage' || !validId(resolved.sourceId)) fail('依赖别名身份不受支持：' + reference.type);
+          item.sourceId = resolved.sourceId;
+        }
       } else if (resolved.record !== undefined) {
         fail('内置或内嵌依赖不允许携带自定义数据库记录：' + reference.type + '/' + String(reference.id));
+      }
+      if (resolved.kind === 'embedded') {
+        if (typeof resolved.data !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(resolved.data)) fail('内嵌图片依赖数据无效：' + String(reference.id));
+        item.data = resolved.data;
       }
       dependencies.push(item);
     }
@@ -190,11 +198,16 @@
       }
       if (item.kind === 'custom') {
         if (!item.record || typeof item.record !== 'object' || Array.isArray(item.record) ||
-            String(item.record.id) !== String(item.id)) {
+            String(item.record.id) !== String(item.sourceId !== undefined ? item.sourceId : item.id)) {
           fail('样式包自定义依赖记录身份无效：' + key);
         }
-      } else if (Object.prototype.hasOwnProperty.call(item, 'record')) {
-        fail('非自定义依赖不得包含record：' + key);
+      } else if (Object.prototype.hasOwnProperty.call(item, 'record') || Object.prototype.hasOwnProperty.call(item, 'sourceId')) {
+        fail('非自定义依赖不得包含record或sourceId：' + key);
+      }
+      if (item.kind === 'embedded') {
+        if (typeof item.data !== 'string' || !/^data:image\\/(?:png|jpeg|webp|gif);base64,/i.test(item.data)) fail('内嵌图片依赖数据无效：' + key);
+      } else if (Object.prototype.hasOwnProperty.call(item, 'data')) {
+        fail('非内嵌依赖不得包含data：' + key);
       }
       actual.set(key, item);
     });
