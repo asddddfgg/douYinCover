@@ -839,6 +839,7 @@
       await StylePackDependencyRestore.assertPlanStillValid(dependencyPlan);
       liveChanged = true;
       await StylePackDependencyRestore.applyPlan(targetStage, dependencyPlan);
+      await StylePackDependencyRestore.verifyAppliedPlan(dependencyPlan);
       const applied = await applyStage(targetStage, storage, 'merge');
       const uiWarning = await refreshStylePackUi();
       const journalWarning = clearPendingJournal(storage, journal, 'completed');
