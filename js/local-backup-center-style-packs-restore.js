@@ -134,6 +134,33 @@
     });
   }
 
+  async function validateLiveStylePackSchema() {
+    const db = await openExistingDb(DB_NAME);
+    if (!db) return;
+    try {
+      if (db.version !== 1 || db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(STORE)) {
+        fail('当前样式包数据库版本或仓库结构不符合备份契约。');
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const store = tx.objectStore(STORE);
+        const indexes = Array.from(store.indexNames, name => {
+          const index = store.index(name);
+          return { name: index.name, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry };
+        });
+        const expected = [{ name: 'createdAt', keyPath: 'createdAt', unique: false, multiEntry: false }];
+        if (stable(store.keyPath) !== stable('id') || store.autoIncrement !== false || stable(indexes) !== stable(expected)) {
+          reject(new Error('当前样式包数据库索引或主键结构不符合备份契约。'));
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('检查样式包数据库结构失败。'));
+        tx.onabort = () => reject(tx.error || new Error('检查样式包数据库结构中止。'));
+      });
+    } finally { db.close(); }
+  }
+
   async function readStoreKeys(databaseName) {
     const db = await openExistingDb(databaseName);
     if (!db) return [];
@@ -330,6 +357,7 @@
   async function assertLiveMatchesStage(stage, storage) {
     const packStageDb = stageDatabase(stage, DB_NAME);
     const settingsStageDb = stageDatabase(stage, SETTINGS_DB);
+    await validateLiveStylePackSchema();
     const [stageKeys, liveKeys] = await Promise.all([
       readStoreKeys(packStageDb),
       readStoreKeys(DB_NAME)
