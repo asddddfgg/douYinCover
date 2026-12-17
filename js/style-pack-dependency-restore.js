@@ -114,6 +114,14 @@
     if (!descriptor) fail('不支持的依赖类型：' + type);
     const byId = new Map();
     const bySemanticHash = new Map();
+    const builtinEffectIds = type === 'effect'
+      ? new Set(globalThis.VisualRegistry && typeof VisualRegistry.getSnapshot === 'function'
+        ? (VisualRegistry.getSnapshot().presets || []).filter(item => item && item.custom === false).map(item => item.id)
+        : [])
+      : null;
+    if (type === 'effect' && (!globalThis.VisualRegistry || typeof VisualRegistry.getPreset !== 'function')) {
+      fail('缺少特效注册表，无法安全判断自定义特效ID冲突。');
+    }
     let maxNumericId = 0;
     if (!await databaseExists(descriptor.name)) return { byId, bySemanticHash, maxNumericId };
     let afterKey;
@@ -131,10 +139,7 @@
         const record = row.value;
         if (!record || typeof record !== 'object') fail('本地依赖记录结构无效：' + type);
         if (type === 'backgroundImage' && record.type !== 'bgImage') continue;
-        if (type === 'effect' && globalThis.VisualRegistry && VisualRegistry.getPreset) {
-          const preset = VisualRegistry.getPreset(record.id);
-          if (preset && preset.custom === false) continue;
-        }
+        if (builtinEffectIds && builtinEffectIds.has(record.id)) continue;
         if ((type === 'backdrop' || type === 'cssBackdrop') && record.backupArchived === true) continue;
         const id = record.id;
         const semanticHash = await hashApi()(semanticRecord(type, record));
