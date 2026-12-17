@@ -441,7 +441,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
 });
 
 
-test('refuses style-pack restore before live writes when a referenced custom effect changed', { timeout: 120000 }, async () => {
+test('remaps a conflicting custom effect ID and preserves the current effect', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
       const seed = async (name, storeName, rows, withIndex = false) => {
@@ -584,5 +584,205 @@ test('refuses style-pack restore before live writes when a referenced custom eff
     assert.equal(result.originalEffectTemplate, '.changed{}');
     assert.equal(result.currentPackPreserved, true);
     assert.equal(result.noJournalWritten, true);
+  });
+});
+
+
+test('restores missing and conflicting style-pack dependencies across all custom resource stores', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const makePng = color => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 1; canvas.height = 1;
+        const context = canvas.getContext('2d');
+        context.fillStyle = color; context.fillRect(0, 0, 1, 1);
+        return canvas.toDataURL('image/png');
+      };
+      const originalPng = makePng('#e53935');
+      const changedPng = makePng('#1e88e5');
+      const seed = async (name, storeName, rows, options = {}) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, {
+              keyPath: 'id', autoIncrement: options.autoIncrement === true
+            });
+            (options.indexes || []).forEach(index => store.createIndex(index.name, index.keyPath, {
+              unique: false, multiEntry: index.multiEntry === true
+            }));
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const put = async (name, storeName, row) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(row);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const makeArchive = async (description, isProtection = false) => {
+        const writes = [];
+        const sink = {
+          async write(bytes) { writes.push(bytes.slice()); },
+          async close() {},
+          async abort() {}
+        };
+        const result = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage, description, isProtection
+        });
+        const size = writes.reduce((sum, part) => sum + part.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of writes) { bytes.set(part, offset); offset += part.byteLength; }
+        return {
+          file: new File([bytes], description + '.dycbak', { type: 'application/octet-stream' }),
+          backupId: result.backupId,
+          description
+        };
+      };
+
+      const originalEffect = {
+        id: 'effect-one', name: '原始特效', template: '.original{}',
+        params: { intensity: 0.4 }, hidden: false, deleted: false
+      };
+      const originalBackdrop = {
+        id: 9, name: '原始图片底衬', dataUrl: originalPng, isMask: false, createdAt: 100
+      };
+      const originalCss = {
+        id: 'bcs-12345678', format: 'douyin-custom-backdrop', version: 1,
+        name: '原始CSS底衬', css: 'background-color:#fff', before: '', after: '', createdAt: 100
+      };
+      const originalAsset = {
+        id: 'bgImage-original', type: 'bgImage', name: '原始背景图',
+        data: originalPng, tags: ['bgImage'], source: 'user', colorable: false, createdAt: 100
+      };
+      await seed('douyin_style_packs_db', 'packs', [{
+        id: 'pack-dependency-closure', name: '四类依赖测试包',
+        effects: [{ id: 'effect-one', params: { intensity: 0.4 } }],
+        backdrop: { type: 'custom', customId: 9, customStyleId: 'bcs-12345678', opacity: 1 },
+        background: { type: 'image', customImageId: 17 },
+        createdAt: 1, updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await seed('douyin_effects_db', 'effects', [originalEffect]);
+      await seed('douyin_backdrops_db', 'backdrops', [originalBackdrop], { autoIncrement: true });
+      await seed('douyin_custom_backdrop_styles_db', 'styles', [originalCss]);
+      await seed('douyin_assets_db', 'assets', [originalAsset], {
+        indexes: [
+          { name: 'type', keyPath: 'type' },
+          { name: 'tags', keyPath: 'tags', multiEntry: true },
+          { name: 'source', keyPath: 'source' }
+        ]
+      });
+      localStorage.setItem('douyin_bgimage_asset_map', JSON.stringify({ 17: 'bgImage-original' }));
+      window.VisualRegistry = {
+        getSnapshot() { return { presets: [{ id: 'effect-one', custom: true }] }; },
+        getPreset(id) {
+          return id === 'effect-one' || String(id).startsWith('effect-restore-')
+            ? { id, custom: true } : null;
+        }
+      };
+      localStorage.setItem('douyin_style_pack_categories_v1', '[{"id":"uncategorized","name":"未分类","builtin":true}]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{"enabled":true}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{"samples":1}');
+
+      const target = await makeArchive('四类依赖原始版本');
+      await put('douyin_effects_db', 'effects', {
+        ...originalEffect, name: '当前特效', template: '.changed{}', params: { intensity: 0.9 }
+      });
+      await put('douyin_backdrops_db', 'backdrops', {
+        ...originalBackdrop, name: '当前图片底衬', dataUrl: changedPng
+      });
+      await put('douyin_custom_backdrop_styles_db', 'styles', {
+        ...originalCss, name: '当前CSS底衬', css: 'background-color:#000'
+      });
+      await put('douyin_assets_db', 'assets', {
+        ...originalAsset, name: '当前背景图', data: changedPng
+      });
+
+      const protection = await makeArchive('四类依赖恢复前保护点', true);
+      const restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
+        storage: localStorage,
+        createProtection: async () => ({
+          file: protection.file,
+          backupId: protection.backupId,
+          fileName: 'protection.dycbak',
+          description: protection.description,
+          verified: true,
+          category: 'style_packs'
+        })
+      });
+
+      const pack = await read('douyin_style_packs_db', 'packs', 'pack-dependency-closure');
+      const effect = await read('douyin_effects_db', 'effects', pack.effects[0].id);
+      const oldEffect = await read('douyin_effects_db', 'effects', 'effect-one');
+      const backdrop = await read('douyin_backdrops_db', 'backdrops', pack.backdrop.customId);
+      const oldBackdrop = await read('douyin_backdrops_db', 'backdrops', 9);
+      const css = await read('douyin_custom_backdrop_styles_db', 'styles', pack.backdrop.customStyleId);
+      const oldCss = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-12345678');
+      const asset = await read('douyin_assets_db', 'assets', pack.background.customImageId);
+      const oldAsset = await read('douyin_assets_db', 'assets', 'bgImage-original');
+      return {
+        restored: restored.restored,
+        effectRemapped: pack.effects[0].id !== 'effect-one',
+        effectRestored: effect?.template === '.original{}',
+        oldEffectPreserved: oldEffect?.template === '.changed{}',
+        backdropRemapped: pack.backdrop.customId !== 9,
+        backdropRestored: backdrop?.dataUrl === originalPng,
+        oldBackdropPreserved: oldBackdrop?.dataUrl === changedPng,
+        cssRemapped: pack.backdrop.customStyleId !== 'bcs-12345678',
+        cssRestored: css?.css === 'background-color:#fff',
+        oldCssPreserved: oldCss?.css === 'background-color:#000',
+        assetRemapped: pack.background.customImageId !== 17 && pack.background.customImageId !== 'bgImage-original',
+        assetRestored: asset?.data === originalPng && asset?.type === 'bgImage',
+        oldAssetPreserved: oldAsset?.data === changedPng,
+        noJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1') === null
+      };
+    });
+
+    assert.equal(result.restored, true);
+    assert.equal(result.effectRemapped, true);
+    assert.equal(result.effectRestored, true);
+    assert.equal(result.oldEffectPreserved, true);
+    assert.equal(result.backdropRemapped, true);
+    assert.equal(result.backdropRestored, true);
+    assert.equal(result.oldBackdropPreserved, true);
+    assert.equal(result.cssRemapped, true);
+    assert.equal(result.cssRestored, true);
+    assert.equal(result.oldCssPreserved, true);
+    assert.equal(result.assetRemapped, true);
+    assert.equal(result.assetRestored, true);
+    assert.equal(result.oldAssetPreserved, true);
+    assert.equal(result.noJournal, true);
   });
 });
