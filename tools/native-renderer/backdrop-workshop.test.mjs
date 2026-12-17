@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chromium } from 'playwright';
+
+const source = await readFile(new URL('../../js/backdrop-workshop.js', import.meta.url), 'utf8');
+
+test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保持一致', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body></body></html>');
+    await page.addScriptTag({ content: source });
+    const result = await page.evaluate(() => {
+      const workshop = window.CustomBackdropWorkshop;
+      const sample = workshop.getSample();
+      const prompt = workshop.getAiPrompt();
+      const valid = [
+        sample,
+        JSON.stringify({
+          format: 'douyin-custom-backdrop', version: 1, name: '渐变圆角卡片',
+          css: 'background:linear-gradient(135deg,#f6d365,#fda085);border-radius:24px;border:2px solid rgba(255,255,255,.8);box-shadow:0 8px 24px rgba(0,0,0,.18)'
+        }),
+        JSON.stringify({
+          format: 'douyin-custom-backdrop', version: 1, name: '撕纸纹理',
+          css: 'background:radial-gradient(circle at 20% 20%,#fff8e8,#e6c99a);clip-path:polygon(0 5%,8% 0,20% 4%,35% 0,50% 5%,70% 0,100% 4%,96% 100%,0 96%)',
+          before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 3px)'
+        }),
+        JSON.stringify({
+          format: 'douyin-custom-backdrop', version: 1, name: '伪元素装饰',
+          css: 'background:#202a44;border-radius:16px',
+          after: 'content:"";inset:4px;border:1px solid rgba(255,255,255,.35);border-radius:12px;opacity:.8'
+        })
+      ];
+      const batch = JSON.stringify({
+        format: 'douyin-custom-backdrop', version: 1,
+        backdrops: [
+          { name: '批量一', css: 'background:linear-gradient(90deg,#f00,#00f)' },
+          { name: '批量二', css: 'background:#fff;border-radius:12px' }
+        ]
+      });
+      const accepted = valid.map(value => workshop.validatePayload(value));
+      const fenced = workshop.validatePayload('```json\n' + valid[1] + '\n```');
+      const batchResult = workshop.validatePayload(batch);
+      const rejected = [
+        '{"format":"douyin-custom-backdrop","version":1,"name":"未知属性","css":"position:absolute;background:red"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"外链","css":"background-image:url(https://example.com/a.png)"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"image-set","css":"background-image:image-set(\\"https://example.com/a.png\\" 1x)"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"自定义属性","css":"--x:red;background:red"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"env 函数","css":"background:env(safe-area-inset-top)"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"未知字段","css":"background:red","html":"<b>x</b>"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"无效值","css":"background:not-a-real-color"}',
+        '{"format":"douyin-custom-backdrop","version":1,"name":"重复属性","css":"background:red;background:blue"}'
+      ].map(value => {
+        try { workshop.validatePayload(value); return null; }
+        catch (error) { return error.message; }
+      });
+      return {
+        sample, prompt, acceptedCounts: accepted.map(x => x.length),
+        fencedCount: fenced.length, batchCount: batchResult.length,
+        rejected, normalizedSample: accepted[0][0]
+      };
+    });
+    assert.deepEqual(result.acceptedCounts, [1, 1, 1, 1]);
+    assert.equal(result.fencedCount, 1);
+    assert.equal(result.batchCount, 2);
+    assert.ok(result.rejected.every(Boolean), '所有危险或不支持的输入都必须被拒绝');
+    assert.match(result.rejected[0], /不允许的 CSS 属性：position/);
+    assert.match(result.rejected[1], /不允许的 CSS 语法/);
+    assert.match(result.rejected[2], /不允许的 CSS 语法/);
+    assert.match(result.rejected[3], /不允许的 CSS 属性/);
+    assert.match(result.rejected[4], /不允许的 CSS 语法/);
+    assert.match(result.rejected[5], /不支持的字段：html/);
+    assert.match(result.rejected[6], /CSS 属性值无效/);
+    assert.match(result.rejected[7], /属性重复/);
+    assert.match(result.prompt, /【css 主体允许属性】/);
+    assert.match(result.prompt, /【禁止】/);
+    assert.match(result.prompt, /background-position-x/);
+    assert.match(result.prompt, /background-repeat-y/);
+    assert.match(result.prompt, /只输出一个合法 JSON 对象/);
+    assert.ok(result.prompt.includes('\\n') === false, '提示词必须使用真实换行而不是字面量反斜杠 n');
+    assert.ok(result.prompt.includes('\n'), '提示词必须分行，方便直接复制给 AI');
+    assert.equal(result.normalizedSample.name, '自然撕边牛皮纸');
+  } finally {
+    await browser.close();
+  }
+});
+
+test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON 文件导入', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__storedBackdrops = [];
+      window.CustomBackdropStyleDB = {
+        getAll: async () => window.__storedBackdrops.slice(),
+        put: async item => { window.__storedBackdrops.push(item); },
+        delete: async id => { window.__storedBackdrops = window.__storedBackdrops.filter(x => x.id !== id); }
+      };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    await page.locator('#btn-backdrop-workshop').click();
+    const batch = {
+      format: 'douyin-custom-backdrop', version: 1,
+      backdrops: [
+        { name: '批量导入甲', css: 'background:linear-gradient(90deg,#f00,#00f)' },
+        { name: '错误项目', css: 'position:absolute;background:red' },
+        { name: '批量导入乙', css: 'background:#fff;border-radius:12px' }
+      ]
+    };
+    await page.locator('.backdrop-workshop-code').fill(JSON.stringify(batch));
+    await page.locator('[data-parse]').click();
+    assert.equal(await page.locator('[data-batch-index]').count(), 2);
+    assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 1);
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 2);
+    assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), ['批量导入甲', '批量导入乙']);
+
+    const fileA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '文件导入丙', css: 'background:#123456' });
+    const fileB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, backdrops: [
+      { name: '文件导入丁', css: 'background:#abcdef' }
+    ] });
+    await page.locator('[data-files]').setInputFiles([
+      { name: 'a.json', mimeType: 'application/json', buffer: Buffer.from(fileA) },
+      { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(fileB) }
+    ]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-batch-index]').length === 2);
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 4);
+    assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), [
+      '批量导入甲', '批量导入乙', '文件导入丙', '文件导入丁'
+    ]);
+  } finally {
+    await browser.close();
+  }
+});

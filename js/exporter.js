@@ -1847,7 +1847,10 @@ async function _loadExportDirectoryHandle() {
         return await new Promise((resolve) => {
             const tx = db.transaction(EXPORT_PREFS_STORE, 'readonly');
             const req = tx.objectStore(EXPORT_PREFS_STORE).get(EXPORT_DIR_HANDLE_KEY);
-            req.onsuccess = () => resolve(req.result && req.result.handle ? req.result.handle : null);
+            req.onsuccess = () => {
+                const handle = req.result && req.result.handle;
+                resolve(handle && typeof handle.requestPermission === 'function' ? handle : null);
+            };
             req.onerror = () => resolve(null);
         });
     } catch (e) {
@@ -1878,7 +1881,8 @@ function updateExportFolderUI() {
     const nameEl = document.getElementById('export-folder-name');
     const section = document.getElementById('export-folder-section');
     if (!nameEl) return;
-    const handle = _exportDirectoryHandle || window.__exportDirHandle;
+    const candidate = _exportDirectoryHandle || window.__exportDirHandle;
+    const handle = candidate && typeof candidate.requestPermission === 'function' ? candidate : null;
     nameEl.textContent = handle && handle.name
         ? `已记住：${handle.name}`
         : '未选择，首次多页导出时选择';
