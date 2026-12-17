@@ -90,11 +90,11 @@
   function semanticRecord(type, record) {
     if (!record || typeof record !== 'object' || Array.isArray(record)) fail('依赖记录结构无效：' + type);
     if (type === 'backdrop') {
-      return { name: record.name, dataUrl: record.dataUrl, isMask: record.isMask };
+      return { dataUrl: record.dataUrl, isMask: record.isMask };
     }
     if (type === 'cssBackdrop') {
       return {
-        format: record.format, version: record.version, name: record.name,
+        format: record.format, version: record.version,
         css: record.css, before: record.before || '', after: record.after || ''
       };
     }
@@ -103,6 +103,7 @@
     }
     const copy = { ...record };
     delete copy.id;
+    delete copy.name;
     delete copy.createdAt;
     delete copy.updatedAt;
     delete copy.lastUsedAt;
@@ -138,13 +139,18 @@
       for (const row of batch.rows) {
         const record = row.value;
         if (!record || typeof record !== 'object') fail('本地依赖记录结构无效：' + type);
-        if (type === 'backgroundImage' && record.type !== 'bgImage') continue;
         if (builtinEffectIds && builtinEffectIds.has(record.id)) continue;
-        if ((type === 'backdrop' || type === 'cssBackdrop') && record.backupArchived === true) continue;
         const id = record.id;
-        const semanticHash = await hashApi()(semanticRecord(type, record));
-        byId.set(id, { semanticHash });
-        if (!bySemanticHash.has(semanticHash)) bySemanticHash.set(semanticHash, id);
+        const hidden = (type === 'backdrop' || type === 'cssBackdrop') && record.backupArchived === true;
+        const typeMatches = type !== 'backgroundImage' || record.type === 'bgImage';
+        const reusable = !hidden && typeMatches;
+        const semanticHash = reusable ? await hashApi()(semanticRecord(type, record)) : null;
+        // Every stored primary key remains occupied even when the record is hidden
+        // or belongs to another AssetRegistry type. Only eligible live resources
+        // participate in semantic reuse.
+        byId.set(id, { semanticHash, reusable });
+        if (reusable && !bySemanticHash.has(semanticHash)) bySemanticHash.set(semanticHash, id);
+        // Hidden auto-increment backdrop IDs still advance the safe allocation bound.
         if (type === 'backdrop' && Number.isSafeInteger(id) && id > maxNumericId) maxNumericId = id;
       }
       afterKey = batch.nextAfterKey;
@@ -203,7 +209,7 @@
       let targetId = archiveId;
       let reused = false;
 
-      if (existing && existing.semanticHash === semanticHash) {
+      if (existing && existing.reusable === true && existing.semanticHash === semanticHash) {
         reused = true;
       } else {
         const equivalentId = index.bySemanticHash.get(semanticHash);
