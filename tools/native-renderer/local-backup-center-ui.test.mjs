@@ -395,7 +395,6 @@ async function createDeleteUiHarness(records) {
           this.kind = 'file';
           this.name = file.name;
           this.file = file;
-          this.directory = directory;
         }
         async getFile() { return this.file; }
         async createWritable() {
@@ -613,7 +612,7 @@ test('archive deletion failure reindexes the still-valid archive in history', { 
     }, target.fileName);
     const row = harness.panel.getByText(target.description, { exact: true }).locator('xpath=..');
     await row.getByRole('button', { name: '删除备份' }).click();
-    await harness.panel.getByRole('status').getByText(/删除备份未完成/).waitFor();
+    await harness.page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('删除备份未完成'));
     await harness.panel.getByText(target.description, { exact: true }).waitFor();
     const result = await harness.page.evaluate(meta => {
       const sidecarName = meta.fileName + '.meta.json';
