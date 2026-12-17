@@ -129,7 +129,7 @@
     });
   }
 
-  async function hashRecord(value, options) {
+  function hashRecordSync(value, options) {
     options = options || {};
     const maxBytes = options.maxBytes === undefined ? 512 * 1024 * 1024 : options.maxBytes;
     const maxNodes = options.maxNodes === undefined ? 100000 : options.maxNodes;
@@ -241,5 +241,7 @@
     return hash.digestHex();
   }
 
-  root.StylePackStreamingHash = Object.freeze({ createSha256, hashRecord });
+  async function hashRecord(value, options) { return hashRecordSync(value, options); }
+
+  root.StylePackStreamingHash = Object.freeze({ createSha256, hashRecord, hashRecordSync });
 })(window);
