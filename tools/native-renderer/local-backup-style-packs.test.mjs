@@ -1,0 +1,245 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+async function withPage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-style-packs-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>local backup style packs</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-restore.js',
+      'local-backup-center.js'
+    ]) {
+      await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
+    await run(page);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test('style pack category backup streams large embedded backgrounds and excludes unrelated categories', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db', 1);
+        request.onupgradeneeded = () => {
+          const store = request.result.createObjectStore('packs', { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const largeBackground = 'data:image/png;base64,' + 'B'.repeat(30 * 1024 * 1024);
+      const pack = {
+        id: 'stylepack-synthetic-1',
+        version: 1,
+        scope: 'object',
+        name: '合成大背景风格包',
+        role: 'any',
+        categoryId: 'cat-synthetic',
+        style: { fontSize: '32px', fontFamily: 'sans-serif', color: '#123456' },
+        effects: [{ id: 'synthetic-effect-id', params: { intensity: 0.5 } }],
+        backdrop: { type: 'custom', customId: 17, opacity: 0.9 },
+        inline: [{ startPct: 0, endPct: 1, styles: { color: '#123456' } }],
+        background: { type: 'image', dataUrl: largeBackground },
+        createdAt: 123456,
+        updatedAt: 123456,
+        tags: ['synthetic']
+      };
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readwrite');
+        tx.objectStore('packs').put(pack);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify([
+        { id: 'uncategorized', name: '未分类', builtin: true },
+        { id: 'cat-synthetic', name: '合成分类', builtin: false }
+      ]));
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', JSON.stringify({
+        enabled: true, minImpressions: 22, minTryons: 9, maxApplyRate: 0.3,
+        minUndoRate: 0.4, minSkipRate: 0.5, minConfidence: 0.8
+      }));
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', JSON.stringify({
+        samples: 28, applyRate: 0.4, undoRate: 0.2, skipRate: 0.3, updatedAt: 123456
+      }));
+      localStorage.setItem('douyin_autosave_project_id', 'STYLE_PACK_UNRELATED_LOCALSTORAGE_SENTINEL');
+
+      const seedUnrelated = async (name, storeName, keyPath, row) => {
+        const other = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = other.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).put(row);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        other.close();
+      };
+      await seedUnrelated('douyin_effects_db', 'effects', 'id', { id: 'effect-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL' });
+      await seedUnrelated('douyin_backdrops_db', 'backdrops', 'id', { id: 17, name: 'STYLE_PACK_MUST_NOT_BACKUP_BACKDROP_SENTINEL' });
+      await seedUnrelated('douyin_assets_db', 'assets', 'id', { id: 'asset-sentinel', name: 'STYLE_PACK_MUST_NOT_BACKUP_ASSET_SENTINEL' });
+      await seedUnrelated('douyin_cover_projects_db', 'projects', 'id', { id: 'project-sentinel', title: 'STYLE_PACK_MUST_NOT_BACKUP_PROJECT_SENTINEL' });
+
+      const writes = [];
+      let closed = false, aborted = false;
+      const sink = {
+        async write(bytes) { writes.push(bytes.slice()); },
+        async close() { closed = true; },
+        async abort() { aborted = true; }
+      };
+      const exported = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+        storage: localStorage,
+        description: '30MiB合成背景风格包备份'
+      });
+      const totalBytes = writes.reduce((sum, item) => sum + item.byteLength, 0);
+      const archiveBytes = new Uint8Array(totalBytes);
+      let offset = 0;
+      for (const part of writes) { archiveBytes.set(part, offset); offset += part.byteLength; }
+      const file = new File([archiveBytes], 'style-packs-synthetic.dycbak', { type: 'application/octet-stream' });
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      const visibleText = new TextDecoder().decode(archiveBytes);
+      const source = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const sourcePack = await new Promise((resolve, reject) => {
+        const tx = source.transaction('packs', 'readonly');
+        const request = tx.objectStore('packs').get('stylepack-synthetic-1');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      source.close();
+      const output = {
+        written: exported.written,
+        category: exported.category,
+        description: exported.description,
+        recordCount: exported.recordCount,
+        verified: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        formatVersion: verified.header.formatVersion,
+        segmentedRecordMaxBytes: verified.header.limits.segmentedRecordMaxBytes,
+        recordSegmentBytes: verified.header.limits.recordSegmentBytes,
+        chunkCount: verified.chunkCount,
+        databaseNames: verified.header.databases.map(db => db.name).sort(),
+        sourceBackgroundLength: sourcePack.background.dataUrl.length,
+        settingsKeys: verified.header.categoryBackup.settingsKeys,
+        unrelatedSentinelsAbsent: ![
+          'STYLE_PACK_MUST_NOT_BACKUP_EFFECT_SENTINEL',
+          'STYLE_PACK_MUST_NOT_BACKUP_BACKDROP_SENTINEL',
+          'STYLE_PACK_MUST_NOT_BACKUP_ASSET_SENTINEL',
+          'STYLE_PACK_MUST_NOT_BACKUP_PROJECT_SENTINEL',
+          'STYLE_PACK_UNRELATED_LOCALSTORAGE_SENTINEL'
+        ].some(value => visibleText.includes(value)),
+        closed, aborted
+      };
+      const names = ['douyin_style_packs_db','douyin_effects_db','douyin_backdrops_db','douyin_assets_db','douyin_cover_projects_db'];
+      await new Promise(resolve => {
+        let pending = names.length;
+        for (const name of names) {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => { if (--pending === 0) resolve(); };
+        }
+      });
+      return output;
+    });
+
+    assert.equal(result.written, true);
+    assert.equal(result.category, 'style_packs');
+    assert.equal(result.description, '30MiB合成背景风格包备份');
+    assert.equal(result.recordCount, 4);
+    assert.equal(result.verified, true);
+    assert.equal(result.headerIntegrity, 'sha256');
+    assert.equal(result.formatVersion, 3);
+    assert.equal(result.segmentedRecordMaxBytes, 64 * 1024 * 1024);
+    assert.equal(result.recordSegmentBytes, 256 * 1024);
+    assert.ok(result.chunkCount > 100);
+    assert.deepEqual(result.databaseNames, [
+      '__local_backup_center_style_pack_settings__',
+      'douyin_style_packs_db'
+    ]);
+    assert.equal(result.sourceBackgroundLength, 30 * 1024 * 1024 + 'data:image/png;base64,'.length);
+    assert.deepEqual(result.settingsKeys, [
+      'douyin_style_pack_categories_v1',
+      'douyin_style_pack_evolve_settings_v1',
+      'douyin_style_pack_policy_baseline_v1'
+    ]);
+    assert.equal(result.unrelatedSentinelsAbsent, true);
+    assert.equal(result.closed, true);
+    assert.equal(result.aborted, false);
+  });
+});
+
+test('style pack category backup aborts if a style pack setting changes during backup', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db', 1);
+        request.onupgradeneeded = () => {
+          const store = request.result.createObjectStore('packs', { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readwrite');
+        tx.objectStore('packs').put({ id: 'stylepack-small', createdAt: 1, name: '合成风格包' });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      localStorage.setItem('douyin_style_pack_categories_v1', '[{"id":"uncategorized","name":"未分类","builtin":true}]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{"enabled":true}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{"samples":1}');
+      const writes = [];
+      let closed = false, aborted = false, changed = false;
+      const sink = {
+        async write(bytes) { writes.push(bytes.slice()); },
+        async close() { closed = true; },
+        async abort() { aborted = true; }
+      };
+      let error = '';
+      try {
+        await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          onProgress() {
+            if (!changed) {
+              changed = true;
+              localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{"enabled":false}');
+            }
+          }
+        });
+      } catch (e) { error = e.message; }
+      const request = indexedDB.deleteDatabase('douyin_style_packs_db');
+      await new Promise(resolve => { request.onsuccess = request.onerror = request.onblocked = resolve; });
+      return { rejected: Boolean(error), error, closed, aborted, changed, wroteHeader: writes.length > 0 };
+    });
+    assert.equal(result.rejected, true);
+    assert.match(result.error, /样式包分类或配置在备份期间发生变化/);
+    assert.equal(result.closed, false);
+    assert.equal(result.aborted, true);
+    assert.equal(result.changed, true);
+    assert.equal(result.wroteHeader, true);
+  });
+});
