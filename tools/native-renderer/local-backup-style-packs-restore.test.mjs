@@ -91,6 +91,21 @@ test('style pack restore merges current-only packs/categories and leaves effects
         db.close();
         return value;
       };
+      const del = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('删除合成测试记录失败。'));
+          tx.onabort = () => reject(tx.error || new Error('删除合成测试记录事务中止。'));
+        });
+        db.close();
+      };
       const archive = async (description, rows, categories, evolve, policy, isProtection = false) => {
         await seed('douyin_style_packs_db', 'packs', rows, true);
         localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify(categories));
@@ -778,6 +793,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
 
       const pack = await read('douyin_style_packs_db', 'packs', 'pack-dependency-closure');
       const cssPack = await read('douyin_style_packs_db', 'packs', 'pack-css-closure');
+      const currentPack = await read('douyin_style_packs_db', 'packs', 'pack-current');
       const effect = await read('douyin_effects_db', 'effects', pack.effects[0].id);
       const oldEffect = await read('douyin_effects_db', 'effects', 'effect-one');
       const backdrop = await read('douyin_backdrops_db', 'backdrops', pack.backdrop.customId);
@@ -794,9 +810,10 @@ test('restores missing and conflicting style-pack dependencies across all custom
         backdropRemapped: pack.backdrop.customId !== 9,
         backdropRestored: backdrop?.dataUrl === originalPng,
         oldBackdropPreserved: oldBackdrop?.dataUrl === changedPng,
-        cssRemapped: pack.backdrop.customStyleId !== 'bcs-12345678',
+        cssRemapped: cssPack.backdrop.customStyleId !== 'bcs-12345678',
         cssRestored: css?.css === 'background-color:#fff',
-        oldCssPreserved: oldCss?.css === 'background-color:#000',
+        cssRestoredUnderOriginalId: cssPack.backdrop.customStyleId === 'bcs-12345678' && css?.css === 'background-color:#fff',
+        currentPackPreserved: currentPack?.name === '恢复时当前独有包',
         assetRemapped: pack.background.customImageId !== 17 && pack.background.customImageId !== 'bgImage-original',
         assetRestored: asset?.data === originalPng && asset?.type === 'bgImage',
         oldAssetPreserved: oldAsset?.data === changedPng,
@@ -811,6 +828,8 @@ test('restores missing and conflicting style-pack dependencies across all custom
     assert.equal(result.backdropRemapped, true);
     assert.equal(result.backdropRestored, true);
     assert.equal(result.oldBackdropPreserved, true);
+    assert.equal(result.cssRemapped, false, '缺失CSS依赖应在原ID下补齐，不应无故重映射');
+    assert.equal(result.cssRestored, true);
     assert.equal(result.cssRestoredUnderOriginalId, true);
     assert.equal(result.currentPackPreserved, true);
     assert.equal(result.assetRemapped, true);
