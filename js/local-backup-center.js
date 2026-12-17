@@ -394,6 +394,33 @@
     return copy;
   }
 
+  async function readStylePackRecordByKey(key) {
+    const request = indexedDB.open(STYLE_PACK_DB);
+    let upgrade = false;
+    const db = await new Promise((resolve, reject) => {
+      request.onupgradeneeded = () => {
+        upgrade = true;
+        try { request.transaction.abort(); } catch (_) {}
+      };
+      request.onsuccess = () => {
+        if (upgrade) { request.result.close(); reject(new Error('读取样式包时意外触发数据库升级。')); return; }
+        resolve(request.result);
+      };
+      request.onerror = () => reject(request.error || new Error('读取样式包失败。'));
+      request.onblocked = () => reject(new Error('读取样式包时数据库被其他页面阻塞。'));
+    });
+    try {
+      if (!db.objectStoreNames.contains(STYLE_PACK_STORE)) fail('样式包数据库缺少packs仓库。');
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STYLE_PACK_STORE, 'readonly');
+        const get = tx.objectStore(STYLE_PACK_STORE).get(key);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error || new Error('读取样式包记录失败。'));
+        tx.onabort = () => reject(tx.error || new Error('读取样式包事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
   async function scanStylePackRecords(schema, onRecord) {
     if (!schema) return 0;
     let afterKey;
@@ -466,7 +493,6 @@
 
   async function writeStylePackDependencyRecords(writer, schema, expectedReferences, packHashes, total, onProgress) {
     if (!globalThis.StylePackDependencyClosure ||
-        typeof StylePackDependencyClosure.createManifest !== 'function' ||
         typeof StylePackDependencyClosure.validateManifestAgainstReferences !== 'function' ||
         !globalThis.StylePackLocalDependencyResolver ||
         typeof StylePackLocalDependencyResolver.create !== 'function') {
@@ -475,9 +501,14 @@
     if (!globalThis.StylePackStreamingHash || typeof StylePackStreamingHash.hashRecord !== 'function') {
       fail('缺少有界内存流式哈希组件，拒绝生成样式包依赖清单。');
     }
-    const expectedKeys = new Set(expectedReferences.map(stylePackDependencyKey));
-    const metadataByKey = new Map();
-    const writtenKeys = new Set();
+
+    const packKeys = [];
+    await scanStylePackRecords(schema, async (pack, key, packIndex) => {
+      const packHash = await StylePackStreamingHash.hashRecord(pack);
+      if (packHashes[packIndex] !== packHash) fail('样式包记录在归档写入与依赖解析之间发生变化：' + packIndex);
+      packKeys[packIndex] = key;
+    });
+
     const builder = BackdropPhase0ChunkBuilder.create({
       databaseName: STYLE_PACK_DEPENDENCY_DB,
       storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
@@ -487,56 +518,91 @@
       firstSequence: writer.getState().sequence,
       previousChain: writer.getState().finalChain
     });
+    const manifestItems = [];
+    const writtenKeys = new Set();
 
-    await scanStylePackRecords(schema, async (pack, _key, packIndex) => {
-      const packHash = await StylePackStreamingHash.hashRecord(pack);
-      if (packHashes[packIndex] !== packHash) fail('样式包记录在归档写入与依赖解析之间发生变化：' + packIndex);
-      const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
-      const localManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
-      for (const localItem of localManifest.dependencies) {
-        const item = rebaseStylePackDependency(localItem, packIndex);
-        const key = mergeStylePackDependencyMetadata(metadataByKey, item);
-        if (!expectedKeys.has(key)) fail('样式包依赖在备份期间新增，拒绝生成不一致归档：' + key);
-        if (writtenKeys.has(key)) continue;
-
-        const record = {
-          key,
-          type: item.type,
-          id: item.id,
-          kind: item.kind,
-          formatVersion: item.formatVersion,
-          contentHash: item.contentHash,
-          ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {}),
-          ...(Object.prototype.hasOwnProperty.call(item, 'record') ? { record: item.record } : {}),
-          ...(item.type !== 'embeddedImage' && Object.prototype.hasOwnProperty.call(item, 'data') ? { data: item.data } : {})
-        };
-        const stream = BackdropPhase0RecordCodec.encodeRecordStream(record, key, {
-          maxRecordBytes: SEGMENTED_RECORD_BYTES,
-          sliceCodeUnits: 16384
+    // References are globally sorted by the same key used by the phase-0 chunk builder.
+    // Resolve and stream one payload at a time; never buffer all image dependencies in memory.
+    for (const reference of expectedReferences) {
+      const key = stylePackDependencyKey(reference);
+      if (writtenKeys.has(key)) fail('样式包依赖出现重复主键：' + key);
+      let resolved;
+      if (reference.type === 'embeddedImage') {
+        const match = /^packs\[(\d+)\]\./.exec(reference.id);
+        if (!match) fail('内嵌图片依赖路径无法定位样式包记录：' + reference.id);
+        const packIndex = Number(match[1]);
+        const packKey = packKeys[packIndex];
+        if (packKey === undefined) fail('内嵌图片依赖指向不存在的样式包：' + reference.id);
+        const pack = await readStylePackRecordByKey(packKey);
+        if (!pack) fail('内嵌图片依赖对应的样式包记录已消失：' + reference.id);
+        const localId = reference.id.replace(/^packs\[\d+\]/, 'packs[0]');
+        const localPaths = reference.paths.map(path => path.replace(/^packs\[\d+\]/, 'packs[0]'));
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+        resolved = await resolver.resolve({
+          type: reference.type, id: localId, paths: localPaths
         });
-        for await (const chunk of builder.pushStream(key, stream)) await writer.writeChunk(chunk);
-        writtenKeys.add(key);
-        total.records++;
-        if (onProgress) onProgress({
-          category: 'style_packs',
-          databaseName: STYLE_PACK_DEPENDENCY_DB,
-          storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
-          records: total.records,
-          expected: total.expected
-        });
+      } else {
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [] });
+        resolved = await resolver.resolve(reference);
       }
-    });
+
+      if (!resolved || !['builtin', 'custom', 'embedded'].includes(resolved.kind) ||
+          !Number.isSafeInteger(resolved.formatVersion) || resolved.formatVersion < 1 ||
+          typeof resolved.contentHash !== 'string' || !/^[a-f0-9]{64}$/.test(resolved.contentHash)) {
+        fail('样式包依赖解析结果无效：' + key);
+      }
+      if ((reference.type === 'embeddedImage') !== (resolved.kind === 'embedded')) {
+        fail('样式包依赖类型与解析结果不一致：' + key);
+      }
+
+      const manifestItem = {
+        type: reference.type,
+        id: reference.id,
+        kind: resolved.kind,
+        formatVersion: resolved.formatVersion,
+        contentHash: resolved.contentHash,
+        paths: reference.paths.slice().sort()
+      };
+      if (resolved.kind === 'custom' && resolved.sourceId !== undefined) {
+        manifestItem.sourceId = resolved.sourceId;
+      }
+      manifestItems.push(manifestItem);
+
+      const payload = {
+        key,
+        type: reference.type,
+        id: reference.id,
+        kind: resolved.kind,
+        formatVersion: resolved.formatVersion,
+        contentHash: resolved.contentHash,
+        ...(resolved.sourceId !== undefined ? { sourceId: resolved.sourceId } : {}),
+        ...(resolved.kind === 'custom' ? { record: resolved.record } : {})
+      };
+      const stream = BackdropPhase0RecordCodec.encodeRecordStream(payload, key, {
+        maxRecordBytes: SEGMENTED_RECORD_BYTES,
+        sliceCodeUnits: 16384
+      });
+      for await (const chunk of builder.pushStream(key, stream)) await writer.writeChunk(chunk);
+      writtenKeys.add(key);
+      total.records++;
+      if (onProgress) onProgress({
+        category: 'style_packs',
+        databaseName: STYLE_PACK_DEPENDENCY_DB,
+        storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+        records: total.records,
+        expected: total.expected
+      });
+    }
 
     const finalChunk = await builder.finish();
     if (finalChunk) await writer.writeChunk(finalChunk);
-    if (writtenKeys.size !== expectedReferences.length || metadataByKey.size !== expectedReferences.length) {
+    if (writtenKeys.size !== expectedReferences.length || manifestItems.length !== expectedReferences.length) {
       fail('样式包依赖在备份期间缺失或重复，依赖闭包不完整。');
     }
 
     const manifest = {
       version: StylePackDependencyClosure.VERSION,
-      dependencies: Array.from(metadataByKey.values()).sort((a, b) =>
-        stylePackDependencyKey(a).localeCompare(stylePackDependencyKey(b)))
+      dependencies: manifestItems
     };
     StylePackDependencyClosure.validateManifestAgainstReferences(manifest, expectedReferences, {
       externalPayloads: true
@@ -567,6 +633,7 @@
       manifestHash: await StylePackStreamingHash.hashRecord(manifest)
     });
   }
+
 
   async function exportBackdropsTo(writable, options = {}) {
     assertDependencies();
