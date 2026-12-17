@@ -36,6 +36,42 @@
     return JSON.parse(JSON.stringify(value));
   }
 
+  function splitCssDeclarations(raw) {
+    const parts = [];
+    let start = 0, depth = 0, quote = '';
+    for (let i = 0; i < raw.length; i++) {
+      const ch = raw[i];
+      if (quote) {
+        if (ch === quote && raw[i - 1] !== '\\\\') quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(') depth++;
+      else if (ch === ')') { depth--; if (depth < 0) fail('CSS底衬括号不匹配。'); }
+      else if (ch === ';' && depth === 0) { parts.push(raw.slice(start, i)); start = i + 1; }
+    }
+    if (quote) fail('CSS底衬引号未闭合。');
+    if (depth !== 0) fail('CSS底衬括号不匹配。');
+    parts.push(raw.slice(start));
+    return parts;
+  }
+
+  function findCssDeclarationColon(part) {
+    let depth = 0, quote = '';
+    for (let i = 0; i < part.length; i++) {
+      const ch = part[i];
+      if (quote) {
+        if (ch === quote && part[i - 1] !== '\\\\') quote = '';
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      else if (ch === ':' && depth === 0) return i;
+    }
+    return -1;
+  }
+
   function parseDeclarations(raw, pseudo, cssApi) {
     if (typeof raw !== 'string' || raw.length > 5000) fail('CSS底衬声明长度或类型无效。');
     if (!raw.trim()) {
@@ -46,12 +82,12 @@
       fail('CSS底衬包含不允许的语法或外部资源。');
     }
     const allowed = pseudo ? PSEUDO_CSS : MAIN_CSS;
-    const parts = raw.split(';');
+    const parts = splitCssDeclarations(raw);
     const seen = new Set();
     const normalized = [];
     for (const part of parts) {
       if (!part.trim()) continue;
-      const colon = part.indexOf(':');
+      const colon = findCssDeclarationColon(part);
       if (colon <= 0) fail('CSS底衬声明格式错误。');
       const prop = part.slice(0, colon).trim().toLowerCase();
       const value = part.slice(colon + 1).trim();
