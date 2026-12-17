@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects' };
+  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null };
 
   const el = (tag, attrs = {}, value = '') => {
     const node = document.createElement(tag);
@@ -43,11 +43,12 @@
   const intro = el('p', {
     style: 'margin:0 0 14px;padding:10px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;'
   }, '完全手动备份，不会自动备份，也不会上传云端。每次备份单独保存，不覆盖历史版本。');
+  const pendingBanner = el('div', { style: 'display:none;margin:10px 0;padding:12px;border:1px solid #dc2626;background:#fef2f2;color:#991b1b;border-radius:8px;white-space:pre-wrap;' });
   const folderLine = el('p', { style: 'margin:8px 0;color:#475569;' }, '尚未选择本机备份文件夹。');
   const status = el('p', {
     role: 'status',
     style: 'white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;color:#334155;'
-  }, '请选择本机备份文件夹，然后即可备份特效。');
+  }, '请选择本机备份文件夹，然后即可备份特效或底衬。');
   const actions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;' });
   const chooseFolderButton = button('选择备份文件夹', chooseFolder, true);
   const refreshButton = button('刷新历史记录', refreshHistory);
@@ -87,7 +88,7 @@
 
   const historyTitle = el('h3', { style: 'margin:18px 0 8px;font-size:17px;' }, '历史版本');
   const history = el('div', { style: 'display:grid;gap:8px;' });
-  card.append(heading, intro, folderLine, actions, categoryTitle, categoryTabs, category, noteLabel, note,
+  card.append(heading, intro, pendingBanner, folderLine, actions, categoryTitle, categoryTabs, category, noteLabel, note,
     backupActions, laterTitle, later, historyTitle, history, status);
   panel.append(card);
 
@@ -173,6 +174,55 @@
         status.textContent = '已取消选择文件夹，没有写入任何文件。';
       } else status.textContent = '选择文件夹失败：' + error.message;
     }
+  }
+
+  function refreshPendingJournal() {
+    const raw = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+    if (raw === null) {
+      state.pendingJournal = null;
+      pendingBanner.style.display = 'none';
+      pendingBanner.textContent = '';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) {
+      state.pendingJournal = { invalid: true };
+      pendingBanner.style.display = 'block';
+      pendingBanner.textContent = '发现无法读取的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿编辑底衬，先联系维护人员处理。';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    if (journal && journal.version === 1 && journal.category === 'backdrops' &&
+        ['completed', 'rolled-back'].includes(journal.phase)) {
+      try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
+      state.pendingJournal = null;
+      pendingBanner.style.display = 'none';
+      pendingBanner.textContent = '';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
+        typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
+        !Array.isArray(journal.stageDatabaseNames) ||
+        !['applying', 'rollback-required'].includes(journal.phase)) {
+      state.pendingJournal = { invalid: true };
+      pendingBanner.style.display = 'block';
+      pendingBanner.textContent = '发现格式异常的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿编辑底衬，先联系维护人员处理。';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    state.pendingJournal = journal;
+    pendingBanner.style.display = 'block';
+    pendingBanner.textContent = '检测到上次底衬恢复未正常结束。当前底衬可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\\n保护备份：' +
+      journal.protectionFileName + '\\n请在历史记录中找到“底衬恢复保护点”，点击“恢复保护点”。';
+    setButtons();
+    renderHistory();
   }
 
   function selectCategory(categoryName) {
