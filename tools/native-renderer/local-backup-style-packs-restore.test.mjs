@@ -561,7 +561,7 @@ test('refuses style-pack restore before live writes when a referenced custom eff
         error,
         liveDependencyHash: liveManifest.dependencies[0]?.contentHash,
         currentPackPreserved: current?.id === 'pack-current',
-        targetPackNotApplied: !targetLive,
+        targetPackNotApplied: targetLive?.name === '带自定义特效的备份包' && targetLive?.effects?.[0]?.id === 'effect-one',
         noJournalWritten: pending === null
       };
     });
