@@ -1238,3 +1238,70 @@ test('dependency rollback succeeds when only the application cache refresh fails
     assert.equal(result.recordRemoved, true, '缓存刷新失败不得被误判为依赖数据回滚失败');
   });
 });
+
+
+test('dependency compensation refuses to delete a resource changed after the interrupted restore', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const original = {
+        id: 'effect-rollback-user-change',
+        name: '恢复事务原始写入',
+        template: '.transaction{}',
+        params: { strength: 1 },
+        hidden: false,
+        deleted: false
+      };
+      const changed = {
+        ...original,
+        name: '中断后用户主动修改',
+        template: '.user-change{}'
+      };
+      const openRequest = indexedDB.open('douyin_effects_db', 1);
+      const db = await new Promise((resolve, reject) => {
+        openRequest.onupgradeneeded = () => openRequest.result.createObjectStore('effects', { keyPath: 'id' });
+        openRequest.onsuccess = () => resolve(openRequest.result);
+        openRequest.onerror = () => reject(openRequest.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        tx.objectStore('effects').add(changed);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+
+      const originalEffectsDB = globalThis.EffectsDB;
+      globalThis.EffectsDB = { async getAllEffects() { return [changed]; } };
+      let error = '';
+      try {
+        await StylePackDependencyRestore.rollbackWrites([{
+          type: 'effect',
+          id: original.id,
+          expectedHash: await StylePackStreamingHash.hashRecord(original)
+        }]);
+      } catch (caught) { error = caught && caught.message ? caught.message : String(caught); }
+      finally { globalThis.EffectsDB = originalEffectsDB; }
+
+      const checkRequest = indexedDB.open('douyin_effects_db');
+      const checkDb = await new Promise((resolve, reject) => {
+        checkRequest.onsuccess = () => resolve(checkRequest.result);
+        checkRequest.onerror = () => reject(checkRequest.error);
+      });
+      const remaining = await new Promise((resolve, reject) => {
+        const tx = checkDb.transaction('effects', 'readonly');
+        const request = tx.objectStore('effects').get(changed.id);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      checkDb.close();
+      const del = indexedDB.deleteDatabase('douyin_effects_db');
+      await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      return {
+        error,
+        preserved: remaining?.name === changed.name && remaining?.template === changed.template
+      };
+    });
+    assert.match(result.error, /依赖内容已变化，拒绝自动删除/);
+    assert.equal(result.preserved, true, '用户在中断后修改的依赖必须保留');
+  });
+});
