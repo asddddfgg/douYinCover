@@ -520,13 +520,19 @@
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
+        const recoveryJournal = {
+          ...pendingJournal,
+          stageDatabaseNames: Array.from(new Set([
+            ...pendingJournal.stageDatabaseNames,
+            ...recoveryStage.databases.map(item => item.name)
+          ])),
+          recoveryAttemptedAt: new Date().toISOString()
+        };
+        writePendingJournal(storage, recoveryJournal);
         const applied = await applyStage(recoveryStage, storage);
         const uiWarning = await refreshBackdropUi();
-        const cleanupWarnings = [
-          ...(await cleanupStage(recoveryStage)),
-          ...(await cleanupStageNames(pendingJournal.stageDatabaseNames))
-        ];
-        const journalWarning = clearPendingJournal(storage, pendingJournal, 'completed');
+        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
+        const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
         return Object.freeze({
           restored: true,
           recovery: true,
