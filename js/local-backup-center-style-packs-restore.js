@@ -762,8 +762,13 @@
         writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
         const applied = await applyStage(recoveryStage, storage, 'replace');
-        await StylePackDependencyRestore.rollbackWrites(pendingJournal.dependencyWrites || []);
-        const uiWarning = await refreshStylePackUi();
+        const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(pendingJournal.dependencyWrites || []);
+        const uiWarnings = [
+          dependencyRollback && dependencyRollback.cacheWarning
+            ? '依赖数据已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
+          await refreshStylePackUi()
+        ].filter(Boolean);
+        const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
         const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
         const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
         return Object.freeze({
@@ -863,8 +868,11 @@
       if (liveChanged && protectionStage) {
         try {
           await applyStage(protectionStage, storage, 'replace');
-          await StylePackDependencyRestore.rollbackWrites(journal && journal.dependencyWrites || []);
+          const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(journal && journal.dependencyWrites || []);
           rollbackSucceeded = true;
+          if (dependencyRollback && dependencyRollback.cacheWarning) {
+            error.message += '；新增依赖已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning;
+          }
           await refreshStylePackUi();
           const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
           if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
