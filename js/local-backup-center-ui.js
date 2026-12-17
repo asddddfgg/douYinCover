@@ -699,6 +699,7 @@
     } catch (error) {
       folderLine.textContent = '尚未读取备份文件夹设置：' + error.message;
     }
+    refreshPendingJournal();
     setButtons();
   }
 
