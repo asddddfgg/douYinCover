@@ -518,7 +518,6 @@
 
     const references = new Map();
     const livePaths = new Map();
-    let matchedDependencies = 0;
     await scanStagePacks(packStageDb, async (pack, _key, packIndex) => {
       const refs = StylePackDependencyClosure.extractPackReferences(pack, packIndex);
       for (const ref of refs) {
@@ -555,7 +554,6 @@
     StylePackDependencyClosure.validateManifestAgainstReferences(manifest, referenceList, {
       externalPayloads: true
     });
-    if (matchedDependencies !== 0) fail('样式包依赖验证计数状态无效。');
     if (livePaths.size !== metadataByKey.size) fail('样式包依赖引用与本地可用依赖数量不一致。');
     for (const [key, item] of metadataByKey) {
       const paths = Array.from(livePaths.get(key) || []).sort();
@@ -727,6 +725,7 @@
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
+        await validateStageDependencyClosure(recoveryStage, headerMeta);
         const recoveryJournal = {
           ...pendingJournal,
           stageDatabaseNames: Array.from(new Set([
@@ -780,6 +779,10 @@
           header.categoryBackup?.backupId === headerMeta.backupId &&
           header.categoryBackup?.description === headerMeta.description
       });
+      await validateStageDependencyClosure(protectionStage, {
+        dependencies: protectionStage.header?.categoryBackup?.dependencies
+      });
+      await validateStageDependencyClosure(targetStage, headerMeta);
       await assertLiveMatchesStage(protectionStage, storage);
       journal = {
         version: 1,
