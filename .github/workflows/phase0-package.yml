@@ -1,4 +1,4 @@
-name: Package phase-zero project ZIP
+name: Package local backup center project ZIP
 
 on:
   push:
@@ -50,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: douYinCover-local-backup-center-project
-          path: douYinCover-phase0.zip
+          path: douYinCover-local-backup-center.zip
           if-no-files-found: error
           retention-days: 7
