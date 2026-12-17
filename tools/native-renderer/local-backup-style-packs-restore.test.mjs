@@ -808,6 +808,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
         effectRestored: effect?.template === '.original{}',
         oldEffectPreserved: oldEffect?.template === '.changed{}',
         backdropRemapped: pack.backdrop.customId !== 9,
+        backdropReusedEquivalent: pack.backdrop.customId === 10,
         backdropRestored: backdrop?.dataUrl === originalPng,
         oldBackdropPreserved: oldBackdrop?.dataUrl === changedPng,
         cssRemapped: cssPack.backdrop.customStyleId !== 'bcs-12345678',
@@ -826,6 +827,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
     assert.equal(result.effectRestored, true);
     assert.equal(result.oldEffectPreserved, true);
     assert.equal(result.backdropRemapped, true);
+    assert.equal(result.backdropReusedEquivalent, true, '同内容不同ID应优先复用现有底衬');
     assert.equal(result.backdropRestored, true);
     assert.equal(result.oldBackdropPreserved, true);
     assert.equal(result.cssRemapped, false, '缺失CSS依赖应在原ID下补齐，不应无故重映射');
