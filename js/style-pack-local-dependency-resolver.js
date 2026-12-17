@@ -42,7 +42,7 @@
       if (pseudo) return '';
       fail('CSS底衬主样式不能为空。');
     }
-    if (/[{}<>\\\\]/.test(raw) || /\/\\*|\\*\/|@import|url\\s*\\(|image-set\\s*\\(|expression\\s*\\(|javascript\\s*:|behavior\\s*:|var\\s*\\(|env\\s*\\(|element\\s*\\(|paint\\s*\\(/i.test(raw)) {
+    if (/[{}<>\\]/ .test(raw) || /\/\*|\*\/|@import|url\s*\(|image-set\s*\(|expression\s*\(|javascript\s*:|behavior\s*:|var\s*\(|env\s*\(|element\s*\(|paint\s*\(/i.test(raw)) {
       fail('CSS底衬包含不允许的语法或外部资源。');
     }
     const allowed = pseudo ? PSEUDO_CSS : MAIN_CSS;
