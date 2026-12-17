@@ -364,7 +364,7 @@
       description: '恢复前保护点 · 特效',
       currentRecordCount: currentRowsBefore.length
     });
-    if (!protection || protection.verified !== true) {
+    if (!protection || protection.verified !== true || protection.category !== 'effects') {
       fail('恢复前保护备份未通过验证，已取消恢复。');
     }
 
