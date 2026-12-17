@@ -35,6 +35,27 @@
     }
   }
 
+  function validateJournalDependencyWrites(journal) {
+    const writes = journal.dependencyWrites === undefined ? [] : journal.dependencyWrites;
+    if (!Array.isArray(writes)) fail('恢复日志中的依赖回滚清单格式无效。');
+    const seen = new Set();
+    for (const item of writes) {
+      if (!item || typeof item !== 'object' ||
+          !['effect', 'backdrop', 'cssBackdrop', 'backgroundImage'].includes(item.type) ||
+          typeof item.expectedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(item.expectedHash)) {
+        fail('恢复日志中的依赖回滚记录无效；为保护现有资源，已停止恢复。');
+      }
+      const validId = item.type === 'backdrop'
+        ? Number.isSafeInteger(item.id) && item.id > 0
+        : typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 512;
+      if (!validId) fail('恢复日志中的依赖回滚记录ID无效；为保护现有资源，已停止恢复。');
+      const key = item.type + ':' + typeof item.id + ':' + String(item.id);
+      if (seen.has(key)) fail('恢复日志中的依赖回滚清单存在重复资源身份。');
+      seen.add(key);
+    }
+    return true;
+  }
+
   function readPendingJournal(storage) {
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) return null;
@@ -51,6 +72,7 @@
       try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
       return null;
     }
+    if (journal.category === 'style_packs') validateJournalDependencyWrites(journal);
     return journal;
   }
 
