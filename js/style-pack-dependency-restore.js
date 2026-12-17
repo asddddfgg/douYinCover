@@ -375,6 +375,21 @@
           reject(new Error('目标依赖数据库主键结构与恢复协议不一致：' + descriptor.name + '/' + descriptor.store));
           return;
         }
+        for (const expected of descriptor.indexes || []) {
+          if (!store.indexNames.contains(expected.name)) {
+            db.close();
+            reject(new Error('目标依赖数据库缺少必需索引：' + descriptor.name + '/' + descriptor.store + '/' + expected.name));
+            return;
+          }
+          const actual = store.index(expected.name);
+          if (actual.keyPath !== expected.keyPath ||
+              actual.unique !== (expected.unique === true) ||
+              actual.multiEntry !== (expected.multiEntry === true)) {
+            db.close();
+            reject(new Error('目标依赖数据库索引结构与恢复协议不一致：' + descriptor.name + '/' + descriptor.store + '/' + expected.name));
+            return;
+          }
+        }
         resolve(db);
       };
       request.onerror = () => reject(request.error || new Error('打开目标依赖数据库失败：' + descriptor.name));
