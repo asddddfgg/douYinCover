@@ -6,6 +6,23 @@
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
   const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null };
+  const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
+
+  function isStandardBackupFileName(category, fileName) {
+    const token = CATEGORY_TOKENS[category];
+    if (!token || typeof fileName !== 'string') return false;
+    return new RegExp('^\\d{8}-\\d{6}-' + token +
+      '-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.dycbak$', 'i').test(fileName);
+  }
+
+  function isLegacyRecoveredMeta(meta) {
+    const token = CATEGORY_TOKENS[meta && meta.category];
+    return Boolean(meta && token && !meta.origin &&
+      typeof meta.fileName === 'string' && meta.fileName.endsWith('.dycbak') &&
+      meta.fileName.includes('-' + token + '-') &&
+      !isStandardBackupFileName(meta.category, meta.fileName) &&
+      meta.verified === true && typeof meta.verifiedAt === 'string');
+  }
 
   const el = (tag, attrs = {}, value = '') => {
     const node = document.createElement(tag);
@@ -623,6 +640,7 @@
             (archiveMeta.category === 'style_packs' && !name.includes('-style-packs-')) ||
             typeof archiveMeta.backupId !== 'string' ||
             typeof archiveMeta.createdAt !== 'string' || typeof archiveMeta.description !== 'string') continue;
+        const recoveredAt = new Date().toISOString();
         const meta = {
           version: 1,
           category: archiveMeta.category,
@@ -634,8 +652,10 @@
           recordCount: verified.recordCount,
           chunkCount: verified.chunkCount,
           verified: true,
-          verifiedAt: new Date().toISOString(),
-          isProtection: Boolean(archiveMeta.isProtection)
+          verifiedAt: recoveredAt,
+          isProtection: Boolean(archiveMeta.isProtection),
+          origin: 'auto-recovered',
+          recoveredAt
         };
         const metaFileName = name + '.meta.json';
         await writeJsonFile(directory, metaFileName, meta);
@@ -670,11 +690,15 @@
         style: 'border:1px solid #cbd5e1;border-radius:9px;padding:11px;display:grid;gap:6px;'
       });
       const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
-      const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · ' + categoryLabel + '恢复保护点' : ' · ' + categoryLabel));
+      const provenanceLabel = meta.origin === 'auto-recovered'
+        ? ' · 自动找回'
+        : (isLegacyRecoveredMeta(meta) ? ' · 旧版来源未记录（疑似自动找回）' : '');
+      const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · ' + categoryLabel + '恢复保护点' : ' · ' + categoryLabel) + provenanceLabel);
       const description = el('div', { style: 'color:#334155;overflow-wrap:anywhere;' },
         meta.description || '（未填写备份说明）');
       const details = el('div', { style: 'font-size:12px;color:#64748b;' },
         (meta.recordCount || 0) + '条记录 · ' + (meta.byteLength ? (meta.byteLength / (1024 * 1024)).toFixed(2) + 'MB · ' : '') + (meta.exists ? '备份文件存在，恢复时完整校验' : '备份文件缺失或为空'));
+      const fileLine = el('div', { style: 'font-size:12px;color:#475569;overflow-wrap:anywhere;' }, '文件：' + meta.fileName);
       const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
       const verifyButton = button('验证', () => verifyHistoryItem(meta));
       const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
@@ -686,7 +710,7 @@
       deleteButton.disabled = Boolean(state.pendingJournal);
       verifyButton.disabled = !meta.exists;
       rowActions.append(verifyButton, restoreButton, deleteButton);
-      row.append(title, description, details, rowActions);
+      row.append(title, description, details, fileLine, rowActions);
       history.appendChild(row);
     }
   }

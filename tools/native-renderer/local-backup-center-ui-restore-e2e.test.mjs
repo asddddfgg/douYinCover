@@ -22,6 +22,7 @@ const MODULE_SCRIPTS = [
   'style-pack-local-dependency-resolver.js',
   'style-pack-dependency-restore.js',
   'local-backup-center.js',
+  'local-backup-center-delete.js',
   'local-backup-center-effects-restore.js',
   'local-backup-center-backdrops-restore.js',
   'local-backup-center-style-packs-restore.js'
@@ -1213,5 +1214,952 @@ test('history refresh failure after restore failure preserves original error, jo
     assert.equal(recovered.projectSentinel, 'PROJECT_UNTOUCHED');
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+  });
+});
+
+const QA06_PROXY_DIRECTORY_SCRIPT = String.raw`
+(() => {
+  const bytesToBase64 = bytes => {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+  const base64ToBytes = b64 => {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  };
+  class ProxyWritable {
+    constructor(dir, name) { this.dir = dir; this.name = name; this.parts = []; this.closed = false; }
+    async write(chunk) {
+      if (this.closed) throw new Error('writable already closed');
+      let bytes;
+      if (typeof chunk === 'string') bytes = new TextEncoder().encode(chunk);
+      else if (chunk instanceof Uint8Array) bytes = chunk.slice();
+      else if (chunk instanceof ArrayBuffer) bytes = new Uint8Array(chunk.slice(0));
+      else if (ArrayBuffer.isView(chunk)) bytes = new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+      else throw new Error('unsupported writable chunk');
+      this.parts.push(bytes);
+    }
+    async close() {
+      this.closed = true;
+      const total = this.parts.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(total);
+      let at = 0;
+      for (const part of this.parts) { bytes.set(part, at); at += part.byteLength; }
+      await window.__diskWrite(this.name, bytesToBase64(bytes));
+    }
+    async abort() { this.closed = true; this.parts = []; }
+  }
+  class ProxyFileHandle {
+    constructor(dir, name) { this.kind = 'file'; this.dir = dir; this.name = name; }
+    async getFile() {
+      const b64 = await window.__diskRead(this.name);
+      if (b64 === null) throw new DOMException('file not found: ' + this.name, 'NotFoundError');
+      return new File([base64ToBytes(b64)], this.name, { type: 'application/octet-stream' });
+    }
+    async createWritable() { return new ProxyWritable(this.dir, this.name); }
+  }
+  class ProxyDirectoryHandle {
+    constructor() { this.kind = 'directory'; this.name = 'Shared QA06 backup folder'; }
+    async requestPermission() { return 'granted'; }
+    async *entries() {
+      const names = await window.__diskEntries();
+      for (const name of names) yield [name, new ProxyFileHandle(this, name)];
+    }
+    async getFileHandle(name, options = {}) {
+      if (!(await window.__diskHas(name)) && !options.create) {
+        throw new DOMException('file not found: ' + name, 'NotFoundError');
+      }
+      return new ProxyFileHandle(this, name);
+    }
+    async removeEntry(name) {
+      const result = await window.__diskRemove(name);
+      if (!result || result.ok !== true) {
+        throw new DOMException((result && result.message) || ('remove failed: ' + name), (result && result.code) || 'Error');
+      }
+    }
+  }
+  window.__qa06BytesToBase64 = bytesToBase64;
+  window.__qa06InstallProxyDirectory = () => {
+    window.__dir = new ProxyDirectoryHandle();
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.__confirmDecision = true;
+    window.confirm = message => { window.__confirmMessages.push(message); return window.__confirmDecision; };
+  };
+})();
+`;
+
+function createSharedNodeDisk(initialFiles) {
+  const files = new Map(Object.entries(initialFiles).map(([name, base64]) => [name, Buffer.from(base64, 'base64')]));
+  const removed = [];
+  const hooks = { beforeEntries: null, beforeRead: null, beforeWrite: null, beforeRemove: null };
+  const disk = {
+    files,
+    removed,
+    hooks,
+    names: () => Array.from(files.keys()).sort(),
+    snapshot: () => Object.fromEntries(Array.from(files.entries()).map(([name, buf]) => [name, buf.toString('base64')])),
+    text: name => files.has(name) ? files.get(name).toString('utf8') : null,
+    bind: async page => {
+      await page.exposeFunction('__diskEntries', async () => {
+        if (hooks.beforeEntries) await hooks.beforeEntries(disk);
+        return Array.from(files.keys()).sort();
+      });
+      await page.exposeFunction('__diskHas', async name => files.has(name));
+      await page.exposeFunction('__diskRead', async name => {
+        if (hooks.beforeRead) await hooks.beforeRead(name, disk);
+        if (!files.has(name)) return null;
+        return files.get(name).toString('base64');
+      });
+      await page.exposeFunction('__diskWrite', async (name, base64) => {
+        if (hooks.beforeWrite) await hooks.beforeWrite(name, disk);
+        files.set(name, Buffer.from(base64, 'base64'));
+        return true;
+      });
+      await page.exposeFunction('__diskRemove', async name => {
+        if (hooks.beforeRemove) await hooks.beforeRemove(name, disk);
+        if (!files.has(name)) return { ok: false, code: 'NotFoundError', message: 'file not found: ' + name };
+        files.delete(name);
+        removed.push(name);
+        return { ok: true };
+      });
+    }
+  };
+  return disk;
+}
+
+async function qa06NormalizeOriginalToStandardName(page) {
+  await page.evaluate(() => {
+    const H = window.__lb;
+    const dir = window.__dir;
+    const meta = H.readDirMeta(dir).metas[0];
+    const standardName = '20261217-100000-style-packs-11111111-1111-4111-8111-111111111111.dycbak';
+    if (meta.fileName === standardName) return;
+    const bytes = dir._files.get(meta.fileName).slice();
+    const updated = { ...meta, fileName: standardName };
+    dir._files.delete(meta.fileName);
+    dir._files.delete(meta.fileName + '.meta.json');
+    dir._files.set(standardName, bytes);
+    dir._files.set(standardName + '.meta.json', H.enc.encode(JSON.stringify(updated)));
+  });
+}
+
+async function withTwoTabs(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-qa06-two-tabs-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext();
+  const pageA = await context.newPage();
+  const pageB = await context.newPage();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center qa06 two tabs</title>');
+    for (const page of [pageA, pageB]) {
+      page.setDefaultTimeout(12000);
+      await page.goto(pathToFileURL(html).href);
+      await loadModules(page);
+      await page.addScriptTag({ content: HARNESS });
+    }
+    await seedSyntheticState(pageA);
+    await qa06NormalizeOriginalToStandardName(pageA);
+    const seeded = await pageA.evaluate(() => {
+      const bytesToBase64 = bytes => {
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(binary);
+      };
+      const files = {};
+      for (const [name, bytes] of window.__dir._files.entries()) files[name] = bytesToBase64(bytes);
+      return { files, meta: window.__lb.readDirMeta(window.__dir).metas[0] };
+    });
+    const disk = createSharedNodeDisk(seeded.files);
+    for (const page of [pageA, pageB]) {
+      await disk.bind(page);
+      await page.addScriptTag({ content: QA06_PROXY_DIRECTORY_SCRIPT });
+      await page.evaluate(() => window.__qa06InstallProxyDirectory());
+      await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    }
+    await run({ pageA, pageB, disk, seededMeta: seeded.meta, root });
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function qa06RowByFileName(panel, fileName) {
+  return panel.getByText('文件：' + fileName, { exact: true }).locator('..');
+}
+
+async function qa06WaitStatusText(page, pattern) {
+  try {
+    await page.waitForFunction(text => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && new RegExp(text).test(node.textContent);
+    }, pattern, { timeout: 20000 });
+  } catch (error) {
+    const status = await page.evaluate(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent || '(no status)');
+    throw new Error('QA06 status wait failed for ' + pattern + '; actual status: ' + status);
+  }
+}
+
+async function qa06ReadPanelState(page) {
+  return await page.evaluate(() => {
+    const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+    return {
+      status: panelNode.querySelector('[role="status"]').textContent,
+      deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+      fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
+      confirmMessages: window.__confirmMessages.slice()
+    };
+  });
+}
+
+test('QA-06 auto-recovered orphan shows filename and provenance and deletes only the orphan copy', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const dir = window.__dir;
+      const meta = window.__lb.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const q = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: window.__lb.dec.decode(dir._files.get(originalName + '.meta.json')),
+        orphanName: 'copy-style-packs-orphan-qa06.dycbak',
+        keepName: 'qa06-keep-me.txt'
+      };
+      dir._files.set(q.orphanName, dir._files.get(originalName).slice());
+      dir._files.set(q.keepName, new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = q;
+      window.__confirmMessages = [];
+      window.__confirmDecision = false;
+      window.confirm = message => { window.__confirmMessages.push(message); return window.__confirmDecision; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('文件：copy-style-packs-orphan-qa06.dycbak', { exact: true }).waitFor();
+
+    const q = await page.evaluate(() => window.__qa06);
+    const orphanRow = qa06RowByFileName(panel, q.orphanName);
+    const originalRow = qa06RowByFileName(panel, q.originalName);
+    const afterRefresh = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanSidecar: JSON.parse(H.dec.decode(dir._files.get(q.orphanName + '.meta.json'))),
+        originalSidecarText: H.dec.decode(dir._files.get(q.originalSidecarName)),
+        orphanSidecarCount: H.readDirMeta(dir).metas.filter(item => item.fileName === q.orphanName).length,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        panelText: panelNode.innerText
+      };
+    });
+    assert.match(afterRefresh.status, /已自动找回1份缺少索引的完整备份。/);
+    assert.equal(afterRefresh.orphanSidecar.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(afterRefresh.orphanSidecar.recoveredAt)));
+    assert.equal(afterRefresh.orphanSidecar.fileName, q.orphanName);
+    assert.equal(afterRefresh.orphanSidecar.verified, true);
+    assert.equal(afterRefresh.orphanSidecarCount, 1);
+    assert.equal(afterRefresh.originalSidecarText, q.originalSidecar);
+    assert.equal(afterRefresh.deleteButtons, 2);
+    assert.equal((afterRefresh.panelText.match(/目标样式包版本/g) || []).length >= 2, true);
+
+    const orphanTitle = await orphanRow.locator('strong').innerText();
+    const originalTitle = await originalRow.locator('strong').innerText();
+    assert.match(orphanTitle, /自动找回/);
+    assert.doesNotMatch(originalTitle, /自动找回/);
+    assert.doesNotMatch(originalTitle, /旧版来源未记录/);
+    assert.equal(await orphanRow.getByText('文件：' + q.orphanName, { exact: true }).count(), 1);
+    assert.equal(await originalRow.getByText('文件：' + q.originalName, { exact: true }).count(), 1);
+
+    // Cancel: nothing changes on disk and the confirmation shows the selected file name.
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await page.waitForTimeout(200);
+    const cancelled = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      return {
+        confirmMessage: window.__confirmMessages[window.__confirmMessages.length - 1],
+        removeCalls: dir._removeCalls.slice(),
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL'
+      };
+    });
+    assert.equal(cancelled.confirmMessage,
+      '永久删除这份本机样式包备份？\n' +
+      '文件：copy-style-packs-orphan-qa06.dycbak\n' +
+      '不会删除当前项目数据，也不会影响其他备份。');
+    assert.equal(cancelled.confirmMessage.includes('\\n'), false);
+    assert.deepEqual(cancelled.removeCalls, []);
+    assert.equal(cancelled.orphanExists, true);
+    assert.equal(cancelled.orphanSidecarExists, true);
+    assert.equal(cancelled.originalSame, true);
+    assert.equal(cancelled.originalSidecarSame, true);
+    assert.equal(cancelled.keepSame, true);
+
+    // Confirm: only the selected orphan archive and its own sidecar are removed.
+    await page.evaluate(() => { window.__confirmDecision = true; });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const deleted = await page.evaluate(async () => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const packs = await H.readAll('douyin_style_packs_db', 'packs');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        removeCalls: dir._removeCalls.slice(),
+        fileNames: Array.from(dir._files.keys()).sort(),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        orphanFileLineCount: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent === '文件：' + q.orphanName).length,
+        packs: packs.map(row => ({ id: row.id, name: row.name, color: row.style?.color })).sort((a, b) => a.id.localeCompare(b.id)),
+        unrelated: localStorage.getItem('douyin_autosave_project_id'),
+        journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+        stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__'))
+      };
+    });
+    assert.match(deleted.status, /所选备份及其历史索引已删除/);
+    assert.deepEqual(deleted.removeCalls, [q.orphanName + '.meta.json', q.orphanName]);
+    assert.equal(deleted.fileNames.includes(q.orphanName), false);
+    assert.equal(deleted.fileNames.includes(q.orphanName + '.meta.json'), false);
+    assert.equal(deleted.fileNames.includes(q.originalName), true);
+    assert.equal(deleted.fileNames.includes(q.originalName + '.meta.json'), true);
+    assert.equal(deleted.originalSame, true);
+    assert.equal(deleted.originalSidecarSame, true);
+    assert.equal(deleted.keepSame, true);
+    assert.equal(deleted.deleteButtons, 1);
+    assert.equal(deleted.orphanFileLineCount, 0);
+    assert.deepEqual(deleted.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color })).sort((a, b) => a.id.localeCompare(b.id)));
+    assert.equal(deleted.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(deleted.journal, null);
+    assert.deepEqual(deleted.stageDbs, []);
+
+    // Refresh: no duplicate rows and no stale warnings.
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const refreshed = await page.evaluate(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.match(refreshed.status, /历史记录已刷新/);
+    assert.doesNotMatch(refreshed.status, /已自动找回/);
+    assert.doesNotMatch(refreshed.status, /无法验证/);
+    assert.doesNotMatch(refreshed.status, /索引文件无法读取/);
+    assert.equal(refreshed.deleteButtons, 1);
+    assert.deepEqual(refreshed.fileLines, [q.originalName]);
+
+    // Normal backup deletion regression: delete the original standard-named backup as well.
+    await originalRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const normalDeleted = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        fileNames: Array.from(dir._files.keys()).sort(),
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        panelText: panelNode.innerText
+      };
+    });
+    assert.deepEqual(normalDeleted.fileNames, [q.keepName]);
+    assert.equal(normalDeleted.keepSame, true);
+    assert.equal(normalDeleted.deleteButtons, 0);
+    assert.match(normalDeleted.panelText, /这个文件夹中还没有备份记录/);
+  });
+});
+
+test('QA-06 legacy no-origin records show a suspected label, allow verified compatibility deletion, and reject unverified non-standard records', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const meta = H.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const legacyName = 'legacy-style-packs-copy-qa06.dycbak';
+      const unverifiedName = 'unverified-style-packs-copy-qa06.dycbak';
+      const legacyMeta = {
+        ...meta,
+        fileName: legacyName,
+        description: '旧版找回记录',
+        verified: true,
+        verifiedAt: '2026-12-17T10:00:00.000Z',
+        isProtection: false
+      };
+      const unverifiedMeta = {
+        ...meta,
+        fileName: unverifiedName,
+        description: '未验证的非标准命名记录',
+        verified: false,
+        isProtection: false
+      };
+      dir._files.set(legacyName, dir._files.get(originalName).slice());
+      dir._files.set(legacyName + '.meta.json', H.enc.encode(JSON.stringify(legacyMeta)));
+      dir._files.set(unverifiedName, dir._files.get(originalName).slice());
+      dir._files.set(unverifiedName + '.meta.json', H.enc.encode(JSON.stringify(unverifiedMeta)));
+      dir._files.set('qa06-keep-me.txt', new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: H.dec.decode(dir._files.get(originalName + '.meta.json')),
+        legacyName,
+        unverifiedName,
+        keepName: 'qa06-keep-me.txt'
+      };
+      window.__confirmMessages = [];
+      window.confirm = message => { window.__confirmMessages.push(message); return true; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('文件：legacy-style-packs-copy-qa06.dycbak', { exact: true }).waitFor();
+    const q = await page.evaluate(() => window.__qa06);
+
+    const initial = await page.evaluate(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length
+      };
+    });
+    assert.doesNotMatch(initial.status, /已自动找回/);
+    assert.equal(initial.deleteButtons, 3);
+    const legacyTitle = await qa06RowByFileName(panel, q.legacyName).locator('strong').innerText();
+    const unverifiedTitle = await qa06RowByFileName(panel, q.unverifiedName).locator('strong').innerText();
+    const originalTitle = await qa06RowByFileName(panel, q.originalName).locator('strong').innerText();
+    assert.match(legacyTitle, /旧版来源未记录（疑似自动找回）/);
+    assert.doesNotMatch(unverifiedTitle, /自动找回|疑似/);
+    assert.doesNotMatch(originalTitle, /自动找回|疑似/);
+
+    // Legacy verified record deletes through the compatibility branch.
+    await qa06RowByFileName(panel, q.legacyName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const afterLegacyDelete = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      return {
+        removeCalls: dir._removeCalls.slice(),
+        legacyExists: dir._files.has(q.legacyName),
+        legacySidecarExists: dir._files.has(q.legacyName + '.meta.json'),
+        unverifiedExists: dir._files.has(q.unverifiedName),
+        unverifiedSidecarExists: dir._files.has(q.unverifiedName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
+      };
+    });
+    assert.deepEqual(afterLegacyDelete.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
+    assert.equal(afterLegacyDelete.legacyExists, false);
+    assert.equal(afterLegacyDelete.legacySidecarExists, false);
+    assert.equal(afterLegacyDelete.unverifiedExists, true);
+    assert.equal(afterLegacyDelete.unverifiedSidecarExists, true);
+    assert.equal(afterLegacyDelete.originalSame, true);
+    assert.equal(afterLegacyDelete.originalSidecarSame, true);
+    assert.equal(afterLegacyDelete.keepSame, true);
+    assert.equal(afterLegacyDelete.deleteButtons, 2);
+
+    // Unverified non-standard record is rejected before any deletion, and automatic refresh stays consistent.
+    await qa06RowByFileName(panel, q.unverifiedName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：备份文件名与类别不匹配，拒绝删除。');
+    const afterRejected = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        removeCalls: dir._removeCalls.slice(),
+        unverifiedExists: dir._files.has(q.unverifiedName),
+        unverifiedSidecarExists: dir._files.has(q.unverifiedName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(afterRejected.status,
+      '删除备份未完成：备份文件名与类别不匹配，拒绝删除。\n' +
+      '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    assert.deepEqual(afterRejected.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
+    assert.equal(afterRejected.unverifiedExists, true);
+    assert.equal(afterRejected.unverifiedSidecarExists, true);
+    assert.equal(afterRejected.originalSame, true);
+    assert.equal(afterRejected.keepSame, true);
+    assert.equal(afterRejected.deleteButtons, 2);
+    assert.deepEqual(afterRejected.fileLines.slice().sort(), [q.originalName, q.unverifiedName].sort());
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const refreshed = await qa06ReadPanelState(page);
+    assert.equal(refreshed.deleteButtons, 2);
+    assert.deepEqual(refreshed.fileLines.slice().sort(), [q.originalName, q.unverifiedName].sort());
+    assert.doesNotMatch(refreshed.status, /已自动找回|无法验证|索引文件无法读取/);
+  });
+});
+
+test('QA-06 concurrent refresh of the same orphan recovers one record, rejects stale identity and deletes only the orphan', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'copy-style-packs-orphan-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    let writeArrivals = 0;
+    let releaseWrites;
+    const writesBarrier = new Promise(resolve => { releaseWrites = resolve; });
+    disk.hooks.beforeWrite = async name => {
+      if (name === orphanName + '.meta.json') {
+        writeArrivals++;
+        if (writeArrivals === 2) releaseWrites();
+        await writesBarrier;
+      }
+    };
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await Promise.all([
+      panelA.getByRole('button', { name: '选择备份文件夹' }).click(),
+      panelB.getByRole('button', { name: '选择备份文件夹' }).click()
+    ]);
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await qa06WaitStatusText(pageB, '已自动找回1份缺少索引的完整备份');
+
+    const stateA = await qa06ReadPanelState(pageA);
+    const stateB = await qa06ReadPanelState(pageB);
+    for (const state of [stateA, stateB]) {
+      assert.equal(state.deleteButtons, 2);
+      assert.equal(state.fileLines.filter(name => name === orphanName).length, 1);
+      assert.equal(state.fileLines.filter(name => name === originalName).length, 1);
+    }
+    const sidecar = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecar.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(sidecar.recoveredAt)));
+    assert.equal(sidecar.fileName, orphanName);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await pageA.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+    });
+    const afterA = await qa06ReadPanelState(pageA);
+    if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+      assert.equal(disk.files.has(orphanName), false);
+      await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+      await pageB.waitForFunction(() => {
+        const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      });
+      const afterB = await qa06ReadPanelState(pageB);
+      assert.match(afterB.status, /^删除备份未完成：/);
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    } else {
+      assert.match(afterA.status, /^删除备份未完成：备份索引与当前选中记录不一致/);
+      assert.deepEqual(disk.removed.slice(), []);
+      assert.equal(disk.files.has(orphanName), true);
+      await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+      await qa06WaitStatusText(pageB, '所选备份及其历史索引已删除');
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    }
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+      assert.doesNotMatch(state.status, /已自动找回|无法验证|索引文件无法读取/);
+    }
+  });
+});
+
+test('QA-06 refreshing while another tab is still writing the sidecar keeps one record and fails closed on stale identity', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'pending-style-packs-orphan-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    let releaseFirstWrite;
+    const firstWriteGate = new Promise(resolve => { releaseFirstWrite = resolve; });
+    let firstWriteReached;
+    const reached = new Promise(resolve => { firstWriteReached = resolve; });
+    let gated = false;
+    disk.hooks.beforeWrite = async name => {
+      if (name === orphanName + '.meta.json' && !gated) {
+        gated = true;
+        firstWriteReached();
+        await firstWriteGate;
+      }
+    };
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+
+    const chooseA = panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await reached;
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '已自动找回1份缺少索引的完整备份');
+    const sidecarFromB = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecarFromB.origin, 'auto-recovered');
+
+    releaseFirstWrite();
+    await chooseA;
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    const sidecarFromA = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecarFromA.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(sidecarFromA.recoveredAt)));
+
+    for (const page of [pageA, pageB]) {
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 2);
+      assert.equal(state.fileLines.filter(name => name === orphanName).length, 1);
+      assert.equal(state.fileLines.filter(name => name === originalName).length, 1);
+    }
+
+    // Tab A wrote last, so its snapshot matches disk; tab B's snapshot must fail closed if stale.
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(pageA, '所选备份及其历史索引已删除');
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await pageB.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+    });
+    const afterB = await qa06ReadPanelState(pageB);
+    assert.match(afterB.status, /^删除备份未完成：/);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+    }
+  });
+});
+
+test('QA-06 deleting while another tab refreshes leaves the original untouched and resolves to a consistent history', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'delete-vs-refresh-style-packs-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '历史记录已刷新');
+
+    let releaseRead;
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    let readReached;
+    const reached = new Promise(resolve => { readReached = resolve; });
+    let paused = false;
+    disk.hooks.beforeRead = async name => {
+      if (name === orphanName && !paused) {
+        paused = true;
+        readReached();
+        await readGate;
+      }
+    };
+
+    await panelB.getByRole('button', { name: '刷新历史记录' }).click();
+    await reached;
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(pageA, '所选备份及其历史索引已删除');
+    assert.equal(disk.files.has(orphanName), false);
+    assert.equal(disk.files.has(orphanName + '.meta.json'), false);
+    releaseRead();
+    await panelB.getByText(/备份文件缺失或为空/).waitFor();
+    const stateB = await qa06ReadPanelState(pageB);
+    assert.equal(stateB.fileLines.filter(name => name === orphanName).length, 1);
+    assert.equal(stateB.fileLines.filter(name => name === originalName).length, 1);
+    assert.equal(stateB.deleteButtons, 2);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    await panelB.getByRole('button', { name: '刷新历史记录' }).click();
+    await panelB.getByText('文件：' + orphanName, { exact: true }).waitFor({ state: 'detached' });
+    const finalB = await qa06ReadPanelState(pageB);
+    assert.equal(finalB.deleteButtons, 1);
+    assert.deepEqual(finalB.fileLines, [originalName]);
+  });
+});
+
+test('QA-06 simultaneous deletion of the same orphan by two tabs removes it once and fails the second tab closed', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'double-delete-style-packs-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '历史记录已刷新');
+
+    let arrivals = 0;
+    let releaseBarrier;
+    const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+    disk.hooks.beforeRemove = async name => {
+      if (name === orphanName + '.meta.json') {
+        arrivals++;
+        if (arrivals === 2) releaseBarrier();
+        await barrier;
+      }
+    };
+
+    await Promise.all([
+      qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click(),
+      qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click()
+    ]);
+    for (const page of [pageA, pageB]) {
+      await page.waitForFunction(() => {
+        const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      });
+    }
+    const stateA = await qa06ReadPanelState(pageA);
+    const stateB = await qa06ReadPanelState(pageB);
+    const successes = [stateA, stateB].filter(state => state.status.startsWith('所选备份及其历史索引已删除')).length;
+    assert.equal(successes, 1, '两个标签页同时删除同一条记录只能有一个成功');
+    const failureState = [stateA, stateB].find(state => !state.status.startsWith('所选备份及其历史索引已删除'));
+    assert.match(failureState.status, /^删除备份未完成：/);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.has(orphanName), false);
+    assert.equal(disk.files.has(orphanName + '.meta.json'), false);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+    }
+  });
+});
+
+test('QA-06 delete failures leave a consistent history after automatic refresh and allow a later delete', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const dir = window.__dir;
+      const meta = window.__lb.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const q = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: window.__lb.dec.decode(dir._files.get(originalName + '.meta.json')),
+        orphanName: 'retry-style-packs-orphan-qa06.dycbak',
+        keepName: 'qa06-keep-me.txt'
+      };
+      dir._files.set(q.orphanName, dir._files.get(originalName).slice());
+      dir._files.set(q.keepName, new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = q;
+      window.__qa06FailRemoveName = null;
+      window.__qa06FailRemoveMessage = '';
+      const proto = Object.getPrototypeOf(dir);
+      if (!proto.__qa06RemoveHookInstalled) {
+        proto.__qa06RemoveHookInstalled = true;
+        const originalRemove = proto.removeEntry;
+        proto.removeEntry = async function (name) {
+          if (window.__qa06FailRemoveName === name) {
+            const message = window.__qa06FailRemoveMessage;
+            window.__qa06FailRemoveName = null;
+            this._removeCalls.push(name);
+            throw new Error(message);
+          }
+          return originalRemove.call(this, name);
+        };
+      }
+      window.__confirmMessages = [];
+      window.confirm = message => { window.__confirmMessages.push(message); return true; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(page, '已自动找回1份缺少索引的完整备份');
+    const q = await page.evaluate(() => window.__qa06);
+    const orphanRow = qa06RowByFileName(panel, q.orphanName);
+
+    // 1. Sidecar removal fails: nothing is removed and the history keeps one orphan record.
+    await page.evaluate(() => {
+      window.__qa06FailRemoveName = window.__qa06.orphanName + '.meta.json';
+      window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
+    });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    const sidecarFailure = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(sidecarFailure.status,
+      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    assert.ok(sidecarFailure.status.includes('\n'));
+    assert.ok(!sidecarFailure.status.includes('\\n'));
+    assert.equal(sidecarFailure.orphanExists, true);
+    assert.equal(sidecarFailure.orphanSidecarExists, true);
+    assert.equal(sidecarFailure.originalSame, true);
+    assert.equal(sidecarFailure.originalSidecarSame, true);
+    assert.equal(sidecarFailure.keepSame, true);
+    assert.equal(sidecarFailure.deleteButtons, 2);
+    assert.deepEqual(sidecarFailure.fileLines.slice().sort(), [q.originalName, q.orphanName].sort());
+
+    // 2. Archive removal fails after the sidecar was removed: automatic refresh re-recovers the orphan.
+    await page.evaluate(() => {
+      window.__qa06FailRemoveName = window.__qa06.orphanName;
+      window.__qa06FailRemoveMessage = 'synthetic archive delete failure';
+    });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：synthetic archive delete failure');
+    const archiveFailure = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const metas = H.readDirMeta(dir).metas;
+      const orphanMeta = metas.find(item => item.fileName === q.orphanName);
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        orphanMetaOrigin: orphanMeta?.origin,
+        orphanMetaRecoveredAt: orphanMeta?.recoveredAt,
+        orphanMetaCount: metas.filter(item => item.fileName === q.orphanName).length,
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
+        removeCalls: dir._removeCalls.slice()
+      };
+    });
+    assert.match(archiveFailure.status, /^删除备份未完成：synthetic archive delete failure\n/);
+    assert.ok(!archiveFailure.status.includes('\\n'));
+    assert.equal(archiveFailure.orphanExists, true, '归档删除失败后归档仍在');
+    assert.equal(archiveFailure.orphanSidecarExists, true, '自动刷新应重新找回并重建索引');
+    assert.equal(archiveFailure.orphanMetaOrigin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(archiveFailure.orphanMetaRecoveredAt)));
+    assert.equal(archiveFailure.orphanMetaCount, 1);
+    assert.equal(archiveFailure.originalSame, true);
+    assert.equal(archiveFailure.originalSidecarSame, true);
+    assert.equal(archiveFailure.keepSame, true);
+    assert.equal(archiveFailure.deleteButtons, 2);
+    assert.equal(archiveFailure.fileLines.filter(name => name === q.orphanName).length, 1);
+    assert.equal(archiveFailure.fileLines.filter(name => name === q.originalName).length, 1);
+    assert.deepEqual(archiveFailure.removeCalls, [q.orphanName + '.meta.json', q.orphanName + '.meta.json', q.orphanName]);
+
+    // 3. A later delete succeeds and leaves only the original backup and unrelated sentinel.
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const final = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(final.orphanExists, false);
+    assert.equal(final.orphanSidecarExists, false);
+    assert.equal(final.originalSame, true);
+    assert.equal(final.originalSidecarSame, true);
+    assert.equal(final.keepSame, true);
+    assert.equal(final.deleteButtons, 1);
+    assert.deepEqual(final.fileLines, [q.originalName]);
   });
 });

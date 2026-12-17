@@ -10,17 +10,40 @@
 
   function fail(message) { throw new Error(message); }
 
+  function isSafeBasename(fileName) {
+    if (typeof fileName !== 'string' || !fileName || fileName.length > 244) return false;
+    if (!fileName.endsWith('.dycbak')) return false;
+    if (/[\/\\\u0000-\u001f]/.test(fileName)) return false;
+    if (fileName === '.' || fileName === '..' || fileName.includes('..')) return false;
+    return true;
+  }
+
   function validateSelection(meta) {
     if (!meta || typeof meta !== 'object' || !CATEGORY_TOKEN[meta.category]) {
       fail('备份类别无效，拒绝删除。');
     }
     const token = CATEGORY_TOKEN[meta.category];
+    const fileName = meta.fileName;
+    if (!isSafeBasename(fileName)) {
+      fail('备份文件名不安全，拒绝删除。');
+    }
     const pattern = new RegExp('^\\d{8}-\\d{6}-' + token +
       '-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.dycbak$', 'i');
-    if (typeof meta.fileName !== 'string' || !pattern.test(meta.fileName)) {
-      fail('备份文件名与类别不匹配，拒绝删除。');
+    if (!pattern.test(fileName)) {
+      if (!fileName.includes('-' + token + '-')) {
+        fail('备份文件名与类别不匹配，拒绝删除。');
+      }
+      const hasOrigin = meta.origin !== undefined && meta.origin !== null && meta.origin !== '';
+      const recovered = meta.origin === 'auto-recovered' &&
+        typeof meta.recoveredAt === 'string' && meta.recoveredAt.length > 0 &&
+        Number.isFinite(Date.parse(meta.recoveredAt));
+      const legacyRecovered = !hasOrigin && meta.verified === true &&
+        typeof meta.verifiedAt === 'string' && meta.verifiedAt.length > 0;
+      if (!recovered && !legacyRecovered) {
+        fail('备份文件名与类别不匹配，拒绝删除。');
+      }
     }
-    const expectedSidecar = meta.fileName + '.meta.json';
+    const expectedSidecar = fileName + '.meta.json';
     if (meta.metaFileName !== expectedSidecar) {
       fail('备份索引文件名不匹配，请刷新历史记录后重试。');
     }
@@ -31,13 +54,19 @@
     return expectedSidecar;
   }
 
+  function normalizedProvenance(value) {
+    return value === undefined || value === null || value === '' ? null : value;
+  }
+
   function sameIdentity(actual, expected) {
     return actual && actual.version === 1 &&
       actual.category === expected.category &&
       actual.backupId === expected.backupId &&
       actual.createdAt === expected.createdAt &&
       actual.description === expected.description &&
-      actual.fileName === expected.fileName;
+      actual.fileName === expected.fileName &&
+      normalizedProvenance(actual.origin) === normalizedProvenance(expected.origin) &&
+      normalizedProvenance(actual.recoveredAt) === normalizedProvenance(expected.recoveredAt);
   }
 
   async function deleteBackupFiles(directory, meta) {

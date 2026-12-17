@@ -111,3 +111,159 @@ test('rejects path traversal, category mismatch, and a mismatched sidecar name b
   await assert.rejects(deleteBackupFiles(directory, { ...meta, metaFileName: 'other.meta.json' }), /索引文件名/);
   assert.deepEqual(directory.removed, []);
 });
+
+const orphanFileName = 'copy-style-packs-orphan-qa06.dycbak';
+const recoveredAt = '2026-12-17T10:00:00.000Z';
+const recoveredMeta = {
+  version: 1,
+  category: 'style_packs',
+  backupId: 'backup-orphan',
+  createdAt: '2026-12-17T09:00:00.000Z',
+  description: '自动找回孤儿备份',
+  fileName: orphanFileName,
+  metaFileName: orphanFileName + '.meta.json',
+  byteLength: 16,
+  recordCount: 1,
+  verified: true,
+  verifiedAt: recoveredAt,
+  isProtection: false,
+  origin: 'auto-recovered',
+  recoveredAt
+};
+const recoveredSidecar = { ...recoveredMeta };
+delete recoveredSidecar.metaFileName;
+
+test('deletes an auto-recovered orphan archive only with controlled non-standard filename validation', async () => {
+  const directory = makeDirectory({
+    [orphanFileName]: 'orphan-archive-bytes',
+    [orphanFileName + '.meta.json']: JSON.stringify(recoveredSidecar),
+    [fileName]: 'original-archive-bytes',
+    [meta.metaFileName]: JSON.stringify(sidecar),
+    'keep-me.txt': 'keep'
+  });
+  const result = await deleteBackupFiles(directory, recoveredMeta);
+  assert.equal(result.deleted, true);
+  assert.equal(result.fileName, orphanFileName);
+  assert.equal(result.sidecarFileName, orphanFileName + '.meta.json');
+  assert.deepEqual(directory.removed, [orphanFileName + '.meta.json', orphanFileName]);
+  assert.equal(directory.files.has(orphanFileName), false);
+  assert.equal(directory.files.has(orphanFileName + '.meta.json'), false);
+  assert.equal(directory.files.get(fileName), 'original-archive-bytes');
+  assert.equal(directory.files.get(meta.metaFileName), JSON.stringify(sidecar));
+  assert.equal(directory.files.get('keep-me.txt'), 'keep');
+});
+
+test('rejects unsafe, mismatched, or unverified non-standard names before removing anything', async () => {
+  const cases = [
+    { label: 'missing category token', meta: { ...recoveredMeta, fileName: 'copy-backdrops-orphan.dycbak', metaFileName: 'copy-backdrops-orphan.dycbak.meta.json' }, pattern: /类别不匹配/ },
+    { label: 'wrong extension', meta: { ...recoveredMeta, fileName: 'copy-style-packs-orphan.txt', metaFileName: 'copy-style-packs-orphan.txt.meta.json' }, pattern: /不安全/ },
+    { label: 'path traversal', meta: { ...recoveredMeta, fileName: '../outside-style-packs-x.dycbak' }, pattern: /不安全/ },
+    { label: 'forward slash', meta: { ...recoveredMeta, fileName: 'dir/copy-style-packs-x.dycbak' }, pattern: /不安全/ },
+    { label: 'backslash', meta: { ...recoveredMeta, fileName: 'dir\\copy-style-packs-x.dycbak' }, pattern: /不安全/ },
+    { label: 'control character', meta: { ...recoveredMeta, fileName: 'copy-style-packs-\u0001x.dycbak' }, pattern: /不安全/ },
+    { label: 'too long', meta: { ...recoveredMeta, fileName: 'a'.repeat(230) + '-style-packs-x.dycbak', metaFileName: 'a'.repeat(230) + '-style-packs-x.dycbak.meta.json' }, pattern: /不安全/ },
+    { label: 'non-standard without provenance or verification', meta: { ...recoveredMeta, origin: undefined, recoveredAt: undefined, verified: false, verifiedAt: undefined }, pattern: /类别不匹配/ },
+    { label: 'legacy-like record whose sidecar has provenance', meta: { ...recoveredMeta, origin: undefined, recoveredAt: undefined }, pattern: /不一致/ },
+    { label: 'unknown origin', meta: { ...recoveredMeta, origin: 'manual', recoveredAt: undefined }, pattern: /类别不匹配/ },
+    { label: 'invalid recoveredAt', meta: { ...recoveredMeta, recoveredAt: 'not-a-date' }, pattern: /类别不匹配/ },
+    { label: 'mismatched sidecar name', meta: { ...recoveredMeta, metaFileName: 'other.dycbak.meta.json' }, pattern: /索引文件名/ },
+    { label: 'missing backup identity', meta: { ...recoveredMeta, backupId: undefined }, pattern: /身份信息/ }
+  ];
+  for (const item of cases) {
+    const directory = makeDirectory({
+      [orphanFileName]: 'orphan-archive-bytes',
+      [orphanFileName + '.meta.json']: JSON.stringify(recoveredSidecar)
+    });
+    await assert.rejects(deleteBackupFiles(directory, item.meta), item.pattern, item.label);
+    assert.deepEqual(directory.removed, [], item.label + ' 不得删除任何文件');
+    assert.equal(directory.files.has(orphanFileName), true);
+    assert.equal(directory.files.has(orphanFileName + '.meta.json'), true);
+  }
+});
+
+test('supports legacy auto-recovered records without origin only through the verified compatibility branch', async () => {
+  const legacyName = 'legacy-style-packs-copy.dycbak';
+  const legacyMeta = {
+    version: 1,
+    category: 'style_packs',
+    backupId: 'backup-legacy',
+    createdAt: '2026-12-17T09:00:00.000Z',
+    description: '旧版找回记录',
+    fileName: legacyName,
+    metaFileName: legacyName + '.meta.json',
+    byteLength: 16,
+    recordCount: 1,
+    verified: true,
+    verifiedAt: '2026-12-17T10:00:00.000Z',
+    isProtection: false
+  };
+  const legacySidecar = { ...legacyMeta };
+  delete legacySidecar.metaFileName;
+  const directory = makeDirectory({
+    [legacyName]: 'legacy-archive-bytes',
+    [legacyName + '.meta.json']: JSON.stringify(legacySidecar),
+    [fileName]: 'original-archive-bytes',
+    [meta.metaFileName]: JSON.stringify(sidecar)
+  });
+  const result = await deleteBackupFiles(directory, legacyMeta);
+  assert.equal(result.deleted, true);
+  assert.deepEqual(directory.removed, [legacyName + '.meta.json', legacyName]);
+  assert.equal(directory.files.has(fileName), true);
+  assert.equal(directory.files.has(meta.metaFileName), true);
+
+  for (const invalid of [
+    { ...legacyMeta, verified: false },
+    { ...legacyMeta, verified: undefined },
+    { ...legacyMeta, verifiedAt: undefined },
+    { ...legacyMeta, origin: 'auto-recovered' }
+  ]) {
+    const guard = makeDirectory({
+      [legacyName]: 'legacy-archive-bytes',
+      [legacyName + '.meta.json']: JSON.stringify(legacySidecar)
+    });
+    await assert.rejects(deleteBackupFiles(guard, invalid), /类别不匹配|不一致/);
+    assert.deepEqual(guard.removed, []);
+    assert.equal(guard.files.has(legacyName), true);
+    assert.equal(guard.files.has(legacyName + '.meta.json'), true);
+  }
+});
+
+test('rejects sidecar provenance mismatch for auto-recovered records before removing anything', async () => {
+  const variants = [
+    { ...recoveredSidecar, recoveredAt: '2026-12-17T10:00:01.000Z' },
+    { ...recoveredSidecar, origin: undefined, recoveredAt: undefined },
+    { ...recoveredSidecar, backupId: 'different-backup' },
+    { ...recoveredSidecar, fileName: 'other-style-packs-copy.dycbak' }
+  ];
+  for (const sidecarValue of variants) {
+    const directory = makeDirectory({
+      [orphanFileName]: 'orphan-archive-bytes',
+      [orphanFileName + '.meta.json']: JSON.stringify(sidecarValue)
+    });
+    await assert.rejects(deleteBackupFiles(directory, recoveredMeta), /不一致/);
+    assert.deepEqual(directory.removed, []);
+    assert.equal(directory.files.has(orphanFileName), true);
+    assert.equal(directory.files.has(orphanFileName + '.meta.json'), true);
+  }
+});
+
+test('keeps sidecar-first deletion order and surfaces failures for auto-recovered records', async () => {
+  const sidecarFailDir = makeDirectory({
+    [orphanFileName]: 'orphan-archive-bytes',
+    [orphanFileName + '.meta.json']: JSON.stringify(recoveredSidecar)
+  });
+  sidecarFailDir.setRemoveFailure(orphanFileName + '.meta.json', new Error('sidecar permission denied'));
+  await assert.rejects(deleteBackupFiles(sidecarFailDir, recoveredMeta), /sidecar permission denied/);
+  assert.equal(sidecarFailDir.files.has(orphanFileName), true);
+  assert.equal(sidecarFailDir.files.has(orphanFileName + '.meta.json'), true);
+  assert.deepEqual(sidecarFailDir.removed, []);
+
+  const archiveFailDir = makeDirectory({
+    [orphanFileName]: 'orphan-archive-bytes',
+    [orphanFileName + '.meta.json']: JSON.stringify(recoveredSidecar)
+  });
+  archiveFailDir.setRemoveFailure(orphanFileName, new Error('archive disk failure'));
+  await assert.rejects(deleteBackupFiles(archiveFailDir, recoveredMeta), /archive disk failure/);
+  assert.equal(archiveFailDir.files.has(orphanFileName + '.meta.json'), false);
+  assert.equal(archiveFailDir.files.get(orphanFileName), 'orphan-archive-bytes');
+});
