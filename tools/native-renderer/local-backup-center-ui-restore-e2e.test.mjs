@@ -13,6 +13,7 @@ const MODULE_SCRIPTS = [
   'backdrop-phase0-cursor-reader.js',
   'backdrop-phase0-archive-restore.js',
   'backdrop-phase0-quarantine.js',
+  'db.js',
   'style-pack-store.js',
   'style-pack-evolve.js',
   'style-pack-policy.js',
@@ -23,6 +24,7 @@ const MODULE_SCRIPTS = [
   'style-pack-dependency-restore.js',
   'local-backup-center.js',
   'local-backup-center-effects-restore.js',
+  'local-backup-center-backdrops-restore.js',
   'local-backup-center-style-packs-restore.js'
 ];
 
@@ -35,7 +37,7 @@ const HARNESS = String.raw`
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(storeName)) {
-        const store = db.createObjectStore(storeName, { keyPath: opts.keyPath || 'id' });
+        const store = db.createObjectStore(storeName, { keyPath: opts.keyPath || 'id', autoIncrement: Boolean(opts.autoIncrement) });
         if (opts.index) store.createIndex(opts.index, opts.index, { unique: false });
       }
     };
@@ -171,6 +173,42 @@ const HARNESS = String.raw`
     if (!verified.valid || verified.headerIntegrity !== 'sha256') throw new Error('synthetic effects archive did not verify');
     return { bytes, fileName, written, verified };
   };
+  const makeBackdropsArchive = async (description, backdropRows, styleRows, settings, isProtection = false) => {
+    await putRows('douyin_backdrops_db', 'backdrops', backdropRows, { keyPath: 'id', autoIncrement: true }, true);
+    await putRows('douyin_custom_backdrop_styles_db', 'styles', styleRows, { keyPath: 'id' }, true);
+    for (const [key, value] of Object.entries(settings || {})) localStorage.setItem(key, value);
+    const parts = [];
+    const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+    const written = await LocalBackupCenterCore.exportBackdropsTo(sink, {
+      storage: localStorage, description, isProtection
+    });
+    const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+    const fileName = '20261217-100000-backdrops-' + written.backupId + '.dycbak';
+    const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    if (!verified.valid || verified.headerIntegrity !== 'sha256' || verified.header.formatVersion !== 3) {
+      throw new Error('synthetic backdrops archive did not verify');
+    }
+    return { bytes, fileName, written, verified };
+  };
+  const backdropsArchiveMeta = (archive, isProtection = false) => ({
+    version: 1,
+    category: 'backdrops',
+    backupId: archive.written.backupId,
+    createdAt: archive.written.createdAt,
+    description: archive.written.description,
+    fileName: archive.fileName,
+    byteLength: archive.bytes.byteLength,
+    recordCount: archive.verified.recordCount,
+    chunkCount: archive.verified.chunkCount,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    isProtection
+  });
+
   const effectsArchiveMeta = (archive, isProtection = false) => ({
     version: 1,
     category: 'effects',
@@ -221,7 +259,7 @@ const HARNESS = String.raw`
   };
   window.__lb = {
     enc, dec, openDb, putRows, readAll, readKey, listDbs, FakeDirectoryHandle,
-    makeArchive, archiveMeta, makeEffectsArchive, effectsArchiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta
+    makeArchive, archiveMeta, makeEffectsArchive, effectsArchiveMeta, makeBackdropsArchive, backdropsArchiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta
   };
 })();
 `;
@@ -307,6 +345,105 @@ async function openPanelAndChooseCategory(page, categoryName, description) {
   await panel.getByText(description, { exact: true }).waitFor();
   await panel.getByRole('button', { name: categoryName, exact: true }).click();
   return panel;
+}
+
+
+async function seedBackdropsSyntheticState(page) {
+  await page.evaluate(async () => {
+    const H = window.__lb;
+    const targetBackdrops = [
+      { id: 1, name: '原始底衬', dataUrl: 'data:image/png;base64,OLD', isMask: false, createdAt: 100 }
+    ];
+    const targetStyles = [
+      { id: 'bcs-old0001', format: 'custom-backdrop-style', version: 1, name: '原始CSS底衬', css: '.old{color:red}', before: '', after: '', createdAt: 100, updatedAt: 100 }
+    ];
+    const targetMap = { '1': 'asset-old' };
+    const archive = await H.makeBackdropsArchive('目标版本底衬', targetBackdrops, targetStyles, {
+      douyin_backdrop_asset_map: JSON.stringify(targetMap)
+    }, false);
+    const meta = H.backdropsArchiveMeta(archive, false);
+    await H.putRows('douyin_backdrops_db', 'backdrops', [
+      { id: 1, name: '后来修改的底衬', dataUrl: 'data:image/png;base64,CHANGED', isMask: false, createdAt: 200 },
+      { id: 2, name: '当前新增底衬', dataUrl: 'data:image/png;base64,CURRENT', isMask: true, createdAt: 201 }
+    ], { keyPath: 'id', autoIncrement: true }, true);
+    await H.putRows('douyin_custom_backdrop_styles_db', 'styles', [
+      { id: 'bcs-old0001', format: 'custom-backdrop-style', version: 1, name: '后来修改的CSS', css: '.changed{color:blue}', before: '', after: '', createdAt: 100, updatedAt: 200 },
+      { id: 'bcs-new0002', format: 'custom-backdrop-style', version: 1, name: '当前新增CSS', css: '.new{color:green}', before: '', after: '', createdAt: 201, updatedAt: 201 }
+    ], { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': 'asset-current', '2': 'asset-current-only' }));
+    localStorage.setItem('douyin_autosave_project_id', 'LOCALSTORAGE_UNTOUCHED');
+    await H.putRows('douyin_effects_db', 'effects', [
+      { id: 'effect-sentinel', name: 'EFFECT_UNTOUCHED', template: 'color:#fff;' }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_assets_db', 'assets', [
+      { id: 'asset-sentinel', type: 'sticker', name: 'ASSET_UNTOUCHED', data: 'synthetic' }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_cover_projects_db', 'projects', [
+      { id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [{ backdropId: 2, customBackdropStyleId: 'bcs-new0002' }] }
+    ], { keyPath: 'id' });
+    await H.putRows('douyin_style_packs_db', 'packs', [
+      { id: 'style-sentinel', name: 'STYLE_UNTOUCHED' }
+    ], { keyPath: 'id' });
+    window.__dir = new H.FakeDirectoryHandle('Synthetic backdrops backup folder', {});
+    H.seedDirWithArchive(window.__dir, archive, meta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  });
+}
+
+async function collectBackdropsUiState(page) {
+  return page.evaluate(async () => {
+    const H = window.__lb;
+    const backdrops = await H.readAll('douyin_backdrops_db', 'backdrops');
+    const styles = await H.readAll('douyin_custom_backdrop_styles_db', 'styles');
+    const oldBackdrop = await BackdropDB.getBackdropById(1);
+    const currentOnlyBackdrop = await BackdropDB.getBackdropById(2);
+    const visibleBackdrops = await BackdropDB.getAllBackdrops();
+    const oldStyle = await CustomBackdropStyleDB.get('bcs-old0001');
+    const currentOnlyStyle = await CustomBackdropStyleDB.get('bcs-new0002');
+    const { names, metas } = H.readDirMeta(window.__dir);
+    const protection = metas.find(item => item.isProtection);
+    let protectionVerify = null;
+    if (protection) {
+      const file = await (await window.__dir.getFileHandle(protection.fileName)).getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        formatVersion: verified.header?.formatVersion,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protection.backupId
+      };
+    }
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      confirms: window.__confirmMessages,
+      backdrops,
+      styles,
+      oldBackdropName: oldBackdrop?.name,
+      oldBackdropData: oldBackdrop?.dataUrl,
+      currentOnlyBackdropArchived: currentOnlyBackdrop?.backupArchived,
+      visibleBackdropIds: visibleBackdrops.map(item => item.id),
+      oldStyleCss: oldStyle?.css,
+      currentOnlyStyleArchived: currentOnlyStyle?.backupArchived,
+      allStyleIds: styles.map(item => item.id).sort(),
+      map: JSON.parse(localStorage.getItem('douyin_backdrop_asset_map')),
+      unrelatedEffect: (await H.readAll('douyin_effects_db', 'effects'))[0]?.name,
+      unrelatedAsset: (await H.readAll('douyin_assets_db', 'assets'))[0]?.name,
+      unrelatedProject: (await H.readAll('douyin_cover_projects_db', 'projects'))[0]?.title,
+      unrelatedStyle: (await H.readAll('douyin_style_packs_db', 'packs'))[0]?.name,
+      unrelatedSetting: localStorage.getItem('douyin_autosave_project_id'),
+      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+      names,
+      metas,
+      protection,
+      protectionVerify,
+      entriesCalls: window.__dir._entriesCalls
+    };
+  });
 }
 
 async function seedEffectsSyntheticState(page) {
@@ -948,5 +1085,110 @@ test('effects restore failure rolls back through the UI and keeps its protection
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
     assert.equal(/特效恢复成功/.test(state.status), false);
+  });
+});
+
+
+test('backdrop restore succeeds through real UI clicks and preserves current-only and unrelated data', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedBackdropsSyntheticState(page);
+    const panel = await openPanelAndChooseCategory(page, '底衬', '目标版本底衬');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+    const state = await collectBackdropsUiState(page);
+
+    assert.match(state.status, /底衬恢复成功/);
+    assert.match(state.status, /图片\/遮罩：1项，CSS材质：1项/);
+    assert.match(state.status, /当前新增资源：1项底衬、1项CSS材质（已隐藏保留）/);
+    assert.equal(state.confirms.length, 1);
+    assert.equal(state.oldBackdropName, '原始底衬');
+    assert.equal(state.oldBackdropData, 'data:image/png;base64,OLD');
+    assert.equal(state.currentOnlyBackdropArchived, true);
+    assert.deepEqual(state.visibleBackdropIds, [1]);
+    assert.equal(state.oldStyleCss, '.old{color:red}');
+    assert.equal(state.currentOnlyStyleArchived, true);
+    assert.deepEqual(state.allStyleIds, ['bcs-new0002', 'bcs-old0001']);
+    assert.deepEqual(state.map, { '1': 'asset-old', '2': 'asset-current-only' });
+    assert.equal(state.unrelatedEffect, 'EFFECT_UNTOUCHED');
+    assert.equal(state.unrelatedAsset, 'ASSET_UNTOUCHED');
+    assert.equal(state.unrelatedProject, 'PROJECT_UNTOUCHED');
+    assert.equal(state.unrelatedStyle, 'STYLE_UNTOUCHED');
+    assert.equal(state.unrelatedSetting, 'LOCALSTORAGE_UNTOUCHED');
+    assert.equal(state.journal, null);
+    assert.deepEqual(state.stageDbs, []);
+    assert.equal(state.protection.category, 'backdrops');
+    assert.equal(state.protection.description, '恢复前保护点 · 底衬');
+    assert.equal(state.protection.isProtection, true);
+    assert.equal(state.protectionVerify.valid, true);
+    assert.equal(state.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(state.protectionVerify.formatVersion, 3);
+    assert.equal(state.protectionVerify.category, 'backdrops');
+    assert.equal(state.protectionVerify.isProtection, true);
+    assert.equal(state.protectionVerify.backupIdMatches, true);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+  });
+});
+
+test('backdrop restore permission denial performs no restore and can be retried after permission is granted', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedBackdropsSyntheticState(page);
+    const panel = await openPanelAndChooseCategory(page, '底衬', '目标版本底衬');
+    const before = await collectBackdropsUiState(page);
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const denied = await collectBackdropsUiState(page);
+    assert.match(denied.status, /没有获得备份文件夹读写权限/);
+    assert.equal(denied.entriesCalls, before.entriesCalls);
+    assert.equal(denied.oldBackdropName, '后来修改的底衬');
+    assert.deepEqual(denied.map, { '1': 'asset-current', '2': 'asset-current-only' });
+    assert.equal(denied.protection, undefined);
+    assert.equal(denied.journal, null);
+
+    await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+    const retried = await collectBackdropsUiState(page);
+    assert.equal(retried.oldBackdropName, '原始底衬');
+    assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+test('backdrop restore failure rolls back through the UI and keeps the verified protection point visible', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await loadModules(page, { includeUi: true });
+    await seedBackdropsSyntheticState(page);
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      let failed = false;
+      Storage.prototype.setItem = function(key, value) {
+        if (!failed && key === 'douyin_backdrop_asset_map') {
+          failed = true;
+          window.__backdropWriteFailureInjected = true;
+          throw new Error('synthetic backdrop asset-map write failure');
+        }
+        return original.call(this, key, value);
+      };
+    });
+    const panel = await openPanelAndChooseCategory(page, '底衬', '目标版本底衬');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const state = await collectBackdropsUiState(page);
+    assert.match(state.status, /synthetic backdrop asset-map write failure/);
+    assert.equal(state.oldBackdropName, '后来修改的底衬');
+    assert.equal(state.currentOnlyBackdropArchived, undefined);
+    assert.equal(state.map['1'], 'asset-current');
+    assert.equal(state.map['2'], 'asset-current-only');
+    assert.equal(state.journal, null);
+    assert.deepEqual(state.stageDbs, []);
+    assert.equal(state.protection.category, 'backdrops');
+    assert.equal(state.protectionVerify.valid, true);
+    assert.equal(state.protectionVerify.isProtection, true);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(/底衬恢复成功/.test(state.status), false);
   });
 });
