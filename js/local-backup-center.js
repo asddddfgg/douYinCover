@@ -41,6 +41,28 @@
     return new Set((list || []).filter(item => item && typeof item.name === 'string').map(item => item.name));
   }
 
+  async function inspectDatabaseStores(databaseName) {
+    const names = await existingDatabaseNames();
+    if (!names.has(databaseName)) return null;
+    return new Promise((resolve, reject) => {
+      let upgrade = false;
+      const request = indexedDB.open(databaseName);
+      request.onupgradeneeded = () => {
+        upgrade = true;
+        try { request.transaction.abort(); } catch (_) {}
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (upgrade) { db.close(); reject(new Error('只读检查数据库结构时意外触发升级：' + databaseName)); return; }
+        const stores = Array.from(db.objectStoreNames).sort();
+        db.close();
+        resolve(stores);
+      };
+      request.onerror = () => reject(request.error || new Error('检查数据库对象仓库失败：' + databaseName));
+      request.onblocked = () => reject(new Error('检查数据库结构时被其他页面阻塞：' + databaseName));
+    });
+  }
+
   function readEffectSettings(storage) {
     return EFFECT_SETTING_KEYS.map(key => {
       const value = storage.getItem(key);
@@ -506,7 +528,10 @@
     const stylePackSchema = hasStylePackDb
       ? await BackdropPhase0CursorReader.inspectStore(STYLE_PACK_DB, STYLE_PACK_STORE)
       : null;
-    if (stylePackSchema) validateStylePackSchema(stylePackSchema);
+    if (stylePackSchema) {
+      validateStylePackSchema(stylePackSchema);
+      if (stable(await inspectDatabaseStores(STYLE_PACK_DB)) !== stable([STYLE_PACK_STORE])) fail('样式包数据库包含未纳入备份契约的其他仓库，已停止备份。');
+    }
 
     const settingsAtStart = readStylePackSettings(storage);
     const databases = [
@@ -606,6 +631,7 @@
         fail('样式包数据库在备份期间被创建或删除。');
       }
       if (stylePackSchema) {
+        if (stable(await inspectDatabaseStores(STYLE_PACK_DB)) !== stable([STYLE_PACK_STORE])) fail('样式包数据库仓库结构在备份期间发生变化。');
         const ended = await BackdropPhase0CursorReader.inspectStore(STYLE_PACK_DB, STYLE_PACK_STORE);
         validateStylePackSchema(ended);
         if (ended.count !== stylePackSchema.count || stable(ended.indexes) !== stable(stylePackSchema.indexes)) {
