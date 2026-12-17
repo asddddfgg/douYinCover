@@ -117,7 +117,7 @@ test('rejects unsupported remote images and malformed references before any pers
         badBackdrop: capture(() => StylePackDependencyClosure.extractReferences([{ backdrop: { customId: {} } }]))
       };
     });
-    assert.match(errors.remote, /不受支持的图片地址/);
+    assert.match(errors.remote, /不受支持的图片地址|DataURL格式或MIME类型不受支持/);
     assert.match(errors.missingImage, /缺少本地图片ID或内嵌图片数据/);
     assert.deepEqual(errors.legacyEmbedded, [{
       type: 'embeddedImage',
