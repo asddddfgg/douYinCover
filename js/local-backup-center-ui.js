@@ -565,7 +565,7 @@
       const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
       const verifyButton = button('验证', () => verifyHistoryItem(meta));
       const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
-        state.pendingJournal.protectionBackupId === meta.backupId && meta.category === 'backdrops');
+        state.pendingJournal.protectionBackupId === meta.backupId && meta.category === 'backdrops' && meta.isProtection);
       const canRestore = !state.pendingJournal || isPendingProtection;
       const restoreButton = button(isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'), () => restoreHistoryItem(meta), true);
       const deleteButton = button('删除备份', () => deleteHistoryItem(meta));
@@ -711,6 +711,10 @@
       setButtons();
     }
   }
+
+  window.addEventListener('storage', event => {
+    if (event.key === 'douyin_local_backup_center_pending_restore_v1') refreshPendingJournal();
+  });
 
   async function mount() {
     document.body.append(launcher, panel);
