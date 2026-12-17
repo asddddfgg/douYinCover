@@ -744,6 +744,10 @@ test('restores missing and conflicting style-pack dependencies across all custom
       await put('douyin_backdrops_db', 'backdrops', {
         ...originalBackdrop, name: '当前图片底衬', dataUrl: changedPng
       });
+      // Same semantic backdrop content under another ID must be reused, not duplicated.
+      await put('douyin_backdrops_db', 'backdrops', {
+        ...originalBackdrop, id: 10, createdAt: 200
+      });
       await put('douyin_custom_backdrop_styles_db', 'styles', {
         ...originalCss, name: '当前CSS底衬', css: 'background-color:#000'
       });
