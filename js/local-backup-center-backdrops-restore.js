@@ -514,6 +514,7 @@
 
     if (isJournalRecovery) {
       let recoveryStage = null;
+      let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
           confirm: header => header.categoryBackup?.category === 'backdrops' &&
@@ -529,6 +530,7 @@
           recoveryAttemptedAt: new Date().toISOString()
         };
         writePendingJournal(storage, recoveryJournal);
+        recoveryApplyStarted = true;
         const applied = await applyStage(recoveryStage, storage);
         const uiWarning = await refreshBackdropUi();
         const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
@@ -546,9 +548,10 @@
           journalWarning
         });
       } catch (error) {
+        if (recoveryStage && !recoveryApplyStarted) await cleanupStage(recoveryStage);
         const names = recoveryStage && recoveryStage.databases
           ? recoveryStage.databases.map(item => item.name) : (error.restoreDatabases || []).map(item => item.name);
-        throw new Error('保护版本恢复尚未完成。请不要编辑底衬，可再次选择同一保护版本重试。' +
+        throw new Error('保护版本恢复尚未完成.请不要编辑底衬，可再次选择同一保护版本重试。' +
           '原因：' + error.message + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
       }
     }
