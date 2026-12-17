@@ -44,7 +44,7 @@ test('resolves custom effect, backdrop and CSS records by exact primary key usin
       { id: 'fx-user-1', name: '用户特效', template: 'color:red', params: {} }
     ]);
     await seedDb(page, 'douyin_backdrops_db', 'backdrops', [
-      { id: 12, name: '图片底衬', dataUrl: 'data:image/png;base64,AAAA', isMask: false, createdAt: 1 }
+      { id: 12, name: '图片底衬', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=', isMask: false, createdAt: 1 }
     ], 'id', true);
     await seedDb(page, 'douyin_custom_backdrop_styles_db', 'styles', [
       { id: 'bcs-style-12345678', format: 'douyin-custom-backdrop', version: 1, name: 'CSS底衬',
@@ -70,7 +70,7 @@ test('resolves custom effect, backdrop and CSS records by exact primary key usin
 test('resolves a migrated numeric background ID through its explicit AssetRegistry alias', async () => {
   await withPage(async page => {
     await seedDb(page, 'douyin_assets_db', 'assets', [
-      { id: 'bgImage-123-456', type: 'bgImage', name: '背景图', data: 'data:image/webp;base64,AAAA', tags: [], source: 'user', colorable: false, createdAt: 1 }
+      { id: 'bgImage-123-456', type: 'bgImage', name: '背景图', data: 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEAAUAmJaQAA3AA/v89WAAAAA==', tags: [], source: 'user', colorable: false, createdAt: 1 }
     ]);
     await page.evaluate(() => localStorage.setItem('douyin_bgimage_asset_map', JSON.stringify({ '7': 'bgImage-123-456' })));
     const result = await page.evaluate(async () => {
@@ -125,14 +125,14 @@ test('fails closed for missing database, missing mapping, malformed CSS and unsu
 test('resolves embedded image payload from the exact pack reference path', async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
-      const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,AAAA' } } }];
+      const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' } } }];
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64), packs });
       const refs = StylePackDependencyClosure.extractReferences(packs);
       const dependency = await resolver.resolve(refs[0]);
       return dependency;
     });
     assert.equal(result.kind, 'embedded');
-    assert.equal(result.data, 'data:image/png;base64,AAAA');
+    assert.equal(result.data, 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=');
     assert.ok(result.contentHash);
   });
 });
