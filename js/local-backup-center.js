@@ -18,7 +18,8 @@
     'douyin_effects_normal_order_whole',
     'douyin_effects_category_overrides',
     'douyin_effect_no_stroke',
-    'douyin_effects_pinned_order'
+    'douyin_effects_pinned_order',
+    'douyin_custom_effects_v3'
   ]);
 
   const fail = message => { throw new Error(message); };
