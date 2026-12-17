@@ -446,7 +446,7 @@
         await CustomBackdropWorkshop.load();
         if (typeof CustomBackdropWorkshop.renderCards === 'function') CustomBackdropWorkshop.renderCards();
       }
-      if (globalThis.AssetRegistry && typeof AssetRegistry.init === 'function') await AssetRegistry.init();
+      if (globalThis.AssetRegistry && typeof AssetRegistry.refresh === 'function') await AssetRegistry.refresh();
     } catch (error) {
       fail('依赖已写入，但应用内存缓存刷新失败：' + error.message);
     }
