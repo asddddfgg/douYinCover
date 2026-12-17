@@ -45,3 +45,84 @@ test('local backup center UI is manual-only and does not create a category backu
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('style-pack restore confirmation explains dependency closure and cancel performs no restore', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-confirm-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center restore confirmation</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const meta = {
+        version: 1,
+        category: 'style_packs',
+        backupId: 'synthetic-style-pack-ui-confirm',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        description: '合成UI确认测试',
+        fileName: 'synthetic-style-packs-ui.dycbak',
+        byteLength: 8,
+        recordCount: 1,
+        verified: true,
+        isProtection: false
+      };
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
+      const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic backup folder';
+          this.sidecarHandle = new FakeFileHandle(sidecarFile);
+          this.archiveHandle = new FakeFileHandle(archiveFile);
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() { yield [sidecarName, this.sidecarHandle]; }
+        async getFileHandle(name) {
+          if (name === meta.fileName) return this.archiveHandle;
+          throw new Error('synthetic file not found: ' + name);
+        }
+      }
+      window.__syntheticDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__syntheticDirectory;
+      window.__confirmMessage = '';
+      window.confirm = message => { window.__confirmMessage = message; return false; };
+      window.__stylePackRestoreCalls = 0;
+      window.LocalBackupCenterStylePacksRestore = {
+        async restoreStylePacksFrom() { window.__stylePackRestoreCalls++; }
+      };
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByRole('button', { name: '恢复' }).waitFor();
+    await panel.getByRole('button', { name: '恢复' }).click();
+
+    const result = await page.evaluate(async () => ({
+      confirmMessage: window.__confirmMessage,
+      restoreCalls: window.__stylePackRestoreCalls,
+      databaseNames: (await indexedDB.databases()).map(item => item.name)
+    }));
+    assert.match(result.confirmMessage, /自定义特效/);
+    assert.match(result.confirmMessage, /图片\/形状底衬/);
+    assert.match(result.confirmMessage, /CSS底衬/);
+    assert.match(result.confirmMessage, /背景图片/);
+    assert.match(result.confirmMessage, /同内容资源优先复用/);
+    assert.match(result.confirmMessage, /分配新ID并同步改写样式包引用/);
+    assert.equal(result.restoreCalls, 0);
+    assert.ok(!result.databaseNames.includes('douyin_style_packs_db'));
+    assert.ok(!result.databaseNames.includes('douyin_effects_db'));
+    assert.ok(!result.databaseNames.includes('douyin_backdrops_db'));
+    assert.ok(!result.databaseNames.includes('douyin_assets_db'));
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
