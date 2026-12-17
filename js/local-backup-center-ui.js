@@ -397,7 +397,7 @@
     }
   }
 
-  async function createStylePacksBackup(directory, description, isProtection = false) {
+  async function createStylePacksBackup(directory, description, isProtection = false, options = {}) {
     const fileToken = crypto.randomUUID();
     const fileName = localTimestamp() + '-style-packs-' + fileToken + '.dycbak';
     const metaName = fileName + '.meta.json';
@@ -414,11 +414,15 @@
       const fileHandle = await directory.getFileHandle(fileName, { create: true });
       createdByThisRun = true;
       const writable = await fileHandle.createWritable();
-      const written = await LocalBackupCenterCore.exportStylePacksTo(writable, {
+      const exportOptions = {
         storage: localStorage,
         description,
         isProtection
-      });
+      };
+      if (options && options.dependencyFallback) {
+        exportOptions.dependencyFallback = options.dependencyFallback;
+      }
+      const written = await LocalBackupCenterCore.exportStylePacksTo(writable, exportOptions);
       if (written.category !== 'style_packs' || written.written !== true) {
         throw new Error('样式包备份写入结果与本次任务不一致。');
       }
@@ -762,8 +766,12 @@
           expectedDescription: meta.description, expectedFileName: meta.fileName, isJournalRecovery
         };
         if (!isJournalRecovery) {
-          restoreOptions.createProtection = async () => {
-            const protection = await createStylePacksBackup(directory, '恢复前保护点 · 样式包', true);
+          restoreOptions.createProtection = async (protectionOptions = {}) => {
+            const protection = await createStylePacksBackup(
+              directory, '恢复前保护点 · 样式包', true,
+              protectionOptions && protectionOptions.dependencyFallback
+                ? { dependencyFallback: protectionOptions.dependencyFallback } : {}
+            );
             state.lastProtection = protection.meta;
             return { ...protection.meta, file: protection.file, verified: true, category: 'style_packs' };
           };

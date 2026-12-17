@@ -494,7 +494,7 @@
     return key;
   }
 
-  async function writeStylePackDependencyRecords(writer, schema, expectedReferences, packHashes, total, onProgress) {
+  async function writeStylePackDependencyRecords(writer, schema, expectedReferences, packHashes, total, onProgress, dependencyFallback) {
     if (!globalThis.StylePackDependencyClosure ||
         typeof StylePackDependencyClosure.validateManifestAgainstReferences !== 'function' ||
         !globalThis.StylePackLocalDependencyResolver ||
@@ -546,7 +546,12 @@
         });
       } else {
         const resolver = StylePackLocalDependencyResolver.create({ packs: [] });
-        resolved = await resolver.resolve(reference);
+        try {
+          resolved = await resolver.resolve(reference);
+        } catch (error) {
+          if (!dependencyFallback) throw error;
+          resolved = await dependencyFallback.resolve(reference, error);
+        }
       }
 
       if (!resolved || !['builtin', 'custom', 'embedded'].includes(resolved.kind) ||
@@ -786,6 +791,14 @@
         typeof writable.close !== 'function' || typeof writable.abort !== 'function') {
       throw new TypeError('需要支持write/close/abort的本机文件写入流。');
     }
+    let dependencyFallback = null;
+    if (options.dependencyFallback !== undefined && options.dependencyFallback !== null) {
+      if (options.isProtection !== true ||
+          typeof options.dependencyFallback.resolve !== 'function') {
+        fail('仅恢复保护点备份允许使用受控缺失依赖回退。');
+      }
+      dependencyFallback = options.dependencyFallback;
+    }
     const storage = options.storage || localStorage;
     const description = String(options.description || '').trim().slice(0, 500);
     const createdAt = new Date().toISOString();
@@ -931,7 +944,8 @@
       });
 
       const dependencyResult = await writeStylePackDependencyRecords(
-        writer, stylePackSchema, dependencyReferences, packHashes, total, options.onProgress
+        writer, stylePackSchema, dependencyReferences, packHashes, total, options.onProgress,
+        dependencyFallback
       );
       endCounts.push({
         databaseName: STYLE_PACK_DEPENDENCY_DB,
