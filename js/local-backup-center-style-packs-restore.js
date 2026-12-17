@@ -790,7 +790,7 @@
         );
         const uiWarnings = [
           dependencyRollback && dependencyRollback.cacheWarning
-            ? '依赖数据已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
+            ? '资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
           dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length
             ? '因恢复曾中断，已安全保留' + dependencyRollback.preserved.length +
               '项依赖，未自动删除（防止误删中断后可能已被使用的资源）：' + dependencyRollback.preserved.join('、') : null,
@@ -938,7 +938,7 @@
           ...(await cleanupStageNames(targetStage.databases.map(item => item.name))),
           ...(await cleanupStageNames(protectionStage.databases.map(item => item.name)))
         ];
-        throw new Error('样式包恢复失败，已自动回滚到恢复前状态。保护备份仍保留。' +
+        throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。' +
           (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
           '原因：' + error.message);
       }
