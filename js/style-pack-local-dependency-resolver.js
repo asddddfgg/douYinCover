@@ -178,33 +178,33 @@
   function pathValue(rootObject, path) {
     if (typeof path !== 'string' || !path || path.length > 2048) return undefined;
     const tokens = [];
-    let token = '';
-    for (let i = 0; i < path.length; i++) {
-      const ch = path[i];
-      if (ch === '.') {
-        if (!token) return undefined;
-        tokens.push(token);
-        token = '';
-      } else if (ch === '[') {
-        if (token) { tokens.push(token); token = ''; }
-        const end = path.indexOf(']', i + 1);
-        if (end < 0) return undefined;
-        const indexText = path.slice(i + 1, end);
-        if (!/^\\d+$/.test(indexText)) return undefined;
-        tokens.push(Number(indexText));
-        i = end;
-      } else if (ch === ']') {
-        return undefined;
-      } else {
-        token += ch;
+    let i = 0, expectSegment = true;
+    while (i < path.length) {
+      if (path[i] === '.') {
+        if (expectSegment) return undefined;
+        expectSegment = true;
+        i++;
+        continue;
       }
+      if (path[i] === '[') {
+        const close = path.indexOf(']', i + 1);
+        if (close < 0 || !/^\\d+$/.test(path.slice(i + 1, close))) return undefined;
+        tokens.push(Number(path.slice(i + 1, close)));
+        i = close + 1;
+        expectSegment = false;
+        continue;
+      }
+      const begin = i;
+      while (i < path.length && path[i] !== '.' && path[i] !== '[' && path[i] !== ']') i++;
+      if (i === begin) return undefined;
+      tokens.push(path.slice(begin, i));
+      expectSegment = false;
     }
-    if (token) tokens.push(token);
-    if (!tokens.length) return undefined;
+    if (expectSegment || !tokens.length) return undefined;
     let value = rootObject;
-    for (const part of tokens) {
+    for (const token of tokens) {
       if (value == null) return undefined;
-      value = value[part];
+      value = value[token];
     }
     return value;
   }
