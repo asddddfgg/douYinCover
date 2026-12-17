@@ -365,6 +365,8 @@
     }
     const savedMap = await readStageSettings(settingsStageDb);
     const currentMap = storage.getItem(SETTINGS_KEY);
+    parseBackdropMap(savedMap);
+    parseBackdropMap({ key: SETTINGS_KEY, present: currentMap !== null, value: currentMap });
     if (savedMap.present ? currentMap !== savedMap.value : currentMap !== null) {
       fail('保护备份后底衬资源映射发生变化，可能有其他窗口正在编辑；已取消恢复。');
     }
@@ -519,8 +521,17 @@
         await cleanupStage(protectionStage);
       }
       if (rollbackError) {
+        const stageNames = [
+          ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+          ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : []),
+          ...(error.restoreDatabases ? error.restoreDatabases.map(item => item.name) : [])
+        ];
         throw new Error('底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑。' +
-          '恢复错误：' + error.message + '；回滚错误：' + rollbackError.message);
+          '恢复错误：' + error.message + '；回滚错误：' + rollbackError.message +
+          (stageNames.length ? '；隔离暂存库：' + Array.from(new Set(stageNames)).join('、') : ''));
+      }
+      if (error.restoreDatabases && error.restoreDatabases.length) {
+        throw new Error(error.message + '；不完整隔离暂存库已保留：' + error.restoreDatabases.map(item => item.name).join('、'));
       }
       throw error;
     }
