@@ -260,11 +260,7 @@
       status.textContent = '正在备份特效……请暂时不要在其他设计器窗口修改特效。';
       const meta = await createEffectsBackup(directory, note.value, false);
       note.value = '';
-      status.textContent = '特效备份成功并通过完整性验证。
-时间：' + new Date(meta.createdAt).toLocaleString() +
-        '
-记录：' + meta.recordCount + '条
-说明：' + (meta.description || '（未填写）');
+      status.textContent = '特效备份成功并通过完整性验证。\\n时间：' + new Date(meta.createdAt).toLocaleString() + '\\n记录：' + meta.recordCount + '条\\n说明：' + (meta.description || '（未填写）');
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
       status.textContent = '特效备份失败：' + error.message + '\n没有把失败文件登记为有效备份。';
@@ -402,16 +398,7 @@
           return { ...protection, verified: true, category: 'effects' };
         }
       });
-      status.textContent = '特效恢复成功。
-恢复版本：' + meta.fileName +
-        '
-恢复特效：' + restored.restoredEffectCount + '款' +
-        '
-当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' +
-        '
-恢复前保护点：' + restored.protection.fileName +
-        '
-如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
+      status.textContent = '特效恢复成功。\\n恢复版本：' + meta.fileName + '\\n恢复特效：' + restored.restoredEffectCount + '款' + '\\n当前新增特效：' + restored.retainedHiddenEffectCount + '款（已隐藏保留）' + '\\n恢复前保护点：' + restored.protection.fileName + '\\n如需撤销，可在历史版本中选择刚生成的“恢复保护点”。';
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
       status.textContent = '特效恢复未完成：' + error.message;
