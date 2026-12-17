@@ -22,6 +22,8 @@ async function withPage(run) {
       'backdrop-phase0-archive-restore.js',
       'backdrop-phase0-quarantine.js',
       'style-pack-store.js',
+      'style-pack-evolve.js',
+      'style-pack-policy.js',
       'local-backup-center.js',
       'local-backup-center-style-packs-restore.js'
     ]) {
@@ -390,8 +392,11 @@ test('interrupted style pack restore is recovered from its persisted protection 
         startedAt: new Date().toISOString()
       }));
       let editBlocked = false;
+      let settingsWriteBlocked = false;
       try { await StylePackStore.put({ id: 'pack-should-not-write', name: 'blocked', createdAt: 3 }); }
       catch (error) { editBlocked = /样式包恢复尚未完成/.test(error.message); }
+      try { StylePackEvolve.saveSettings({ enabled: false }); }
+      catch (error) { settingsWriteBlocked = /样式包恢复尚未完成/.test(error.message); }
 
       const recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(protection.file, {
         storage: localStorage,
@@ -404,6 +409,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
       const output = {
         recovered: recovered.recovery,
         editBlocked,
+        settingsWriteBlocked,
         rows,
         categories: JSON.parse(localStorage.getItem('douyin_style_pack_categories_v1')),
         evolve: JSON.parse(localStorage.getItem('douyin_style_pack_evolve_settings_v1')),
@@ -417,6 +423,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
     });
     assert.equal(result.recovered, true);
     assert.equal(result.editBlocked, true);
+    assert.equal(result.settingsWriteBlocked, true);
     assert.deepEqual(result.rows.map(item => [item.id,item.name]), [['pack-1','操作前pack1']]);
     assert.deepEqual(result.categories.map(item => item.id), ['uncategorized','cat-before']);
     assert.deepEqual(result.evolve, { enabled: true, minImpressions: 20 });
