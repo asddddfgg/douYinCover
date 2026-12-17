@@ -95,6 +95,23 @@ test('accepts safe sanitized SVG only for BackdropDB shape masks', async () => {
   });
 });
 
+test('preserves the existing safe SVG gradient vocabulary and internal references', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(() => {
+      const wrap = svg => 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      const safe = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><defs><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="100" y2="100"><stop offset="0%" stop-color="#fff"/><stop offset="100%" stop-color="#000"/></linearGradient></defs><path d="M0 0L100 100" fill="url(#g1)"/></svg>';
+      const dangling = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0" fill="url(#missing)"/></svg>';
+      const capture = value => {
+        try { StylePackImageData.validateSvgMaskDataUrl(wrap(value)); return ''; }
+        catch (error) { return error.message; }
+      };
+      return { safe: capture(safe), dangling: capture(dangling) };
+    });
+    assert.equal(result.safe, '');
+    assert.match(result.dangling, /不存在的内部渐变ID/);
+  });
+});
+
 test('rejects active, external, malformed and oversized SVG mask content', async () => {
   await withPage(async page => {
     const errors = await page.evaluate(() => {
