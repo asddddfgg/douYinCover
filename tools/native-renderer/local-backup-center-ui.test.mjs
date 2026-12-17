@@ -130,6 +130,96 @@ test('style-pack restore confirmation explains dependency closure and cancel per
 });
 
 
+test('pending style-pack recovery locks normal restore, backup and deletion while allowing only its matching protection point', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-pending-lock-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center pending lock</title>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const target = {
+        version: 1, category: 'style_packs', backupId: 'synthetic-style-pack-target',
+        createdAt: '2026-12-17T00:00:00.000Z', description: '普通历史版本',
+        fileName: 'synthetic-style-packs-target.dycbak', byteLength: 8, recordCount: 1,
+        verified: true, isProtection: false
+      };
+      const protection = {
+        version: 1, category: 'style_packs', backupId: 'synthetic-style-pack-protection',
+        createdAt: '2026-12-17T00:01:00.000Z', description: '恢复前保护点',
+        fileName: 'synthetic-style-packs-protection.dycbak', byteLength: 8, recordCount: 1,
+        verified: true, isProtection: true
+      };
+      const files = [target, protection].flatMap(meta => {
+        const sidecarName = meta.fileName + '.meta.json';
+        return [
+          [sidecarName, new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' })],
+          [meta.fileName, new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' })]
+        ];
+      });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; }
+        async getFile() { return this.file; }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic pending folder';
+          this.handles = new Map(files.map(([name, file]) => [name, new FakeFileHandle(file)]));
+        }
+        async requestPermission() { return 'granted'; }
+        async *entries() {
+          for (const [name, handle] of this.handles) {
+            if (name.endsWith('.meta.json')) yield [name, handle];
+          }
+        }
+        async getFileHandle(name) {
+          const handle = this.handles.get(name);
+          if (!handle) throw new Error('synthetic file not found: ' + name);
+          return handle;
+        }
+      }
+      window.showDirectoryPicker = async () => new FakeDirectoryHandle();
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1, category: 'style_packs', operationId: 'synthetic-pending-operation',
+        phase: 'applying', protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName, protectionDescription: protection.description,
+        stageDatabaseNames: []
+      }));
+      window.__confirmMessage = '';
+      window.confirm = message => { window.__confirmMessage = message; return false; };
+      window.__restoreCalls = 0;
+      window.LocalBackupCenterStylePacksRestore = {
+        async restoreStylePacksFrom() { window.__restoreCalls++; }
+      };
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    const targetRow = panel.locator('div').filter({ hasText: '普通历史版本' }).last();
+    const protectionRow = panel.locator('div').filter({ hasText: '恢复前保护点' }).last();
+    await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
+    assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
+    assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
+    assert.equal(await protectionRow.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
+    assert.equal(await protectionRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
+    await protectionRow.getByRole('button', { name: '恢复保护点' }).click();
+    const result = await page.evaluate(() => ({
+      confirmMessage: window.__confirmMessage,
+      restoreCalls: window.__restoreCalls
+    }));
+    assert.match(result.confirmMessage, /上次样式包恢复中断/);
+    assert.equal(result.restoreCalls, 0, '取消保护点确认不得启动恢复');
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
 test('interrupted style-pack recovery confirmation warns that newly added dependencies may remain', { timeout: 30000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-recovery-confirm-'));
   const html = path.join(root, 'fixture.html');
