@@ -267,3 +267,132 @@ test('style pack category backup aborts if a style pack setting changes during b
     assert.equal(result.wroteHeader, true);
   });
 });
+
+
+test('style pack backup aborts when a referenced dependency changes after it was archived', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, rows, index = false) => {
+        const request = indexedDB.open(name, 1);
+        const db = await new Promise((resolve, reject) => {
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, { keyPath: 'id' });
+            if (index) store.createIndex('createdAt', 'createdAt', { unique: false });
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        return db;
+      };
+      const packDb = await seed('douyin_style_packs_db', 'packs', [{
+        id: 'pack-dependency-race', name: '合成依赖竞态包', createdAt: 1,
+        effects: [{ id: 'fx-dependency-race' }], backdrop: null, background: null
+      }], true);
+      const effectDb = await seed('douyin_effects_db', 'effects', [{
+        id: 'fx-dependency-race', name: '初始特效', template: 'color:red', params: { strength: 1 }
+      }]);
+      window.VisualRegistry = {
+        getPreset(id) { return id === 'fx-dependency-race' ? { id, custom: true } : null; }
+      };
+      localStorage.setItem('douyin_style_pack_categories_v1', '[]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{}');
+      const sink = { async write() {}, async close() {}, async abort() {} };
+      let changed = false;
+      let error = '';
+      try {
+        await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          onProgress(progress) {
+            if (!changed && progress.storeName === 'dependencies') {
+              changed = true;
+              const tx = effectDb.transaction('effects', 'readwrite');
+              tx.objectStore('effects').put({
+                id: 'fx-dependency-race', name: '修改后的特效',
+                template: 'color:blue', params: { strength: 2 }
+              });
+            }
+          }
+        });
+      } catch (failure) { error = failure.message; }
+      const current = await new Promise((resolve, reject) => {
+        const request = effectDb.transaction('effects', 'readonly').objectStore('effects').get('fx-dependency-race');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      effectDb.close();
+      packDb.close();
+      for (const name of ['douyin_style_packs_db', 'douyin_effects_db']) {
+        const request = indexedDB.deleteDatabase(name);
+        await new Promise(resolve => { request.onsuccess = request.onerror = request.onblocked = resolve; });
+      }
+      return { changed, error, currentName: current.name };
+    });
+    assert.equal(result.changed, true);
+    assert.match(result.error, /样式包依赖在备份期间发生变化/);
+    assert.equal(result.currentName, '修改后的特效');
+  });
+});
+
+test('style pack backup aborts when a pack record changes after its archive payload was written', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const request = indexedDB.open('douyin_style_packs_db', 1);
+      const db = await new Promise((resolve, reject) => {
+        request.onupgradeneeded = () => {
+          const store = request.result.createObjectStore('packs', { keyPath: 'id' });
+          store.createIndex('createdAt', 'createdAt', { unique: false });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const put = row => new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readwrite');
+        tx.objectStore('packs').put(row);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      const original = {
+        id: 'pack-record-race', name: '初始包', createdAt: 1,
+        effects: [], backdrop: null, background: null, style: { color: '#123456' }
+      };
+      await put(original);
+      localStorage.setItem('douyin_style_pack_categories_v1', '[]');
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', '{}');
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', '{}');
+      const sink = { async write() {}, async close() {}, async abort() {} };
+      let changed = false;
+      let error = '';
+      try {
+        await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          onProgress(progress) {
+            if (!changed && progress.storeName === 'dependencies') {
+              changed = true;
+              put({ ...original, name: '备份期间被修改', style: { color: '#abcdef' } });
+            }
+          }
+        });
+      } catch (failure) { error = failure.message; }
+      const current = await new Promise((resolve, reject) => {
+        const tx = db.transaction('packs', 'readonly');
+        const get = tx.objectStore('packs').get('pack-record-race');
+        get.onsuccess = () => resolve(get.result);
+        get.onerror = () => reject(get.error);
+      });
+      db.close();
+      const del = indexedDB.deleteDatabase('douyin_style_packs_db');
+      await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      return { changed, error, currentName: current.name };
+    });
+    assert.equal(result.changed, true);
+    assert.match(result.error, /样式包记录在依赖归档完成前发生变化/);
+    assert.equal(result.currentName, '备份期间被修改');
+  });
+});
