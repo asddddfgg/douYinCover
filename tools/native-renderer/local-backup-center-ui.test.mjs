@@ -211,16 +211,16 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await step('choose backup folder', panel.getByRole('button', { name: '选择备份文件夹' }).click());
     await step('select style-pack category', panel.getByRole('button', { name: '样式包' }).click());
-    const targetRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '普通历史版本' }).last();
-    const protectionRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '恢复前保护点' }).last();
     await step('wait for history row', panel.getByText('普通历史版本').waitFor({ timeout: 5000 }));
     await step('wait for matching protection button', panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }));
-    assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
-    assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
-    assert.equal(await protectionRow.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
-    assert.equal(await protectionRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复' }).isDisabled(), true);
+    const deleteButtons = panel.getByRole('button', { name: '删除备份' });
+    assert.equal(await deleteButtons.count(), 2);
+    assert.equal(await deleteButtons.nth(0).isDisabled(), true);
+    assert.equal(await deleteButtons.nth(1).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
-    await step('click matching protection button', protectionRow.getByRole('button', { name: '恢复保护点' }).click());
+    await step('click matching protection button', panel.getByRole('button', { name: '恢复保护点' }).click());
     const result = await step('read confirmation result', page.evaluate(() => ({
       confirmMessage: window.__confirmMessage,
       restoreCalls: window.__restoreCalls
