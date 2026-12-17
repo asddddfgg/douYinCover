@@ -91,21 +91,6 @@ test('style pack restore merges current-only packs/categories and leaves effects
         db.close();
         return value;
       };
-      const del = async (name, storeName, key) => {
-        const db = await new Promise((resolve, reject) => {
-          const request = indexedDB.open(name);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        await new Promise((resolve, reject) => {
-          const tx = db.transaction(storeName, 'readwrite');
-          tx.objectStore(storeName).delete(key);
-          tx.oncomplete = resolve;
-          tx.onerror = () => reject(tx.error || new Error('删除合成测试记录失败。'));
-          tx.onabort = () => reject(tx.error || new Error('删除合成测试记录事务中止。'));
-        });
-        db.close();
-      };
       const archive = async (description, rows, categories, evolve, policy, isProtection = false) => {
         await seed('douyin_style_packs_db', 'packs', rows, true);
         localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify(categories));
@@ -679,6 +664,21 @@ test('restores missing and conflicting style-pack dependencies across all custom
         });
         db.close();
         return value;
+      };
+      const del = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          tx.objectStore(storeName).delete(key);
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('删除合成测试记录失败。'));
+          tx.onabort = () => reject(tx.error || new Error('删除合成测试记录事务中止。'));
+        });
+        db.close();
       };
       const makeArchive = async (description, isProtection = false) => {
         const writes = [];
