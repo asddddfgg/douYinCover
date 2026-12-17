@@ -411,6 +411,12 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
         stageDatabaseNames: [],
         startedAt: new Date().toISOString()
       }));
+      let imageWriteBlocked = false;
+      let cssWriteBlocked = false;
+      try { await BackdropDB.addBackdrop('不应写入', 'data:image/png;base64,AAAA'); }
+      catch (error) { imageWriteBlocked = /恢复尚未完成/.test(error.message); }
+      try { await CustomBackdropStyleDB.put({ id: 'bcs-blocked01', format: 'custom-backdrop-style', version: 1, name: '不应写入', css: '.blocked{}', before: '', after: '', createdAt: 1, updatedAt: 1 }); }
+      catch (error) { cssWriteBlocked = /恢复尚未完成/.test(error.message); }
 
       const recovered = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
         storage: localStorage,
@@ -426,6 +432,8 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
       const stageNames = (await indexedDB.databases()).map(db => db.name).filter(name => name.startsWith('__phase0_restore__'));
       const output = {
         recovery: recovered.recovery,
+        imageWriteBlocked,
+        cssWriteBlocked,
         row1: row1.name,
         row1Data: row1.dataUrl,
         row2Archived: row2.backupArchived === true,
@@ -446,6 +454,8 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
       return output;
     });
     assert.equal(result.recovery, true);
+    assert.equal(result.imageWriteBlocked, true);
+    assert.equal(result.cssWriteBlocked, true);
     assert.equal(result.row1, '操作前底衬');
     assert.equal(result.row1Data, 'before');
     assert.equal(result.row2Archived, true);
