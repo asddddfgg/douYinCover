@@ -785,12 +785,15 @@
         writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
         const applied = await applyStage(recoveryStage, storage, 'replace');
-        const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(pendingJournal.dependencyWrites || []);
+        const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(
+          pendingJournal.dependencyWrites || [], { preserveAll: true }
+        );
         const uiWarnings = [
           dependencyRollback && dependencyRollback.cacheWarning
             ? '依赖数据已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
           dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length
-            ? '有' + dependencyRollback.preserved.length + '项依赖的写入归属无法确认，已安全保留且未删除：' + dependencyRollback.preserved.join('、') : null,
+            ? '因恢复曾中断，已安全保留' + dependencyRollback.preserved.length +
+              '项依赖，未自动删除（防止误删中断后可能已被使用的资源）：' + dependencyRollback.preserved.join('、') : null,
           await refreshStylePackUi()
         ].filter(Boolean);
         const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
