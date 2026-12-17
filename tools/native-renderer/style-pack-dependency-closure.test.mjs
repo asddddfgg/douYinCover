@@ -14,6 +14,11 @@ async function withPage(run) {
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>dependency closure</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      window.SVG_ALLOWED_TAGS = new Set(['svg', 'g', 'path', 'image', 'circle', 'ellipse', 'rect', 'polygon', 'polyline', 'line', 'text', 'tspan', 'title', 'desc']);
+      window.SVG_ALLOWED_ATTRS = new Set(['xmlns', 'viewbox', 'preserveaspectratio', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linejoin', 'stroke-linecap', 'fill-opacity', 'stroke-opacity', 'opacity', 'width', 'height', 'x', 'y', 'cx', 'cy', 'r', 'rx', 'ry', 'points', 'transform']);
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-panel.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-image-data.js') });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/style-pack-dependency-closure.js') });
     await run(page);
@@ -121,5 +126,31 @@ test('rejects unsupported remote images and malformed references before any pers
     }]);
     assert.match(errors.missingEffectId, /依赖ID无效/);
     assert.match(errors.badBackdrop, /依赖ID无效/);
+  });
+});
+
+
+test('manifest validates a safe SVG dependency only when the custom backdrop is a mask', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async expectedHash => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M0 0L100 100" fill="#fff"/></svg>';
+      const dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+      const packs = [{ backdrop: { customId: 21 } }];
+      const manifest = await StylePackDependencyClosure.createManifest(packs, async ref => ({
+        kind: 'custom',
+        formatVersion: 1,
+        contentHash: expectedHash,
+        record: { id: 21, name: '安全形状蒙版', dataUrl, isMask: true }
+      }));
+      const valid = StylePackDependencyClosure.validateManifest(manifest, packs);
+      const bad = JSON.parse(JSON.stringify(manifest));
+      bad.dependencies[0].record.isMask = false;
+      let badError = '';
+      try { StylePackDependencyClosure.validateManifest(bad, packs); }
+      catch (error) { badError = error.message; }
+      return { valid, badError };
+    }, hash);
+    assert.deepEqual(result.valid, { valid: true, dependencyCount: 1 });
+    assert.match(result.badError, /格式或MIME类型不受支持/);
   });
 });
