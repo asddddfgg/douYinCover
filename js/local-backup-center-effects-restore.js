@@ -356,6 +356,12 @@
     }
 
     const archive = await readEffectsArchive(file);
+    if (options.expectedBackupId && archive.header.categoryBackup.backupId !== options.expectedBackupId) {
+      fail('所选历史记录与备份文件ID不一致，拒绝恢复。');
+    }
+    if (options.expectedDescription !== undefined && archive.header.categoryBackup.description !== options.expectedDescription) {
+      fail('所选历史记录说明与备份文件不一致，拒绝恢复。');
+    }
     const current = await readCurrentEffects(storage);
     const currentRowsBefore = normalizeRows(current.rows);
     const currentSettingsBefore = current.settings.map(item => ({ ...item }));
