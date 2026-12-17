@@ -199,11 +199,15 @@
         if (Array.isArray(item)) {
           const keys = Object.keys(item);
           if (keys.length !== item.length) throw new Error('规范化数组包含空位或额外属性。');
+          if (Object.getOwnPropertySymbols(item).length) throw new Error('规范化数组不允许Symbol属性。');
           emit('[');
           for (let i = 0; i < item.length; i++) {
-            if (!Object.prototype.hasOwnProperty.call(item, i)) throw new Error('规范化数组不允许空位。');
+            const descriptor = Object.getOwnPropertyDescriptor(item, String(i));
+            if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+              throw new Error('规范化数组不允许空位或getter/setter属性。');
+            }
             if (i) emit(',');
-            write(item[i], depth + 1);
+            write(descriptor.value, depth + 1);
           }
           emit(']');
           return;
