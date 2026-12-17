@@ -154,3 +154,42 @@ test('manifest validates a safe SVG dependency only when the custom backdrop is 
     assert.match(result.badError, /格式或MIME类型不受支持/);
   });
 });
+
+
+test('extracts one pack with a stable global index for bounded-memory export scans', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(() => StylePackDependencyClosure.extractPackReferences({
+      effects: [{ id: 'fx-one' }],
+      background: { type: 'image', imageUrl: 'data:image/jpeg;base64,/9j/' }
+    }, 17));
+    assert.deepEqual(result, [
+      { type: 'effect', id: 'fx-one', paths: ['packs[17].effects[0].id'] },
+      { type: 'embeddedImage', id: 'packs[17].background.imageUrl', paths: ['packs[17].background.imageUrl'] }
+    ]);
+  });
+});
+
+test('validates a metadata-only manifest when dependency payloads are stored separately', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(() => {
+      const references = [
+        { type: 'backdrop', id: 4, paths: ['packs[0].backdrop.customId'] },
+        { type: 'embeddedImage', id: 'packs[0].background.base.imageUrl', paths: ['packs[0].background.base.imageUrl'] }
+      ];
+      const manifest = {
+        version: 1,
+        dependencies: [
+          { type: 'backdrop', id: 4, kind: 'custom', formatVersion: 1, contentHash: 'a'.repeat(64), paths: references[0].paths },
+          { type: 'embeddedImage', id: 'packs[0].background.base.imageUrl', kind: 'embedded', formatVersion: 1, contentHash: 'b'.repeat(64), paths: references[1].paths }
+        ]
+      };
+      const external = StylePackDependencyClosure.validateManifestAgainstReferences(manifest, references, { externalPayloads: true });
+      let strictError = '';
+      try { StylePackDependencyClosure.validateManifestAgainstReferences(manifest, references); }
+      catch (error) { strictError = error.message; }
+      return { external, strictError };
+    });
+    assert.deepEqual(result.external, { valid: true, dependencyCount: 2 });
+    assert.match(result.strictError, /缺少记录载荷|缺少数据载荷/);
+  });
+});
