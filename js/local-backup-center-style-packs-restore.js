@@ -789,6 +789,8 @@
         const uiWarnings = [
           dependencyRollback && dependencyRollback.cacheWarning
             ? '依赖数据已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning : null,
+          dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length
+            ? '有' + dependencyRollback.preserved.length + '项依赖的写入归属无法确认，已安全保留且未删除：' + dependencyRollback.preserved.join('、') : null,
           await refreshStylePackUi()
         ].filter(Boolean);
         const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
@@ -905,6 +907,10 @@
           rollbackSucceeded = true;
           if (dependencyRollback && dependencyRollback.cacheWarning) {
             error.message += '；新增依赖已回滚，但资源缓存刷新失败：' + dependencyRollback.cacheWarning;
+          }
+          if (dependencyRollback && dependencyRollback.preserved && dependencyRollback.preserved.length) {
+            error.message += '；另有' + dependencyRollback.preserved.length +
+              '项依赖的写入归属无法确认，已安全保留且未删除：' + dependencyRollback.preserved.join('、');
           }
           await refreshStylePackUi();
           const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
