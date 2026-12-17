@@ -457,3 +457,131 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
     assert.deepEqual(result.stageNames, []);
   });
 });
+
+
+test('failed automatic rollback leaves a journal and the protection point can finish recovery', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const makeArchive = async (description, isProtection = false) => {
+        const parts = [];
+        const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description, isProtection });
+        const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        return { ...meta, fileName: 'journal-protection.dycbak', file: new File([bytes], 'journal-protection.dycbak', { type: 'application/octet-stream' }) };
+      };
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '目标底衬', dataUrl: 'target', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-journal01', format: 'custom-backdrop-style', version: 1, name: '目标CSS', css: '.target{}', before: '', after: '', createdAt: 1, updatedAt: 1 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"target"}');
+      const target = await makeArchive('目标版本');
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '恢复前底衬', dataUrl: 'before', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-journal01', format: 'custom-backdrop-style', version: 1, name: '恢复前CSS', css: '.before{}', before: '', after: '', createdAt: 1, updatedAt: 1 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"before"}');
+      let protection;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        setItem(key, value) {
+          if (key === 'douyin_backdrop_asset_map') throw new Error('synthetic persistent map write failure');
+          localStorage.setItem(key, value);
+        },
+        removeItem(key) { localStorage.removeItem(key); }
+      };
+      let firstError = '';
+      try {
+        await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+          storage,
+          expectedBackupId: target.backupId,
+          expectedDescription: target.description,
+          expectedFileName: target.fileName,
+          async createProtection() {
+            protection = await makeArchive('恢复前保护点 · 底衬', true);
+            const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+            return { ...protection, verified: verified.valid, category: 'backdrops' };
+          }
+        });
+      } catch (error) { firstError = error.message; }
+      const journal = JSON.parse(localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+      const recovered = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+        storage: localStorage,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName,
+        isJournalRecovery: true
+      });
+      const row = await read('douyin_backdrops_db', 'backdrops', 1);
+      const style = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-journal01');
+      const output = {
+        firstError,
+        journalPhase: journal.phase,
+        journalHasProtection: journal.protectionBackupId === protection.backupId,
+        recovered: recovered.recovery,
+        row: row.name,
+        rowData: row.dataUrl,
+        style: style.name,
+        styleCss: style.css,
+        map: localStorage.getItem('douyin_backdrop_asset_map'),
+        pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
+      };
+      await new Promise(resolve => {
+        let pending = 2;
+        for (const name of ['douyin_backdrops_db','douyin_custom_backdrop_styles_db']) {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => { if (--pending === 0) resolve(); };
+        }
+      });
+      return output;
+    });
+    assert.match(result.firstError, /自动回滚也未完成/);
+    assert.equal(result.journalPhase, 'rollback-required');
+    assert.equal(result.journalHasProtection, true);
+    assert.equal(result.recovered, true);
+    assert.equal(result.row, '恢复前底衬');
+    assert.equal(result.rowData, 'before');
+    assert.equal(result.style, '恢复前CSS');
+    assert.equal(result.styleCss, '.before{}');
+    assert.equal(result.map, '{"1":"before"}');
+    assert.equal(result.pendingJournal, null);
+  });
+});
