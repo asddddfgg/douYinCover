@@ -531,7 +531,7 @@ test('deleting a selected backup through the UI removes only its archive and sid
     }));
     assert.match(result.confirmMessage, /永久删除这份本机样式包备份/);
     assert.match(result.confirmMessage, /\\n文件：/);
-    await harness.panel.getByRole('status').getByText(/所选备份及其历史索引已删除/).waitFor();
+    await harness.page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('所选备份及其历史索引已删除'));
     const final = await harness.page.evaluate(() => ({
       files: Array.from(window.__deleteDirectory.handles.keys()),
       removed: window.__deleteDirectory.removeCalls
@@ -587,7 +587,7 @@ test('delete permission denial performs no directory scan or file mutation', { t
     const before = await harness.page.evaluate(() => window.__deleteDirectory.entriesCalls);
     const row = harness.panel.getByText(target.description, { exact: true }).locator('xpath=..');
     await row.getByRole('button', { name: '删除备份' }).click();
-    await harness.panel.getByRole('status').getByText(/删除备份未完成/).waitFor();
+    await harness.page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('删除备份未完成'));
     const after = await harness.page.evaluate(() => ({
       entriesCalls: window.__deleteDirectory.entriesCalls,
       removed: window.__deleteDirectory.removeCalls,
@@ -618,16 +618,18 @@ test('archive deletion failure reindexes the still-valid archive in history', { 
     const result = await harness.page.evaluate(meta => {
       const sidecarName = meta.fileName + '.meta.json';
       const sidecarHandle = window.__deleteDirectory.handles.get(sidecarName);
-      return {
+      return (async () => ({
         files: Array.from(window.__deleteDirectory.handles.keys()),
         removed: window.__deleteDirectory.removeCalls,
-        sidecar: sidecarHandle ? JSON.parse(sidecarHandle.file.text ? '' : '{}') : null,
+        sidecar: sidecarHandle ? JSON.parse(await sidecarHandle.file.text()) : null,
         status: document.querySelector('[role="status"]').textContent
-      };
+      }))();
     }, target);
     assert.deepEqual(result.removed, [target.fileName + '.meta.json', target.fileName]);
     assert.ok(result.files.includes(target.fileName));
     assert.ok(result.files.includes(target.fileName + '.meta.json'));
+    assert.equal(result.sidecar.backupId, target.backupId);
+    assert.equal(result.sidecar.verified, true);
     assert.match(result.status, /删除备份未完成：synthetic archive disk failure/);
     assert.match(await harness.panel.getByRole('status').innerText(), /如果归档文件仍存在/);
   } finally {
