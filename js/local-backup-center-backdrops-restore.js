@@ -338,7 +338,8 @@
   }
 
   function stageDatabase(stage, sourceName) {
-    const item = stage.databases.find(database => database.sourceName === sourceName && database.complete);
+    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) fail('底衬隔离暂存归档尚未通过完整恢复验证。');
+    const item = stage.databases.find(database => database.sourceName === sourceName);
     if (!item || !BackdropPhase0Quarantine.isManagedName(item.name)) {
       fail('底衬隔离暂存数据库缺失或名称不受管理：' + sourceName);
     }
