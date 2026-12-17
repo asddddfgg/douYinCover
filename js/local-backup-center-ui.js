@@ -497,18 +497,19 @@
   function renderHistory() {
     history.replaceChildren();
     if (!state.history.length) {
-      history.appendChild(el('p', { style: 'color:#64748b;margin:0;' }, '这个文件夹中还没有特效备份记录。'));
+      history.appendChild(el('p', { style: 'color:#64748b;margin:0;' }, '这个文件夹中还没有备份记录。'));
       return;
     }
     for (const meta of state.history) {
       const row = el('div', {
         style: 'border:1px solid #cbd5e1;border-radius:9px;padding:11px;display:grid;gap:6px;'
       });
-      const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · 恢复保护点' : ' · 特效'));
+      const categoryLabel = meta.category === 'effects' ? '特效' : '底衬';
+      const title = el('strong', {}, new Date(meta.createdAt).toLocaleString() + (meta.isProtection ? ' · ' + categoryLabel + '恢复保护点' : ' · ' + categoryLabel));
       const description = el('div', { style: 'color:#334155;overflow-wrap:anywhere;' },
         meta.description || '（未填写备份说明）');
       const details = el('div', { style: 'font-size:12px;color:#64748b;' },
-        (meta.recordCount || 0) + '条记录 · ' + (meta.exists ? '备份文件存在，恢复时完整校验' : '备份文件缺失或为空'));
+        (meta.recordCount || 0) + '条记录 · ' + (meta.byteLength ? (meta.byteLength / (1024 * 1024)).toFixed(2) + 'MB · ' : '') + (meta.exists ? '备份文件存在，恢复时完整校验' : '备份文件缺失或为空'));
       const rowActions = el('div', { style: 'display:flex;gap:7px;flex-wrap:wrap;' });
       const verifyButton = button('验证', () => verifyHistoryItem(meta));
       const restoreButton = button(meta.isProtection ? '撤销恢复' : '恢复', () => restoreHistoryItem(meta), true);
