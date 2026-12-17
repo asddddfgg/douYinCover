@@ -201,7 +201,12 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await panel.getByRole('button', { name: '样式包' }).click();
     const targetRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '普通历史版本' }).last();
     const protectionRow = panel.locator('div[style*="display:grid"]').filter({ hasText: '恢复前保护点' }).last();
-    await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
+    await panel.getByText('普通历史版本').waitFor({ timeout: 5000 }).catch(async () => {
+      throw new Error('普通历史记录未加载；当前界面：' + await panel.innerText());
+    });
+    await panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }).catch(async () => {
+      throw new Error('匹配的保护点按钮未显示；当前界面：' + await panel.innerText());
+    });
     assert.equal(await targetRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
     assert.equal(await targetRow.getByRole('button', { name: '删除备份' }).isDisabled(), true);
     assert.equal(await protectionRow.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
