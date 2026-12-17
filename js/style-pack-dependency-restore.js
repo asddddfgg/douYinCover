@@ -367,6 +367,14 @@
         if (!db.objectStoreNames.contains(descriptor.store)) {
           db.close(); reject(new Error('目标依赖数据库缺少对象仓库：' + descriptor.name)); return;
         }
+        const schemaTx = db.transaction(descriptor.store, 'readonly');
+        const store = schemaTx.objectStore(descriptor.store);
+        if (store.keyPath !== descriptor.keyPath ||
+            store.autoIncrement !== (descriptor.autoIncrement === true)) {
+          db.close();
+          reject(new Error('目标依赖数据库主键结构与恢复协议不一致：' + descriptor.name + '/' + descriptor.store));
+          return;
+        }
         resolve(db);
       };
       request.onerror = () => reject(request.error || new Error('打开目标依赖数据库失败：' + descriptor.name));
