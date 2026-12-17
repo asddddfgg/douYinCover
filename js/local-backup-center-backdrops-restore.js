@@ -346,6 +346,30 @@
     return item.name;
   }
 
+  async function assertLiveMatchesStage(stage, storage) {
+    const backdropStageDb = stageDatabase(stage, BACKDROP_DB);
+    const styleStageDb = stageDatabase(stage, STYLE_DB);
+    const settingsStageDb = stageDatabase(stage, SETTINGS_DB);
+    for (const [stageDb, liveDb, storeName] of [
+      [backdropStageDb, BACKDROP_DB, BACKDROP_STORE],
+      [styleStageDb, STYLE_DB, STYLE_STORE]
+    ]) {
+      const [stageKeys, liveKeys] = await Promise.all([
+        readStoreKeys(stageDb, storeName),
+        readStoreKeys(liveDb, storeName)
+      ]);
+      if (stable(stageKeys) !== stable(liveKeys)) {
+        fail('保护备份后底衬记录主键发生变化，可能有其他窗口正在编辑；已取消恢复。');
+      }
+      await verifyTargetRows(stageDb, liveDb, storeName);
+    }
+    const savedMap = await readStageSettings(settingsStageDb);
+    const currentMap = storage.getItem(SETTINGS_KEY);
+    if (savedMap.present ? currentMap !== savedMap.value : currentMap !== null) {
+      fail('保护备份后底衬资源映射发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    }
+  }
+
   async function applyStage(stage, storage) {
     const backdropStageDb = stageDatabase(stage, BACKDROP_DB);
     const styleStageDb = stageDatabase(stage, STYLE_DB);
@@ -404,7 +428,7 @@
         await CustomBackdropWorkshop.load();
       }
       if (typeof globalThis.renderBackdropGrid === 'function') globalThis.renderBackdropGrid();
-      if (typeof globalThis.renderCanvas === 'function') globalThis.renderCanvas();
+      if (typeof globalThis.renderCanvas === 'function') await globalThis.renderCanvas();
     } catch (error) {
       // Storage verification is already complete; surface UI refresh separately.
       return error.message;
@@ -451,6 +475,7 @@
           header.categoryBackup?.backupId === headerMeta.backupId &&
           header.categoryBackup?.description === headerMeta.description
       });
+      await assertLiveMatchesStage(protectionStage, storage);
       liveChanged = true;
       const applied = await applyStage(targetStage, storage);
       const uiWarning = await refreshBackdropUi();
@@ -489,7 +514,10 @@
           (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
           '原因：' + error.message);
       }
-      if (!liveChanged && protectionStage) await cleanupStage(protectionStage);
+      if (!liveChanged) {
+        await cleanupStage(targetStage);
+        await cleanupStage(protectionStage);
+      }
       if (rollbackError) {
         throw new Error('底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑。' +
           '恢复错误：' + error.message + '；回滚错误：' + rollbackError.message);
