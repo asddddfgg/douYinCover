@@ -229,7 +229,7 @@
         endCounts
       });
       return Object.freeze({
-        validCandidate: true,
+        written: true,
         category: 'effects',
         backupId,
         createdAt,
