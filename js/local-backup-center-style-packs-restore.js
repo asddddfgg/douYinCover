@@ -494,8 +494,8 @@
           ])),
           recoveryAttemptedAt: new Date().toISOString()
         };
-        writePendingJournal(storage, recoveryJournal);
         await validateLiveStylePackSchema();
+        writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
         const applied = await applyStage(recoveryStage, storage, 'replace');
         const uiWarning = await refreshStylePackUi();
