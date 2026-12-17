@@ -334,3 +334,126 @@ test('backdrop restore automatically rolls back if mapping write fails', { timeo
     assert.equal(result.pendingJournal, null);
   });
 });
+
+
+test('interrupted backdrop restore can be recovered from its persisted protection version', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const read = async (name, storeName, key) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readonly');
+          const request = tx.objectStore(storeName).get(key);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const makeArchive = async (description, isProtection) => {
+        const parts = [];
+        const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description, isProtection });
+        const size = parts.reduce((sum, item) => sum + item.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        return { ...meta, fileName: 'interrupted-protection.dycbak', file: new File([bytes], 'interrupted-protection.dycbak', { type: 'application/octet-stream' }) };
+      };
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '操作前底衬', dataUrl: 'before', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-pending01', format: 'custom-backdrop-style', version: 1, name: '操作前CSS', css: '.before{}', before: '', after: '', createdAt: 1, updatedAt: 1 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"asset-before"}');
+      const protection = await makeArchive('恢复前保护点 · 底衬', true);
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: '中断后部分底衬', dataUrl: 'partial', isMask: false },
+        { id: 2, name: '中断时新增底衬', dataUrl: 'partial-only', isMask: false }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, [
+        { id: 'bcs-pending01', format: 'custom-backdrop-style', version: 1, name: '中断后部分CSS', css: '.partial{}', before: '', after: '', createdAt: 1, updatedAt: 2 },
+        { id: 'bcs-pending02', format: 'custom-backdrop-style', version: 1, name: '中断时新增CSS', css: '.partial-only{}', before: '', after: '', createdAt: 2, updatedAt: 2 }
+      ]);
+      localStorage.setItem('douyin_backdrop_asset_map', '{"1":"asset-partial","2":"asset-partial-only"}');
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1,
+        category: 'backdrops',
+        operationId: 'synthetic-interrupted-operation',
+        phase: 'applying',
+        targetBackupId: 'synthetic-target-backup',
+        targetFileName: 'target.dycbak',
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: [],
+        startedAt: new Date().toISOString()
+      }));
+
+      const recovered = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+        storage: localStorage,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName,
+        isJournalRecovery: true
+      });
+      const row1 = await read('douyin_backdrops_db', 'backdrops', 1);
+      const row2 = await read('douyin_backdrops_db', 'backdrops', 2);
+      const style1 = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-pending01');
+      const style2 = await read('douyin_custom_backdrop_styles_db', 'styles', 'bcs-pending02');
+      const stageNames = (await indexedDB.databases()).map(db => db.name).filter(name => name.startsWith('__phase0_restore__'));
+      const output = {
+        recovery: recovered.recovery,
+        row1: row1.name,
+        row1Data: row1.dataUrl,
+        row2Archived: row2.backupArchived === true,
+        style1: style1.name,
+        style1Css: style1.css,
+        style2Archived: style2.backupArchived === true,
+        map: localStorage.getItem('douyin_backdrop_asset_map'),
+        pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+        stageNames
+      };
+      await new Promise(resolve => {
+        let pending = 2;
+        for (const name of ['douyin_backdrops_db','douyin_custom_backdrop_styles_db']) {
+          const request = indexedDB.deleteDatabase(name);
+          request.onsuccess = request.onerror = request.onblocked = () => { if (--pending === 0) resolve(); };
+        }
+      });
+      return output;
+    });
+    assert.equal(result.recovery, true);
+    assert.equal(result.row1, '操作前底衬');
+    assert.equal(result.row1Data, 'before');
+    assert.equal(result.row2Archived, true);
+    assert.equal(result.style1, '操作前CSS');
+    assert.equal(result.style1Css, '.before{}');
+    assert.equal(result.style2Archived, true);
+    assert.equal(result.map, '{"1":"asset-before","2":"asset-partial-only"}');
+    assert.equal(result.pendingJournal, null);
+    assert.deepEqual(result.stageNames, []);
+  });
+});
