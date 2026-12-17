@@ -132,6 +132,7 @@
         backupId,
         createdAt,
         description,
+        isProtection: Boolean(options.isProtection),
         settingsKeys: EFFECT_SETTING_KEYS.slice(),
         includesBuiltInDefinitions: false
       }
