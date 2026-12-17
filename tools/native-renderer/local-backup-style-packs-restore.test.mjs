@@ -804,6 +804,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
       const oldAsset = await read('douyin_assets_db', 'assets', 'bgImage-original');
       return {
         restored: restored.restored,
+        dependencySummary: restored.dependencySummary,
         effectRemapped: pack.effects[0].id !== 'effect-one',
         effectRestored: effect?.template === '.original{}',
         oldEffectPreserved: oldEffect?.template === '.changed{}',
@@ -823,6 +824,7 @@ test('restores missing and conflicting style-pack dependencies across all custom
     });
 
     assert.equal(result.restored, true);
+    assert.deepEqual(result.dependencySummary, { addedCount: 3, reusedCount: 1, remappedCount: 3 });
     assert.equal(result.effectRemapped, true);
     assert.equal(result.effectRestored, true);
     assert.equal(result.oldEffectPreserved, true);
