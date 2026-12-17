@@ -280,6 +280,9 @@
   const STYLE_PACK_STORE = 'packs';
   const STYLE_PACK_SETTINGS_DB = '__local_backup_center_style_pack_settings__';
   const STYLE_PACK_SETTINGS_STORE = 'settings';
+  const STYLE_PACK_DEPENDENCY_DB = '__local_backup_center_style_pack_dependencies__';
+  const STYLE_PACK_DEPENDENCY_MANIFEST_STORE = 'manifest';
+  const STYLE_PACK_DEPENDENCY_RECORDS_STORE = 'dependencies';
   const STYLE_PACK_SETTINGS_KEYS = Object.freeze([
     'douyin_style_pack_categories_v1',
     'douyin_style_pack_evolve_settings_v1',
@@ -369,6 +372,194 @@
     if (finalChunk) await writer.writeChunk(finalChunk);
     if (actual !== (schema ? schema.count : 0)) fail('底衬记录数在备份期间发生变化：' + databaseName + '/' + storeName);
     return actual;
+  }
+
+  function stylePackDependencyKey(item) {
+    return item.type + ':' + typeof item.id + ':' + String(item.id);
+  }
+
+  function rebaseStylePackDependency(item, packIndex) {
+    const prefix = 'packs[0]';
+    const replacement = 'packs[' + packIndex + ']';
+    const copy = { ...item };
+    if (copy.type === 'embeddedImage') {
+      if (typeof copy.id !== 'string' || !copy.id.startsWith(prefix)) fail('内嵌图片依赖路径无法映射到原始样式包。');
+      copy.id = replacement + copy.id.slice(prefix.length);
+    }
+    copy.paths = copy.paths.map(path => {
+      if (typeof path !== 'string' || !path.startsWith(prefix)) fail('样式包依赖路径无法映射到原始样式包。');
+      return replacement + path.slice(prefix.length);
+    }).sort();
+    return copy;
+  }
+
+  async function scanStylePackRecords(schema, onRecord) {
+    if (!schema) return 0;
+    let afterKey;
+    let count = 0;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: STYLE_PACK_DB,
+        storeName: STYLE_PACK_STORE,
+        afterKey,
+        maxRecords: 16,
+        maxBatchBytes: CHUNK_BYTES,
+        maxRecordBytes: SEGMENTED_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('样式包依赖盘点游标批次无进展，已停止备份。');
+      for (const row of batch.rows) {
+        await onRecord(row.value, row.key, count);
+        count++;
+      }
+      afterKey = batch.nextAfterKey;
+      if (!batch.hasMore) break;
+    }
+    if (count !== schema.count) fail('样式包依赖盘点期间记录数发生变化。');
+    return count;
+  }
+
+  async function scanStylePackReferences(schema) {
+    const references = new Map();
+    await scanStylePackRecords(schema, async (pack, _key, packIndex) => {
+      const refs = StylePackDependencyClosure.extractPackReferences(pack, packIndex);
+      for (const ref of refs) {
+        const key = stylePackDependencyKey(ref);
+        let current = references.get(key);
+        if (!current) {
+          current = { type: ref.type, id: ref.id, paths: new Set() };
+          references.set(key, current);
+        }
+        for (const path of ref.paths) current.paths.add(path);
+      }
+    });
+    return Array.from(references.values()).map(item => ({
+      type: item.type,
+      id: item.id,
+      paths: Array.from(item.paths).sort()
+    })).sort((a, b) => stylePackDependencyKey(a).localeCompare(stylePackDependencyKey(b)));
+  }
+
+  function mergeStylePackDependencyMetadata(metadataByKey, item) {
+    const key = stylePackDependencyKey(item);
+    let metadata = metadataByKey.get(key);
+    if (!metadata) {
+      metadata = {
+        type: item.type,
+        id: item.id,
+        kind: item.kind,
+        formatVersion: item.formatVersion,
+        contentHash: item.contentHash,
+        paths: [],
+        ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {})
+      };
+      metadataByKey.set(key, metadata);
+    } else if (metadata.kind !== item.kind ||
+        metadata.formatVersion !== item.formatVersion ||
+        metadata.contentHash !== item.contentHash ||
+        metadata.sourceId !== item.sourceId) {
+      fail('同一依赖在备份期间内容或身份发生变化：' + key);
+    }
+    metadata.paths = Array.from(new Set(metadata.paths.concat(item.paths))).sort();
+    return key;
+  }
+
+  async function writeStylePackDependencyRecords(writer, schema, expectedReferences, total, onProgress) {
+    if (!globalThis.StylePackDependencyClosure ||
+        typeof StylePackDependencyClosure.createManifest !== 'function' ||
+        typeof StylePackDependencyClosure.validateManifestAgainstReferences !== 'function' ||
+        !globalThis.StylePackLocalDependencyResolver ||
+        typeof StylePackLocalDependencyResolver.create !== 'function') {
+      fail('样式包依赖闭包组件未完整加载，拒绝备份。');
+    }
+    const expectedKeys = new Set(expectedReferences.map(stylePackDependencyKey));
+    const metadataByKey = new Map();
+    const writtenKeys = new Set();
+    const builder = BackdropPhase0ChunkBuilder.create({
+      databaseName: STYLE_PACK_DEPENDENCY_DB,
+      storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+      maxChunkBytes: CHUNK_BYTES,
+      maxRecordBytes: SEGMENTED_RECORD_BYTES,
+      maxSegmentBytes: RECORD_SEGMENT_BYTES,
+      firstSequence: writer.getState().sequence,
+      previousChain: writer.getState().finalChain
+    });
+
+    await scanStylePackRecords(schema, async (pack, _key, packIndex) => {
+      const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+      const localManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+      for (const localItem of localManifest.dependencies) {
+        const item = rebaseStylePackDependency(localItem, packIndex);
+        const key = mergeStylePackDependencyMetadata(metadataByKey, item);
+        if (!expectedKeys.has(key)) fail('样式包依赖在备份期间新增，拒绝生成不一致归档：' + key);
+        if (writtenKeys.has(key)) continue;
+
+        const record = {
+          key,
+          type: item.type,
+          id: item.id,
+          kind: item.kind,
+          formatVersion: item.formatVersion,
+          contentHash: item.contentHash,
+          ...(item.sourceId !== undefined ? { sourceId: item.sourceId } : {}),
+          ...(Object.prototype.hasOwnProperty.call(item, 'record') ? { record: item.record } : {}),
+          ...(Object.prototype.hasOwnProperty.call(item, 'data') ? { data: item.data } : {})
+        };
+        const stream = BackdropPhase0RecordCodec.encodeRecordStream(record, key, {
+          maxRecordBytes: SEGMENTED_RECORD_BYTES,
+          sliceCodeUnits: 16384
+        });
+        for await (const chunk of builder.pushStream(key, stream)) await writer.writeChunk(chunk);
+        writtenKeys.add(key);
+        total.records++;
+        if (onProgress) onProgress({
+          category: 'style_packs',
+          databaseName: STYLE_PACK_DEPENDENCY_DB,
+          storeName: STYLE_PACK_DEPENDENCY_RECORDS_STORE,
+          records: total.records,
+          expected: total.expected
+        });
+      }
+    });
+
+    const finalChunk = await builder.finish();
+    if (finalChunk) await writer.writeChunk(finalChunk);
+    if (writtenKeys.size !== expectedReferences.length || metadataByKey.size !== expectedReferences.length) {
+      fail('样式包依赖在备份期间缺失或重复，依赖闭包不完整。');
+    }
+
+    const manifest = {
+      version: StylePackDependencyClosure.VERSION,
+      dependencies: Array.from(metadataByKey.values()).sort((a, b) =>
+        stylePackDependencyKey(a).localeCompare(stylePackDependencyKey(b)))
+    };
+    StylePackDependencyClosure.validateManifestAgainstReferences(manifest, expectedReferences, {
+      externalPayloads: true
+    });
+
+    const manifestBuilder = BackdropPhase0ChunkBuilder.create({
+      databaseName: STYLE_PACK_DEPENDENCY_DB,
+      storeName: STYLE_PACK_DEPENDENCY_MANIFEST_STORE,
+      maxChunkBytes: CHUNK_BYTES,
+      maxRecordBytes: SEGMENTED_RECORD_BYTES,
+      maxSegmentBytes: RECORD_SEGMENT_BYTES,
+      firstSequence: writer.getState().sequence,
+      previousChain: writer.getState().finalChain
+    });
+    const manifestRecord = { id: 'manifest', manifest };
+    const manifestStream = BackdropPhase0RecordCodec.encodeRecordStream(manifestRecord, 'manifest', {
+      maxRecordBytes: SEGMENTED_RECORD_BYTES,
+      sliceCodeUnits: 16384
+    });
+    for await (const chunk of manifestBuilder.pushStream('manifest', manifestStream)) await writer.writeChunk(chunk);
+    const manifestChunk = await manifestBuilder.finish();
+    if (manifestChunk) await writer.writeChunk(manifestChunk);
+    total.records++;
+
+    return Object.freeze({
+      dependencyCount: writtenKeys.size,
+      manifestVersion: manifest.version,
+      manifestHash: await StylePackStreamingHash.hashRecord(manifest)
+    });
   }
 
   async function exportBackdropsTo(writable, options = {}) {
