@@ -800,23 +800,34 @@
   }
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
-    if (state.pendingJournal) { status.textContent = '存在未完成的底衬恢复，暂时禁止删除历史备份。'; return; }
-    if (!window.confirm('永久删除这份本机备份文件？\n不会删除当前项目数据，也不会影响其他备份。')) return;
+    if (state.pendingJournal) {
+      status.textContent = '存在未完成的恢复操作，暂时禁止删除历史备份。';
+      return;
+    }
+    const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
+    const protectionWarning = meta.isProtection
+      ? '\\n\\n注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
+      : '';
+    const confirmMessage = '永久删除这份本机' + categoryLabel + '备份？\\n' +
+      '文件：' + meta.fileName + '\\n' +
+      '不会删除当前项目数据，也不会影响其他备份。' + protectionWarning;
+    if (!window.confirm(confirmMessage)) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     setButtons();
     try {
       const directory = await permissionRequest;
-      try { await directory.removeEntry(meta.fileName); } catch (error) {
-        if (error.name !== 'NotFoundError') throw error;
+      if (!globalThis.LocalBackupCenterDelete ||
+          typeof globalThis.LocalBackupCenterDelete.deleteBackupFiles !== 'function') {
+        throw new Error('安全删除组件未加载，已停止删除。');
       }
-      try { await directory.removeEntry(meta.metaFileName); } catch (error) {
-        if (error.name !== 'NotFoundError') throw error;
-      }
+      await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       await refreshHistoryWithPermission(directory, true);
-      status.textContent = '所选备份文件已删除；当前项目数据未修改。';
+      status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。';
     } catch (error) {
-      status.textContent = '删除备份失败：' + error.message;
+      try { await refreshHistoryWithPermission(state.directory, true); } catch (_) {}
+      status.textContent = '删除备份未完成：' + error.message +
+        '\\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
     } finally {
       state.busy = false;
       setButtons();
