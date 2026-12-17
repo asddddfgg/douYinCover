@@ -188,7 +188,7 @@
       }
       if (path[i] === '[') {
         const close = path.indexOf(']', i + 1);
-        if (close < 0 || !/^\\d+$/.test(path.slice(i + 1, close))) return undefined;
+        if (close < 0 || !/^\d+$/.test(path.slice(i + 1, close))) return undefined;
         tokens.push(Number(path.slice(i + 1, close)));
         i = close + 1;
         expectSegment = false;
