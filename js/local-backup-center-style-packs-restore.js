@@ -101,7 +101,7 @@
       const request = indexedDB.open(DB_NAME);
       request.onupgradeneeded = () => {
         const db = request.result;
-        if (!db.objectStoreNames.contains(STORE)) {
+        if (db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(STORE)) {
           const store = db.createObjectStore(STORE, { keyPath: 'id' });
           store.createIndex('createdAt', 'createdAt', { unique: false });
         }
