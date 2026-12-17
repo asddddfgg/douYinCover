@@ -485,7 +485,7 @@
     const failures = [];
     const preserved = [];
     const preserveAll = options.preserveAll === true;
-    const digest = hashApiSync();
+    const digest = preserveAll ? null : hashApiSync();
     for (const item of Array.isArray(writes) ? writes.slice().reverse() : []) {
       const descriptor = DB[item.type];
       if (!descriptor) { failures.push('未知依赖类型：' + item.type); continue; }
