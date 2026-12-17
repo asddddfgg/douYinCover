@@ -1310,6 +1310,140 @@ test('dependency compensation refuses to delete a resource changed after the int
 });
 
 
+test('dependency apply journals committed writes and marks ID collisions as not-written', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const stageName = 'synthetic_dependency_write_state_stage';
+      const stageRequest = indexedDB.open(stageName, 1);
+      const stageDb = await new Promise((resolve, reject) => {
+        stageRequest.onupgradeneeded = () => stageRequest.result.createObjectStore('dependencies', { keyPath: 'key' });
+        stageRequest.onsuccess = () => resolve(stageRequest.result);
+        stageRequest.onerror = () => reject(stageRequest.error);
+      });
+      const successRecord = {
+        id: 'effect-restore-success-state',
+        name: '成功写入状态测试',
+        template: '.success{}',
+        params: { strength: 1 },
+        hidden: false,
+        deleted: false
+      };
+      const collisionRecord = {
+        id: 'effect-restore-collision-state',
+        name: '归档候选',
+        template: '.archive{}',
+        params: { strength: 1 },
+        hidden: false,
+        deleted: false
+      };
+      await new Promise((resolve, reject) => {
+        const tx = stageDb.transaction('dependencies', 'readwrite');
+        tx.objectStore('dependencies').put({
+          key: 'effect:string:' + successRecord.id,
+          record: successRecord
+        });
+        tx.objectStore('dependencies').put({
+          key: 'effect:string:' + collisionRecord.id,
+          record: collisionRecord
+        });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      stageDb.close();
+
+      const effectRequest = indexedDB.open('douyin_effects_db', 1);
+      const effectDb = await new Promise((resolve, reject) => {
+        effectRequest.onupgradeneeded = () => effectRequest.result.createObjectStore('effects', { keyPath: 'id' });
+        effectRequest.onsuccess = () => resolve(effectRequest.result);
+        effectRequest.onerror = () => reject(effectRequest.error);
+      });
+      const liveCollision = { ...collisionRecord, name: '用户已有资源', template: '.user{}' };
+      await new Promise((resolve, reject) => {
+        const tx = effectDb.transaction('effects', 'readwrite');
+        tx.objectStore('effects').add(liveCollision);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      effectDb.close();
+
+      const originalGlobals = {
+        EffectsDB: globalThis.EffectsDB,
+        renderEffectsGrid: globalThis.renderEffectsGrid,
+        refreshCustomBackdropCache: globalThis.refreshCustomBackdropCache,
+        CustomBackdropWorkshop: globalThis.CustomBackdropWorkshop,
+        AssetRegistry: globalThis.AssetRegistry
+      };
+      globalThis.EffectsDB = { async getAllEffects() { return [liveCollision, successRecord]; } };
+      globalThis.renderEffectsGrid = undefined;
+      globalThis.refreshCustomBackdropCache = undefined;
+      globalThis.CustomBackdropWorkshop = undefined;
+      globalThis.AssetRegistry = undefined;
+
+      const stage = {
+        databases: [{
+          sourceName: '__local_backup_center_style_pack_dependencies__',
+          name: stageName
+        }]
+      };
+      const successStates = [];
+      await StylePackDependencyRestore.applyPlan(stage, {
+        writes: [{
+          type: 'effect',
+          id: successRecord.id,
+          payloadKey: 'effect:string:' + successRecord.id,
+          expectedHash: await StylePackStreamingHash.hashRecord(successRecord)
+        }]
+      }, {
+        async onWriteState(item, state) { successStates.push(state); }
+      });
+
+      const collisionStates = [];
+      let collisionError = '';
+      try {
+        await StylePackDependencyRestore.applyPlan(stage, {
+          writes: [{
+            type: 'effect',
+            id: collisionRecord.id,
+            payloadKey: 'effect:string:' + collisionRecord.id,
+            expectedHash: await StylePackStreamingHash.hashRecord(collisionRecord)
+          }]
+        }, {
+          async onWriteState(item, state) { collisionStates.push(state); }
+        });
+      } catch (error) { collisionError = error.message; }
+
+      const checkRequest = indexedDB.open('douyin_effects_db');
+      const checkDb = await new Promise((resolve, reject) => {
+        checkRequest.onsuccess = () => resolve(checkRequest.result);
+        checkRequest.onerror = () => reject(checkRequest.error);
+      });
+      const liveAfter = await new Promise((resolve, reject) => {
+        const tx = checkDb.transaction('effects', 'readonly');
+        const get = tx.objectStore('effects').get(collisionRecord.id);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error);
+      });
+      checkDb.close();
+      Object.assign(globalThis, originalGlobals);
+      for (const name of [stageName, 'douyin_effects_db']) {
+        const del = indexedDB.deleteDatabase(name);
+        await new Promise(resolve => { del.onsuccess = del.onerror = del.onblocked = resolve; });
+      }
+      return {
+        successStates,
+        collisionStates,
+        collisionError,
+        collisionPreserved: liveAfter?.template === '.user{}'
+      };
+    });
+    assert.deepEqual(result.successStates, ['committed']);
+    assert.deepEqual(result.collisionStates, ['not-written']);
+    assert.match(result.collisionError, /写入依赖失败|事务中止/);
+    assert.equal(result.collisionPreserved, true);
+  });
+});
+
+
 test('dependency rollback preserves matching records when journal ownership is pending or not-written', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
