@@ -366,6 +366,7 @@
       limits: {
         chunkTargetBytes: CHUNK_BYTES,
         maxRecordBytes: MAX_RECORD_BYTES,
+        oversizeSingleRecord: true,
         segmentedRecordMaxBytes: SEGMENTED_RECORD_BYTES,
         recordSegmentBytes: RECORD_SEGMENT_BYTES,
         recordSegmentVersion: 1,
