@@ -10,6 +10,35 @@
   const HASH_RE = /^[a-f0-9]{64}$/;
   const fail = message => { throw new Error(message); };
 
+  function imageDataApi() {
+    const api = root.StylePackImageData;
+    if (!api || typeof api.validateRasterDataUrl !== 'function' ||
+        typeof api.validateBackdropDataUrl !== 'function') {
+      fail('缺少统一图片数据验证器，拒绝生成依赖manifest。');
+    }
+    return api;
+  }
+
+  function validateRasterData(dataUrl, context) {
+    try { imageDataApi().validateRasterDataUrl(dataUrl); }
+    catch (error) { fail(context + (error && error.message ? error.message : '图片签名校验失败。')); }
+  }
+
+  function validateBackdropRecord(record, context) {
+    if (!record || typeof record !== 'object' || typeof record.isMask !== 'boolean') {
+      fail(context + '底衬蒙版标记无效。');
+    }
+    try { imageDataApi().validateBackdropDataUrl(record.dataUrl, record.isMask); }
+    catch (error) { fail(context + (error && error.message ? error.message : '底衬图片校验失败。')); }
+  }
+
+  function validateBackgroundImageRecord(record, context) {
+    if (!record || record.type !== 'bgImage' || typeof record.data !== 'string') {
+      fail(context + '背景图片记录结构无效。');
+    }
+    validateRasterData(record.data, context);
+  }
+
   function validId(id) {
     return (typeof id === 'string' && id.length > 0 && id.length <= 256) ||
       (typeof id === 'number' && Number.isSafeInteger(id) && id >= 0);
@@ -40,7 +69,8 @@
     if (hasLegacyImageId) {
       addReference(map, 'backgroundImage', background.customImageId, packPath + '.customImageId');
     } else if (background.type === 'image' && typeof background.imageUrl === 'string' && background.imageUrl) {
-      if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(background.imageUrl)) {
+      try { imageDataApi().validateRasterDataUrl(background.imageUrl); } catch (error) { fail('样式包旧版背景图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
+      if (false) {
         fail('样式包旧版背景包含非内嵌或不受支持的图片地址：' + packPath + '.imageUrl');
       }
       addReference(map, 'embeddedImage', packPath + '.imageUrl', packPath + '.imageUrl');
@@ -58,7 +88,8 @@
         if (typeof base.imageUrl !== 'string' || !base.imageUrl) {
           fail('样式包V2图片背景缺少本地图片ID或内嵌图片数据：' + packPath + '.base');
         }
-        if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(base.imageUrl)) {
+        try { imageDataApi().validateRasterDataUrl(base.imageUrl); } catch (error) { fail('样式包V2背景图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
+        if (false) {
           fail('样式包背景包含非内嵌或不受支持的图片地址：' + packPath + '.base.imageUrl');
         }
         addReference(map, 'embeddedImage', packPath + '.base.imageUrl', packPath + '.base.imageUrl');
@@ -75,7 +106,8 @@
           if (typeof layer.imageUrl !== 'string' || !layer.imageUrl) {
             fail('样式包图片背景图层缺少本地图片ID或内嵌图片数据：' + packPath + '.layers[' + index + ']');
           }
-          if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(layer.imageUrl)) {
+          try { imageDataApi().validateRasterDataUrl(layer.imageUrl); } catch (error) { fail('样式包背景图层图片签名校验失败：' + (error && error.message ? error.message : '未知错误')); }
+          if (false) {
             fail('样式包背景图层包含非内嵌或不受支持的图片地址：' + packPath + '.layers[' + index + '].imageUrl');
           }
           addReference(map, 'embeddedImage', packPath + '.layers[' + index + '].imageUrl', packPath + '.layers[' + index + '].imageUrl');
@@ -151,6 +183,8 @@
           fail('自定义依赖记录身份与引用ID不一致：' + reference.type + '/' + String(reference.id));
         }
         item.record = resolved.record;
+        if (reference.type === 'backdrop') validateBackdropRecord(resolved.record, '自定义底衬依赖无效：');
+        if (reference.type === 'backgroundImage') validateBackgroundImageRecord(resolved.record, '自定义背景图片依赖无效：');
         if (resolved.sourceId !== undefined) {
           if (reference.type !== 'backgroundImage' || !validId(resolved.sourceId)) fail('依赖别名身份不受支持：' + reference.type);
           item.sourceId = resolved.sourceId;
@@ -159,7 +193,8 @@
         fail('内置或内嵌依赖不允许携带自定义数据库记录：' + reference.type + '/' + String(reference.id));
       }
       if (resolved.kind === 'embedded') {
-        if (typeof resolved.data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(resolved.data)) fail('内嵌图片依赖数据无效：' + String(reference.id));
+        if (typeof resolved.data !== 'string') fail('内嵌图片依赖数据无效：' + String(reference.id));
+        validateRasterData(resolved.data, '内嵌图片依赖签名校验失败：' + String(reference.id) + '：');
         item.data = resolved.data;
       }
       dependencies.push(item);
@@ -201,11 +236,14 @@
             String(item.record.id) !== String(item.sourceId !== undefined ? item.sourceId : item.id)) {
           fail('样式包自定义依赖记录身份无效：' + key);
         }
+        if (item.type === 'backdrop') validateBackdropRecord(item.record, 'manifest自定义底衬依赖无效：' + key + '：');
+        if (item.type === 'backgroundImage') validateBackgroundImageRecord(item.record, 'manifest自定义背景图片依赖无效：' + key + '：');
       } else if (Object.prototype.hasOwnProperty.call(item, 'record') || Object.prototype.hasOwnProperty.call(item, 'sourceId')) {
         fail('非自定义依赖不得包含record或sourceId：' + key);
       }
       if (item.kind === 'embedded') {
-        if (typeof item.data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(item.data)) fail('内嵌图片依赖数据无效：' + key);
+        if (typeof item.data !== 'string') fail('内嵌图片依赖数据无效：' + key);
+        validateRasterData(item.data, '内嵌图片依赖签名校验失败：' + key + '：');
       } else if (Object.prototype.hasOwnProperty.call(item, 'data')) {
         fail('非内嵌依赖不得包含data：' + key);
       }
