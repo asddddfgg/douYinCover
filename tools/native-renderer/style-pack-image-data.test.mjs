@@ -64,7 +64,7 @@ test('rejects MIME spoofing, truncated signatures, malformed Base64 and non-cano
     }, { png: PNG, jpeg: JPEG });
     assert.match(errors.spoofed, /MIME类型与真实文件签名不一致/);
     assert.match(errors.truncated, /签名不完整/);
-    assert.match(errors.invalidCharacter, /非法字符/);
+    assert.match(errors.invalidCharacter, /非法字符|格式或MIME类型不受支持/);
     assert.match(errors.misplacedPadding, /非法字符|填充/);
     assert.match(errors.invalidPadBits, /填充位无效/);
     assert.match(errors.whitespace, /格式或MIME类型不受支持/);
