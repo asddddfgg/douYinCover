@@ -36,7 +36,7 @@ async function withPage(run) {
   }
 }
 
-test('style pack restore merges current-only packs/categories and leaves effects/backdrops/projects untouched', { timeout: 90000 }, async () => {
+test('style pack restore merges current-only packs/categories and leaves effects/backdrops/projects untouched', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
       const seed = async (name, storeName, rows, withIndex = false) => {
@@ -90,7 +90,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
           file: new File([bytes], 'style-pack-synthetic.dycbak', { type: 'application/octet-stream' }) };
       };
       const target = await archive('目标样式包版本', [
-        { id: 'pack-1', version: 1, name: '目标版本风格包', categoryId: 'cat-old', style: { color: '#123456' }, effects: [], backdrop: null, background: null, createdAt: 100, updatedAt: 100 },
+        { id: 'pack-1', version: 1, name: '目标版本风格包', categoryId: 'cat-old', style: { color: '#123456' }, effects: [], backdrop: null, background: { type: 'image', dataUrl: 'data:image/png;base64,' + 'C'.repeat(30 * 1024 * 1024) }, createdAt: 100, updatedAt: 100 },
         { id: 'pack-3', version: 1, name: '目标新增风格包', categoryId: 'cat-old', style: { color: '#654321' }, effects: [], backdrop: null, background: null, createdAt: 101, updatedAt: 101 }
       ], [
         { id: 'uncategorized', name: '未分类', builtin: true },
@@ -140,6 +140,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
         protectionMarked: restored.protection.header.categoryBackup.isProtection,
         pack1Name: pack1.name,
         pack1Color: pack1.style.color,
+        pack1BackgroundLength: pack1.background.dataUrl.length,
         pack2Name: pack2.name,
         pack3Name: pack3.name,
         categories: JSON.parse(localStorage.getItem('douyin_style_pack_categories_v1')),
@@ -170,6 +171,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
     assert.equal(result.protectionMarked, true);
     assert.equal(result.pack1Name, '目标版本风格包');
     assert.equal(result.pack1Color, '#123456');
+    assert.equal(result.pack1BackgroundLength, 30 * 1024 * 1024 + 'data:image/png;base64,'.length);
     assert.equal(result.pack2Name, '当前独有风格包');
     assert.equal(result.pack3Name, '目标新增风格包');
     assert.deepEqual(result.categories.map(item => item.id), ['uncategorized','cat-old','cat-current']);
