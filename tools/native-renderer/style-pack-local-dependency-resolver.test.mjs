@@ -38,8 +38,6 @@ async function seedDb(page, name, store, records, keyPath = 'id', autoIncrement 
   }), { name, store, records, keyPath, autoIncrement });
 }
 
-const hash = async () => 'a'.repeat(64);
-
 test('resolves custom effect, backdrop and CSS records by exact primary key using read-only reads', async () => {
   await withPage(async page => {
     await seedDb(page, 'douyin_effects_db', 'effects', [
@@ -53,14 +51,14 @@ test('resolves custom effect, backdrop and CSS records by exact primary key usin
         css: 'background-color:#fff', before: '', after: '', createdAt: 1, updatedAt: 1 }
     ]);
     const result = await page.evaluate(async hashRecord => {
-      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       const [effect, backdrop, css] = await Promise.all([
         resolver.resolve({ type: 'effect', id: 'fx-user-1' }),
         resolver.resolve({ type: 'backdrop', id: 12 }),
         resolver.resolve({ type: 'cssBackdrop', id: 'bcs-style-12345678' })
       ]);
       return { effect, backdrop, css };
-    }, hash);
+    });
     assert.equal(result.effect.kind, 'custom');
     assert.equal(result.effect.record.id, 'fx-user-1');
     assert.equal(result.backdrop.record.id, 12);
@@ -78,7 +76,7 @@ test('resolves a migrated numeric background ID through its explicit AssetRegist
     const result = await page.evaluate(async hashRecord => {
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
       return resolver.resolve({ type: 'backgroundImage', id: 7 });
-    }, hash);
+    });
     assert.equal(result.kind, 'custom');
     assert.equal(result.sourceId, 'bgImage-123-456');
     assert.equal(result.record.id, 'bgImage-123-456');
@@ -90,7 +88,7 @@ test('classifies built-in effects without opening or creating the custom effects
     const result = await page.evaluate(async hashRecord => {
       const before = (await indexedDB.databases()).map(db => db.name).sort();
       const resolver = StylePackLocalDependencyResolver.create({
-        hashRecord,
+        hashRecord: async () => 'a'.repeat(64),
         isBuiltinEffect: id => id === 'effect-gradient'
       });
       const dependency = await resolver.resolve({ type: 'effect', id: 'effect-gradient' });
@@ -111,16 +109,16 @@ test('fails closed for missing database, missing mapping, malformed CSS and unsu
       const afterMissing = (await indexedDB.databases()).map(db => db.name);
       localStorage.setItem('douyin_bgimage_asset_map', '{broken');
       const badMap = await capture(() => resolver.resolve({ type: 'backgroundImage', id: 8 }));
-      const badCss = StylePackLocalDependencyResolver.validateCssBackdrop({
+      const badCss = await capture(() => StylePackLocalDependencyResolver.validateCssBackdrop({
         id: 'bcs-style-12345678', format: 'douyin-custom-backdrop', version: 1, name: '坏CSS',
         css: 'background-image:url(https://example.invalid/x.png)', before: '', after: ''
-      }, CSS);
+      }, CSS));
       return { missingDb, afterMissing, badMap, badCss };
     }, hash);
     assert.match(result.missingDb, /数据库不存在/);
     assert.deepEqual(result.afterMissing, []);
     assert.match(result.badMap, /映射格式损坏/);
-    assert.equal(result.badCss, undefined);
+    assert.match(result.badCss, /不允许的语法或外部资源/);
   });
 });
 
@@ -128,7 +126,7 @@ test('resolves embedded image payload from the exact pack reference path', async
   await withPage(async page => {
     const result = await page.evaluate(async hashRecord => {
       const packs = [{ background: { base: { kind: 'image', imageUrl: 'data:image/png;base64,AAAA' } } }];
-      const resolver = StylePackLocalDependencyResolver.create({ hashRecord, packs });
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64), packs });
       const refs = StylePackDependencyClosure.extractReferences(packs);
       const dependency = await resolver.resolve(refs[0]);
       return dependency;
