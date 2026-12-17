@@ -31,6 +31,25 @@
   ]);
   const fail = message => { throw new Error(message); };
 
+  function imageDataApi() {
+    const api = root.StylePackImageData;
+    if (!api || typeof api.validateRasterDataUrl !== 'function' ||
+        typeof api.validateBackdropDataUrl !== 'function') {
+      fail('缺少统一图片数据验证器，拒绝解析图片依赖。');
+    }
+    return api;
+  }
+
+  function validateRasterDataUrl(dataUrl, context) {
+    try { imageDataApi().validateRasterDataUrl(dataUrl); }
+    catch (error) { fail(context + (error && error.message ? error.message : '图片签名校验失败。')); }
+  }
+
+  function validateBackdropDataUrl(dataUrl, isMask, context) {
+    try { imageDataApi().validateBackdropDataUrl(dataUrl, isMask); }
+    catch (error) { fail(context + (error && error.message ? error.message : '底衬图片校验失败。')); }
+  }
+
   function cloneRecord(value) {
     if (typeof structuredClone === 'function') return structuredClone(value);
     return JSON.parse(JSON.stringify(value));
@@ -247,9 +266,8 @@
       if (!reference || typeof reference.type !== 'string') fail('依赖引用结构无效。');
       if (reference.type === 'embeddedImage') {
         const data = pathValue({ packs }, reference.id);
-        if (typeof data !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(data)) {
-          fail('内嵌图片数据缺失或格式不受支持：' + reference.id);
-        }
+        if (typeof data !== 'string') fail('内嵌图片数据缺失或格式不受支持：' + reference.id);
+        validateRasterDataUrl(data, '内嵌图片签名校验失败：' + reference.id + '：');
         return { kind: 'embedded', formatVersion: 1, contentHash: await hashRecord(data), data };
       }
 
@@ -289,15 +307,17 @@
             Array.isArray(record.params)) fail('自定义特效记录结构无效：' + String(reference.id));
       } else if (reference.type === 'backdrop') {
         if (typeof record.name !== 'string' || !record.name.trim() ||
-            typeof record.dataUrl !== 'string' || !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(record.dataUrl) ||
-            typeof record.isMask !== 'boolean') fail('图片/形状底衬记录结构或图片数据无效：' + String(reference.id));
+            typeof record.dataUrl !== 'string' || typeof record.isMask !== 'boolean') {
+          fail('图片/形状底衬记录结构无效：' + String(reference.id));
+        }
+        validateBackdropDataUrl(record.dataUrl, record.isMask, '图片/形状底衬签名校验失败：' + String(reference.id) + '：');
       } else if (reference.type === 'cssBackdrop') {
         validateCssBackdrop(record, cssApi);
       } else if (reference.type === 'backgroundImage') {
-        if (record.type !== 'bgImage' || typeof record.data !== 'string' ||
-            !/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(record.data)) {
+        if (record.type !== 'bgImage' || typeof record.data !== 'string') {
           fail('背景图片资产类型或图片数据无效：' + String(reference.id));
         }
+        validateRasterDataUrl(record.data, '背景图片资产签名校验失败：' + String(reference.id) + '：');
       }
 
       const result = {
