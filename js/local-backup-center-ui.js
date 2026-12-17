@@ -175,6 +175,34 @@
     }
   }
 
+  function selectCategory(categoryName) {
+    if (state.busy || !['effects', 'backdrops'].includes(categoryName)) return;
+    state.category = categoryName;
+    const isEffects = categoryName === 'effects';
+    category.replaceChildren(
+      el('strong', {}, isEffects ? '特效' : '底衬'),
+      el('p', { style: 'margin:4px 0 8px;color:#475569;' }, isEffects
+        ? '包含自定义特效定义，以及隐藏、置顶、排序和分类偏好；不包含作品、底衬、贴纸或样式包。'
+        : '包含用户图片底衬、形状遮罩、自定义CSS底衬及底衬资源映射；当前新增资源在恢复时隐藏保留，作品引用继续可用。')
+    );
+    backupButton.textContent = isEffects ? '立即备份特效' : '立即备份底衬';
+    note.placeholder = isEffects
+      ? '例如：新增20款金色描边特效，调整文字发光效果'
+      : '例如：新增5款渐变底衬，修改遮罩和CSS材质';
+    effectsTab.style.background = isEffects ? '#1d4ed8' : '#fff';
+    effectsTab.style.color = isEffects ? '#fff' : '#172033';
+    backdropsTab.style.background = isEffects ? '#fff' : '#1d4ed8';
+    backdropsTab.style.color = isEffects ? '#172033' : '#fff';
+    status.textContent = isEffects
+      ? '当前类别：特效。只会备份或恢复特效数据。'
+      : '当前类别：底衬。只会备份或恢复底衬图片、遮罩、CSS材质及其映射。';
+  }
+
+  function backupSelectedCategory() {
+    if (state.category === 'backdrops') return backupBackdrops();
+    return backupEffects();
+  }
+
   function localTimestamp(date = new Date()) {
     const pad = value => String(value).padStart(2, '0');
     return date.getFullYear() + pad(date.getMonth() + 1) + pad(date.getDate()) + '-' +
