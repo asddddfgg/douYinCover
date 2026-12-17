@@ -199,3 +199,20 @@ test('creates a complete dependency manifest through the real local resolver', a
     assert.equal(result.manifest.dependencies[0].data.startsWith('data:image/png;base64,'), true);
   });
 });
+
+
+test('embedded dependency path parser rejects malformed separators and supports array-to-property traversal', async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const packs = [{ background: { layers: [{ kind: 'image', imageUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII=' }] } }];
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'd'.repeat(64), packs });
+      const valid = await resolver.resolve({ type: 'embeddedImage', id: 'packs[0].background.layers[0].imageUrl' });
+      let malformed = '';
+      try { await resolver.resolve({ type: 'embeddedImage', id: 'packs[0]..background.layers[0].imageUrl' }); }
+      catch (error) { malformed = error.message; }
+      return { valid, malformed };
+    });
+    assert.equal(result.valid.kind, 'embedded');
+    assert.match(result.malformed, /内嵌图片数据缺失或格式不受支持/);
+  });
+});
