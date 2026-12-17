@@ -9,6 +9,9 @@
   const STORE = 'packs';
   const SETTINGS_DB = '__local_backup_center_style_pack_settings__';
   const SETTINGS_STORE = 'settings';
+  const DEPENDENCY_DB = '__local_backup_center_style_pack_dependencies__';
+  const DEPENDENCY_MANIFEST_STORE = 'manifest';
+  const DEPENDENCY_RECORDS_STORE = 'dependencies';
   const SETTINGS_KEYS = [
     'douyin_style_pack_categories_v1',
     'douyin_style_pack_evolve_settings_v1',
@@ -325,6 +328,242 @@
       }
     }
     return values;
+  }
+
+  function dependencyKey(item) {
+    return item.type + ':' + typeof item.id + ':' + String(item.id);
+  }
+
+  function rebasePackDependency(item, packIndex) {
+    const prefix = 'packs[0]';
+    const replacement = 'packs[' + packIndex + ']';
+    const copy = { ...item };
+    if (copy.type === 'embeddedImage') {
+      if (typeof copy.id !== 'string' || !copy.id.startsWith(prefix)) fail('内嵌图片依赖路径无法映射到原始样式包。');
+      copy.id = replacement + copy.id.slice(prefix.length);
+    }
+    copy.paths = copy.paths.map(path => {
+      if (typeof path !== 'string' || !path.startsWith(prefix)) fail('样式包依赖路径无法映射到原始样式包。');
+      return replacement + path.slice(prefix.length);
+    }).sort();
+    return copy;
+  }
+
+  async function scanStagePacks(packStageDb, callback) {
+    let afterKey;
+    let packIndex = 0;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: packStageDb,
+        storeName: STORE,
+        afterKey,
+        maxRecords: 16,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('样式包依赖验证游标批次无进展。');
+      for (const row of batch.rows) {
+        await callback(row.value, row.key, packIndex);
+        packIndex++;
+      }
+      afterKey = batch.nextAfterKey;
+      if (!batch.hasMore) break;
+    }
+    return packIndex;
+  }
+
+  async function readStageDependencyManifest(dependencyStageDb) {
+    const batch = await BackdropPhase0CursorReader.readBatch({
+      databaseName: dependencyStageDb,
+      storeName: DEPENDENCY_MANIFEST_STORE,
+      maxRecords: 2,
+      maxBatchBytes: BATCH_BYTES,
+      maxRecordBytes: MAX_RECORD_BYTES
+    });
+    if (batch.hasMore || batch.rows.length !== 1) fail('样式包依赖manifest记录数量无效。');
+    const row = batch.rows[0];
+    if (row.key !== 'manifest' || !row.value || row.value.id !== 'manifest' ||
+        !row.value.manifest || row.value.manifest.version !== 1 ||
+        !Array.isArray(row.value.manifest.dependencies)) {
+      fail('样式包依赖manifest结构无效。');
+    }
+    return row.value.manifest;
+  }
+
+  async function verifyDependencyPayloadRecord(row, metadata) {
+    const item = row && row.value;
+    if (!item || item.key !== row.key || row.key !== dependencyKey(metadata) ||
+        item.type !== metadata.type || item.id !== metadata.id ||
+        item.kind !== metadata.kind || item.formatVersion !== metadata.formatVersion ||
+        item.contentHash !== metadata.contentHash || item.sourceId !== metadata.sourceId) {
+      fail('样式包依赖载荷身份与manifest不一致：' + String(row && row.key));
+    }
+    if (!globalThis.StylePackStreamingHash || typeof StylePackStreamingHash.hashRecord !== 'function') {
+      fail('缺少流式哈希组件，无法验证样式包依赖载荷。');
+    }
+    if (metadata.kind === 'builtin') {
+      if (metadata.type !== 'effect' || item.record !== undefined || item.data !== undefined || item.sourceId !== undefined) {
+        fail('内置特效依赖载荷结构无效。');
+      }
+      const hash = await StylePackStreamingHash.hashRecord({ type: 'effect', id: metadata.id });
+      if (hash !== metadata.contentHash) fail('内置特效依赖哈希不匹配：' + String(metadata.id));
+      return;
+    }
+    if (metadata.kind === 'embedded') {
+      if (metadata.type !== 'embeddedImage' || item.record !== undefined || item.data !== undefined || item.sourceId !== undefined) {
+        fail('内嵌图片依赖应由样式包记录承载，不得重复存储图片数据。');
+      }
+      return;
+    }
+    if (metadata.kind !== 'custom' || !item.record || typeof item.record !== 'object' ||
+        Object.prototype.hasOwnProperty.call(item, 'data')) {
+      fail('自定义样式包依赖载荷结构无效：' + String(metadata.id));
+    }
+    const hash = await StylePackStreamingHash.hashRecord(item.record);
+    if (hash !== metadata.contentHash) fail('自定义样式包依赖内容哈希不匹配：' + String(metadata.id));
+
+    const fullItem = {
+      type: metadata.type,
+      id: metadata.id,
+      kind: metadata.kind,
+      formatVersion: metadata.formatVersion,
+      contentHash: metadata.contentHash,
+      paths: metadata.paths,
+      record: item.record,
+      ...(metadata.sourceId !== undefined ? { sourceId: metadata.sourceId } : {})
+    };
+    StylePackDependencyClosure.validateManifestAgainstReferences(
+      { version: 1, dependencies: [fullItem] },
+      [{ type: metadata.type, id: metadata.id, paths: metadata.paths }]
+    );
+
+    if (metadata.type === 'effect') {
+      const record = item.record;
+      if (typeof record.name !== 'string' || !record.name.trim() ||
+          (!record.template && !record.css) || !record.params ||
+          typeof record.params !== 'object' || Array.isArray(record.params)) {
+        fail('归档中的自定义特效记录结构无效：' + String(metadata.id));
+      }
+    } else if (metadata.type === 'cssBackdrop') {
+      if (!StylePackLocalDependencyResolver ||
+          typeof StylePackLocalDependencyResolver.validateCssBackdrop !== 'function') {
+        fail('缺少CSS底衬安全校验器。');
+      }
+      StylePackLocalDependencyResolver.validateCssBackdrop(item.record, globalThis.CSS);
+    }
+  }
+
+  async function validateStageDependencyClosure(stage, headerMeta) {
+    if (!globalThis.StylePackDependencyClosure ||
+        typeof StylePackDependencyClosure.extractPackReferences !== 'function' ||
+        typeof StylePackDependencyClosure.createManifest !== 'function' ||
+        !globalThis.StylePackLocalDependencyResolver ||
+        typeof StylePackLocalDependencyResolver.create !== 'function') {
+      fail('样式包依赖验证组件未完整加载。');
+    }
+    const packStageDb = stageDatabase(stage, DB_NAME);
+    const dependencyMeta = headerMeta && headerMeta.dependencies;
+    if (!dependencyMeta || dependencyMeta.version !== 1) {
+      await scanStagePacks(packStageDb, async pack => {
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+        await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+      });
+      return Object.freeze({ legacy: true, dependencyCount: null });
+    }
+    if (dependencyMeta.mode !== 'closed-manifest-with-detached-payloads' ||
+        dependencyMeta.databaseName !== DEPENDENCY_DB ||
+        dependencyMeta.manifestStoreName !== DEPENDENCY_MANIFEST_STORE ||
+        dependencyMeta.recordsStoreName !== DEPENDENCY_RECORDS_STORE ||
+        !Number.isSafeInteger(dependencyMeta.dependencyCount) || dependencyMeta.dependencyCount < 0) {
+      fail('样式包依赖闭包头信息无效。');
+    }
+
+    const dependencyStageDb = stageDatabase(stage, DEPENDENCY_DB);
+    const manifest = await readStageDependencyManifest(dependencyStageDb);
+    if (manifest.dependencies.length !== dependencyMeta.dependencyCount) {
+      fail('样式包依赖manifest数量与归档头不一致。');
+    }
+    const metadataByKey = new Map();
+    for (const item of manifest.dependencies) {
+      const key = dependencyKey(item);
+      if (metadataByKey.has(key)) fail('样式包依赖manifest存在重复身份：' + key);
+      metadataByKey.set(key, item);
+    }
+
+    const payloadKeys = new Set();
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: dependencyStageDb,
+        storeName: DEPENDENCY_RECORDS_STORE,
+        afterKey,
+        maxRecords: 16,
+        maxBatchBytes: BATCH_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('样式包依赖载荷验证批次无进展。');
+      for (const row of batch.rows) {
+        if (payloadKeys.has(row.key)) fail('样式包依赖载荷存在重复主键：' + String(row.key));
+        const metadata = metadataByKey.get(row.key);
+        if (!metadata) fail('样式包归档包含manifest未声明的依赖载荷：' + String(row.key));
+        await verifyDependencyPayloadRecord(row, metadata);
+        payloadKeys.add(row.key);
+      }
+      afterKey = batch.nextAfterKey;
+      if (!batch.hasMore) break;
+    }
+    if (payloadKeys.size !== dependencyMeta.dependencyCount) {
+      fail('样式包依赖载荷数量与manifest不一致。');
+    }
+
+    const references = new Map();
+    const livePaths = new Map();
+    let matchedDependencies = 0;
+    await scanStagePacks(packStageDb, async (pack, _key, packIndex) => {
+      const refs = StylePackDependencyClosure.extractPackReferences(pack, packIndex);
+      for (const ref of refs) {
+        const key = dependencyKey(ref);
+        let current = references.get(key);
+        if (!current) {
+          current = { type: ref.type, id: ref.id, paths: new Set() };
+          references.set(key, current);
+        }
+        for (const path of ref.paths) current.paths.add(path);
+      }
+
+      const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+      const liveManifest = await StylePackDependencyClosure.createManifest([pack], resolver.resolve);
+      for (const localItem of liveManifest.dependencies) {
+        const item = rebasePackDependency(localItem, packIndex);
+        const key = dependencyKey(item);
+        const archived = metadataByKey.get(key);
+        if (!archived || archived.kind !== item.kind ||
+            archived.formatVersion !== item.formatVersion ||
+            archived.contentHash !== item.contentHash ||
+            archived.sourceId !== item.sourceId) {
+          fail('当前本地依赖与备份时的依赖内容不一致或已缺失：' + key);
+        }
+        let paths = livePaths.get(key);
+        if (!paths) { paths = new Set(); livePaths.set(key, paths); }
+        for (const path of item.paths) paths.add(path);
+      }
+    });
+
+    const referenceList = Array.from(references.values()).map(item => ({
+      type: item.type, id: item.id, paths: Array.from(item.paths).sort()
+    }));
+    StylePackDependencyClosure.validateManifestAgainstReferences(manifest, referenceList, {
+      externalPayloads: true
+    });
+    if (matchedDependencies !== 0) fail('样式包依赖验证计数状态无效。');
+    if (livePaths.size !== metadataByKey.size) fail('样式包依赖引用与本地可用依赖数量不一致。');
+    for (const [key, item] of metadataByKey) {
+      const paths = Array.from(livePaths.get(key) || []).sort();
+      if (JSON.stringify(paths) !== JSON.stringify(item.paths.slice().sort())) {
+        fail('样式包依赖在样式包记录中的引用位置与manifest不一致：' + key);
+      }
+    }
+    return Object.freeze({ legacy: false, dependencyCount: payloadKeys.size });
   }
 
   function sanitizeCategories(item) {
