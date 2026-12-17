@@ -87,6 +87,9 @@
     const info = inspectBase64(match[2], maxBase64Chars);
     if (info.byteLength < signature.length) fail('图片数据被截断，文件签名不完整。');
     const prefix = info.prefix(signature.length);
+    if (mime === 'gif' && prefix[4] !== 0x37 && prefix[4] !== 0x39) {
+      fail('GIF文件签名版本无效。');
+    }
     for (let i = 0; i < signature.length; i++) {
       if (signature.bytes[i] !== null && prefix[i] !== signature.bytes[i]) {
         fail('图片MIME类型与真实文件签名不一致。');
