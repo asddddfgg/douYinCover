@@ -28,6 +28,7 @@ async function withPage(run) {
       'style-pack-streaming-hash.js',
       'style-pack-dependency-closure.js',
       'style-pack-local-dependency-resolver.js',
+      'style-pack-dependency-restore.js',
       'local-backup-center.js',
       'local-backup-center-style-packs-restore.js'
     ]) {
