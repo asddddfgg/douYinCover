@@ -50,7 +50,7 @@ test('resolves custom effect, backdrop and CSS records by exact primary key usin
       { id: 'bcs-style-12345678', format: 'douyin-custom-backdrop', version: 1, name: 'CSS底衬',
         css: 'background-color:#fff', before: '', after: '', createdAt: 1, updatedAt: 1 }
     ]);
-    const result = await page.evaluate(async hashRecord => {
+    const result = await page.evaluate(async () => {
       const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       const [effect, backdrop, css] = await Promise.all([
         resolver.resolve({ type: 'effect', id: 'fx-user-1' }),
@@ -74,7 +74,7 @@ test('resolves a migrated numeric background ID through its explicit AssetRegist
     ]);
     await page.evaluate(() => localStorage.setItem('douyin_bgimage_asset_map', JSON.stringify({ '7': 'bgImage-123-456' })));
     const result = await page.evaluate(async hashRecord => {
-      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       return resolver.resolve({ type: 'backgroundImage', id: 7 });
     });
     assert.equal(result.kind, 'custom');
@@ -94,7 +94,7 @@ test('classifies built-in effects without opening or creating the custom effects
       const dependency = await resolver.resolve({ type: 'effect', id: 'effect-gradient' });
       const after = (await indexedDB.databases()).map(db => db.name).sort();
       return { dependency, before, after };
-    }, hash);
+    });
     assert.equal(result.dependency.kind, 'builtin');
     assert.deepEqual(result.after, result.before);
   });
@@ -104,7 +104,7 @@ test('fails closed for missing database, missing mapping, malformed CSS and unsu
   await withPage(async page => {
     const result = await page.evaluate(async hashRecord => {
       const capture = async fn => { try { await fn(); return ''; } catch (error) { return error.message; } };
-      const resolver = StylePackLocalDependencyResolver.create({ hashRecord });
+      const resolver = StylePackLocalDependencyResolver.create({ hashRecord: async () => 'a'.repeat(64) });
       const missingDb = await capture(() => resolver.resolve({ type: 'backdrop', id: 55 }));
       const afterMissing = (await indexedDB.databases()).map(db => db.name);
       localStorage.setItem('douyin_bgimage_asset_map', '{broken');
