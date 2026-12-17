@@ -42,7 +42,8 @@
     for (const item of writes) {
       if (!item || typeof item !== 'object' ||
           !['effect', 'backdrop', 'cssBackdrop', 'backgroundImage'].includes(item.type) ||
-          typeof item.expectedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(item.expectedHash)) {
+          typeof item.expectedHash !== 'string' || !/^[a-f0-9]{64}$/i.test(item.expectedHash) ||
+          (item.state !== undefined && !['pending', 'committed', 'not-written'].includes(item.state))) {
         fail('恢复日志中的依赖回滚记录无效；为保护现有资源，已停止恢复。');
       }
       const validId = item.type === 'backdrop'
@@ -862,7 +863,7 @@
           ...protectionStage.databases.map(item => item.name)
         ],
         dependencyWrites: dependencyPlan.writes.map(item => ({
-          type: item.type, id: item.id, expectedHash: item.expectedHash
+          type: item.type, id: item.id, expectedHash: item.expectedHash, state: 'pending'
         })),
         startedAt: new Date().toISOString()
       };
@@ -870,7 +871,17 @@
       await assertLiveMatchesStage(protectionStage, storage);
       await StylePackDependencyRestore.assertPlanStillValid(dependencyPlan);
       liveChanged = true;
-      await StylePackDependencyRestore.applyPlan(targetStage, dependencyPlan);
+      await StylePackDependencyRestore.applyPlan(targetStage, dependencyPlan, {
+        onWriteState: async (item, state) => {
+          journal = {
+            ...journal,
+            dependencyWrites: journal.dependencyWrites.map(write =>
+              write.type === item.type && typeof write.id === typeof item.id &&
+              String(write.id) === String(item.id) ? { ...write, state } : write)
+          };
+          writePendingJournal(storage, journal);
+        }
+      });
       await StylePackDependencyRestore.verifyAppliedPlan(dependencyPlan);
       const applied = await applyStage(targetStage, storage, 'merge');
       const uiWarning = await refreshStylePackUi();
