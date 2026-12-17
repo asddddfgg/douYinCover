@@ -225,7 +225,11 @@
     const idb = options.indexedDB || root.indexedDB;
     const storage = options.localStorage || root.localStorage;
     const cssApi = options.CSS || root.CSS;
-    const hashRecord = options.hashRecord;
+    const hashRecord = typeof options.hashRecord === 'function'
+      ? options.hashRecord
+      : root.StylePackStreamingHash && typeof root.StylePackStreamingHash.hashRecord === 'function'
+        ? root.StylePackStreamingHash.hashRecord
+        : null;
     const isBuiltinEffect = typeof options.isBuiltinEffect === 'function'
       ? options.isBuiltinEffect
       : async id => {
@@ -237,7 +241,7 @@
         return preset.custom === false;
       };
     const packs = options.packs;
-    if (typeof hashRecord !== 'function') fail('必须注入有界内存的内容哈希函数；未提供时拒绝生成依赖清单。');
+    if (typeof hashRecord !== 'function') fail('缺少有界内存流式SHA-256实现；未提供时拒绝生成依赖清单。');
 
     async function resolve(reference) {
       if (!reference || typeof reference.type !== 'string') fail('依赖引用结构无效。');
