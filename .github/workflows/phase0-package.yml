@@ -20,6 +20,8 @@ on:
       - "js/style-pack-policy.js"
       - "js/style-pack-evolve.js"
       - "js/style-pack-store.js"
+      - "js/style-pack-dependency-closure.js"
+      - "tools/native-renderer/style-pack-dependency-closure.test.mjs"
       - "tools/native-renderer/local-backup-style-packs.test.mjs"
       - "tools/native-renderer/local-backup-backdrops-restore.test.mjs"
       - "tools/native-renderer/local-backup-center-ui.test.mjs"
