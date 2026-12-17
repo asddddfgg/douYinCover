@@ -137,9 +137,8 @@
         }
         if ((type === 'backdrop' || type === 'cssBackdrop') && record.backupArchived === true) continue;
         const id = record.id;
-        const fullHash = await hashApi()(record);
         const semanticHash = await hashApi()(semanticRecord(type, record));
-        byId.set(id, { fullHash, semanticHash });
+        byId.set(id, { semanticHash });
         if (!bySemanticHash.has(semanticHash)) bySemanticHash.set(semanticHash, id);
         if (type === 'backdrop' && Number.isSafeInteger(id) && id > maxNumericId) maxNumericId = id;
       }
@@ -168,9 +167,10 @@
       fail('样式包依赖manifest无效。');
     }
     const indexes = {};
-    for (const type of ['effect', 'backdrop', 'cssBackdrop', 'backgroundImage']) {
-      indexes[type] = await scanLiveIndex(type);
-    }
+    const neededTypes = new Set(manifest.dependencies
+      .filter(item => item && item.kind === 'custom' && DB[item.type])
+      .map(item => item.type));
+    for (const type of neededTypes) indexes[type] = await scanLiveIndex(type);
 
     const mappings = [];
     const writes = [];
