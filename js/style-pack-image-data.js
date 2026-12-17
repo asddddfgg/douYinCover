@@ -82,7 +82,9 @@
 
     const mime = match[1].toLowerCase();
     const signature = SIGNATURES[mime];
-    const info = inspectBase64(match[2], options.maxBase64Chars === undefined ? 512 * 1024 * 1024 : options.maxBase64Chars);
+    const maxBase64Chars = options.maxBase64Chars === undefined ? 512 * 1024 * 1024 : options.maxBase64Chars;
+    if (!Number.isSafeInteger(maxBase64Chars) || maxBase64Chars < 1) fail('图片Base64大小限制参数无效。');
+    const info = inspectBase64(match[2], maxBase64Chars);
     if (info.byteLength < signature.length) fail('图片数据被截断，文件签名不完整。');
     const prefix = info.prefix(signature.length);
     for (let i = 0; i < signature.length; i++) {
@@ -103,6 +105,13 @@
       fail('SVG形状蒙版DataURL格式无效。');
     }
     const maxChars = options.maxSvgChars === undefined ? 2 * 1024 * 1024 : options.maxSvgChars;
+    const maxNodes = options.maxSvgNodes === undefined ? 10000 : options.maxSvgNodes;
+    const maxDepth = options.maxSvgDepth === undefined ? 64 : options.maxSvgDepth;
+    if (!Number.isSafeInteger(maxChars) || maxChars < 1 ||
+        !Number.isSafeInteger(maxNodes) || maxNodes < 1 ||
+        !Number.isSafeInteger(maxDepth) || maxDepth < 1) {
+      fail('SVG形状蒙版边界参数无效。');
+    }
     const encoded = dataUrl.slice(PREFIX_SVG.length);
     if (!encoded || encoded.length > maxChars * 9) fail('SVG形状蒙版超过大小上限。');
 
@@ -126,8 +135,6 @@
       fail('SVG形状蒙版根节点无效。');
     }
 
-    const maxNodes = options.maxSvgNodes === undefined ? 10000 : options.maxSvgNodes;
-    const maxDepth = options.maxSvgDepth === undefined ? 64 : options.maxSvgDepth;
     const stack = [{ node: svg, depth: 0 }];
     let nodes = 0;
     while (stack.length) {
@@ -138,7 +145,7 @@
       if (current.depth > maxDepth) fail('SVG形状蒙版嵌套深度超过上限。');
 
       if (node.nodeType === 1) {
-        if (node.namespaceURI && node.namespaceURI !== 'http://www.w3.org/2000/svg') {
+        if (node.namespaceURI !== 'http://www.w3.org/2000/svg') {
           fail('SVG形状蒙版包含非SVG命名空间元素。');
         }
         const tag = String(node.localName || node.tagName).toLowerCase();
