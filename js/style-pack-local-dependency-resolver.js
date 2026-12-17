@@ -140,15 +140,35 @@
   }
 
   function pathValue(rootObject, path) {
+    if (typeof path !== 'string' || !path || path.length > 2048) return undefined;
     const tokens = [];
-    String(path).replace(/([^.\\[\\]]+)|\\[(\\d+)\\]/g, (_, key, index) => {
-      tokens.push(index === undefined ? key : Number(index));
-      return '';
-    });
+    let token = '';
+    for (let i = 0; i < path.length; i++) {
+      const ch = path[i];
+      if (ch === '.') {
+        if (!token) return undefined;
+        tokens.push(token);
+        token = '';
+      } else if (ch === '[') {
+        if (token) { tokens.push(token); token = ''; }
+        const end = path.indexOf(']', i + 1);
+        if (end < 0) return undefined;
+        const indexText = path.slice(i + 1, end);
+        if (!/^\\d+$/.test(indexText)) return undefined;
+        tokens.push(Number(indexText));
+        i = end;
+      } else if (ch === ']') {
+        return undefined;
+      } else {
+        token += ch;
+      }
+    }
+    if (token) tokens.push(token);
+    if (!tokens.length) return undefined;
     let value = rootObject;
-    for (const token of tokens) {
+    for (const part of tokens) {
       if (value == null) return undefined;
-      value = value[token];
+      value = value[part];
     }
     return value;
   }
