@@ -333,6 +333,8 @@
       // New effects journals pin SHA-256 v1. Legacy SHA-256 journals without a
       // marker remain readable, but FNV and unknown algorithms must stay gated.
       if (journal.fingerprintAlgorithm !== undefined && journal.fingerprintAlgorithm !== 'sha256:v1') return false;
+      if (journal.dataFingerprintVersion !== undefined && ![1, 2].includes(journal.dataFingerprintVersion)) return false;
+      if (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') return false;
       if (typeof journal.dataFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(journal.dataFingerprint)) return false;
       if (!Array.isArray(journal.stageOwnership)) return false;
       const names = new Set(journal.stageDatabaseNames);
