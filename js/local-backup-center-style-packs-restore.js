@@ -925,6 +925,7 @@
 
     if (isJournalRecovery) {
       let recoveryStage = null;
+      let recoveryJournal = null;
       let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
