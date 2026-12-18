@@ -3179,7 +3179,9 @@ test('F5: malformed terminal effects journals with wrong types, wrong category a
     { label: 'unknown dataFingerprintVersion', mutate: j => { j.dataFingerprintVersion = 3; } },
     { label: 'wrong type restoreCompleted', mutate: j => { j.restoreCompleted = 'true'; } },
     { label: 'wrong type rollbackCompleted', mutate: j => { j.rollbackCompleted = 'true'; } },
+    { label: 'wrong type restoreNotApplied', mutate: j => { j.restoreNotApplied = 'true'; } },
     { label: 'both completion states true', mutate: j => { j.restoreCompleted = true; j.rollbackCompleted = true; } },
+    { label: 'rollback and no-write both true', mutate: j => { j.rollbackCompleted = true; j.restoreNotApplied = true; } },
     { label: 'wrong category', mutate: j => { j.category = 'effects-corrupted'; } },
     { label: 'missing protectionFileName', mutate: j => { delete j.protectionFileName; } },
     { label: 'missing startedAt', mutate: j => { delete j.startedAt; } },
@@ -3200,7 +3202,9 @@ test('F5: malformed terminal effects journals with wrong types, wrong category a
           else if (input.label === 'unknown dataFingerprintVersion') journal.dataFingerprintVersion = 3;
           else if (input.label === 'wrong type restoreCompleted') journal.restoreCompleted = 'true';
           else if (input.label === 'wrong type rollbackCompleted') journal.rollbackCompleted = 'true';
+          else if (input.label === 'wrong type restoreNotApplied') journal.restoreNotApplied = 'true';
           else if (input.label === 'both completion states true') { journal.restoreCompleted = true; journal.rollbackCompleted = true; }
+          else if (input.label === 'rollback and no-write both true') { journal.rollbackCompleted = true; journal.restoreNotApplied = true; }
           else if (input.label === 'wrong category') journal.category = 'effects-corrupted';
           else if (input.label === 'missing protectionFileName') delete journal.protectionFileName;
           else if (input.label === 'missing startedAt') delete journal.startedAt;
