@@ -1184,8 +1184,13 @@
         } catch (_) {}
       }
       const stillPending = cleanupResult ? cleanupResult.completed !== true : flowPending;
+      const rollbackCompleted = restored.rolledBack === true || (cleanupResult && cleanupResult.rolledBack === true);
       let successMessage;
-      if (restored.recovery) {
+      if (rollbackCompleted) {
+        successMessage = stillPending
+          ? '特效恢复已回滚到恢复前保护点，但临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
+          : '特效恢复已回滚到恢复前保护点，临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
+      } else if (restored.recovery) {
         successMessage = stillPending
           ? '上次中断的' + categoryLabel + '恢复已回到保护版本，但临时数据尚未清理完成。\n恢复版本：' + formatHistoryVersion(meta)
           : '上次中断的' + categoryLabel + '恢复已安全回到保护版本。\n恢复版本：' + formatHistoryVersion(meta);
