@@ -3048,9 +3048,9 @@ test('R5: an incomplete database enumeration cannot make an existing owned stage
           return databases.filter(item => !item || item.name !== hiddenName);
         }
       });
-      let resumed;
+      let firstResume;
       try {
-        resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        firstResume = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
           storage: localStorage,
           expectedOperationId: journal.operationId
         });
@@ -3058,18 +3058,29 @@ test('R5: an incomplete database enumeration cannot make an existing owned stage
         if (originalDescriptor) Object.defineProperty(factory, 'databases', originalDescriptor);
         else delete factory.databases;
       }
+      const journalAfterIncompleteEnumeration = h.journal();
+      const namesAfterIncompleteEnumeration = await h.stageNames();
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage,
+        expectedOperationId: journal.operationId
+      });
       return {
         first,
         hiddenName,
+        firstResume,
+        journalAfterIncompleteEnumeration,
+        namesAfterIncompleteEnumeration,
         resumed,
         finalJournal: h.journal(),
         finalNames: await h.stageNames()
       };
     });
     assert.equal(result.first.pendingCleanup, true);
-    assert.equal(result.resumed.completed, true);
+    assert.equal(result.firstResume.pendingCleanup, true, 'incomplete enumeration must fail closed');
+    assert.ok(result.journalAfterIncompleteEnumeration, 'journal must remain when enumeration cannot confirm deletion');
+    assert.ok(result.namesAfterIncompleteEnumeration.includes(result.hiddenName), 'hidden but existing stage must not be deleted');
+    assert.equal(result.resumed.completed, true, 'a later complete enumeration must allow idempotent cleanup');
     assert.equal(result.finalJournal, null);
-    assert.ok(!result.finalNames.includes(result.hiddenName));
     assert.deepEqual(result.finalNames, []);
   });
 });
