@@ -60,8 +60,65 @@
     return 'sha256:' + Array.from(digestBytes, byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  async function dataFingerprint(data) {
-    return fingerprint({ rows: normalizeRows(data.rows || []), settings: data.settings || [] });
+  async function dataFingerprint(data, version = 2) {
+    const rows = normalizeRows(data.rows || []);
+    const settings = data.settings || [];
+    // R1/R2 journals did not include database presence/schema. Preserve their exact
+    // payload shape for recovery compatibility; new journals use the full snapshot.
+    if (version === 1) return fingerprint({ rows, settings });
+    if (version !== 2) fail('恢复操作记录的数据指纹版本未知，已停止。');
+
+    const databasePresent = data.databasePresent === true;
+    let schema = null;
+    if (databasePresent) {
+      const actual = data.schema;
+      if (!actual || actual.databaseName !== DB_NAME ||
+          actual.databaseVersion !== 1 || actual.storeName !== STORE_NAME ||
+          stable(actual.keyPath) !== stable('id') || actual.autoIncrement !== false ||
+          !Array.isArray(actual.indexes) || actual.indexes.length !== 0 ||
+          actual.count !== rows.length) {
+        fail('实时特效数据库存在状态或结构无法确认，数据指纹计算已停止。');
+      }
+      schema = {
+        databaseName: actual.databaseName,
+        databaseVersion: actual.databaseVersion,
+        storeName: actual.storeName,
+        keyPath: actual.keyPath,
+        autoIncrement: actual.autoIncrement,
+        indexes: [],
+        count: actual.count
+      };
+    } else if (data.schema !== null && data.schema !== undefined) {
+      fail('特效数据库不存在但快照仍包含数据库结构，数据指纹计算已停止。');
+    }
+    return fingerprint({ databasePresent, schema, rows, settings });
+  }
+
+  function expectedRestoredSnapshot(current, targetData, plan) {
+    const databasePresent = current.databasePresent || targetData.effects.length > 0;
+    let schema = null;
+    if (databasePresent) {
+      if (current.databasePresent) {
+        if (!current.schema) fail('恢复前特效数据库结构缺失，无法建立预期快照。');
+        schema = { ...current.schema, count: plan.mergedRows.length };
+      } else {
+        schema = {
+          databaseName: DB_NAME,
+          databaseVersion: 1,
+          storeName: STORE_NAME,
+          keyPath: 'id',
+          autoIncrement: false,
+          indexes: [],
+          count: plan.mergedRows.length
+        };
+      }
+    }
+    return {
+      databasePresent,
+      schema,
+      rows: normalizeRows(plan.mergedRows),
+      settings: plan.nextSettings
+    };
   }
 
   function normalizeStageValues(entry, values) {
@@ -230,9 +287,14 @@
       fail('恢复操作记录缺少数据阶段校验信息，已停止。');
     }
     const current = await readCurrentEffects(storage);
-    const actual = await dataFingerprint(current);
+    const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
+    const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
     if (journal.phase === 'rollback-required') return 'rollback-required';
+    // Once the completed data snapshot was durably recorded, a later mismatch is
+    // a subsequent live edit. Preserve it and resume cleanup only; never reapply
+    // the old protection archive over newer user work.
+    if (journal.restoreCompleted === true) return 'restored-edited';
     return 'not-restored';
   }
 
@@ -290,6 +352,9 @@
           typeof journal.protectionDescription !== 'string' || !journal.protectionDescription ||
           typeof journal.startedAt !== 'string' || !journal.startedAt ||
           typeof journal.dataFingerprint !== 'string' || !FINGERPRINT_RE.test(journal.dataFingerprint) ||
+          (journal.dataFingerprintVersion !== undefined &&
+            ![1, 2].includes(journal.dataFingerprintVersion)) ||
+          (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           !Array.isArray(journal.stageOwnership)) {
         return { state: 'invalid', journal: null };
       }
@@ -1184,7 +1249,7 @@
     let dataStage;
     try { dataStage = await resolveDataStage(journal, storage); }
     catch (error) { fail('无法确认实时数据阶段，已停止清理：' + messageOf(error)); }
-    if (dataStage !== 'restored') {
+    if (!['restored', 'restored-edited'].includes(dataStage)) {
       fail('实时数据不处于“已恢复、仅待清理”阶段，未执行清理；请勿重复恢复。');
     }
     return finishRestoredFlow(storage, journal, {
@@ -1244,7 +1309,8 @@
       // never applies protection a second time.
       recoveryJournal = {
         ...recoveryJournal,
-        dataFingerprint: await dataFingerprint(readback)
+        dataFingerprintVersion: 2,
+        dataFingerprint: await dataFingerprint(readback, 2)
       };
       writeOwnedJournal(storage, recoveryJournal);
       return await finalizeCompletedRestore(storage, recoveryJournal, {
@@ -1328,7 +1394,7 @@
     if (isJournalRecovery) {
       // F2: never re-apply protection or target once live data matches the
       // fingerprint recorded before the first live write.
-      if (pendingDataStage === 'restored') {
+      if (pendingDataStage === 'restored' || pendingDataStage === 'restored-edited') {
         return finishPendingCleanup({ storage, expectedOperationId: pendingJournal.operationId });
       }
       return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
@@ -1391,10 +1457,7 @@
       if (conflict.state !== 'none') {
         fail('检测到其他恢复操作记录，已停止本次特效恢复。');
       }
-      const expectedData = {
-        rows: normalizeRows(plan.mergedRows),
-        settings: plan.nextSettings
-      };
+      const expectedData = expectedRestoredSnapshot(current, targetData, plan);
       const stageOwnership = await assignOwnershipFingerprints(trackedStageOwnership, operationId);
       journal = {
         version: 1,
@@ -1409,7 +1472,8 @@
         protectionDescription: protection.description,
         stageDatabaseNames: trackedStageNames.slice(),
         stageOwnership,
-        dataFingerprint: await dataFingerprint(expectedData),
+        dataFingerprintVersion: 2,
+        dataFingerprint: await dataFingerprint(expectedData, 2),
         startedAt: new Date().toISOString()
       };
       writePendingJournal(storage, journal);
@@ -1440,7 +1504,7 @@
       const readback = await readCurrentEffects(storage);
       if (stable(readback.rows) !== stable(plan.mergedRows) ||
           stable(readback.settings) !== stable(plan.nextSettings) ||
-          await dataFingerprint(readback) !== journal.dataFingerprint) {
+          await dataFingerprint(readback, journal.dataFingerprintVersion || 1) !== journal.dataFingerprint) {
         fail('特效恢复后的逐项回读与目标版本不一致。');
       }
 
