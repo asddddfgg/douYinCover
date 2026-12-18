@@ -1,10 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, readFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+
+
+test('R2: cleanup has no ownership-verification opt-out', async () => {
+  const source = await readFile(new URL('../../js/local-backup-center-effects-restore.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /verifyFingerprint/);
+  assert.match(source, /async function cleanupStageNames\(entries, operationId\)/);
+  assert.match(source, /await verifyOwnedStage\(entry, operationId\);/);
+});
 
 const SCRIPT_FILES = [
   'backdrop-phase0-record-codec.js',
