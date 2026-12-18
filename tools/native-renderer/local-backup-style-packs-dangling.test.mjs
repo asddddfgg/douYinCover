@@ -1398,3 +1398,136 @@ test('BD-RISK-176 protection backup aborts when a live-resolved dependency is de
     assert.deepEqual(result.stageDbs, []);
   });
 });
+
+test('BD-RISK-178 journal recovery validates a dangling protection dependency from its verified archive payload', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const danglingRecord = {
+        id: 'fx-journal-dangling',
+        name: '保护点悬空特效',
+        template: '.journal-protection{}',
+        params: { strength: 0.7 },
+        createdAt: 10
+      };
+      const danglingHash = await StylePackStreamingHash.hashRecord(danglingRecord);
+      const committedPartial = {
+        id: 'fx-partial-committed',
+        name: '中断前已写入的目标依赖',
+        template: '.partial-committed{}',
+        params: { strength: 0.2 },
+        createdAt: 11
+      };
+      const committedHash = await StylePackStreamingHash.hashRecord(committedPartial);
+      const pendingHash = 'a'.repeat(64);
+
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
+        id: 'pack-protection-journal',
+        name: '恢复前保护包',
+        effects: [{ id: danglingRecord.id }],
+        backdrop: null,
+        background: null,
+        createdAt: 1,
+        updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, [committedPartial]);
+      qa.setSettings(
+        [{ id: 'uncategorized', name: '未分类', builtin: true }, { id: 'cat-before', name: '恢复前分类', builtin: false }],
+        { enabled: true, minImpressions: 12 },
+        { samples: 12, applyRate: 0.6 }
+      );
+      window.VisualRegistry = {
+        getPreset(id) {
+          return id === danglingRecord.id || id === committedPartial.id
+            ? { id, custom: true } : null;
+        },
+        getSnapshot() { return { presets: [] }; }
+      };
+
+      const dependencyFallback = {
+        async resolve(reference, liveError) {
+          if (reference.type !== 'effect' || reference.id !== danglingRecord.id) throw liveError;
+          return {
+            kind: 'custom',
+            formatVersion: 1,
+            contentHash: danglingHash,
+            record: JSON.parse(JSON.stringify(danglingRecord))
+          };
+        }
+      };
+      const protection = await qa.makeArchive(
+        '恢复前保护点 · 样式包',
+        true,
+        { dependencyFallback }
+      );
+      const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+      const archivedManifest = verified.header?.categoryBackup?.dependencies;
+      const journal = {
+        version: 1,
+        category: 'style_packs',
+        operationId: 'bd-risk-178-journal-recovery',
+        phase: 'applying',
+        targetBackupId: 'interrupted-target-backup',
+        targetFileName: 'interrupted-target.dycbak',
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: [],
+        dependencyWrites: [
+          { type: 'effect', id: committedPartial.id, expectedHash: committedHash, state: 'committed' },
+          { type: 'effect', id: 'fx-partial-pending', expectedHash: pendingHash, state: 'pending' }
+        ],
+        startedAt: new Date().toISOString()
+      };
+      localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify(journal));
+
+      let recoveryError = '';
+      let recovered = null;
+      try {
+        recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(protection.file, {
+          storage: localStorage,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName,
+          isJournalRecovery: true
+        });
+      } catch (error) {
+        recoveryError = error && error.message ? error.message : String(error);
+      }
+
+      const after = await qa.snapshot();
+      return {
+        recoveryError,
+        recovered: recovered?.recovery === true,
+        category: recovered?.category,
+        cleanupWarnings: recovered?.cleanupWarnings || [],
+        manifestDependencyCount: archivedManifest?.dependencyCount,
+        protectionVerified: verified.valid && verified.headerIntegrity === 'sha256' &&
+          verified.header?.categoryBackup?.isProtection === true,
+        packs: after.packs,
+        effects: after.effects,
+        categories: after.categories,
+        evolve: after.evolve,
+        policy: after.policy,
+        journal: after.journal,
+        stageDbs: after.stageDbs
+      };
+    });
+
+    assert.equal(result.recoveryError, '');
+    assert.equal(result.protectionVerified, true);
+    assert.equal(result.manifestDependencyCount, 1);
+    assert.equal(result.recovered, true);
+    assert.equal(result.category, 'style_packs');
+    assert.deepEqual(result.cleanupWarnings, []);
+    assert.deepEqual(result.packs.map(item => item.id), ['pack-protection-journal']);
+    assert.deepEqual(result.packs[0].effects, [{ id: 'fx-journal-dangling' }]);
+    assert.deepEqual(result.effects.map(item => item.id), ['fx-partial-committed'],
+      'journal recovery must preserve already-written target dependencies rather than delete or overwrite them');
+    assert.equal(result.categories.includes('cat-before'), true);
+    assert.deepEqual(JSON.parse(result.evolve), { enabled: true, minImpressions: 12 });
+    assert.deepEqual(JSON.parse(result.policy), { samples: 12, applyRate: 0.6 });
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageDbs, []);
+  });
+});
