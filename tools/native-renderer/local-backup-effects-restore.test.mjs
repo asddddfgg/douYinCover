@@ -2276,18 +2276,24 @@ test('R2: missing or tampered internal ownership markers retain staged databases
         }
 
         const stageBefore = await h.databaseNames();
-        let message = '';
+        let finished = null;
+        let thrownMessage = '';
         try {
-          await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+          finished = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
             storage: localStorage,
             expectedOperationId: journal.operationId
           });
         } catch (error) {
-          message = error.message;
+          thrownMessage = error.message;
         }
+        const message = [
+          thrownMessage,
+          ...(finished && Array.isArray(finished.cleanupWarnings) ? finished.cleanupWarnings : [])
+        ].join(' ');
         return {
           first,
           mutationName,
+          finished,
           message,
           journalAfter: h.journal(),
           stagePresent: (await h.databaseNames()).includes(entry.name),
@@ -2300,6 +2306,7 @@ test('R2: missing or tampered internal ownership markers retain staged databases
       }, mutation);
 
       assert.equal(result.first.pendingCleanup, true, mutation + ': fixture must leave cleanup pending');
+      assert.equal(result.finished && result.finished.pendingCleanup, true, mutation + ': failed ownership verification must remain pending');
       assert.match(result.message, /内部归属标记|内容与本次操作登记|内容与 journal 归属指纹/, mutation);
       assert.ok(result.journalAfter, mutation + ': journal must remain');
       assert.equal(result.stageBeforePresent, true, mutation + ': staged database must exist before cleanup');
