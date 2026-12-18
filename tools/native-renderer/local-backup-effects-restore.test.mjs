@@ -2496,7 +2496,7 @@ test('R4: versioned data fingerprint distinguishes an absent effects database fr
 
       const journalBefore = h.journal();
       localStorage.setItem(h.JOURNAL_KEY, JSON.stringify({ ...journalBefore, restoreCompleted: false }));
-      const emptyDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      const emptyDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id', 1);
       emptyDb.close();
 
       let message = '';
