@@ -2437,6 +2437,97 @@ test('R9: a concurrent localStorage edit during the IndexedDB write is preserved
   });
 });
 
+test('R9: protection recovery preserves a concurrent settings edit during its IndexedDB write', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic initial cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+
+      const journal = h.journal();
+      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = editDb.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#333333;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup edit aborted'));
+      });
+      editDb.close();
+      h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
+
+      const firstKey = h.KEYS()[0];
+      const prototype = IDBDatabase.prototype;
+      const originalTransaction = prototype.transaction;
+      let injected = false;
+      prototype.transaction = function (storeNames, mode, options) {
+        const names = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames || []);
+        const tx = originalTransaction.call(this, storeNames, mode, options);
+        if (!injected && this.name === h.EFFECTS_DB && mode === 'readwrite' && names.includes('effects')) {
+          injected = true;
+          tx.addEventListener('complete', () => {
+            localStorage.setItem(firstKey, '__external_recovery_edit__');
+          }, { once: true });
+        }
+        return tx;
+      };
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      } finally {
+        prototype.transaction = originalTransaction;
+      }
+      return {
+        first,
+        injected,
+        message,
+        firstValue: localStorage.getItem(firstKey),
+        journal: h.journal(),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.injected, true, 'test must edit settings after the protection IndexedDB transaction commits');
+    assert.match(result.message, /保护版本恢复尚未完成/);
+    assert.match(result.message, /保护版本设置写入前修改了设置/);
+    assert.equal(result.firstValue, '__external_recovery_edit__');
+    assert.ok(result.journal);
+    assert.equal(result.journal.phase, 'rollback-required');
+    assert.ok(result.stageNames.length > 0, 'recovery staging databases must remain for explicit follow-up');
+  });
+});
+
+
 test('R8: a concurrent localStorage edit to a restored key is preserved when rollback starts', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
