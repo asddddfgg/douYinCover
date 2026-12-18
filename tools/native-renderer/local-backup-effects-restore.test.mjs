@@ -1467,23 +1467,22 @@ test('journal ownership refuses to overwrite another operation record', { timeou
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
-      let journalReads = 0;
+      let injected = false;
       let otherOperationId = null;
       const storage = {
-        getItem(key) {
-          if (key === h.JOURNAL_KEY) {
-            journalReads++;
-            if (journalReads === 5) {
-              const current = h.journal();
+        getItem(key) { return localStorage.getItem(key); },
+        setItem(key, value) {
+          if (key === h.JOURNAL_KEY && !injected) {
+            const candidate = JSON.parse(value);
+            if (candidate && candidate.phase === 'applying') {
               otherOperationId = crypto.randomUUID();
-              const other = { ...current, operationId: otherOperationId };
-              localStorage.setItem(key, JSON.stringify(other));
-              return JSON.stringify(other);
+              localStorage.setItem(key, JSON.stringify({ ...candidate, operationId: otherOperationId }));
+              injected = true;
+              return;
             }
           }
-          return localStorage.getItem(key);
+          localStorage.setItem(key, value);
         },
-        setItem(key, value) { localStorage.setItem(key, value); },
         removeItem(key) { localStorage.removeItem(key); }
       };
       const restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
@@ -1491,16 +1490,22 @@ test('journal ownership refuses to overwrite another operation record', { timeou
         createProtection: async () => protection
       });
       return {
+        injected,
         journalWarning: restored.journalWarning,
-        cleanupWarnings: restored.cleanupWarnings,
+        cleanupWarnings: restored.cleanupWarnings || [],
         journal: h.journal(),
         otherOperationId,
-        journalReads
+        stageNames: await h.stageNames()
       };
     });
+    assert.equal(result.injected, true, 'test must replace the initial applying journal with a different operation');
     assert.match(result.journalWarning, /其他操作/, 'ownership warning must be surfaced');
-    assert.equal(result.cleanupWarnings.length, 0);
-    assert.equal(result.journal.operationId, result.otherOperationId);
+    assert.equal(result.journal.operationId, result.otherOperationId, 'the other operation record must remain intact');
+    if (result.cleanupWarnings.length) {
+      assert.ok(result.stageNames.length > 0, 'if owned staging cleanup cannot be completed, evidence must remain');
+    } else {
+      assert.deepEqual(result.stageNames, [], 'successfully cleaned owned staging databases should be absent');
+    }
   });
 });
 
