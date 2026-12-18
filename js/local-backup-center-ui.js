@@ -335,6 +335,7 @@
       if (journal.fingerprintAlgorithm !== undefined && journal.fingerprintAlgorithm !== 'sha256:v1') return false;
       if (journal.dataFingerprintVersion !== undefined && ![1, 2].includes(journal.dataFingerprintVersion)) return false;
       if (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') return false;
+      if (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') return false;
       if (typeof journal.dataFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(journal.dataFingerprint)) return false;
       if (!Array.isArray(journal.stageOwnership)) return false;
       const names = new Set(journal.stageDatabaseNames);
@@ -354,7 +355,11 @@
   }
 
   function isValidPendingJournalShape(journal) {
-    return hasValidJournalStructure(journal) && ['applying', 'rollback-required'].includes(journal.phase);
+    if (!hasValidJournalStructure(journal)) return false;
+    if (journal.category === 'effects' &&
+        ['completed', 'rolled-back'].includes(journal.phase) &&
+        journal.stageDatabaseNames.length > 0) return true;
+    return ['applying', 'rollback-required'].includes(journal.phase);
   }
 
   function refreshPendingJournal() {
@@ -378,13 +383,23 @@
       return;
     }
     if (hasValidJournalStructure(journal) && ['completed', 'rolled-back'].includes(journal.phase)) {
-      try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
-      state.pendingJournal = null;
-      pendingBanner.style.display = 'none';
-      pendingBanner.textContent = '';
-      setButtons();
-      renderHistory();
-      return;
+      if (journal.category !== 'effects' || journal.stageDatabaseNames.length === 0) {
+        try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
+        state.pendingJournal = null;
+        pendingBanner.style.display = 'none';
+        pendingBanner.textContent = '';
+        setButtons();
+        renderHistory();
+        return;
+      }
+      // A legacy terminal effects journal may still own undeleted stages.
+      // Keep it visible and resumable instead of silently discarding its names.
+      journal = {
+        ...journal,
+        phase: 'applying',
+        restoreCompleted: journal.phase === 'completed' ? true : journal.restoreCompleted,
+        rollbackCompleted: journal.phase === 'rolled-back' ? true : journal.rollbackCompleted
+      };
     }
     if (!isValidPendingJournalShape(journal)) {
       state.pendingJournal = { invalid: true };
@@ -397,10 +412,12 @@
     state.pendingJournal = journal;
     pendingBanner.style.display = 'block';
     const pendingLabel = journalCategoryLabel(journal.category);
-    pendingBanner.textContent = journal.restoreCompleted === true
-      ? '上次' + pendingLabel + '恢复的数据部分已完成，仅剩临时数据清理。请再次选择同一保护点继续清理；不会重复修改数据。\n保护备份：' + journal.protectionFileName
-      : '检测到上次' + pendingLabel + '恢复未正常结束。当前' + pendingLabel + '可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
-        journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。';
+    pendingBanner.textContent = journal.rollbackCompleted === true
+      ? '上次' + pendingLabel + '恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会重新写入数据。\n保护备份：' + journal.protectionFileName
+      : (journal.restoreCompleted === true
+        ? '上次' + pendingLabel + '恢复的数据部分已完成，仅剩临时数据清理。请再次选择同一保护点继续清理；不会重复修改数据。\n保护备份：' + journal.protectionFileName
+        : '检测到上次' + pendingLabel + '恢复未正常结束。当前' + pendingLabel + '可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
+          journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。');
     setButtons();
     renderHistory();
   }
