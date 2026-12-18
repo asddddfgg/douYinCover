@@ -1493,6 +1493,7 @@
     let journal = null;
     const operationId = crypto.randomUUID();
     let journalWritten = false;
+    let journalWriteAttempted = false;
     let liveChanged = false;
     let databaseWritten = false;
     let settingsStarted = false;
@@ -1548,6 +1549,11 @@
         dataFingerprint: await dataFingerprint(expectedData, 2),
         startedAt: new Date().toISOString()
       };
+      // The expected fingerprint is asynchronous. Re-check the live snapshot
+      // after it completes and immediately before attempting to persist the journal.
+      // This closes the staging-to-journal window for concurrent IndexedDB edits.
+      await assertLiveMatchesStage(protectionData, storage, current.schema);
+      journalWriteAttempted = true;
       writePendingJournal(storage, journal);
       journalWritten = true;
       if (guard) guard.assert();
@@ -1593,6 +1599,13 @@
       });
     } catch (error) {
       const reason = messageOf(error);
+      // A journal write whose readback/ownership verification failed has an
+      // indeterminate durable outcome. Do not run rollback cleanup: it could
+      // erase the only recovery gate or delete stages still referenced by it.
+      if (journalWriteAttempted && !journalWritten) {
+        refreshEffects((await readCurrentEffects(storage)).rows);
+        throw new Error('特效恢复失败，当前数据未发生修改；恢复操作记录写入结果不确定，已保留恢复日志和全部隔离暂存库。恢复前保护备份仍保留。原因：' + reason);
+      }
       const rollbackErrors = [];
       if (liveChanged) {
         if (databaseWritten) {
@@ -1623,7 +1636,18 @@
 
       let journalWarning = null;
       let cleanupWarnings = [];
-      if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
+      if (!journalWriteAttempted && !journalWritten && !liveChanged) {
+        // No live write and no journal write was attempted. This is a pre-write
+        // abort (for example, an external IndexedDB edit during fingerprinting):
+        // delete only stages whose per-database ownership markers still verify.
+        try {
+          const cleanup = await cleanupStageNames(trackedStageOwnership, operationId);
+          cleanupWarnings = cleanupWarningText(cleanup.failures);
+        } catch (cleanupError) {
+          cleanupWarnings = trackedStageOwnership.map(item =>
+            (item && item.name ? item.name + '：' : '') + '预写入中止后的隔离库清理失败，未触碰实时数据：' + messageOf(cleanupError));
+        }
+      } else if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
         try {
           // A successful rollback is itself a durable data phase. Persist that
           // state before deleting any stage, including failures before the first
