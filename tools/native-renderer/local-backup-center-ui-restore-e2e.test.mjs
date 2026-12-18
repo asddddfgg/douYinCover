@@ -2330,9 +2330,14 @@ test('BD-RISK-179 verification, restore and delete failures hide internal diagno
         });
       };
       const archiveRestore = window.BackdropPhase0ArchiveRestore;
+      const realVerify = archiveRestore.verify.bind(archiveRestore);
+      window.__archiveVerifyMode = 'fail';
       window.BackdropPhase0ArchiveRestore = Object.assign({}, archiveRestore, {
-        async verify() {
-          throw new Error('Chunk SHA-256 manifest failure in __phase0_restore__synthetic-stage');
+        async verify(file) {
+          if (window.__archiveVerifyMode === 'fail') {
+            throw new Error('Chunk SHA-256 manifest failure in __phase0_restore__synthetic-stage');
+          }
+          return realVerify(file);
         }
       });
     });
@@ -2344,6 +2349,7 @@ test('BD-RISK-179 verification, restore and delete failures hide internal diagno
     assert.doesNotMatch(verifyStatus, /Chunk|SHA-256|manifest|__phase0_restore__/);
 
     await page.evaluate(() => {
+      window.__archiveVerifyMode = 'pass';
       window.LocalBackupCenterStylePacksRestore = {
         async restoreStylePacksFrom() {
           throw new Error('IndexedDB transaction failed; manifest invalid in __phase0_restore__synthetic-stage');
