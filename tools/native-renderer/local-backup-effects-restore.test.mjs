@@ -2876,7 +2876,6 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
-      const preRestoreRows = await h.readAll(h.EFFECTS_DB, 'effects');
       const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
@@ -2894,18 +2893,8 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       }
 
       const journal = h.journal();
-      // Return to the exact pre-restore snapshot so F2 can prove ownership.
-      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
-      await new Promise((resolve, reject) => {
-        const tx = editDb.transaction('effects', 'readwrite');
-        const store = tx.objectStore('effects');
-        store.clear();
-        preRestoreRows.forEach(row => store.put(row));
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup reset aborted'));
-      });
-      editDb.close();
+      // Keep the committed target rows and restore the original settings snapshot.
+      // This is an exact legal intermediate state recorded by F2.
       for (const item of preRestoreSettings) {
         if (item.present) localStorage.setItem(item.key, item.value);
         else localStorage.removeItem(item.key);
@@ -3359,7 +3348,6 @@ test('R4: completed protection recovery leaves applying state so later edits are
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
-      const preRestoreRows = await h.readAll(h.EFFECTS_DB, 'effects');
       const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
@@ -3377,18 +3365,8 @@ test('R4: completed protection recovery leaves applying state so later edits are
       }
 
       const journal = h.journal();
-      // Recovery is allowed only from the exact pre-restore snapshot.
-      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction('effects', 'readwrite');
-        const store = tx.objectStore('effects');
-        store.clear();
-        preRestoreRows.forEach(row => store.put(row));
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic partial recovery reset aborted'));
-      });
-      db.close();
+      // Keep the committed target rows and restore the original settings snapshot.
+      // This is an exact legal intermediate state recorded by F2.
       for (const item of preRestoreSettings) {
         if (item.present) localStorage.setItem(item.key, item.value);
         else localStorage.removeItem(item.key);
