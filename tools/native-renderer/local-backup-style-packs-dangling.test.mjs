@@ -1409,14 +1409,20 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
       const backdrop = { id: 18, name: '中断前图片底衬', dataUrl: png, isMask: false, createdAt: 1802 };
       const css = { id: 'bcs-journalfb01', format: 'douyin-custom-backdrop', version: 1, name: '中断前CSS底衬', css: 'background:#1565c0;', before: '', after: '', createdAt: 1803 };
       const asset = { id: 'bgImage-journal-fallback', type: 'bgImage', name: '中断前背景图', data: png, tags: ['bgImage'], source: 'user', colorable: false, createdAt: 1804 };
-      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
-        id: 'pack-journal-fallback', name: '中断前原始包',
-        effects: [{ id: effect.id }],
-        backdrop: { type: 'custom', customId: backdrop.id, opacity: 1 },
-        cssBackdrop: { type: 'custom-css', customStyleId: css.id, opacity: 1 },
-        background: { type: 'image', customImageId: asset.id },
-        createdAt: 1, updatedAt: 1
-      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [
+        {
+          id: 'pack-journal-fallback', name: '中断前原始包',
+          effects: [{ id: effect.id }],
+          backdrop: { type: 'custom', customId: backdrop.id, opacity: 1 },
+          background: { type: 'image', customImageId: asset.id },
+          createdAt: 1, updatedAt: 1
+        },
+        {
+          id: 'pack-journal-css-fallback', name: '中断前CSS依赖包',
+          effects: [], backdrop: { type: 'custom-css', customStyleId: css.id, opacity: 1 },
+          background: null, createdAt: 2, updatedAt: 1
+        }
+      ], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
       await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, [effect]);
       await qa.seed(qa.BACKDROPS_DB, qa.BACKDROPS_STORE, [backdrop], { autoIncrement: true });
       await qa.seed(qa.STYLES_DB, qa.STYLES_STORE, [css]);
@@ -1478,6 +1484,7 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
       });
       const after = await qa.snapshot();
       const pack = after.packs.find(item => item.id === 'pack-journal-fallback');
+      const cssPack = after.packs.find(item => item.id === 'pack-journal-css-fallback');
       return {
         interruptedMessage,
         protectionValid: protectionCheck.valid,
@@ -1490,8 +1497,8 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         cssRestored: after.styles.some(item => item.id === css.id && item.css === css.css),
         assetRestored: after.assets.some(item => item.id === asset.id && item.data === asset.data),
         packReferencesRestored: Boolean(pack && pack.effects[0].id === effect.id &&
-          pack.backdrop.customId === backdrop.id && pack.cssBackdrop.customStyleId === css.id &&
-          pack.background.customImageId === asset.id),
+          pack.backdrop.customId === backdrop.id && pack.background.customImageId === asset.id &&
+          cssPack && cssPack.backdrop.customStyleId === css.id),
         journal: after.journal,
         stageDbs: after.stageDbs
       };
