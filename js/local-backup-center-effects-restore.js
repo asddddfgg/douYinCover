@@ -22,7 +22,7 @@
   const fail = message => { throw new Error(message); };
   const stable = value => JSON.stringify(value);
   const messageOf = error => error && error.message ? error.message : String(error);
-  const FINGERPRINT_RE = /^(?:sha256:[0-9a-f]{64}|fnv64:[0-9a-f]{16})$/;
+  const FINGERPRINT_RE = /^sha256:[0-9a-f]{64}$/;
 
   function storeNameForSource(sourceName) {
     if (sourceName === DB_NAME) return STORE_NAME;
@@ -38,19 +38,25 @@
   }
 
   async function fingerprint(value) {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle || typeof subtle.digest !== 'function') {
+      fail('当前环境不支持 Web Crypto SHA-256，已停止恢复与清理。');
+    }
     const bytes = new TextEncoder().encode(stable(value));
-    if (globalThis.crypto && crypto.subtle && typeof crypto.subtle.digest === 'function') {
-      const digest = await crypto.subtle.digest('SHA-256', bytes);
-      return 'sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    let digest;
+    try {
+      digest = await subtle.digest('SHA-256', bytes);
+    } catch (error) {
+      fail('Web Crypto SHA-256 指纹计算失败，已停止：' + messageOf(error));
     }
-    // Deterministic fallback for environments without SubtleCrypto. This is not a
-    // security boundary; the same-origin attacker model already implies script control.
-    let h1 = 0x811c9dc5, h2 = 0x01000193;
-    for (const byte of bytes) {
-      h1 = Math.imul(h1 ^ byte, 0x01000193) >>> 0;
-      h2 = Math.imul(h2 ^ byte, 0x85ebca6b) >>> 0;
+    if (!digest || typeof digest.byteLength !== 'number' || digest.byteLength !== 32) {
+      fail('Web Crypto SHA-256 返回了无效摘要长度，已停止。');
     }
-    return 'fnv64:' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+    const digestBytes = new Uint8Array(digest);
+    if (digestBytes.length !== 32) {
+      fail('Web Crypto SHA-256 返回了无效摘要，已停止。');
+    }
+    return 'sha256:' + Array.from(digestBytes, byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
   async function dataFingerprint(data) {
@@ -151,6 +157,9 @@
     if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== 'function') {
       fail('当前浏览器缺少安全随机UUID，已停止恢复。');
     }
+    if (!globalThis.crypto.subtle || typeof globalThis.crypto.subtle.digest !== 'function') {
+      fail('当前浏览器缺少 Web Crypto SHA-256，已停止恢复与清理。');
+    }
   }
 
   function journalCategoryLabel(category) {
@@ -175,6 +184,13 @@
     // P4/F2/F3: effects journals must pass strict structural validation before any
     // terminal cleanup or stage cleanup. backdrops/style_packs keep HEAD semantics.
     if (journal.category === 'effects') {
+      // New journals pin the fingerprint algorithm. Legacy SHA-256 journals without
+      // this marker remain readable; fnv64 fingerprints and unknown markers are rejected
+      // by the strict SHA-256 format checks below.
+      if (journal.fingerprintAlgorithm !== undefined &&
+          journal.fingerprintAlgorithm !== 'sha256:v1') {
+        return { state: 'invalid', journal: null };
+      }
       if (!journal.protectionBackupId || !journal.protectionFileName ||
           typeof journal.operationId !== 'string' || !UUID_RE.test(journal.operationId) ||
           typeof journal.targetBackupId !== 'string' || !journal.targetBackupId ||
@@ -1296,6 +1312,7 @@
         trackedStageOwnership.map(item => ({ ...item })), operationId);
       journal = {
         version: 1,
+        fingerprintAlgorithm: 'sha256:v1',
         category: 'effects',
         operationId,
         phase: 'applying',
