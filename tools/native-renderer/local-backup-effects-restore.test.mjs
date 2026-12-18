@@ -2983,6 +2983,24 @@ test('R5: a pre-journal snapshot failure persists a resumable cleanup record bef
       }
       const journal = h.journal();
       const namesBeforeResume = await h.stageNames();
+      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = editDb.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#fedcba;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic post-abort edit aborted'));
+      });
+      editDb.close();
+      localStorage.setItem(h.KEYS()[0], JSON.stringify('user-edit-after-no-write-abort'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
       const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
         storage: localStorage,
         expectedOperationId: journal.operationId
@@ -2992,8 +3010,8 @@ test('R5: a pre-journal snapshot failure persists a resumable cleanup record bef
         journal,
         namesBeforeResume,
         resumed,
-        rowsBefore: beforeRows,
-        settingsBefore: beforeSettings,
+        userRows,
+        userSettings,
         rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
         settingsAfter: h.readSettings(localStorage),
         journalAfter: h.journal(),
@@ -3011,8 +3029,8 @@ test('R5: a pre-journal snapshot failure persists a resumable cleanup record bef
     assert.equal(result.resumed.restoreNotApplied, true);
     assert.equal(result.resumed.rolledBack, false);
     assert.equal(result.resumed.completed, true);
-    assert.deepEqual(result.rowsAfter, result.rowsBefore);
-    assert.deepEqual(result.settingsAfter, result.settingsBefore);
+    assert.deepEqual(result.rowsAfter, result.userRows, 'later user edits must survive cleanup-only recovery');
+    assert.deepEqual(result.settingsAfter, result.userSettings, 'later setting edits must survive cleanup-only recovery');
     assert.equal(result.journalAfter, null);
     assert.deepEqual(result.stageNamesAfter, []);
   });
