@@ -1459,6 +1459,10 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
       } catch (error) { interruptedMessage = error.message || String(error); }
       if (!protection) throw new Error('the protection archive with dependency fallback was not captured');
       const protectionCheck = await BackdropPhase0ArchiveRestore.verify(protection.file);
+      // A user edit after the interruption occupies the old CSS dependency ID.
+      // Recovery must preserve it and remap the protection pack to a new ID.
+      const conflictingCss = { ...css, css: 'background:#f44336;' };
+      await qa.put(qa.STYLES_DB, qa.STYLES_STORE, conflictingCss);
       const beforeRecovery = await qa.snapshot();
       localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify({
         version: 1,
@@ -1490,15 +1494,19 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         protectionValid: protectionCheck.valid,
         protectionDependencyCount: protectionCheck.header?.categoryBackup?.dependencies?.dependencyCount,
         missingBefore: beforeRecovery.effects.length === 0 && beforeRecovery.backdrops.length === 0 &&
-          beforeRecovery.styles.length === 0 && beforeRecovery.assets.length === 0,
+          beforeRecovery.styles.length === 1 && beforeRecovery.styles[0].id === css.id &&
+          beforeRecovery.styles[0].css === conflictingCss.css && beforeRecovery.assets.length === 0,
         recovered: recovered.recovery === true,
         effectRestored: after.effects.some(item => item.id === effect.id && item.template === effect.template),
         backdropRestored: after.backdrops.some(item => item.id === backdrop.id && item.name === backdrop.name),
-        cssRestored: after.styles.some(item => item.id === css.id && item.css === css.css),
+        cssConflictPreserved: after.styles.some(item => item.id === css.id && item.css === conflictingCss.css),
+        cssRemapped: Boolean(cssPack && cssPack.backdrop.customStyleId !== css.id),
+        cssRestored: Boolean(cssPack && after.styles.some(item =>
+          String(item.id) === String(cssPack.backdrop.customStyleId) && item.css === css.css)),
         assetRestored: after.assets.some(item => item.id === asset.id && item.data === asset.data),
         packReferencesRestored: Boolean(pack && pack.effects[0].id === effect.id &&
           pack.backdrop.customId === backdrop.id && pack.background.customImageId === asset.id &&
-          cssPack && cssPack.backdrop.customStyleId === css.id),
+          cssPack && cssPack.backdrop.customStyleId !== css.id),
         journal: after.journal,
         stageDbs: after.stageDbs
       };
@@ -1510,6 +1518,8 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
     assert.equal(result.recovered, true);
     assert.equal(result.effectRestored, true);
     assert.equal(result.backdropRestored, true);
+    assert.equal(result.cssConflictPreserved, true);
+    assert.equal(result.cssRemapped, true);
     assert.equal(result.cssRestored, true);
     assert.equal(result.assetRestored, true);
     assert.equal(result.packReferencesRestored, true);
