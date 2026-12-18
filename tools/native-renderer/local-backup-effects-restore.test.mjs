@@ -2786,6 +2786,106 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
   });
 });
 
+
+
+test('R5: successful rollback persists a cleanup journal and later user edits are preserved', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const beforeRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const beforeSettings = h.readSettings(localStorage);
+      let failOnce = true;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        setItem(key, value) {
+          if (key === h.KEYS()[0] && failOnce) {
+            failOnce = false;
+            throw new Error('synthetic settings write failure');
+          }
+          localStorage.setItem(key, value);
+        },
+        removeItem(key) { localStorage.removeItem(key); }
+      };
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic stage cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+
+      const journal = h.journal();
+      const rollbackRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const rollbackSettings = h.readSettings(localStorage);
+      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = editDb.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic post-rollback edit aborted'));
+      });
+      editDb.close();
+      localStorage.setItem(h.KEYS()[0], JSON.stringify('user-edit-after-rollback'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
+
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage,
+        expectedOperationId: journal.operationId
+      });
+      return {
+        message,
+        journal,
+        beforeRows,
+        beforeSettings,
+        rollbackRows,
+        rollbackSettings,
+        userRows,
+        userSettings,
+        resumed,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(),
+        stageNamesAfter: await h.stageNames()
+      };
+    });
+
+    assert.match(result.message, /当前数据已回滚/);
+    assert.ok(result.journal, 'rollback cleanup must keep a resumable journal');
+    assert.equal(result.journal.phase, 'applying');
+    assert.equal(result.journal.rollbackCompleted, true);
+    assert.equal(result.journal.restoreCompleted, false);
+    assert.equal(result.journal.dataFingerprintVersion, 2);
+    assert.deepEqual(result.rollbackRows, result.beforeRows);
+    assert.deepEqual(result.rollbackSettings, result.beforeSettings);
+    assert.equal(result.resumed.rolledBack, true);
+    assert.equal(result.resumed.cleanupOnly, true);
+    assert.equal(result.resumed.completed, true);
+    assert.deepEqual(result.rowsAfter, result.userRows, 'cleanup must not overwrite later user edits');
+    assert.deepEqual(result.settingsAfter, result.userSettings, 'cleanup must preserve later setting edits');
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stageNamesAfter, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
