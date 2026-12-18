@@ -2469,6 +2469,64 @@ test('R3: recovery after a user edit must not reapply the old protection snapsho
   });
 });
 
+
+
+test('R4: versioned data fingerprint distinguishes an absent effects database from an empty one', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      await h.seedBackupAndCurrent();
+      await h.deleteDatabases([h.EFFECTS_DB]);
+      const backup = await h.exportEffects(localStorage, { description: '空特效数据库目标版本' }, 'empty-effects-target.dycbak');
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+
+      const journalBefore = h.journal();
+      localStorage.setItem(h.JOURNAL_KEY, JSON.stringify({ ...journalBefore, restoreCompleted: false }));
+      const emptyDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      emptyDb.close();
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+          storage: localStorage,
+          expectedOperationId: journalBefore.operationId
+        });
+      } catch (error) {
+        message = error.message;
+      }
+      return {
+        first,
+        journalVersion: journalBefore.dataFingerprintVersion,
+        message,
+        journalAfter: h.journal(),
+        rows: await h.readAll(h.EFFECTS_DB, 'effects'),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.journalVersion, 2, 'new operations must use full snapshot fingerprints');
+    assert.match(result.message, /实时数据不处于/);
+    assert.ok(result.journalAfter, 'mismatched database presence must keep the journal');
+    assert.deepEqual(result.rows, [], 'the empty live database must remain empty');
+    assert.ok(result.stageNames.length > 0, 'staged protection data must remain available');
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
