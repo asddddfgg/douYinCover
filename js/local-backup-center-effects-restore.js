@@ -12,7 +12,7 @@
   const MAX_RECORD_BYTES = 16 * 1024 * 1024;
   const SETTINGS_KEYS = globalThis.LocalBackupCenterCore?.effectSettingKeys || [];
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
-  const RESTORE_LOCK_NAME = 'local-backup-center-effects-restore-v1';
+  const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const KNOWN_CATEGORIES = ['effects', 'backdrops', 'style_packs'];
   const JOURNAL_PHASES = ['applying', 'rollback-required', 'completed', 'rolled-back'];
