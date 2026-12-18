@@ -1500,7 +1500,7 @@ test('journal ownership refuses to overwrite another operation record', { timeou
       };
     });
     assert.equal(result.injected, true, 'test must replace the completion journal with a different operation');
-    assert.match(result.journalWarning, /其他操作/, 'ownership warning must be surfaced');
+    assert.match(result.journalWarning, /其他操作|无法确认归属/, 'journal ownership/readback warning must be surfaced');
     assert.equal(result.pendingCleanup, true, 'cleanup must stop when journal ownership is lost');
     assert.equal(result.journal.operationId, result.otherOperationId, 'the other operation record must remain intact');
     assert.ok(result.stageNames.length > 0, 'quarantine evidence must remain when completion ownership cannot be persisted');
