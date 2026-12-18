@@ -2079,6 +2079,96 @@ test('F3: a foreign operation staged database mixed into the journal is refused 
   });
 });
 
+test('R2: replacing both journal stage name and ownership with another operation database is refused', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally { IDBFactory.prototype.deleteDatabase = originalDelete; }
+      const originalJournal = h.journal();
+      const foreign = await BackdropPhase0ArchiveRestore.restore(protection.file, {
+        confirm: () => true
+      });
+      const foreignDb = foreign.databases.find(d => d.sourceName === h.EFFECTS_DB);
+      const foreignOperationId = crypto.randomUUID();
+      const foreignRows = (await h.readAll(foreignDb.name, 'effects')).sort((a, b) =>
+        a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+      const bytes = new TextEncoder().encode(JSON.stringify({
+        operationId: foreignOperationId, sourceName: h.EFFECTS_DB, rows: foreignRows
+      }));
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const contentFingerprint = 'sha256:' + Array.from(new Uint8Array(digest),
+        value => value.toString(16).padStart(2, '0')).join('');
+      const version = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(foreignDb.name);
+        request.onsuccess = () => { const db = request.result; const v = db.version; db.close(); resolve(v); };
+        request.onerror = () => reject(request.error);
+      });
+      const markedDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(foreignDb.name, version + 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('__local_backup_center_stage_ownership_v1__', { keyPath: 'key' });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = markedDb.transaction('__local_backup_center_stage_ownership_v1__', 'readwrite');
+        tx.objectStore('__local_backup_center_stage_ownership_v1__').put({
+          key: 'ownership',
+          format: 'local-backup-center-stage-ownership:v1',
+          databaseName: foreignDb.name,
+          sourceName: h.EFFECTS_DB,
+          storeName: 'effects',
+          operationId: foreignOperationId,
+          contentFingerprint
+        });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      markedDb.close();
+
+      const tampered = {
+        ...originalJournal,
+        stageDatabaseNames: [foreignDb.name],
+        stageOwnership: [{
+          name: foreignDb.name, sourceName: h.EFFECTS_DB, storeName: 'effects',
+          fingerprint: contentFingerprint
+        }]
+      };
+      h.setJournal(tampered);
+      const finished = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage, expectedOperationId: originalJournal.operationId
+      });
+      const names = await h.databaseNames();
+      return {
+        first, finished, foreignName: foreignDb.name,
+        foreignStillPresent: names.includes(foreignDb.name),
+        journalAfter: h.journal(),
+        originalOperationId: originalJournal.operationId,
+        foreignOperationId,
+        liveRows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(r => r.id + ':' + r.template).sort()
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.finished.completed, false, 'cleanup must remain pending for a foreign operation stage');
+    assert.equal(result.foreignStillPresent, true, 'foreign stage database must not be deleted');
+    assert.notEqual(result.originalOperationId, result.foreignOperationId);
+    assert.ok(result.journalAfter, 'journal must remain when internal ownership does not match');
+    assert.deepEqual(result.journalAfter.stageDatabaseNames, [result.foreignName]);
+    assert.deepEqual(result.liveRows.filter(value => value.startsWith('effect-existing:')), ['effect-existing:color:#111111;']);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
