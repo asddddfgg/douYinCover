@@ -335,7 +335,8 @@
     // Once the completed data snapshot was durably recorded, a later mismatch is
     // a subsequent live edit. Preserve it and resume cleanup only; never reapply
     // the old protection archive over newer user work.
-    if (journal.restoreCompleted === true || journal.rollbackCompleted === true) return 'restored-edited';
+    if (journal.restoreCompleted === true || journal.rollbackCompleted === true ||
+        journal.restoreNotApplied === true) return 'restored-edited';
     return 'not-restored';
   }
 
@@ -397,7 +398,11 @@
             ![1, 2].includes(journal.dataFingerprintVersion)) ||
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
-          (journal.restoreCompleted === true && journal.rollbackCompleted === true) ||
+          (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          (journal.restoreCompleted === true && (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
+          (journal.rollbackCompleted === true && journal.restoreNotApplied === true) ||
+          (journal.phase === 'rollback-required' &&
+            (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
           !Array.isArray(journal.stageOwnership)) {
         return { state: 'invalid', journal: null };
       }
@@ -429,7 +434,8 @@
           ...journal,
           phase: 'applying',
           restoreCompleted: journal.phase === 'completed',
-          rollbackCompleted: journal.phase === 'rolled-back'
+          rollbackCompleted: journal.phase === 'rolled-back' && journal.restoreNotApplied !== true,
+          restoreNotApplied: journal.phase === 'rolled-back' && journal.restoreNotApplied === true
         };
       } else {
         try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
@@ -1262,11 +1268,14 @@
     const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
       .filter(item => item && remainingSet.has(item.name));
     const rollbackCompleted = journal.rollbackCompleted === true;
+    const restoreNotApplied = journal.restoreNotApplied === true;
+    const dataPhaseFinalized = rollbackCompleted || restoreNotApplied;
     const next = {
       ...journal,
       phase: 'applying',
-      restoreCompleted: rollbackCompleted ? false : true,
+      restoreCompleted: dataPhaseFinalized ? false : true,
       rollbackCompleted,
+      restoreNotApplied,
       stageDatabaseNames: remaining,
       stageOwnership: nextOwnership,
       cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
@@ -1274,8 +1283,9 @@
     };
     const result = {
       ...base,
-      restored: !rollbackCompleted,
+      restored: !dataPhaseFinalized,
       rolledBack: rollbackCompleted,
+      restoreNotApplied,
       operationId: journal.operationId,
       cleanupWarnings: warnings,
       journalWarning: null
@@ -1291,7 +1301,7 @@
     if (remaining.length) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
     }
-    const terminalWarning = writeJournalTerminal(storage, next, rollbackCompleted ? 'rolled-back' : 'completed');
+    const terminalWarning = writeJournalTerminal(storage, next, dataPhaseFinalized ? 'rolled-back' : 'completed');
     if (terminalWarning) {
       const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
       try { writeOwnedJournal(storage, pending); }
@@ -1330,9 +1340,11 @@
       fail('实时数据不处于“已恢复、仅待清理”阶段，未执行清理；请勿重复恢复。');
     }
     const rollbackCompleted = journal.rollbackCompleted === true;
+    const restoreNotApplied = journal.restoreNotApplied === true;
     return finishRestoredFlow(storage, journal, {
-      restored: !rollbackCompleted,
+      restored: !rollbackCompleted && !restoreNotApplied,
       rolledBack: rollbackCompleted,
+      restoreNotApplied,
       cleanupOnly: true
     });
   }
@@ -1505,6 +1517,7 @@
     let plan = null;
     let journal = null;
     const operationId = crypto.randomUUID();
+    let journalWriteAttempted = false;
     let journalWritten = false;
     let liveChanged = false;
     let databaseWritten = false;
@@ -1561,6 +1574,7 @@
         dataFingerprint: await dataFingerprint(expectedData, 2),
         startedAt: new Date().toISOString()
       };
+      journalWriteAttempted = true;
       writePendingJournal(storage, journal);
       journalWritten = true;
       if (guard) guard.assert();
