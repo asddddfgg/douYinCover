@@ -1300,7 +1300,7 @@ test('history refresh failure after restore failure preserves original error, jo
     assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
     assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
     assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
+    assert.match(failed.status, /当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏/);
     assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
     assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
     const protections = failed.metas.filter(item => item.isProtection);
@@ -1309,13 +1309,13 @@ test('history refresh failure after restore failure preserves original error, jo
     assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS);
     assert.equal(failed.removeCalls.length, 0);
 
-    // History list is stale because the automatic refresh failed; the pending banner is already shown.
+    // Old history rows are hidden after refresh failure; the pending journal banner remains actionable only after a fresh scan.
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 0);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
     assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
-    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
-    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true]);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 0, '历史刷新失败后不得保留旧恢复按钮');
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 0, '历史刷新失败后不得保留可操作的旧历史行');
 
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
@@ -2315,5 +2315,62 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.equal(final.keepSame, true);
     assert.equal(final.deleteButtons, 1);
     assert.deepEqual(final.fileLines, [q.originalName]);
+  });
+});
+
+test('BD-RISK-180 clears stale history and disables backup actions after permission or refresh failure, then recovers', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '历史记录暂时无法读取');
+    const denied = await page.evaluate(() => ({
+      historyRows: document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] [data-file-name]').length,
+      historyText: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [data-history-list]')?.textContent || '',
+      backupDisabled: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button'))
+        .filter(button => /^立即备份/.test(button.textContent)).every(button => button.disabled),
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      removeCalls: window.__dir._removeCalls.slice()
+    }));
+    assert.equal(denied.historyRows, 0, 'stale history rows must be removed after permission is revoked');
+    assert.match(denied.status, /旧记录已隐藏/);
+    assert.match(denied.status, /备份、验证、恢复和删除已暂停/);
+    assert.equal(denied.backupDisabled, true);
+    assert.deepEqual(denied.removeCalls, []);
+    assert.equal(await panel.getByRole('button', { name: '验证', exact: true }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 0);
+
+    await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await panel.getByText('目标样式包版本').waitFor();
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '验证', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 1);
+
+    await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '历史记录暂时无法读取');
+    const scanFailed = await page.evaluate(() => ({
+      historyRows: document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] [data-file-name]').length,
+      historyText: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [data-history-list]')?.textContent || '',
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent
+    }));
+    assert.equal(scanFailed.historyRows, 0, 'a failed directory scan must not leave the previous history actionable');
+    assert.match(scanFailed.status, /旧记录已隐藏/);
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await panel.getByText('目标样式包版本').waitFor();
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    const final = await page.evaluate(() => ({
+      files: Array.from(window.__dir._files.keys()).sort(),
+      removeCalls: window.__dir._removeCalls.slice()
+    }));
+    assert.equal(final.files.some(name => name.endsWith('.dycbak')), true);
+    assert.deepEqual(final.removeCalls, []);
   });
 });

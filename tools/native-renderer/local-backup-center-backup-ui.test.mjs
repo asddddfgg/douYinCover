@@ -538,12 +538,14 @@ test('UI-04: backup saved but history refresh failed still reports the backup as
     // Make the post-backup history scan fail once; the archive itself was already written.
     await page.evaluate(() => { window.__failNextEntries = true; });
     await panel.getByRole('button', { name: '立即备份特效', exact: true }).click();
-    const status = await waitForStatus(page, '历史列表刷新失败');
+    const status = await waitForStatus(page, '当前备份文件夹的历史记录暂时无法读取');
     assert.match(status, /^特效备份成功。/);
-    assert.match(status, /备份已保存，但历史列表刷新失败：synthetic directory scan failure。请点击“刷新历史记录”查看。/);
+    assert.match(status, /当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏，备份、验证、恢复和删除已暂停/);
     assert.equal(/特效备份失败|本次备份没有完成/.test(status), false, '备份已写入时不得误报为失败');
     assert.equal((await dirFiles(page)).length, 2, '备份文件与索引必须已经写入');
     assert.equal(await panel.locator('textarea').inputValue(), '', '备份成功时说明已随备份保存');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), true, '历史刷新失败后备份入口必须暂停');
+    assert.equal(await panel.locator('div[data-file-name]').count(), 0, '旧历史行不得保留');
 
     // Manual refresh picks up the saved backup.
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
