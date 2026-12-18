@@ -1937,8 +1937,8 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
     await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
     await pageA.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
-    }, undefined, { timeout: 30000 });
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
+    });
     const afterA = await qa06ReadPanelState(pageA);
     if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
       assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
@@ -1946,13 +1946,13 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
       await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
       await pageB.waitForFunction(() => {
         const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
       });
       const afterB = await qa06ReadPanelState(pageB);
-      assert.match(afterB.status, /^删除备份未完成：/);
+      assert.match(afterB.status, /^删除备份已停止：所选记录与当前文件不一致。/);
       assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
     } else {
-      assert.match(afterA.status, /^删除备份未完成：备份索引与当前选中记录不一致/);
+      assert.match(afterA.status, /^删除备份已停止：所选记录与当前文件不一致。/);
       assert.deepEqual(disk.removed.slice(), []);
       assert.equal(disk.files.has(orphanName), true);
       await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
@@ -2030,7 +2030,7 @@ test('QA-06 refreshing while another tab is still writing the sidecar keeps one 
     await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
     await pageB.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
     });
     const afterB = await qa06ReadPanelState(pageB);
     assert.match(afterB.status, /^删除备份未完成：/);
@@ -2143,7 +2143,7 @@ test('QA-06 simultaneous deletion of the same orphan by two tabs removes it once
     for (const page of [pageA, pageB]) {
       await page.waitForFunction(() => {
         const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
       });
     }
     const stateA = await qa06ReadPanelState(pageA);
