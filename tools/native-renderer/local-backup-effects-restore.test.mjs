@@ -1064,7 +1064,7 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
         const protection = await h.makeProtection(localStorage);
         const originalSettings = h.readSettings(localStorage);
         const keys = h.KEYS();
-        const rollbackKey = keys[1];
+        const rollbackKey = keys[0];
         let settingWrites = 0;
         let settingFaulted = false;
         let readbackArmed = false;
@@ -2394,24 +2394,30 @@ test('R8: a concurrent localStorage edit to a restored key is preserved when rol
       const secondKey = initialSettings[1] && initialSettings[1].key;
       if (!firstKey || !secondKey) throw new Error('test requires at least two effect settings');
       let injected = false;
+      const applySettingMutation = (key, apply) => {
+        if (key === h.JOURNAL_KEY) {
+          apply();
+          return;
+        }
+        if (key === firstKey) {
+          apply();
+          // Simulate another tab editing the just-restored key before a later
+          // settings mutation fails and causes rollback to begin. The first
+          // restored value may be represented by either setItem or removeItem.
+          localStorage.setItem(key, '__external_concurrent_edit__');
+          injected = true;
+          return;
+        }
+        if (key === secondKey) throw new Error('synthetic later settings write failure');
+        apply();
+      };
       const storage = {
         getItem(key) { return localStorage.getItem(key); },
-        removeItem(key) { return localStorage.removeItem(key); },
+        removeItem(key) {
+          applySettingMutation(key, () => localStorage.removeItem(key));
+        },
         setItem(key, value) {
-          if (key === h.JOURNAL_KEY) {
-            localStorage.setItem(key, value);
-            return;
-          }
-          if (key === firstKey) {
-            localStorage.setItem(key, value);
-            // Simulate another tab editing the just-restored key before a later
-            // settings write fails and causes rollback to begin.
-            localStorage.setItem(key, '__external_concurrent_edit__');
-            injected = true;
-            return;
-          }
-          if (key === secondKey) throw new Error('synthetic later settings write failure');
-          localStorage.setItem(key, value);
+          applySettingMutation(key, () => localStorage.setItem(key, value));
         }
       };
       let message = '';
