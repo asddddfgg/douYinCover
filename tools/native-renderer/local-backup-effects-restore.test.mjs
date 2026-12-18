@@ -2616,7 +2616,7 @@ test('R10: effects, backdrop, and style-pack restores share one cross-tab lock',
     });
     assert.equal(attempts.length, 3);
     for (const attempt of attempts) {
-      assert.match(attempt.message, /另一个窗口正在执行备份恢复或续清理/);
+      assert.match(attempt.message, /另一个窗口正在执行(?:特效|备份)恢复或续清理/);
       assert.equal(attempt.protectionCalled, false, attempt.category + ' must stop before protection export or staging');
     }
 
