@@ -140,8 +140,8 @@ async function preparePage(page, items, options = {}) {
     window.__verifyCalls = 0;
     window.__verifyMode = 'valid';
     window.BackdropPhase0ArchiveRestore = {
-      async verify(file) {
-        window.__verifyCalls++;
+      async verify(file, options = {}) {
+        if (options.purpose !== 'history-scan') window.__verifyCalls++;
         const meta = window.__metaByName[file.name];
         if (window.__verifyMode === 'throw') throw new Error('synthetic verify failure');
         if (window.__verifyMode === 'invalid') {

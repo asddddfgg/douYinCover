@@ -105,6 +105,21 @@ async function openFixture(page, items, options = {}) {
     }
     window.__fileWrites = [];
     window.__syntheticDirectory = new FakeDirectoryHandle();
+    window.BackdropPhase0ArchiveRestore = {
+      async verify(file) {
+        const sidecarHandle = await window.__syntheticDirectory.getFileHandle(file.name + '.meta.json');
+        const meta = JSON.parse(await (await sidecarHandle.getFile()).text());
+        return {
+          valid: true,
+          headerIntegrity: 'sha256',
+          header: { categoryBackup: {
+            category: meta.category, backupId: meta.backupId, description: meta.description,
+            isProtection: Boolean(meta.isProtection)
+          } },
+          recordCount: meta.recordCount, chunkCount: meta.chunkCount || 1
+        };
+      }
+    };
     window.showDirectoryPicker = async () => window.__syntheticDirectory;
     window.__confirmMessages = [];
     window.__confirmDecision = false;
@@ -241,7 +256,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.equal(normalText.includes('文件：' + normal.fileName), true, '实际归档文件名必须保留');
     assert.match(normalText, /来源：未记录/);
     assert.match(normalText, /类型：普通备份/);
-    assert.match(normalText, /校验状态：已通过验证，恢复时仍会再次完整校验/);
+    assert.match(normalText, /备份时校验：已通过/);
     assert.match(normalText, /记录数量：12条/);
     assert.match(normalText, /文件大小：2\.00 MB/);
     assert.match(normalText, /校验时间：/);
@@ -265,7 +280,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.match(unverifiedText, /来源：未记录/);
     assert.equal(/自动找回|疑似/.test(unverifiedText), false, '不得根据文件名推测来源');
     assert.match(unverifiedText, /类型：普通备份/);
-    assert.match(unverifiedText, /校验状态：备份文件缺失或为空/);
+    assert.match(unverifiedText, /当前文件：备份文件缺失或为空/);
     assert.match(unverifiedText, /记录数量：0条/);
 
     // 8) Collapse again: information stays in the DOM and no writes happened while toggling.

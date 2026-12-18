@@ -6,6 +6,47 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
+async function installFakeArchiveVerifier(page) {
+  await page.evaluate(() => {
+    window.BackdropPhase0ArchiveRestore = {
+      async verify(file) {
+        const directories = [
+          window.__syntheticDirectory,
+          window.__deleteDirectory,
+          window.__backupDirectory,
+          window.__fakeDirectory
+        ].filter(Boolean);
+        for (const directory of directories) {
+          try {
+            let sidecarHandle = null;
+            try { sidecarHandle = await directory.getFileHandle(file.name + '.meta.json'); } catch (_) {}
+            if (!sidecarHandle && directory.sidecarHandle && directory.sidecarHandle.name === file.name + '.meta.json') {
+              sidecarHandle = directory.sidecarHandle;
+            }
+            if (!sidecarHandle && directory.handles instanceof Map) sidecarHandle = directory.handles.get(file.name + '.meta.json');
+            if (!sidecarHandle) continue;
+            const sidecar = await sidecarHandle.getFile();
+            const meta = JSON.parse(await sidecar.text());
+            return {
+              valid: true,
+              headerIntegrity: 'sha256',
+              header: { categoryBackup: {
+                category: meta.category,
+                backupId: meta.backupId,
+                description: meta.description,
+                isProtection: Boolean(meta.isProtection)
+              } },
+              recordCount: meta.recordCount || 1,
+              chunkCount: 1
+            };
+          } catch (_) {}
+        }
+        return { valid: false, headerIntegrity: 'invalid', header: null, recordCount: 0, chunkCount: 0 };
+      }
+    };
+  });
+}
+
 test('local backup center UI is manual-only and does not create a category backup on open', { timeout: 30000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-ui-'));
   const html = path.join(root, 'fixture.html');
@@ -16,6 +57,7 @@ test('local backup center UI is manual-only and does not create a category backu
     page.setDefaultTimeout(5000);
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => { window.showDirectoryPicker = undefined; });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).waitFor();
     await page.getByRole('button', { name: '本地备份中心' }).click();
@@ -101,6 +143,7 @@ test('style-pack restore confirmation explains dependency closure and cancel per
         async restoreStylePacksFrom() { window.__stylePackRestoreCalls++; }
       };
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -197,7 +240,8 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
           return handle;
         }
       }
-      window.showDirectoryPicker = async () => new FakeDirectoryHandle();
+      window.__syntheticDirectory = new FakeDirectoryHandle();
+      window.showDirectoryPicker = async () => window.__syntheticDirectory;
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1, category: 'style_packs', operationId: 'synthetic-pending-operation',
         phase: 'applying', protectionBackupId: protection.backupId,
@@ -295,6 +339,7 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
       window.__confirmMessage = '';
       window.confirm = message => { window.__confirmMessage = message; return false; };
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -367,6 +412,7 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
       window.__confirmMessage = '';
       window.confirm = message => { window.__confirmMessage = message; return false; };
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -453,6 +499,7 @@ test('backup deletion confirmations use real newlines across all categories and 
       window.__confirmMessages = [];
       window.confirm = message => { window.__confirmMessages.push(message); return false; };
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -578,6 +625,7 @@ test('backup deletion failure status uses a real newline and leaves files and li
       localStorage.setItem('qa04_live_sentinel', 'UNCHANGED');
     });
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-delete.js') });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -658,6 +706,7 @@ test('empty orphan archive is reported as an incomplete archive, not an unreadab
       window.__emptyArchiveOrphanName = orphanName;
       window.showDirectoryPicker = async () => window.__emptyArchiveDirectory;
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
@@ -733,6 +782,7 @@ test('corrupted sidecar and orphan archives are counted and reported separately'
       window.__mixedWarningDirectory = new FakeDirectoryHandle();
       window.showDirectoryPicker = async () => window.__mixedWarningDirectory;
     });
+    await installFakeArchiveVerifier(page);
     await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
