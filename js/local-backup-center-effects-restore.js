@@ -60,8 +60,65 @@
     return 'sha256:' + Array.from(digestBytes, byte => byte.toString(16).padStart(2, '0')).join('');
   }
 
-  async function dataFingerprint(data) {
-    return fingerprint({ rows: normalizeRows(data.rows || []), settings: data.settings || [] });
+  async function dataFingerprint(data, version = 2) {
+    const rows = normalizeRows(data.rows || []);
+    const settings = data.settings || [];
+    // R1/R2 journals did not include database presence/schema. Preserve their exact
+    // payload shape for recovery compatibility; new journals use the full snapshot.
+    if (version === 1) return fingerprint({ rows, settings });
+    if (version !== 2) fail('恢复操作记录的数据指纹版本未知，已停止。');
+
+    const databasePresent = data.databasePresent === true;
+    let schema = null;
+    if (databasePresent) {
+      const actual = data.schema;
+      if (!actual || actual.databaseName !== DB_NAME ||
+          actual.databaseVersion !== 1 || actual.storeName !== STORE_NAME ||
+          stable(actual.keyPath) !== stable('id') || actual.autoIncrement !== false ||
+          !Array.isArray(actual.indexes) || actual.indexes.length !== 0 ||
+          actual.count !== rows.length) {
+        fail('实时特效数据库存在状态或结构无法确认，数据指纹计算已停止。');
+      }
+      schema = {
+        databaseName: actual.databaseName,
+        databaseVersion: actual.databaseVersion,
+        storeName: actual.storeName,
+        keyPath: actual.keyPath,
+        autoIncrement: actual.autoIncrement,
+        indexes: [],
+        count: actual.count
+      };
+    } else if (data.schema !== null && data.schema !== undefined) {
+      fail('特效数据库不存在但快照仍包含数据库结构，数据指纹计算已停止。');
+    }
+    return fingerprint({ databasePresent, schema, rows, settings });
+  }
+
+  function expectedRestoredSnapshot(current, targetData, plan) {
+    const databasePresent = current.databasePresent || targetData.effects.length > 0;
+    let schema = null;
+    if (databasePresent) {
+      if (current.databasePresent) {
+        if (!current.schema) fail('恢复前特效数据库结构缺失，无法建立预期快照。');
+        schema = { ...current.schema, count: plan.mergedRows.length };
+      } else {
+        schema = {
+          databaseName: DB_NAME,
+          databaseVersion: 1,
+          storeName: STORE_NAME,
+          keyPath: 'id',
+          autoIncrement: false,
+          indexes: [],
+          count: plan.mergedRows.length
+        };
+      }
+    }
+    return {
+      databasePresent,
+      schema,
+      rows: normalizeRows(plan.mergedRows),
+      settings: plan.nextSettings
+    };
   }
 
   function normalizeStageValues(entry, values) {
@@ -96,10 +153,122 @@
     return normalizeStageValues(entry, rows.map(item => item.value));
   }
 
-  // Ownership is proven by reading the actual staged database content and binding it
-  // to this operationId. Enrollment and verification share readOwnedStageRows(), so a
-  // journal that mixes in another operation's database name cannot produce a matching
-  // fingerprint and is refused at cleanup time (F3/F4).
+  const OWNERSHIP_STORE = '__local_backup_center_stage_ownership_v1__';
+  const OWNERSHIP_KEY = 'ownership';
+
+  function openExistingStageDatabase(name, version, onUpgrade) {
+    return new Promise((resolve, reject) => {
+      const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+      let settled = false;
+      const rejectOnce = error => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
+      request.onupgradeneeded = event => {
+        // indexedDB.open(name) creates a database when it is absent. Abort that
+        // implicit creation so a concurrent deletion cannot become an empty orphan.
+        if (event.oldVersion === 0) {
+          const error = new Error('隔离库已不存在，拒绝重新创建：' + name);
+          error.code = 'STAGE_DATABASE_MISSING';
+          try { request.transaction.abort(); } catch (_) {}
+          rejectOnce(error);
+          return;
+        }
+        if (typeof onUpgrade === 'function') {
+          try { onUpgrade(request.result, event); }
+          catch (error) {
+            try { request.transaction.abort(); } catch (_) {}
+            rejectOnce(error);
+          }
+        }
+      };
+      request.onsuccess = () => {
+        if (settled) {
+          try { request.result.close(); } catch (_) {}
+          return;
+        }
+        settled = true;
+        resolve(request.result);
+      };
+      request.onerror = () => rejectOnce(request.error || new Error('打开现有隔离库失败：' + name));
+      request.onblocked = () => rejectOnce(new Error('隔离库被其他页面阻塞，无法打开：' + name));
+    });
+  }
+
+  async function stageDatabaseExists(name) {
+    try {
+      const db = await openExistingStageDatabase(name);
+      try { db.close(); } catch (_) {}
+      return true;
+    } catch (error) {
+      if (error && error.code === 'STAGE_DATABASE_MISSING') return false;
+      throw error;
+    }
+  }
+
+  function readStageOwnershipMarker(name) {
+    return new Promise((resolve, reject) => {
+      openExistingStageDatabase(name).then(db => {
+        if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
+          db.close();
+          resolve(null);
+          return;
+        }
+        const tx = db.transaction(OWNERSHIP_STORE, 'readonly');
+        const get = tx.objectStore(OWNERSHIP_STORE).get(OWNERSHIP_KEY);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error || new Error('读取隔离库内部归属标记失败：' + name));
+        tx.oncomplete = () => db.close();
+        tx.onerror = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务失败：' + name)); };
+        tx.onabort = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务中止：' + name)); };
+      }).catch(reject);
+    });
+  }
+
+  async function writeStageOwnershipMarker(entry, marker) {
+    const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
+    const db = await openExistingStageDatabase(entry.name, schema.databaseVersion + 1, opened => {
+      if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
+        opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
+      }
+    });
+    try {
+      if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
+        fail('隔离库内部归属标记仓库未创建：' + entry.name);
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(OWNERSHIP_STORE, 'readwrite');
+        tx.objectStore(OWNERSHIP_STORE).put({ key: OWNERSHIP_KEY, ...marker });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('写入隔离库内部归属标记失败：' + entry.name));
+        tx.onabort = () => reject(tx.error || new Error('写入隔离库内部归属标记事务中止：' + entry.name));
+      });
+    } finally {
+      db.close();
+    }
+    const actual = await readStageOwnershipMarker(entry.name);
+    if (!actual || stable(actual) !== stable({ key: OWNERSHIP_KEY, ...marker })) {
+      fail('隔离库内部归属标记写入后回读不一致：' + entry.name);
+    }
+  }
+
+  function assertStageOwnershipMarker(marker, entry, operationId, contentFingerprint) {
+    if (!marker || marker.key !== OWNERSHIP_KEY ||
+        marker.format !== 'local-backup-center-stage-ownership:v1' ||
+        marker.databaseName !== entry.name ||
+        marker.sourceName !== entry.sourceName ||
+        marker.storeName !== entry.storeName ||
+        marker.operationId !== operationId ||
+        marker.contentFingerprint !== contentFingerprint) {
+      fail('隔离库内部归属标记与当前恢复操作不一致，拒绝删除：' + entry.name);
+    }
+  }
+
+  // The journal is not the sole source of attribution: each staged database carries
+  // a separately stored ownership marker written before live data changes. This detects
+  // journal-only name/ownership substitution. It is not a defense against arbitrary
+  // same-origin script, which can rewrite both the journal and IndexedDB marker.
   async function assignOwnershipFingerprints(entries, operationId) {
     if (typeof operationId !== 'string' || !UUID_RE.test(operationId)) {
       fail('隔离库归属登记缺少有效 operationId，已停止。');
@@ -108,14 +277,31 @@
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
         fail('隔离库归属登记条目无效，已停止。');
       }
-      if (entry.fingerprint) continue;
       if (!BackdropPhase0Quarantine.isManagedName(entry.name) ||
           ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
           entry.storeName !== storeNameForSource(entry.sourceName)) {
         fail('隔离库归属登记来源无效，已停止：' + String(entry.name));
       }
       const rows = await readOwnedStageRows(entry);
-      entry.fingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+      const contentFingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+      if (entry.fingerprint && entry.fingerprint !== contentFingerprint) {
+        fail('隔离库内容与 journal 归属指纹不一致，拒绝登记：' + entry.name);
+      }
+      const marker = {
+        format: 'local-backup-center-stage-ownership:v1',
+        databaseName: entry.name,
+        sourceName: entry.sourceName,
+        storeName: entry.storeName,
+        operationId,
+        contentFingerprint
+      };
+      const existingMarker = await readStageOwnershipMarker(entry.name);
+      if (existingMarker) {
+        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
+      } else {
+        await writeStageOwnershipMarker(entry, marker);
+      }
+      entry.fingerprint = contentFingerprint;
     }
     return entries;
   }
@@ -127,6 +313,8 @@
         typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
       fail('隔离库归属信息无效，已停止清理：' + String(entry && entry.name));
     }
+    const marker = await readStageOwnershipMarker(entry.name);
+    assertStageOwnershipMarker(marker, entry, operationId, entry.fingerprint);
     const rows = await readOwnedStageRows(entry);
     const actual = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
     if (actual !== entry.fingerprint) {
@@ -139,9 +327,15 @@
       fail('恢复操作记录缺少数据阶段校验信息，已停止。');
     }
     const current = await readCurrentEffects(storage);
-    const actual = await dataFingerprint(current);
+    const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
+    const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
     if (journal.phase === 'rollback-required') return 'rollback-required';
+    // Once the completed data snapshot was durably recorded, a later mismatch is
+    // a subsequent live edit. Preserve it and resume cleanup only; never reapply
+    // the old protection archive over newer user work.
+    if (journal.restoreCompleted === true || journal.rollbackCompleted === true ||
+        journal.restoreNotApplied === true) return 'restored-edited';
     return 'not-restored';
   }
 
@@ -199,6 +393,15 @@
           typeof journal.protectionDescription !== 'string' || !journal.protectionDescription ||
           typeof journal.startedAt !== 'string' || !journal.startedAt ||
           typeof journal.dataFingerprint !== 'string' || !FINGERPRINT_RE.test(journal.dataFingerprint) ||
+          (journal.dataFingerprintVersion !== undefined &&
+            ![1, 2].includes(journal.dataFingerprintVersion)) ||
+          (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
+          (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
+          (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          (journal.restoreCompleted === true && (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
+          (journal.rollbackCompleted === true && journal.restoreNotApplied === true) ||
+          (journal.phase === 'rollback-required' &&
+            (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
           !Array.isArray(journal.stageOwnership)) {
         return { state: 'invalid', journal: null };
       }
@@ -222,8 +425,21 @@
       }
     }
     if (TERMINAL_PHASES.includes(journal.phase)) {
-      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
-      return { state: 'none', journal: null };
+      if (journal.category === 'effects' && journal.stageDatabaseNames.length) {
+        // Legacy R1-R4 rollback code could persist a terminal record before
+        // stage cleanup. Do not discard the only ownership list; normalize it
+        // into a resumable cleanup state instead.
+        journal = {
+          ...journal,
+          phase: 'applying',
+          restoreCompleted: journal.phase === 'completed',
+          rollbackCompleted: journal.phase === 'rolled-back' && journal.restoreNotApplied !== true,
+          restoreNotApplied: journal.phase === 'rolled-back' && journal.restoreNotApplied === true
+        };
+      } else {
+        try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+        return { state: 'none', journal: null };
+      }
     }
     if (journal.category !== 'effects') return { state: 'other', journal };
     return { state: 'effects', journal };
@@ -321,9 +537,17 @@
     list.push(value);
   }
 
-  async function cleanupStageNames(entries, options = {}) {
-    const verifyFingerprint = options.verifyFingerprint !== false;
-    const operationId = options.operationId;
+  async function retainPresentStageEntries(entries, availableNames) {
+    const available = Array.isArray(availableNames) ? availableNames : await BackdropPhase0Quarantine.list();
+    const present = [];
+    for (const entry of (Array.isArray(entries) ? entries : [])) {
+      if (!entry || typeof entry.name !== 'string') continue;
+      if (available.includes(entry.name) || await stageDatabaseExists(entry.name)) present.push(entry);
+    }
+    return present;
+  }
+
+  async function cleanupStageNames(entries, operationId) {
     const deleted = [];
     const failures = [];
     const seen = new Set();
@@ -349,19 +573,25 @@
         failures.push({ name, message: '隔离库归属信息无效，未删除。' });
         continue;
       }
-      if (!available.includes(name)) {
-        // Verified absence from a successful enumeration is idempotent success.
+      let exists = available.includes(name);
+      if (!exists) {
+        // Do not trust a possibly incomplete enumeration as proof of absence.
+        exists = await stageDatabaseExists(name);
+      }
+      if (!exists) {
         deleted.push(name);
         continue;
       }
       try {
-        if (verifyFingerprint) await verifyOwnedStage(entry, operationId);
+        await verifyOwnedStage(entry, operationId);
         await BackdropPhase0Quarantine.deleteOne(name, name);
-        // Re-enumerate after every deletion; a successful deleteDatabase call alone is not proof.
+        // Re-enumerate and independently probe after every deletion.
         let remaining;
         try { remaining = await BackdropPhase0Quarantine.list(); }
         catch (error) { throw new Error('删除后重新枚举失败：' + messageOf(error)); }
-        if (remaining.includes(name)) throw new Error('删除后重新枚举仍能发现该隔离库。');
+        if (remaining.includes(name) || await stageDatabaseExists(name)) {
+          throw new Error('删除后仍能发现该隔离库。');
+        }
         deleted.push(name);
       } catch (error) {
         failures.push({ name, message: messageOf(error) });
@@ -369,10 +599,11 @@
     }
     try {
       const remaining = await BackdropPhase0Quarantine.list();
-      for (const name of remaining) {
-        if (!seen.has(name)) continue;
-        if (!failures.some(item => item.name === name)) {
-          failures.push({ name, message: '最终枚举仍能发现该隔离库。' });
+      for (const entry of items) {
+        const name = entry && entry.name;
+        if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
+        if (remaining.includes(name) || await stageDatabaseExists(name)) {
+          failures.push({ name, message: '最终检查仍能发现该隔离库。' });
         }
       }
     } catch (error) {
@@ -1025,10 +1256,7 @@
   }
 
   async function finishRestoredFlow(storage, journal, base) {
-    const cleanup = await cleanupStageNames(journal.stageOwnership, {
-      operationId: journal.operationId,
-      verifyFingerprint: true
-    });
+    const cleanup = await cleanupStageNames(journal.stageOwnership, journal.operationId);
     const remaining = cleanup.failures.map(item => item.name);
     const warnings = cleanupWarningText(cleanup.failures);
     // F3: stageDatabaseNames and stageOwnership must stay in lockstep. Filtering only
@@ -1038,9 +1266,15 @@
     const remainingSet = new Set(remaining);
     const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
       .filter(item => item && remainingSet.has(item.name));
+    const rollbackCompleted = journal.rollbackCompleted === true;
+    const restoreNotApplied = journal.restoreNotApplied === true;
+    const dataPhaseFinalized = rollbackCompleted || restoreNotApplied;
     const next = {
       ...journal,
-      restoreCompleted: true,
+      phase: 'applying',
+      restoreCompleted: dataPhaseFinalized ? false : true,
+      rollbackCompleted,
+      restoreNotApplied,
       stageDatabaseNames: remaining,
       stageOwnership: nextOwnership,
       cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
@@ -1048,7 +1282,9 @@
     };
     const result = {
       ...base,
-      restored: true,
+      restored: !dataPhaseFinalized,
+      rolledBack: rollbackCompleted,
+      restoreNotApplied,
       operationId: journal.operationId,
       cleanupWarnings: warnings,
       journalWarning: null
@@ -1064,7 +1300,7 @@
     if (remaining.length) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
     }
-    const terminalWarning = writeJournalTerminal(storage, next, 'completed');
+    const terminalWarning = writeJournalTerminal(storage, next, dataPhaseFinalized ? 'rolled-back' : 'completed');
     if (terminalWarning) {
       const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
       try { writeOwnedJournal(storage, pending); }
@@ -1093,16 +1329,21 @@
     if (journal.operationId !== options.expectedOperationId) {
       fail('恢复操作记录已被其他操作更新，未执行清理。');
     }
-    // F2: data stage is derived from the live-data fingerprint, not from a flag
-    // that may have failed to persist during a previous cleanup attempt.
+    // F2/R4: prefer an exact live snapshot match. If restoreCompleted was
+    // durably persisted, a later mismatch is treated as a subsequent user edit:
+    // cleanup only, never reapply the older protection snapshot.
     let dataStage;
     try { dataStage = await resolveDataStage(journal, storage); }
     catch (error) { fail('无法确认实时数据阶段，已停止清理：' + messageOf(error)); }
-    if (dataStage !== 'restored') {
+    if (!['restored', 'restored-edited'].includes(dataStage)) {
       fail('实时数据不处于“已恢复、仅待清理”阶段，未执行清理；请勿重复恢复。');
     }
+    const rollbackCompleted = journal.rollbackCompleted === true;
+    const restoreNotApplied = journal.restoreNotApplied === true;
     return finishRestoredFlow(storage, journal, {
-      restored: true,
+      restored: !rollbackCompleted && !restoreNotApplied,
+      rolledBack: rollbackCompleted,
+      restoreNotApplied,
       cleanupOnly: true
     });
   }
@@ -1115,6 +1356,9 @@
       ? pendingJournal.stageOwnership.map(item => ({ ...item })) : [];
     let recoveryJournal = null;
     try {
+      const presentOwnership = await retainPresentStageEntries(ownership);
+      ownership.splice(0, ownership.length, ...presentOwnership);
+      tracked.splice(0, tracked.length, ...presentOwnership.map(item => item.name));
       const recoveryStage = await restoreStage(file, {
         backupId: pendingJournal.protectionBackupId,
         description: pendingJournal.protectionDescription,
@@ -1130,6 +1374,9 @@
       await assignOwnershipFingerprints(ownership, pendingJournal.operationId);
       recoveryJournal = {
         ...pendingJournal,
+        // A successful protection recovery starts a new apply phase. Do not
+        // carry the prior rollback-required phase into its completed cleanup state.
+        phase: 'applying',
         stageDatabaseNames: stageNamesOf(recoveryStage, tracked),
         stageOwnership: ownership,
         recoveryAttemptedAt: new Date().toISOString()
@@ -1158,7 +1405,8 @@
       // never applies protection a second time.
       recoveryJournal = {
         ...recoveryJournal,
-        dataFingerprint: await dataFingerprint(readback)
+        dataFingerprintVersion: 2,
+        dataFingerprint: await dataFingerprint(readback, 2)
       };
       writeOwnedJournal(storage, recoveryJournal);
       return await finalizeCompletedRestore(storage, recoveryJournal, {
@@ -1242,7 +1490,7 @@
     if (isJournalRecovery) {
       // F2: never re-apply protection or target once live data matches the
       // fingerprint recorded before the first live write.
-      if (pendingDataStage === 'restored') {
+      if (pendingDataStage === 'restored' || pendingDataStage === 'restored-edited') {
         return finishPendingCleanup({ storage, expectedOperationId: pendingJournal.operationId });
       }
       return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
@@ -1267,6 +1515,8 @@
     let protectionData = null;
     let plan = null;
     let journal = null;
+    const operationId = crypto.randomUUID();
+    let journalWriteAttempted = false;
     let journalWritten = false;
     let liveChanged = false;
     let databaseWritten = false;
@@ -1304,13 +1554,8 @@
       if (conflict.state !== 'none') {
         fail('检测到其他恢复操作记录，已停止本次特效恢复。');
       }
-      const operationId = crypto.randomUUID();
-      const expectedData = {
-        rows: normalizeRows(plan.mergedRows),
-        settings: plan.nextSettings
-      };
-      const stageOwnership = await assignOwnershipFingerprints(
-        trackedStageOwnership.map(item => ({ ...item })), operationId);
+      const expectedData = expectedRestoredSnapshot(current, targetData, plan);
+      const stageOwnership = await assignOwnershipFingerprints(trackedStageOwnership, operationId);
       journal = {
         version: 1,
         fingerprintAlgorithm: 'sha256:v1',
@@ -1324,9 +1569,11 @@
         protectionDescription: protection.description,
         stageDatabaseNames: trackedStageNames.slice(),
         stageOwnership,
-        dataFingerprint: await dataFingerprint(expectedData),
+        dataFingerprintVersion: 2,
+        dataFingerprint: await dataFingerprint(expectedData, 2),
         startedAt: new Date().toISOString()
       };
+      journalWriteAttempted = true;
       writePendingJournal(storage, journal);
       journalWritten = true;
       if (guard) guard.assert();
@@ -1355,7 +1602,7 @@
       const readback = await readCurrentEffects(storage);
       if (stable(readback.rows) !== stable(plan.mergedRows) ||
           stable(readback.settings) !== stable(plan.nextSettings) ||
-          await dataFingerprint(readback) !== journal.dataFingerprint) {
+          await dataFingerprint(readback, journal.dataFingerprintVersion || 1) !== journal.dataFingerprint) {
         fail('特效恢复后的逐项回读与目标版本不一致。');
       }
 
@@ -1401,21 +1648,90 @@
       }
 
       let journalWarning = null;
-      if (journalWritten && journal) {
-        const terminalWarning = writeJournalTerminal(storage, journal, 'rolled-back');
-        // P3: only clear the journal after the terminal record is durably written.
-        journalWarning = terminalWarning || clearJournalOwned(storage, journal);
+      let cleanupWarnings = [];
+      if (journalWriteAttempted && !journalWritten) {
+        // A failed journal write/readback is an integrity signal. Do not retry
+        // through the same storage and then delete stages; retain the original
+        // journal/ownership evidence for an explicit later recovery attempt.
+        cleanupWarnings = trackedStageNames.map(name =>
+          name + '：初始恢复操作记录写入或读回未确认，隔离现场保留');
+        journalWarning = '初始恢复操作记录写入/读回校验失败，未执行隔离库清理。';
+      } else if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
+        try {
+          // A successful rollback is itself a durable data phase. Persist that
+          // state before deleting any stage, including failures before the first
+          // journal write. Missing stages are filtered only after a successful
+          // namespace enumeration; enumeration errors fail closed.
+          const availableStageNames = await BackdropPhase0Quarantine.list();
+          const presentOwnership = await retainPresentStageEntries(trackedStageOwnership, availableStageNames);
+          const unownedPresentNames = [];
+          for (const name of trackedStageNames) {
+            if (presentOwnership.some(item => item.name === name)) continue;
+            if (availableStageNames.includes(name) || await stageDatabaseExists(name)) {
+              unownedPresentNames.push(name);
+            }
+          }
+          if (unownedPresentNames.length) {
+            fail('发现尚未建立内部归属的隔离库，保留现场：' + unownedPresentNames.join('、'));
+          }
+          trackedStageOwnership.splice(0, trackedStageOwnership.length, ...presentOwnership);
+          trackedStageNames.splice(0, trackedStageNames.length, ...presentOwnership.map(item => item.name));
+          await assignOwnershipFingerprints(trackedStageOwnership, operationId);
+          if (!protectionData || !protection || !headerMeta) {
+            fail('恢复前保护数据或归档身份无法确认，保留全部隔离现场。');
+          }
+          if (liveChanged) {
+            await assertLiveMatchesStage(protectionData, storage, current.schema);
+          }
+          // If no live write began, preserve any external edit as-is. If a write
+          // began, the rollback must first prove an exact return to protection.
+          const rollbackSnapshot = await readCurrentEffects(storage);
+          const baseJournal = journal || {
+            version: 1,
+            category: 'effects',
+            operationId,
+            targetBackupId: headerMeta.backupId,
+            targetFileName: file.name,
+            protectionBackupId: protection.backupId,
+            protectionFileName: protection.fileName,
+            protectionDescription: protection.description,
+            startedAt: new Date().toISOString(),
+            fingerprintAlgorithm: 'sha256:v1'
+          };
+          const cleanupJournal = {
+            ...baseJournal,
+            phase: 'applying',
+            restoreCompleted: false,
+            rollbackCompleted: liveChanged,
+            restoreNotApplied: !liveChanged,
+            dataFingerprintVersion: 2,
+            dataFingerprint: await dataFingerprint(rollbackSnapshot, 2),
+            stageDatabaseNames: trackedStageOwnership.map(item => item.name),
+            stageOwnership: trackedStageOwnership.map(item => ({ ...item })),
+            rollbackCompletedAt: new Date().toISOString(),
+            lastError: reason
+          };
+          // Do not delete a single stage until this cleanup-only journal is durable.
+          writeOwnedJournal(storage, cleanupJournal);
+          const cleanupOutcome = await finishRestoredFlow(storage, cleanupJournal, {
+            restored: false,
+            rolledBack: liveChanged,
+            restoreNotApplied: !liveChanged,
+            cleanupOnly: true
+          });
+          cleanupWarnings = cleanupOutcome.cleanupWarnings || [];
+          journalWarning = cleanupOutcome.journalWarning || null;
+        } catch (cleanupError) {
+          cleanupWarnings = trackedStageOwnership.map(item =>
+            (item && item.name ? item.name + '：' : '') + '无法建立可续办的归属清理记录，未删除：' + messageOf(cleanupError));
+          journalWarning = messageOf(cleanupError);
+        }
       }
-      const cleanupResult = await cleanupStageNames(trackedStageOwnership, {
-        verifyFingerprint: false,
-        operationId: journal && journal.operationId
-      });
-      const cleanupWarnings = cleanupWarningText(cleanupResult.failures);
       refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
       throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
         '恢复前保护备份仍保留。原因：' + reason +
         (cleanupWarnings.length ? '；另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
-        (journalWarning ? '；恢复操作记录清理提示：' + journalWarning : ''));
+        (journalWarning ? '；恢复操作记录提示：' + journalWarning : ''));
     }
   }
 
