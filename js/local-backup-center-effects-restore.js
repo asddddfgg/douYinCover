@@ -1586,7 +1586,7 @@
       ifAvailable: true
     }, async lock => {
       if (!lock) {
-        fail('另一个窗口正在执行特效恢复或续清理，请等待完成后重试。');
+        fail('另一个窗口正在执行备份恢复或续清理，请等待完成后重试。');
       }
       return task();
     });
