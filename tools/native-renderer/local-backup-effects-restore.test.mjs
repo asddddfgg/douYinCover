@@ -2845,7 +2845,7 @@ test('R10: a second file-origin tab cannot start effects restore while the first
       }
       return { message, protectionCalled };
     });
-    assert.match(second.message, /另一个窗口正在执行特效恢复或续清理/);
+    assert.match(second.message, /另一个窗口正在执行备份恢复或续清理/);
     assert.equal(second.protectionCalled, false, 'a rejected second tab must stop before protection export or staging');
 
     await firstPage.evaluate(() => window.__r10.release());
