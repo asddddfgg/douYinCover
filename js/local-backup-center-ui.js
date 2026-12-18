@@ -330,12 +330,41 @@
       if (typeof journal.targetFileName !== 'string') return false;
       if (typeof journal.protectionDescription !== 'string' || !journal.protectionDescription) return false;
       if (typeof journal.startedAt !== 'string' || !journal.startedAt) return false;
+      // New effects journals pin SHA-256 v1. Legacy SHA-256 journals without a
+      // marker remain readable, but FNV and unknown algorithms must stay gated.
+      if (journal.fingerprintAlgorithm !== undefined && journal.fingerprintAlgorithm !== 'sha256:v1') return false;
+      if (journal.dataFingerprintVersion !== undefined && ![1, 2].includes(journal.dataFingerprintVersion)) return false;
+      if (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') return false;
+      if (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') return false;
+      if (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') return false;
+      if (journal.restoreCompleted === true && (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) return false;
+      if (journal.rollbackCompleted === true && journal.restoreNotApplied === true) return false;
+      if (journal.phase === 'rollback-required' &&
+          (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) return false;
+      if (typeof journal.dataFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(journal.dataFingerprint)) return false;
+      if (!Array.isArray(journal.stageOwnership)) return false;
+      const names = new Set(journal.stageDatabaseNames);
+      const owned = new Set();
+      for (const item of journal.stageOwnership) {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.name !== 'string' || !item.name ||
+            !['douyin_effects_db', '__local_backup_center_settings__'].includes(item.sourceName) ||
+            item.storeName !== (item.sourceName === 'douyin_effects_db' ? 'effects' : 'settings') ||
+            typeof item.fingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.fingerprint) ||
+            owned.has(item.name)) return false;
+        owned.add(item.name);
+      }
+      if (owned.size !== names.size || Array.from(owned).some(name => !names.has(name))) return false;
     }
     return true;
   }
 
   function isValidPendingJournalShape(journal) {
-    return hasValidJournalStructure(journal) && ['applying', 'rollback-required'].includes(journal.phase);
+    if (!hasValidJournalStructure(journal)) return false;
+    if (journal.category === 'effects' &&
+        ['completed', 'rolled-back'].includes(journal.phase) &&
+        journal.stageDatabaseNames.length > 0) return true;
+    return ['applying', 'rollback-required'].includes(journal.phase);
   }
 
   function refreshPendingJournal() {
@@ -359,13 +388,24 @@
       return;
     }
     if (hasValidJournalStructure(journal) && ['completed', 'rolled-back'].includes(journal.phase)) {
-      try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
-      state.pendingJournal = null;
-      pendingBanner.style.display = 'none';
-      pendingBanner.textContent = '';
-      setButtons();
-      renderHistory();
-      return;
+      if (journal.category !== 'effects' || journal.stageDatabaseNames.length === 0) {
+        try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
+        state.pendingJournal = null;
+        pendingBanner.style.display = 'none';
+        pendingBanner.textContent = '';
+        setButtons();
+        renderHistory();
+        return;
+      }
+      // A legacy terminal effects journal may still own undeleted stages.
+      // Keep it visible and resumable instead of silently discarding its names.
+      journal = {
+        ...journal,
+        phase: 'applying',
+        restoreCompleted: journal.phase === 'completed',
+        rollbackCompleted: journal.phase === 'rolled-back' && journal.restoreNotApplied !== true,
+        restoreNotApplied: journal.phase === 'rolled-back' && journal.restoreNotApplied === true
+      };
     }
     if (!isValidPendingJournalShape(journal)) {
       state.pendingJournal = { invalid: true };
@@ -378,10 +418,14 @@
     state.pendingJournal = journal;
     pendingBanner.style.display = 'block';
     const pendingLabel = journalCategoryLabel(journal.category);
-    pendingBanner.textContent = journal.restoreCompleted === true
-      ? '上次' + pendingLabel + '恢复的数据部分已完成，仅剩临时数据清理。请再次选择同一保护点继续清理；不会重复修改数据。\n保护备份：' + journal.protectionFileName
-      : '检测到上次' + pendingLabel + '恢复未正常结束。当前' + pendingLabel + '可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
-        journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。';
+    pendingBanner.textContent = journal.restoreNotApplied === true
+      ? '上次' + pendingLabel + '恢复在写入实时数据前已安全停止，未修改实时数据，仅剩临时隔离库清理。请再次选择同一保护点继续清理。\n保护备份：' + journal.protectionFileName
+      : (journal.rollbackCompleted === true
+        ? '上次' + pendingLabel + '恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会重新写入数据。\n保护备份：' + journal.protectionFileName
+        : (journal.restoreCompleted === true
+          ? '上次' + pendingLabel + '恢复的数据部分已完成，仅剩临时数据清理。请再次选择同一保护点继续清理；不会重复修改数据。\n保护备份：' + journal.protectionFileName
+          : '检测到上次' + pendingLabel + '恢复未正常结束。当前' + pendingLabel + '可能处于部分恢复状态，请先恢复保护版本，不要继续编辑。\n保护备份：' +
+            journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。'));
     setButtons();
     renderHistory();
   }
@@ -1147,8 +1191,18 @@
         } catch (_) {}
       }
       const stillPending = cleanupResult ? cleanupResult.completed !== true : flowPending;
+      const rollbackCompleted = restored.rolledBack === true || (cleanupResult && cleanupResult.rolledBack === true);
+      const restoreNotApplied = restored.restoreNotApplied === true || (cleanupResult && cleanupResult.restoreNotApplied === true);
       let successMessage;
-      if (restored.recovery) {
+      if (restoreNotApplied) {
+        successMessage = stillPending
+          ? '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
+          : '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
+      } else if (rollbackCompleted) {
+        successMessage = stillPending
+          ? '特效恢复已回滚到恢复前保护点，但临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
+          : '特效恢复已回滚到恢复前保护点，临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
+      } else if (restored.recovery) {
         successMessage = stillPending
           ? '上次中断的' + categoryLabel + '恢复已回到保护版本，但临时数据尚未清理完成。\n恢复版本：' + formatHistoryVersion(meta)
           : '上次中断的' + categoryLabel + '恢复已安全回到保护版本。\n恢复版本：' + formatHistoryVersion(meta);

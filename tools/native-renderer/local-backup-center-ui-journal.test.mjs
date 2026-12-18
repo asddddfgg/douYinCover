@@ -112,6 +112,11 @@ async function seedJournal(page, overrides = {}, category = 'effects') {
       protectionFileName: H.fileName(categoryName, H.P_ID, '100000'),
       protectionDescription: '恢复前保护点 · ' + H.CATEGORY_LABEL[categoryName],
       stageDatabaseNames: [],
+      ...(categoryName === 'effects' ? {
+        fingerprintAlgorithm: 'sha256:v1',
+        dataFingerprint: 'sha256:' + '0'.repeat(64),
+        stageOwnership: []
+      } : {}),
       startedAt: '2026-12-17T09:30:00.000Z', ...o
     };
     localStorage.setItem('douyin_local_backup_center_pending_restore_v1',
@@ -271,7 +276,10 @@ test('BD-177 UI: effects protection callback returns a real readable File that p
     }, null);
     const panel = await openPanel(page);
     await panel.getByRole('button', { name: '恢复', exact: true }).first().click();
-    await page.waitForFunction(() => Boolean(window.__protectionResult));
+    await page.waitForFunction(() => {
+      const status = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(window.__protectionResult) && Boolean(status && /特效恢复成功/.test(status.textContent));
+    });
     const state = await page.evaluate(() => ({
       protection: window.__protectionResult,
       options: window.__restoreOptions,
@@ -519,6 +527,75 @@ test('BD-177 UI: malformed terminal effects journal is not silently cleared', { 
       assert.match(await panel.innerText(), /发现格式异常的恢复操作记录/);
       assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw);
       assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+    });
+  }
+});
+
+
+
+
+test('BD-177 UI: legacy rolled-back journal with remaining owned stages stays visible as cleanup-only', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page);
+    const raw = await page.evaluate(() => {
+      const H = window.__bd177;
+      const stageName = '__phase0_restore__effects__00000000-0000-4000-8000-000000000001';
+      const journal = {
+        version: 1,
+        category: 'effects',
+        phase: 'rolled-back',
+        operationId: '11111111-1111-4111-8111-111111111111',
+        targetBackupId: H.T_ID,
+        targetFileName: H.fileName('effects', H.T_ID, '100000'),
+        protectionBackupId: H.P_ID,
+        protectionFileName: H.fileName('effects', H.P_ID, '100000'),
+        protectionDescription: '恢复前保护点 · 特效',
+        startedAt: '2026-12-18T09:30:00.000Z',
+        fingerprintAlgorithm: 'sha256:v1',
+        dataFingerprint: 'sha256:' + '0'.repeat(64),
+        stageDatabaseNames: [stageName],
+        stageOwnership: [{
+          name: stageName,
+          sourceName: 'douyin_effects_db',
+          storeName: 'effects',
+          fingerprint: 'sha256:' + '1'.repeat(64)
+        }]
+      };
+      const value = JSON.stringify(journal);
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', value);
+      return value;
+    });
+    const panel = await openPanel(page);
+    assert.match(await panel.innerText(), /恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理/);
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')),
+      raw,
+      'UI must not silently clear or rewrite a legacy terminal journal'
+    );
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+  });
+});
+
+test('BD-177 UI: legacy FNV and unknown effects fingerprint algorithms are treated as malformed journals', { timeout: 60000 }, async () => {
+  for (const overrides of [
+    { dataFingerprint: 'fnv64:0123456789abcdef' },
+    { fingerprintAlgorithm: 'sha512:v1' },
+    { dataFingerprintVersion: 3 },
+    { restoreCompleted: 'true' },
+    { rollbackCompleted: 'true' },
+    { restoreNotApplied: 'true' },
+    { restoreCompleted: true, rollbackCompleted: true },
+    { rollbackCompleted: true, restoreNotApplied: true }
+  ]) {
+    await withPage(async page => {
+      await page.addScriptTag({ content: HARNESS });
+      await seedSidecars(page);
+      await seedJournal(page, overrides);
+      const panel = await openPanel(page);
+      assert.match(await panel.innerText(), /发现格式异常的恢复操作记录/);
+      assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+      assert.equal(await page.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     });
   }
 });
