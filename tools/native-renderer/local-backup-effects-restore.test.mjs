@@ -2818,13 +2818,15 @@ test('R10: a second file-origin tab cannot start effects restore while the first
           });
         } catch (error) {
           window.__r10.error = error && error.message || String(error);
+        } finally {
+          window.__r10.done = true;
         }
       };
       return { hasWebLocks: Boolean(navigator.locks && typeof navigator.locks.request === 'function') };
     });
     assert.equal(setup.hasWebLocks, true, 'the local file origin must expose Web Locks before restore can be enabled');
 
-    const firstPromise = firstPage.evaluate(() => window.__startR10Restore());
+    await firstPage.evaluate(() => { void window.__startR10Restore(); return true; });
     await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
 
     const second = await secondPage.evaluate(async () => {
@@ -2847,7 +2849,7 @@ test('R10: a second file-origin tab cannot start effects restore while the first
     assert.equal(second.protectionCalled, false, 'a rejected second tab must stop before protection export or staging');
 
     await firstPage.evaluate(() => window.__r10.release());
-    await firstPromise;
+    await firstPage.waitForFunction(() => window.__r10 && window.__r10.done === true);
     const first = await firstPage.evaluate(() => ({
       error: window.__r10.error,
       completed: Boolean(window.__r10.result && window.__r10.result.completed)
