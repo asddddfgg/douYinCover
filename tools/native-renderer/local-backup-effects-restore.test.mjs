@@ -1155,13 +1155,14 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
         assert.match(result.message, /自动回滚也未完成/, scenario.name);
         assert.equal(result.journal.phase, 'rollback-required', scenario.name);
         assert.ok(result.stageNames.length > 0, scenario.name);
-        if (scenario.trigger === 'readback') {
-          assert.equal(settingsEqual, false, scenario.name + ' | ' + result.message + ' | rollbackFailed=' + result.rollbackFailed);
-        } else {
-          assert.equal(settingsEqual, true, scenario.name);
-        }
-        assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
+        // A deliberately failed compensation must leave settings different from
+        // the protection point: for a partial-write fault, earlier keys may have
+        // been restored before the injected failure; for a readback fault, the
+        // restored target values remain. In both cases the journal preserves the
+        // incomplete scene and the injected rollback failure must be observed.
+        assert.equal(settingsEqual, false, scenario.name + ' | ' + result.message);
         assert.equal(result.rollbackFailed, true, scenario.name);
+        assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
       }
     });
   }
