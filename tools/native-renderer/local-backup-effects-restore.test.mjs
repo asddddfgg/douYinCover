@@ -2575,7 +2575,10 @@ test('R10: effects, backdrop, and style-pack restores share one cross-tab lock',
     });
     assert.equal(setup.hasWebLocks, true, 'the local file origin must expose Web Locks before restore can be enabled');
 
-    const firstPromise = firstPage.evaluate(() => window.__startR10Restore());
+    await firstPage.evaluate(() => {
+      void window.__startR10Restore();
+      return true;
+    });
     await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
 
     const secondPage = await openPage();
@@ -2618,7 +2621,7 @@ test('R10: effects, backdrop, and style-pack restores share one cross-tab lock',
     }
 
     await firstPage.evaluate(() => window.__r10.release());
-    await firstPromise;
+    await firstPage.waitForFunction(() => window.__r10 && (window.__r10.result !== null || window.__r10.error !== null));
     const first = await firstPage.evaluate(() => ({
       error: window.__r10.error,
       completed: Boolean(window.__r10.result && window.__r10.result.completed)
