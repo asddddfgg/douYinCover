@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], historyUnavailable: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -30,6 +30,20 @@
       meta.fileName.includes('-' + token + '-') &&
       !isStandardBackupFileName(meta.category, meta.fileName) &&
       meta.verified === true && typeof meta.verifiedAt === 'string');
+  }
+
+  function markHistoryUnavailable(error) {
+    const reason = error && error.message ? error.message : String(error || '未知原因');
+    try {
+      console.warn('[local-backup-center] 历史记录暂不可用', { errorName: error && error.name, errorMessage: reason });
+    } catch (_) {}
+    state.historyUnavailable = true;
+    state.history = [];
+    state.unrecognizedBackups = [];
+    renderHistory();
+    renderScanAnomalyNotice();
+    setButtons();
+    return '当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏，备份、验证、恢复和删除已暂停。请检查文件夹权限或内容后，点击“刷新历史记录”重试。';
   }
 
   function formatHistoryTime(createdAt) {
@@ -306,7 +320,7 @@
       await refreshHistoryWithPermission(handle);
     } catch (error) {
       const reason = error && error.message ? error.message : String(error);
-      status.textContent += '\n读取历史记录失败：' + reason + '。请点击“刷新历史记录”重试。';
+      status.textContent = markHistoryUnavailable(error);
     }
   }
 
@@ -693,6 +707,7 @@
 
   async function backupEffects() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = '历史记录当前不可用，请先刷新历史记录或重新选择文件夹。'; return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -802,7 +817,7 @@
     chooseFolderButton.disabled = state.busy;
     refreshButton.disabled = state.busy;
     note.disabled = state.busy;
-    backupButton.disabled = state.busy || !state.directory || Boolean(state.pendingJournal);
+    backupButton.disabled = state.busy || !state.directory || Boolean(state.pendingJournal) || state.historyUnavailable;
     updateHistoryRowButtons();
   }
 
@@ -817,7 +832,7 @@
       const directory = await permissionRequest;
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
-      status.textContent = '读取历史记录失败：' + error.message;
+      status.textContent = markHistoryUnavailable(error);
     }
   }
 
@@ -923,6 +938,7 @@
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     state.history = items;
+    state.historyUnavailable = false;
     state.unrecognizedBackups = Array.from(unrecognizedArchives);
     renderHistory();
     renderScanAnomalyNotice();
@@ -935,6 +951,7 @@
     if (state.unrecognizedBackups.length) {
       scanWarnings.push('发现' + state.unrecognizedBackups.length + '个无法识别的备份文件，未将它们加入历史记录。这些文件没有被修改或删除。请核对文件后再处理。');
     }
+    setButtons();
     status.textContent = '历史记录已刷新。恢复前会再次核对备份文件。' +
       (scanWarnings.length ? ' ' + scanWarnings.join(' ') : '');
   }
@@ -1035,7 +1052,7 @@
   }
 
   async function verifyHistoryItem(meta) {
-    if (state.busy || !state.directory) return;
+    if (state.busy || !state.directory || state.historyUnavailable) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     state.activeOperation = { type: 'verify', fileName: meta.fileName };
@@ -1081,7 +1098,7 @@
   }
 
   async function restoreHistoryItem(meta) {
-    if (state.busy || !state.directory || !meta.exists) return;
+    if (state.busy || !state.directory || state.historyUnavailable || !meta.exists) return;
     const isJournalRecovery = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
@@ -1269,7 +1286,7 @@
     }
   }
   async function deleteHistoryItem(meta) {
-    if (state.busy || !state.directory) return;
+    if (state.busy || !state.directory || state.historyUnavailable) return;
     if (state.pendingJournal) {
       status.textContent = '存在未完成的恢复操作，暂时禁止删除历史备份。';
       return;
