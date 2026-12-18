@@ -780,7 +780,7 @@
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || busy;
-    restoreButton.disabled = !meta.exists || !canRestore || busy;
+    restoreButton.disabled = !meta.exists || meta.currentVerified !== true || !canRestore || busy;
     deleteButton.disabled = Boolean(state.pendingJournal) || busy;
   }
 
