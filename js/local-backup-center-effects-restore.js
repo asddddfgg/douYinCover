@@ -1809,3 +1809,18 @@
             (item && item.name ? item.name + '：' : '') + '无法建立可续办的归属清理记录，未删除：' + messageOf(cleanupError));
           journalWarning = messageOf(cleanupError);
         }
+      }
+      refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
+      throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
+        '恢复前保护备份仍保留。原因：' + reason +
+        (cleanupWarnings.length ? '；另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+        (journalWarning ? '；恢复操作记录提示：' + journalWarning : ''));
+    }
+  }
+
+  globalThis.LocalBackupCenterEffectsRestore = Object.freeze({
+    readEffectsArchive,
+    restoreEffectsFrom,
+    finishPendingCleanup
+  });
+})();
