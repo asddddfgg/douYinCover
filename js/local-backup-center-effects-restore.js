@@ -310,7 +310,7 @@
     // Once the completed data snapshot was durably recorded, a later mismatch is
     // a subsequent live edit. Preserve it and resume cleanup only; never reapply
     // the old protection archive over newer user work.
-    if (journal.restoreCompleted === true) return 'restored-edited';
+    if (journal.restoreCompleted === true || journal.rollbackCompleted === true) return 'restored-edited';
     return 'not-restored';
   }
 
@@ -371,6 +371,7 @@
           (journal.dataFingerprintVersion !== undefined &&
             ![1, 2].includes(journal.dataFingerprintVersion)) ||
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
+          (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
           !Array.isArray(journal.stageOwnership)) {
         return { state: 'invalid', journal: null };
       }
@@ -394,8 +395,20 @@
       }
     }
     if (TERMINAL_PHASES.includes(journal.phase)) {
-      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
-      return { state: 'none', journal: null };
+      if (journal.category === 'effects' && journal.stageDatabaseNames.length) {
+        // Legacy R1-R4 rollback code could persist a terminal record before
+        // stage cleanup. Do not discard the only ownership list; normalize it
+        // into a resumable cleanup state instead.
+        journal = {
+          ...journal,
+          phase: 'applying',
+          restoreCompleted: journal.phase === 'completed' ? true : journal.restoreCompleted,
+          rollbackCompleted: journal.phase === 'rolled-back' ? true : journal.rollbackCompleted
+        };
+      } else {
+        try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+        return { state: 'none', journal: null };
+      }
     }
     if (journal.category !== 'effects') return { state: 'other', journal };
     return { state: 'effects', journal };
@@ -491,6 +504,12 @@
   function uniquePush(list, value) {
     if (typeof value !== 'string' || !value || list.includes(value)) return;
     list.push(value);
+  }
+
+  async function retainPresentStageEntries(entries) {
+    const available = await BackdropPhase0Quarantine.list();
+    return (Array.isArray(entries) ? entries : [])
+      .filter(entry => entry && available.includes(entry.name));
   }
 
   async function cleanupStageNames(entries, operationId) {
@@ -1205,9 +1224,12 @@
     const remainingSet = new Set(remaining);
     const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
       .filter(item => item && remainingSet.has(item.name));
+    const rollbackCompleted = journal.rollbackCompleted === true;
     const next = {
       ...journal,
-      restoreCompleted: true,
+      phase: 'applying',
+      restoreCompleted: rollbackCompleted ? false : true,
+      rollbackCompleted,
       stageDatabaseNames: remaining,
       stageOwnership: nextOwnership,
       cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
@@ -1215,7 +1237,8 @@
     };
     const result = {
       ...base,
-      restored: true,
+      restored: !rollbackCompleted,
+      rolledBack: rollbackCompleted,
       operationId: journal.operationId,
       cleanupWarnings: warnings,
       journalWarning: null
@@ -1231,7 +1254,7 @@
     if (remaining.length) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
     }
-    const terminalWarning = writeJournalTerminal(storage, next, 'completed');
+    const terminalWarning = writeJournalTerminal(storage, next, rollbackCompleted ? 'rolled-back' : 'completed');
     if (terminalWarning) {
       const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
       try { writeOwnedJournal(storage, pending); }
@@ -1269,8 +1292,10 @@
     if (!['restored', 'restored-edited'].includes(dataStage)) {
       fail('实时数据不处于“已恢复、仅待清理”阶段，未执行清理；请勿重复恢复。');
     }
+    const rollbackCompleted = journal.rollbackCompleted === true;
     return finishRestoredFlow(storage, journal, {
-      restored: true,
+      restored: !rollbackCompleted,
+      rolledBack: rollbackCompleted,
       cleanupOnly: true
     });
   }
