@@ -276,7 +276,10 @@ test('BD-177 UI: effects protection callback returns a real readable File that p
     }, null);
     const panel = await openPanel(page);
     await panel.getByRole('button', { name: '恢复', exact: true }).first().click();
-    await page.waitForFunction(() => Boolean(window.__protectionResult));
+    await page.waitForFunction(() => {
+      const status = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(window.__protectionResult) && Boolean(status && /特效恢复成功/.test(status.textContent));
+    });
     const state = await page.evaluate(() => ({
       protection: window.__protectionResult,
       options: window.__restoreOptions,
