@@ -1398,3 +1398,115 @@ test('BD-RISK-176 protection backup aborts when a live-resolved dependency is de
     assert.deepEqual(result.stageDbs, []);
   });
 });
+
+ 
+test('BD-RISK-178 journal recovery restores missing dependencies from the verified protection archive', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const png = qa.makePng('#1565c0');
+      const effect = { id: 'effect-journal-fallback', name: '中断前特效', template: '.journal-fallback{}', params: { strength: 1 }, createdAt: 1801 };
+      const backdrop = { id: 18, name: '中断前图片底衬', dataUrl: png, isMask: false, createdAt: 1802 };
+      const css = { id: 'bcs-journalfb01', format: 'douyin-custom-backdrop', version: 1, name: '中断前CSS底衬', css: 'background:#1565c0;', before: '', after: '', createdAt: 1803 };
+      const asset = { id: 'bgImage-journal-fallback', type: 'bgImage', name: '中断前背景图', data: png, tags: ['bgImage'], source: 'user', colorable: false, createdAt: 1804 };
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
+        id: 'pack-journal-fallback', name: '中断前原始包',
+        effects: [{ id: effect.id }],
+        backdrop: { type: 'custom', customId: backdrop.id, opacity: 1 },
+        cssBackdrop: { type: 'custom-css', customStyleId: css.id, opacity: 1 },
+        background: { type: 'image', customImageId: asset.id },
+        createdAt: 1, updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, [effect]);
+      await qa.seed(qa.BACKDROPS_DB, qa.BACKDROPS_STORE, [backdrop], { autoIncrement: true });
+      await qa.seed(qa.STYLES_DB, qa.STYLES_STORE, [css]);
+      await qa.seed(qa.ASSETS_DB, qa.ASSETS_STORE, [asset], {
+        indexes: [
+          { name: 'type', keyPath: 'type' },
+          { name: 'tags', keyPath: 'tags', multiEntry: true },
+          { name: 'source', keyPath: 'source' }
+        ]
+      });
+      window.VisualRegistry = {
+        getPreset(id) { return id === effect.id ? { id, custom: true } : null; },
+        getSnapshot() { return { presets: [] }; }
+      };
+      qa.setSettings([{ id: 'uncategorized', name: '未分类', builtin: true }], { enabled: true }, { version: 1 });
+
+      // Export a valid target while all dependencies exist, then simulate the
+      // original live snapshot having dangling references before protection.
+      const target = await qa.makeArchive('BD-RISK-178目标备份', false);
+      await qa.del(qa.EFFECTS_DB, qa.EFFECTS_STORE, effect.id);
+      await qa.del(qa.BACKDROPS_DB, qa.BACKDROPS_STORE, backdrop.id);
+      await qa.del(qa.STYLES_DB, qa.STYLES_STORE, css.id);
+      await qa.del(qa.ASSETS_DB, qa.ASSETS_STORE, asset.id);
+
+      let protection = null;
+      let interruptedMessage = '';
+      try {
+        await qa.restoreWithProtection(target, {
+          afterProtection: async archive => {
+            protection = archive;
+            throw new Error('synthetic interruption after protection archive creation');
+          }
+        });
+      } catch (error) { interruptedMessage = error.message || String(error); }
+      if (!protection) throw new Error('the protection archive with dependency fallback was not captured');
+      const protectionCheck = await BackdropPhase0ArchiveRestore.verify(protection.file);
+      const beforeRecovery = await qa.snapshot();
+      localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify({
+        version: 1,
+        category: 'style_packs',
+        operationId: 'synthetic-bd-risk-178-journal',
+        phase: 'applying',
+        targetBackupId: target.backupId,
+        targetFileName: target.fileName,
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: [],
+        dependencyWrites: [],
+        startedAt: new Date().toISOString()
+      }));
+
+      const recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(protection.file, {
+        storage: localStorage,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName,
+        isJournalRecovery: true
+      });
+      const after = await qa.snapshot();
+      const pack = after.packs.find(item => item.id === 'pack-journal-fallback');
+      return {
+        interruptedMessage,
+        protectionValid: protectionCheck.valid,
+        protectionDependencyCount: protectionCheck.header?.categoryBackup?.dependencies?.dependencyCount,
+        missingBefore: beforeRecovery.effects.length === 0 && beforeRecovery.backdrops.length === 0 &&
+          beforeRecovery.styles.length === 0 && beforeRecovery.assets.length === 0,
+        recovered: recovered.recovery === true,
+        effectRestored: after.effects.some(item => item.id === effect.id && item.template === effect.template),
+        backdropRestored: after.backdrops.some(item => item.id === backdrop.id && item.name === backdrop.name),
+        cssRestored: after.styles.some(item => item.id === css.id && item.css === css.css),
+        assetRestored: after.assets.some(item => item.id === asset.id && item.data === asset.data),
+        packReferencesRestored: Boolean(pack && pack.effects[0].id === effect.id &&
+          pack.backdrop.customId === backdrop.id && pack.cssBackdrop.customStyleId === css.id &&
+          pack.background.customImageId === asset.id),
+        journal: after.journal,
+        stageDbs: after.stageDbs
+      };
+    });
+    assert.match(result.interruptedMessage, /synthetic interruption after protection archive creation/);
+    assert.equal(result.protectionValid, true);
+    assert.equal(result.protectionDependencyCount, 4);
+    assert.equal(result.missingBefore, true);
+    assert.equal(result.recovered, true);
+    assert.equal(result.effectRestored, true);
+    assert.equal(result.backdropRestored, true);
+    assert.equal(result.cssRestored, true);
+    assert.equal(result.assetRestored, true);
+    assert.equal(result.packReferencesRestored, true);
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageDbs, []);
+  });
+});

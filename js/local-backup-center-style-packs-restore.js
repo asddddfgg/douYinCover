@@ -932,21 +932,63 @@
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
-        await validateStageDependencyClosure(recoveryStage, headerMeta);
-        const recoveryJournal = {
+        // Journal recovery must validate the protection archive independently of
+        // the currently live dependencies: those may be exactly what the
+        // interrupted target restore failed to write. The verified protection
+        // payload is the authority for restoring the pre-operation dependency set.
+        const recoveryClosure = await validateStageDependencyClosure(
+          recoveryStage, headerMeta, { compareLive: false }
+        );
+        const recoveryDependencyPlan = recoveryClosure.legacy
+          ? Object.freeze({ version: 1, mappings: [], writes: [], dependencyCount: 0 })
+          : await StylePackDependencyRestore.createPlan(recoveryStage, recoveryClosure.manifest);
+        await StylePackDependencyRestore.rewriteStagePacks(recoveryStage, recoveryDependencyPlan);
+        const recoveryDependencyWrites = Array.isArray(pendingJournal.dependencyWrites)
+          ? pendingJournal.dependencyWrites.map(item => ({ ...item })) : [];
+        for (const item of recoveryDependencyPlan.writes) {
+          const existing = recoveryDependencyWrites.find(write =>
+            write.type === item.type && typeof write.id === typeof item.id &&
+            String(write.id) === String(item.id)
+          );
+          if (existing) {
+            // The recovery archive is now the source of truth for this ID.
+            // Reset stale pending/committed acknowledgements before this write.
+            existing.expectedHash = item.expectedHash;
+            existing.state = 'pending';
+          } else {
+            recoveryDependencyWrites.push({
+              type: item.type, id: item.id, expectedHash: item.expectedHash, state: 'pending'
+            });
+          }
+        }
+        recoveryJournal = {
           ...pendingJournal,
           stageDatabaseNames: Array.from(new Set([
             ...pendingJournal.stageDatabaseNames,
             ...recoveryStage.databases.map(item => item.name)
           ])),
+          dependencyWrites: recoveryDependencyWrites,
           recoveryAttemptedAt: new Date().toISOString()
         };
         await validateLiveStylePackSchema();
         writePendingJournal(storage, recoveryJournal);
         recoveryApplyStarted = true;
+        await StylePackDependencyRestore.assertPlanStillValid(recoveryDependencyPlan);
+        await StylePackDependencyRestore.applyPlan(recoveryStage, recoveryDependencyPlan, {
+          onWriteState: async (item, state) => {
+            recoveryJournal = {
+              ...recoveryJournal,
+              dependencyWrites: recoveryJournal.dependencyWrites.map(write =>
+                write.type === item.type && typeof write.id === typeof item.id &&
+                String(write.id) === String(item.id) ? { ...write, state } : write)
+            };
+            writePendingJournal(storage, recoveryJournal);
+          }
+        });
+        await StylePackDependencyRestore.verifyAppliedPlan(recoveryDependencyPlan);
         const applied = await applyStage(recoveryStage, storage, 'replace');
         const dependencyRollback = await StylePackDependencyRestore.rollbackWrites(
-          pendingJournal.dependencyWrites || [], { preserveAll: true }
+          recoveryJournal.dependencyWrites || [], { preserveAll: true }
         );
         const uiWarnings = [
           dependencyRollback && dependencyRollback.cacheWarning
