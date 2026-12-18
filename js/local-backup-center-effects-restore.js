@@ -1093,15 +1093,9 @@
     });
   }
 
-  function performWriteTransaction(db, rows, label) {
+  function performWriteTransaction(db, rows, label, expectedSnapshot) {
     return new Promise(resolve => {
       let tx;
-      try {
-        tx = db.transaction(STORE_NAME, 'readwrite');
-      } catch (error) {
-        resolve({ committed: false, error: error instanceof Error ? error : new Error(messageOf(error)) });
-        return;
-      }
       let syncError = null;
       let settled = false;
       const settle = result => {
@@ -1109,6 +1103,12 @@
         settled = true;
         resolve(result);
       };
+      try {
+        tx = db.transaction(STORE_NAME, 'readwrite');
+      } catch (error) {
+        settle({ committed: false, error: error instanceof Error ? error : new Error(messageOf(error)) });
+        return;
+      }
       tx.oncomplete = () => {
         settle(syncError
           ? { committed: true, error: new Error(label + '写入过程中发生同步异常，但事务仍已完成提交：' + syncError.message) }
@@ -1116,37 +1116,69 @@
       };
       tx.onabort = () => {
         const reason = syncError || tx.error || new Error(label + '事务中止。');
-        settle({
-          committed: false,
-          error: new Error(syncError
-            ? label + '写入事务已中止，未提交任何修改：' + syncError.message
-            : messageOf(reason))
-        });
+        settle({ committed: false, error: new Error(syncError
+          ? label + '写入事务已中止，未提交任何修改：' + syncError.message
+          : messageOf(reason)) });
       };
+
+      // The read and conditional clear/put deliberately share one readwrite
+      // transaction. Requests are queued synchronously; no await occurs while
+      // the transaction is active. A tab edit queued before this transaction
+      // commits first and is therefore visible to this comparison.
       try {
         const store = tx.objectStore(STORE_NAME);
-        store.clear();
-        for (const row of rows) store.put(row);
+        const actualKeyPath = store.keyPath;
+        const actualIndexes = Array.from(store.indexNames);
+        const expectedSchema = expectedSnapshot && expectedSnapshot.schema;
+        if (expectedSnapshot && expectedSnapshot.databasePresent === true &&
+            (!expectedSchema || db.version !== expectedSchema.databaseVersion ||
+             stable(actualKeyPath) !== stable(expectedSchema.keyPath) ||
+             store.autoIncrement !== expectedSchema.autoIncrement ||
+             actualIndexes.length !== expectedSchema.indexes.length)) {
+          syncError = new Error('特效数据库结构在恢复写入前发生变化，已拒绝覆盖。');
+          tx.abort();
+          return;
+        }
+        const read = store.getAll();
+        read.onsuccess = () => {
+          try {
+            const actualRows = normalizeRows(read.result || []);
+            const expectedRows = normalizeRows(expectedSnapshot && expectedSnapshot.rows || []);
+            if (stable(actualRows) !== stable(expectedRows)) {
+              syncError = new Error('检测到其他窗口在最后一次快照检查后修改了特效记录；原子写入比较失败，已保留并发编辑。');
+              tx.abort();
+              return;
+            }
+            store.clear();
+            for (const row of rows) store.put(row);
+          } catch (error) {
+            syncError = error instanceof Error ? error : new Error(messageOf(error));
+            try { tx.abort(); } catch (_) {}
+          }
+        };
+        read.onerror = () => {
+          syncError = read.error || new Error('恢复写入前无法读取特效记录。');
+          try { tx.abort(); } catch (_) {}
+        };
       } catch (error) {
         syncError = error instanceof Error ? error : new Error(messageOf(error));
-        try {
-          tx.abort();
-        } catch (abortError) {
-          settle({
-            committed: true,
-            error: new Error(label + '写入发生同步异常且无法中止事务：' + syncError.message +
-              '；中止错误：' + messageOf(abortError))
-          });
-        }
+        try { tx.abort(); } catch (_) {}
       }
     });
   }
 
-  async function writeEffectsRows(rows) {
+  async function writeEffectsRows(rows, expectedSnapshot) {
+    if (!expectedSnapshot || typeof expectedSnapshot.databasePresent !== 'boolean' ||
+        !Array.isArray(expectedSnapshot.rows)) {
+      fail('特效库写入缺少经过核验的预期快照，已停止。');
+    }
     const opened = await openEffectsDbForWrite();
     let outcome;
     try {
-      outcome = await performWriteTransaction(opened.db, rows, '特效库');
+      if (expectedSnapshot.databasePresent === opened.createdFresh) {
+        fail('特效数据库是否存在的状态在恢复写入前发生变化，已拒绝覆盖。');
+      }
+      outcome = await performWriteTransaction(opened.db, rows, '特效库', expectedSnapshot);
     } finally {
       try { opened.db.close(); } catch (_) {}
     }
@@ -1213,7 +1245,7 @@
       if (stable(liveRows) !== stable(plan.mergedRows)) {
         fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
       }
-      await writeEffectsRows(protectionData.effects);
+      await writeEffectsRows(protectionData.effects, live);
       const check = await readCurrentEffects(storage);
       if (!check.databasePresent || stable(check.rows) !== stable(protectionRows)) {
         fail('回滚后特效库回读与保护点不一致。');
@@ -1224,9 +1256,10 @@
     if (stable(liveRows) !== stable(plan.mergedRows)) {
       fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
     }
-    await deleteEffectsDatabase();
-    const names = new Set((await indexedDB.databases()).map(item => item.name));
-    if (names.has(DB_NAME)) fail('回滚后新建的特效数据库仍存在。');
+    // IndexedDB has no atomic compare-and-delete operation. A read transaction
+    // followed by deleteDatabase() would reopen the TOCTOU window and could erase
+    // a tab's intervening edit. Preserve the database and fail closed instead.
+    fail('保护点原本不存在特效数据库，但恢复期间已创建数据库；浏览器不提供原子比较并删除，已停止自动回滚并保留现场，避免覆盖其他窗口的数据。');
   }
 
   function rollbackSettings(storage, protectionSettings, writtenKeys) {
@@ -1620,7 +1653,7 @@
       liveChanged = true;
       if (beforeWrite.databasePresent || targetData.effects.length > 0) {
         try {
-          await writeEffectsRows(plan.mergedRows);
+          await writeEffectsRows(plan.mergedRows, beforeWrite);
           databaseWritten = true;
         } catch (writeError) {
           if (writeError && (writeError.committed === true || writeError.leftover === true)) {
