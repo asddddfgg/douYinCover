@@ -7,6 +7,66 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 
+test('R6: journal quota is preflighted before protection export or quarantine staging', async () => {
+  const source = await readFile(new URL('../../js/local-backup-center-effects-restore.js', import.meta.url), 'utf8');
+  assert.match(source, /function assertRestoreJournalStorageCapacity\(storage\)/);
+  assert.match(source, /16 \* 1024/);
+  assert.match(source, /storage\.removeItem\(probeKey\)/);
+  const restoreStart = source.indexOf('async function restoreEffectsFromGuarded');
+  const preflight = source.indexOf('assertRestoreJournalStorageCapacity(storage);', restoreStart);
+  const protection = source.indexOf('options.createProtection({', restoreStart);
+  const staging = source.indexOf('restoreStage(file,', restoreStart);
+  assert.ok(restoreStart >= 0 && preflight > restoreStart);
+  assert.ok(protection > preflight, 'quota preflight must precede protection export');
+  assert.ok(staging > preflight, 'quota preflight must precede quarantine database creation');
+});
+
+test('R6: quota failure stops before protection export and leaves no quarantine databases', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const backup = await __harness.seedBackupAndCurrent();
+      const beforeRows = await __harness.readAll(__harness.EFFECTS_DB, 'effects');
+      const beforeStages = await __harness.stageNames();
+      const beforeSettings = __harness.readSettings(localStorage);
+      let protectionCalled = false;
+      const prefix = '__local_backup_center_restore_journal_capacity_probe__';
+      const storage = {
+        getItem: key => localStorage.getItem(key),
+        removeItem: key => localStorage.removeItem(key),
+        setItem(key, value) {
+          if (key.startsWith(prefix)) throw new DOMException('synthetic quota exceeded', 'QuotaExceededError');
+          localStorage.setItem(key, value);
+        }
+      };
+      let error = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage,
+          async createProtection() {
+            protectionCalled = true;
+            throw new Error('createProtection must not run after quota preflight failure');
+          }
+        });
+      } catch (caught) { error = caught && caught.message || String(caught); }
+      return {
+        error,
+        protectionCalled,
+        beforeStages,
+        afterStages: await __harness.stageNames(),
+        beforeRows,
+        afterRows: await __harness.readAll(__harness.EFFECTS_DB, 'effects'),
+        beforeSettings,
+        afterSettings: __harness.readSettings(localStorage)
+      };
+    });
+    assert.match(result.error, /恢复日志容量预检失败/);
+    assert.equal(result.protectionCalled, false);
+    assert.deepEqual(result.afterStages, result.beforeStages);
+    assert.deepEqual(result.afterRows, result.beforeRows);
+    assert.deepEqual(result.afterSettings, result.beforeSettings);
+  });
+});
+
 test('R2: cleanup has no ownership-verification opt-out', async () => {
   const source = await readFile(new URL('../../js/local-backup-center-effects-restore.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /verifyFingerprint/);

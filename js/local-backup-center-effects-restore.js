@@ -1443,6 +1443,36 @@
     }
   }
 
+  // Fail before creating any quarantine databases if localStorage cannot safely
+  // accept the small, durable restore journal. This probe is intentionally bounded
+  // and is removed and read back before the restore proceeds. It does not guarantee
+  // against another tab consuming quota later; the real journal write remains authoritative.
+  function assertRestoreJournalStorageCapacity(storage) {
+    const probeKey = '__local_backup_center_restore_journal_capacity_probe__' + crypto.randomUUID();
+    const probeValue = '0'.repeat(16 * 1024);
+    let written = false;
+    try {
+      storage.setItem(probeKey, probeValue);
+      written = true;
+      if (storage.getItem(probeKey) !== probeValue) {
+        fail('恢复日志容量预检写入后读回不一致，已停止；尚未创建隔离暂存库。');
+      }
+    } catch (error) {
+      fail('浏览器本地存储空间不足，恢复日志容量预检失败；尚未创建隔离暂存库，也未修改实时数据。请勿清空项目数据或反复重试。原因：' + messageOf(error));
+    } finally {
+      if (written) {
+        try {
+          storage.removeItem(probeKey);
+          if (storage.getItem(probeKey) !== null) {
+            fail('恢复日志容量预检临时记录未能清除，已停止恢复。');
+          }
+        } catch (error) {
+          fail('恢复日志容量预检临时记录清理失败，已停止恢复；请勿继续操作。原因：' + messageOf(error));
+        }
+      }
+    }
+  }
+
   async function restoreEffectsFromGuarded(file, options = {}, guard) {
     const storage = options.storage || localStorage;
     if (guard) guard.assert();
@@ -1500,6 +1530,10 @@
     }
 
     const current = await readCurrentEffects(storage);
+    // Check quota before protection export and, critically, before restoreStage()
+    // creates any isolated IndexedDB databases. A full localStorage must not leave
+    // unjournaled quarantine databases behind.
+    assertRestoreJournalStorageCapacity(storage);
     const protection = await options.createProtection({
       description: '恢复前保护点 · 特效',
       currentRecordCount: current.rows.length
