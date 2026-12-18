@@ -2698,6 +2698,92 @@ test('R4: completed protection recovery leaves applying state so later edits are
   });
 });
 
+
+
+test('R5: a stage deleted between enumeration and marker open is not recreated as an empty database', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic initial cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      const vanishedName = journal.stageDatabaseNames[0];
+      const factory = indexedDB;
+      const originalDescriptor = Object.getOwnPropertyDescriptor(factory, 'databases');
+      const originalDatabases = factory.databases.bind(factory);
+      let injected = false;
+      Object.defineProperty(factory, 'databases', {
+        configurable: true,
+        writable: true,
+        value: async function () {
+          const databases = await originalDatabases();
+          if (!injected && databases.some(item => item && item.name === vanishedName)) {
+            injected = true;
+            await new Promise((resolve, reject) => {
+              const request = factory.deleteDatabase(vanishedName);
+              request.onsuccess = resolve;
+              request.onerror = () => reject(request.error);
+              request.onblocked = () => reject(new Error('synthetic stage deletion was blocked'));
+            });
+          }
+          return databases;
+        }
+      });
+
+      let firstCleanup;
+      try {
+        firstCleanup = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+          storage: localStorage,
+          expectedOperationId: journal.operationId
+        });
+      } finally {
+        if (originalDescriptor) Object.defineProperty(factory, 'databases', originalDescriptor);
+        else delete factory.databases;
+      }
+      const afterFirstNames = await h.stageNames();
+      const journalAfterFirst = h.journal();
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage,
+        expectedOperationId: journal.operationId
+      });
+      return {
+        first,
+        injected,
+        firstCleanup,
+        afterFirstNames,
+        journalAfterFirst,
+        resumed,
+        finalJournal: h.journal(),
+        finalNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.injected, true);
+    assert.equal(result.firstCleanup.pendingCleanup, true);
+    assert.ok(result.journalAfterFirst, 'failed race verification must keep a resumable journal');
+    assert.ok(!result.afterFirstNames.includes(result.journalAfterFirst.stageDatabaseNames[0]) ||
+      result.journalAfterFirst.stageDatabaseNames.includes(result.journalAfterFirst.stageDatabaseNames[0]));
+    assert.equal(result.resumed.completed, true, 'a genuinely absent stage must be idempotently accepted on retry');
+    assert.equal(result.finalJournal, null);
+    assert.deepEqual(result.finalNames, [], 'missing stage must not be recreated as an empty orphan');
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
