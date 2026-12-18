@@ -67,7 +67,7 @@
     if (/NotFoundError|找不到.{0,12}(?:文件|文件夹)|file or directory could not be found/i.test(raw)) {
       return '找不到所选备份文件或文件夹内容已变化。请刷新历史记录后重试。';
     }
-    if (/QuotaExceededError|存储空间不足|quota/i.test(raw)) {
+    if (/QuotaExceededError|存储空间不足/i.test(raw)) {
       return '浏览器可用存储空间不足，无法完成本次操作。请先释放空间后重试。';
     }
 
