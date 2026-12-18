@@ -997,6 +997,11 @@
 
   function renderHistory() {
     history.replaceChildren();
+    if (state.historyUnavailable) {
+      history.appendChild(el('p', { style: 'color:#92400e;margin:0;' },
+        '历史记录暂时无法读取。请点击“刷新历史记录”重新核对。'));
+      return;
+    }
     if (!state.history.length) {
       history.appendChild(el('p', { style: 'color:#64748b;margin:0;' }, '这个文件夹中还没有备份记录。'));
       return;
