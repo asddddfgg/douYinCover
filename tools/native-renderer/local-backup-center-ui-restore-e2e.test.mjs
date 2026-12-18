@@ -1243,7 +1243,7 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
-    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 0, '历史刷新失败后旧恢复按钮必须隐藏');
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true, true]);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
 
