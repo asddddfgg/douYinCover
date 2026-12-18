@@ -1604,6 +1604,50 @@ test('P5-1: partial settings crash leaves applying journal and matching protecti
     assert.ok(crashed.rows.includes('effect-existing:color:#111111;'));
 
     await reload();
+    const recoveryInterrupted = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      const keys = h.KEYS();
+      let tripped = false;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (!tripped && keys.includes(key)) {
+            tripped = true;
+            throw new Error('synthetic second interruption during protection recovery');
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage,
+          isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      const journal = h.journal();
+      return {
+        message,
+        journal,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => ({ id: row.id, template: row.template })),
+        stages: await h.stageNames()
+      };
+    }, crashed);
+    assert.match(recoveryInterrupted.message, /synthetic second interruption during protection recovery/);
+    assert.equal(recoveryInterrupted.journal.phase, 'rollback-required');
+    assert.equal(recoveryInterrupted.journal.dataFingerprintVersion, 2);
+    assert.match(recoveryInterrupted.journal.preRestoreDataFingerprint, /^sha256:[0-9a-f]{64}$/);
+    assert.ok(Array.isArray(recoveryInterrupted.journal.intermediateDataFingerprints));
+    assert.ok(recoveryInterrupted.journal.intermediateDataFingerprints.length > 0);
+    assert.ok(recoveryInterrupted.stages.length > 0);
+
     const recovered = await page.evaluate(async input => {
       const h = window.__harness;
       const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
