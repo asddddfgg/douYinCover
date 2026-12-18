@@ -94,9 +94,11 @@ async function preparePage(page, spec) {
     window.__warnings = [];
 
     window.BackdropPhase0ArchiveRestore = {
-      async verify(file) {
-        window.__verifyCalls.push(file.name);
-        window.__verifyGateOpen = true;
+      async verify(file, options = {}) {
+        if (options.purpose !== 'history-scan') {
+          window.__verifyCalls.push(file.name);
+          window.__verifyGateOpen = true;
+        }
         if (window.__verifyGate) await window.__verifyGate;
         const meta = window.__metaByName[file.name];
         if (!meta) throw new Error('unexpected verify input: ' + file.name);
