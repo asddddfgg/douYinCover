@@ -131,7 +131,7 @@ async function preparePage(page, spec) {
         window.__restoreGateOpen = true;
         if (window.__restoreGate) await window.__restoreGate;
         if (window.__restoreFail) {
-          throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
+          throw new Error('系统已回到恢复前状态，保护备份仍保留。请检查后再重试。；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
         }
         return {
           restored: true,
@@ -502,8 +502,8 @@ test('UI-06: verify failure restores row buttons and labels after the async oper
     assertOtherRowLocked(ui, STYLE_B);
 
     await releaseGate(page, 'verify');
-    const status = await waitStatus(page, '备份验证失败：synthetic verify failure');
-    assert.equal(status, '备份验证失败：synthetic verify failure');
+    const status = await waitStatus(page, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
+    assert.equal(status, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
     assertIdleButtons(ui, EFFECTS_A);
@@ -526,8 +526,8 @@ test('UI-06: delete failure restores row buttons and labels after the async oper
     assertOtherRowLocked(ui, STYLE_B);
 
     await releaseGate(page, 'delete');
-    const status = await waitStatus(page, '删除备份未完成：synthetic delete failure');
-    assert.match(status, /^删除备份未完成：synthetic delete failure/);
+    const status = await waitStatus(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
+    assert.match(status, /^删除备份未完成：系统无法确认所有相关文件均已删除。/);
     ui = await readUi(page);
     assert.deepEqual(ui.deleteCalls, [EFFECTS_A]);
     assert.deepEqual(ui.removeCalls, []);
@@ -552,7 +552,7 @@ test('UI-06: restore failure restores row buttons and labels after the async ope
 
     await releaseGate(page, 'restore');
     const status = await waitStatus(page, '样式包恢复未完成：');
-    assert.match(status, /^样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
+    assert.match(status, /^样式包恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。/);
     ui = await readUi(page);
     assert.equal(ui.restoreCalls, 1);
     assert.equal(ui.confirmMessages.length, 1);
@@ -756,7 +756,7 @@ test('UI-06: anomaly notice, manual refresh and failure recovery keep existing b
     await waitGateOpen(page, 'delete');
     await releaseGate(page, 'delete');
     const failedStatus = await waitStatus(page, '删除备份未完成');
-    assert.match(failedStatus, /^删除备份未完成：synthetic delete failure/);
+    assert.match(failedStatus, /^删除备份未完成：系统无法确认所有相关文件均已删除。/);
     ui = await readUi(page);
     assert.equal(ui.anomalyCount, '1', '操作失败后异常提示仍保留');
     assert.equal(ui.anomalyVisible, true);

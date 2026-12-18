@@ -393,7 +393,7 @@ test('UI-07: delete failure keeps existing failure handling semantics and leaves
     assert.ok(after.confirmMessages[0].includes('删除后无法恢复这份备份。'));
     assert.deepEqual(after.deleteCalls, [EFFECTS_A], '确认后只调用一次删除模块');
     assert.equal(after.status,
-      '删除备份未完成：synthetic delete failure\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.equal(/所选备份及其历史索引已删除|当前项目数据和其他备份未修改/.test(after.status), false, '删除失败不得显示成功文案');
     assert.deepEqual(after.removeCalls, [], '删除模块抛错时不得删除任何文件');

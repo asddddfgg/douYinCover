@@ -177,7 +177,7 @@ async function preparePage(page, items, options = {}) {
       async restoreStylePacksFrom() {
         window.__restoreCalls++;
         if (window.__restoreFail) {
-          throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
+          throw new Error('系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
         }
         return {
           restored: true,
@@ -309,7 +309,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     const status = await waitForStatus(page, panel, '验证通过：');
     assert.equal(status,
       '验证通过：' + items[0].fileName + '，共7条记录。\n' +
-      '历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看。');
+      '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
     assert.equal(/备份验证失败/.test(status), false, '刷新失败不得被报告为验证失败');
     const after = await snapshot(page);
     assert.equal(after.verifyCalls, 1, '刷新失败不得重新执行验证');
@@ -341,8 +341,8 @@ test('UI-05A: verify failure itself still reports verification failure and does 
     await page.evaluate(() => { window.__verifyMode = 'invalid'; });
 
     await rowByFileName(panel, items[0].fileName).getByRole('button', { name: '验证' }).click();
-    const status = await waitForStatus(page, panel, '备份验证失败：');
-    assert.equal(status, '备份验证失败：归档内容与历史索引不一致或完整性验证失败。');
+    const status = await waitForStatus(page, panel, '备份验证未通过：');
+    assert.equal(status, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
     assert.equal(/验证通过/.test(status), false);
     const after = await snapshot(page);
     assert.equal(after.verifyCalls, 1);
@@ -354,8 +354,8 @@ test('UI-05A: verify failure itself still reports verification failure and does 
     // A thrown verifier error keeps the same failure path.
     await page.evaluate(() => { window.__verifyMode = 'throw'; });
     await rowByFileName(panel, items[0].fileName).getByRole('button', { name: '验证' }).click();
-    const thrownStatus = await waitForStatus(page, panel, '备份验证失败：synthetic verify failure');
-    assert.equal(thrownStatus, '备份验证失败：synthetic verify failure');
+    const thrownStatus = await waitForStatus(page, panel, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
+    assert.equal(thrownStatus, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
     assert.equal((await snapshot(page)).verifyCalls, 2);
   });
 });
@@ -396,7 +396,7 @@ test('UI-05A: delete success + history refresh failure still reports deletion su
     const status = await waitForStatus(page, panel, '所选备份及其历史索引已删除');
     assert.equal(status,
       '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。\n' +
-      '历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看最新列表。');
+      '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
     assert.equal(/删除备份未完成/.test(status), false, '刷新失败不得被报告为删除未完成');
     assert.equal(/仍存在/.test(status), false, '刷新失败不得出现“备份仍存在”的矛盾提示');
     const after = await snapshot(page);
@@ -452,7 +452,7 @@ test('UI-05A: delete failure itself still reports incomplete deletion, keeps pro
     await rowByFileName(panel, protection.fileName).getByRole('button', { name: '删除备份' }).click();
     const status = await waitForStatus(page, panel, '删除备份未完成');
     assert.equal(status,
-      '删除备份未完成：synthetic delete failure\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.equal(/所选备份及其历史索引已删除|当前项目数据和其他备份未修改/.test(status), false, '删除失败不得显示删除成功文案');
     const after = await snapshot(page);
@@ -500,7 +500,7 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const status = await waitForStatus(page, panel, '样式包恢复成功');
     assert.equal(status.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看本次生成的保护点。$'));
+    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n历史列表刷新失败。请点击“刷新历史记录”核对最新状态。$'));
     assert.equal(/恢复未完成/.test(status), false, '刷新失败不得进入恢复失败分支');
     assert.equal(/自动刷新失败/.test(status), false, '刷新失败不得走恢复失败分支的旧提示');
     assert.equal(status.split(PROTECTION_FILE).length - 1, 1, '本次保护点身份必须完整保留且只出现一次');
@@ -524,7 +524,7 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
       window.__confirmDecision = true;
       window.__restoreFail = true;
     });
-    const failureMessage = '样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。';
+    const failureMessage = '系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const status = await waitForStatus(page, panel, '样式包恢复未完成');
@@ -540,7 +540,7 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     const combined = await waitForStatus(page, panel, '历史列表自动刷新失败');
     assert.equal(combined,
       '样式包恢复未完成：' + failureMessage + '\n' +
-      '历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。');
+      '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
     assert.equal(/样式包恢复成功|如需撤销/.test(combined), false);
     const afterSecond = await snapshot(page);
     assert.equal(afterSecond.restoreCalls, 2);

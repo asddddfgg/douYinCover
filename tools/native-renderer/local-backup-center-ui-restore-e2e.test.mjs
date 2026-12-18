@@ -674,7 +674,7 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const deniedRestore = await collectState(page);
-    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹读写权限/);
+    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复/);
     assert.equal(/历史列表自动刷新失败/.test(deniedRestore.status), false, '权限拒绝时不得追加历史刷新失败提示');
     assert.equal(await page.evaluate(() => window.__dir._entriesCalls), entriesBeforeDeniedRestore, '权限拒绝时不得触发自动历史刷新');
     assert.equal(deniedRestore.confirmMessages.length, 1);
@@ -1852,7 +1852,7 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
 
     // Unverified non-standard record is rejected before any deletion, and automatic refresh stays consistent.
     await qa06RowByFileName(panel, q.unverifiedName).getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：备份文件名与类别不匹配，拒绝删除。');
+    await qa06WaitStatusText(page, '删除备份已停止：所选记录与当前文件不一致。请刷新历史记录后重新选择。');
     const afterRejected = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -1870,7 +1870,7 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
       };
     });
     assert.equal(afterRejected.status,
-      '删除备份未完成：备份文件名与类别不匹配，拒绝删除。\n' +
+      '删除备份已停止：所选记录与当前文件不一致。请刷新历史记录后重新选择。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.deepEqual(afterRejected.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
     assert.equal(afterRejected.unverifiedExists, true);
@@ -1938,7 +1938,7 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
     await pageA.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
       return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
-    });
+    }, { timeout: 30000 });
     const afterA = await qa06ReadPanelState(pageA);
     if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
       assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
@@ -2221,7 +2221,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    await qa06WaitStatusText(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
     const sidecarFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2239,7 +2239,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       };
     });
     assert.equal(sidecarFailure.status,
-      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.ok(sidecarFailure.status.includes('\n'));
     assert.ok(!sidecarFailure.status.includes('\\n'));
@@ -2257,7 +2257,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       window.__qa06FailRemoveMessage = 'synthetic archive delete failure';
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic archive delete failure');
+    await qa06WaitStatusText(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
     const archiveFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2280,7 +2280,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
         removeCalls: dir._removeCalls.slice()
       };
     });
-    assert.match(archiveFailure.status, /^删除备份未完成：synthetic archive delete failure\n/);
+    assert.match(archiveFailure.status, /^删除备份未完成：系统无法确认所有相关文件均已删除。\n/);
     assert.ok(!archiveFailure.status.includes('\\n'));
     assert.equal(archiveFailure.orphanExists, true, '归档删除失败后归档仍在');
     assert.equal(archiveFailure.orphanSidecarExists, true, '自动刷新应重新找回并重建索引');

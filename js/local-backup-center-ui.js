@@ -713,7 +713,7 @@
       if (/已恢复.*保护版本|已自动回滚|已回滚到恢复前|当前数据已回滚/.test(detail)) {
         return label + '恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
       }
-      if (/归档|完整性|校验|manifest|Header|Footer|Chunk|分段|损坏|不支持/i.test(detail)) {
+      if (/归档|完整性|校验|验证|manifest|Header|Footer|Chunk|分段|损坏|不支持/i.test(detail)) {
         return label + '备份未通过完整性验证，本次恢复未执行。请保留原文件并选择其他有效备份。';
       }
       return label + '恢复未完成：系统已停止本次操作。请保留备份和保护点，核对后再重试。';
