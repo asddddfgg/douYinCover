@@ -156,11 +156,36 @@
   const OWNERSHIP_STORE = '__local_backup_center_stage_ownership_v1__';
   const OWNERSHIP_KEY = 'ownership';
 
+  function openExistingStageDatabase(name, version, onUpgrade) {
+    return new Promise((resolve, reject) => {
+      const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+      request.onupgradeneeded = event => {
+        // indexedDB.open(name) creates a database when it is absent. Abort that
+        // implicit creation so a concurrent deletion cannot become an empty orphan.
+        if (event.oldVersion === 0) {
+          const error = new Error('隔离库已不存在，拒绝重新创建：' + name);
+          try { request.transaction.abort(); } catch (_) {}
+          reject(error);
+          return;
+        }
+        if (typeof onUpgrade === 'function') {
+          try { onUpgrade(request.result, event); }
+          catch (error) {
+            try { request.transaction.abort(); } catch (_) {}
+            reject(error);
+          }
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('打开现有隔离库失败：' + name));
+      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法打开：' + name));
+    });
+  }
+
   function readStageOwnershipMarker(name) {
     return new Promise((resolve, reject) => {
-      const request = indexedDB.open(name);
-      request.onsuccess = () => {
-        const db = request.result;
+      openExistingStageDatabase(name).then(db => {
+        
         if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
           db.close();
           resolve(null);
@@ -173,25 +198,16 @@
         tx.oncomplete = () => db.close();
         tx.onerror = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务失败：' + name)); };
         tx.onabort = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务中止：' + name)); };
-      };
-      request.onerror = () => reject(request.error || new Error('无法打开隔离库读取内部归属标记：' + name));
-      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法读取内部归属标记：' + name));
+      }).catch(reject);
     });
   }
 
   async function writeStageOwnershipMarker(entry, marker) {
     const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
-    const db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open(entry.name, schema.databaseVersion + 1);
-      request.onupgradeneeded = () => {
-        const opened = request.result;
-        if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
-          opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
-        }
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('无法为隔离库写入内部归属标记：' + entry.name));
-      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法写入内部归属标记：' + entry.name));
+    const db = await openExistingStageDatabase(entry.name, schema.databaseVersion + 1, opened => {
+      if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
+        opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
+      }
     });
     try {
       if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
