@@ -1275,12 +1275,20 @@ test('F: cross-tab gating, storage events, external changes, and compatibility',
         expectedDescription: input.protectionDescription,
         expectedFileName: input.protectionFileName
       });
-      return { blocked, recovered: result.restored && result.recovery, journal: h.journal(), stageNames: await h.stageNames() };
+      return {
+        blocked,
+        recovered: result.restored && result.recovery,
+        pendingCleanup: result.pendingCleanup,
+        cleanupWarnings: result.cleanupWarnings,
+        journalWarning: result.journalWarning,
+        journal: h.journal(),
+        stageNames: await h.stageNames()
+      };
     }, crashed);
     assert.match(crossTab.blocked, /上次未完成的特效恢复/);
     assert.equal(crossTab.recovered, true);
     assert.equal(crossTab.journal, null);
-    assert.deepEqual(crossTab.stageNames, []);
+    assert.deepEqual(crossTab.stageNames, [], JSON.stringify(crossTab));
   });
 
   await withPage(async page => {
