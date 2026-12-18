@@ -1114,13 +1114,13 @@
       // UI-05A F1: verification already succeeded and its result is saved. A later history refresh
       // failure is a separate stage: it must never be reported as a verification failure, and must
       // never re-run verification or delete anything.
-      let refreshFailure = null;
+      let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
-      } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+      } catch (error) {
+        refreshError = error;
       }
-      status.textContent = successMessage + (refreshFailure
+      status.textContent = successMessage + (refreshError
         ? '\n' + historyRefreshFailureNotice(refreshError, journalCategoryLabel(meta.category))
         : '');
     } finally {
@@ -1289,28 +1289,28 @@
       // hint bound to this restore's protection point) is final. The history refresh is a separate
       // stage: its failure only appends a refresh notice and must never fall into the restore-failure
       // branch, call pending-journal compensation, or drop the protection identity.
-      let refreshFailure = null;
+      let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
-      } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+      } catch (error) {
+        refreshError = error;
       }
-      status.textContent = successMessage + (refreshFailure
+      status.textContent = successMessage + (refreshError
         ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel)
         : '');
     } catch (error) {
       refreshPendingJournal();
-      let historyRefreshWarning = null;
+      let historyRefreshError = null;
       if (directory) {
         try {
           await refreshHistoryWithPermission(directory, true);
         } catch (refreshError) {
-          historyRefreshWarning = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+          historyRefreshError = refreshError;
         }
       }
       status.textContent = userFacingOperationFailure('restore', categoryLabel, error) +
-        (historyRefreshWarning
-          ? '\n历史列表未能自动刷新，请稍后点击“刷新历史记录”核对备份记录。'
+        (historyRefreshError
+          ? '\n' + historyRefreshFailureNotice(historyRefreshError, categoryLabel)
           : '');
     } finally {
       state.busy = false;
@@ -1362,13 +1362,13 @@
       // UI-05A F2: deleteBackupFiles already succeeded. A later history refresh failure only adds a
       // refresh notice: it must never say the deletion is incomplete, contradict the deletion, or
       // delete anything again.
-      let refreshFailure = null;
+      let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
-      } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+      } catch (error) {
+        refreshError = error;
       }
-      status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。' + (refreshFailure
+      status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。' + (refreshError
         ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel)
         : '');
     } finally {
