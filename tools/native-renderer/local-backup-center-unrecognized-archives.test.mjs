@@ -114,7 +114,20 @@ async function preparePage(page, spec) {
         if (options.purpose !== 'history-scan') window.__verifyCalls.push(file.name);
         const response = window.__verifyResponses[file.name];
         if (!response && options.purpose === 'history-scan' && window.__archiveMetas[file.name]) {
-          return verifyResponseFor(window.__archiveMetas[file.name]);
+          const meta = window.__archiveMetas[file.name];
+          return {
+            valid: true,
+            headerIntegrity: 'sha256',
+            header: { categoryBackup: {
+              category: meta.category,
+              backupId: meta.backupId,
+              createdAt: meta.createdAt,
+              description: meta.description,
+              isProtection: Boolean(meta.isProtection)
+            } },
+            recordCount: meta.recordCount,
+            chunkCount: meta.chunkCount
+          };
         }
         if (!response) throw new Error('unexpected verify call: ' + file.name);
         if (response === 'throw') throw new Error('synthetic verify failure');
