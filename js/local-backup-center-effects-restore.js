@@ -353,20 +353,25 @@
     const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
     const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
-    if (journal.phase === 'rollback-required') return 'rollback-required';
     // Once a completion state was durably recorded, a later mismatch is a
     // subsequent user edit: cleanup only, never reapply the old protection.
     if (journal.restoreCompleted === true || journal.rollbackCompleted === true ||
         journal.restoreNotApplied === true) return 'restored-edited';
     // New journals distinguish the exact pre-write snapshot and every legal
     // intermediate state of the IndexedDB write + ordered localStorage writes.
-    // Any other snapshot is ambiguous and must fail closed.
+    // This check must precede rollback-required handling: that phase describes
+    // an incomplete operation, not proof that the current live data is safe to
+    // overwrite. Any unrecognized snapshot remains ambiguous and fails closed.
     if (typeof journal.preRestoreDataFingerprint === 'string' &&
         Array.isArray(journal.intermediateDataFingerprints)) {
       if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
       if (journal.intermediateDataFingerprints.includes(actual)) return 'partially-applied';
       return 'ambiguous';
     }
+    // Legacy rollback-required journals predate transition fingerprints. Keep
+    // their explicit recovery behavior for compatibility, but never let a new
+    // journal bypass its stronger snapshot classification.
+    if (journal.phase === 'rollback-required') return 'rollback-required';
     // Legacy journals predate transition fingerprints; preserve compatibility.
     return 'not-restored';
   }
