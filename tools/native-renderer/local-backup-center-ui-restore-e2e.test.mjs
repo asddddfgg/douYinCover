@@ -564,8 +564,8 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const failed = await collectState(page);
 
-    assert.match(failed.status, /样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
-    assert.match(failed.status, /原因：synthetic policy baseline quota failure/);
+    assert.equal(failed.status, '样式包恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/样式包恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.deepEqual(failed.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)));
@@ -1110,8 +1110,8 @@ test('effects restore failure rolls back data and auto-refreshes history to show
     await waitForRestoreStatus(page, '特效恢复未完成');
     const failed = await collectEffectsState(page);
 
-    assert.match(failed.status, /特效恢复未完成：特效恢复失败，当前数据已回滚；恢复前保护备份仍保留/);
-    assert.match(failed.status, /原因：synthetic effects settings failure/);
+    assert.equal(failed.status, '特效恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/特效恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
@@ -1159,8 +1159,8 @@ test('backdrop restore failure auto-rolls back, compensates created assets and a
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留/);
-    assert.match(failed.status, /原因：synthetic backdrop map failure/);
+    assert.equal(failed.status, '底衬恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/底衬恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
@@ -1212,9 +1212,9 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__|rollback-required/.test(failed.status), false);
+    assert.ok(failed.journal, 'rollback-required journal must be kept');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
     assert.ok(failed.journal, 'rollback-required journal must be kept');
     assert.equal(failed.journal.phase, 'rollback-required');
@@ -1290,6 +1290,9 @@ test('history refresh failure after restore failure preserves original error, jo
     const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
     await installBackdropMapFailureHook(page);
     await page.evaluate(() => {
+      window.__qaOperationWarnings = [];
+      console.warn = (...args) => window.__qaOperationWarnings.push(args.map(value =>
+        typeof value === 'string' ? value : JSON.stringify(value)).join(' '));
       window.__failBackdropMap = true;
       window.__dir._failEntriesOnce = true;
     });
@@ -1297,10 +1300,10 @@ test('history refresh failure after restore failure preserves original error, jo
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
+    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。\n历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__|rollback-required/.test(failed.status), false);
+    assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
+    const diagnosticText = await page.evaluate(() => (window.__qaOperationWarnings || []).join('\\n'));\n    assert.match(diagnosticText, /synthetic backdrop map failure/);\n    assert.match(diagnosticText, /synthetic history scan failure/);
     assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
     assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
     const protections = failed.metas.filter(item => item.isProtection);
