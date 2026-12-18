@@ -535,7 +535,9 @@ test('BD-177 UI: malformed terminal effects journal is not silently cleared', { 
 test('BD-177 UI: legacy FNV and unknown effects fingerprint algorithms are treated as malformed journals', { timeout: 60000 }, async () => {
   for (const overrides of [
     { dataFingerprint: 'fnv64:0123456789abcdef' },
-    { fingerprintAlgorithm: 'sha512:v1' }
+    { fingerprintAlgorithm: 'sha512:v1' },
+    { dataFingerprintVersion: 3 },
+    { restoreCompleted: 'true' }
   ]) {
     await withPage(async page => {
       await page.addScriptTag({ content: HARNESS });
