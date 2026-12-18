@@ -2763,6 +2763,7 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
       return {
         first,
         injected,
+        vanishedName,
         firstCleanup,
         afterFirstNames,
         journalAfterFirst,
@@ -2776,8 +2777,9 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
     assert.equal(result.injected, true);
     assert.equal(result.firstCleanup.pendingCleanup, true);
     assert.ok(result.journalAfterFirst, 'failed race verification must keep a resumable journal');
-    assert.ok(!result.afterFirstNames.includes(result.journalAfterFirst.stageDatabaseNames[0]) ||
-      result.journalAfterFirst.stageDatabaseNames.includes(result.journalAfterFirst.stageDatabaseNames[0]));
+    assert.ok(!result.afterFirstNames.includes(result.vanishedName), 'a vanished stage must remain absent');
+    assert.ok(result.journalAfterFirst.stageDatabaseNames.includes(result.vanishedName),
+      'journal must retain the name until the next successful cleanup pass');
     assert.equal(result.resumed.completed, true, 'a genuinely absent stage must be idempotently accepted on retry');
     assert.equal(result.finalJournal, null);
     assert.deepEqual(result.finalNames, [], 'missing stage must not be recreated as an empty orphan');
