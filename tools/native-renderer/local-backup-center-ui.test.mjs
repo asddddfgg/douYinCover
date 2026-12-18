@@ -18,7 +18,13 @@ async function installFakeArchiveVerifier(page) {
         ].filter(Boolean);
         for (const directory of directories) {
           try {
-            const sidecarHandle = await directory.getFileHandle(file.name + '.meta.json');
+            let sidecarHandle = null;
+            try { sidecarHandle = await directory.getFileHandle(file.name + '.meta.json'); } catch (_) {}
+            if (!sidecarHandle && directory.sidecarHandle && directory.sidecarHandle.name === file.name + '.meta.json') {
+              sidecarHandle = directory.sidecarHandle;
+            }
+            if (!sidecarHandle && directory.handles instanceof Map) sidecarHandle = directory.handles.get(file.name + '.meta.json');
+            if (!sidecarHandle) continue;
             const sidecar = await sidecarHandle.getFile();
             const meta = JSON.parse(await sidecar.text());
             return {
