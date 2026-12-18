@@ -210,7 +210,6 @@
   function readStageOwnershipMarker(name) {
     return new Promise((resolve, reject) => {
       openExistingStageDatabase(name).then(db => {
-        
         if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
           db.close();
           resolve(null);
