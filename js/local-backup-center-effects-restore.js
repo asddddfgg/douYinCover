@@ -1322,7 +1322,7 @@
       // Without a durable completion marker, deleting stage evidence would make
       // a later live-data mismatch indistinguishable from an interrupted apply.
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
-        cleanupWarnings: next.stageDatabaseNames.map(name => name + '：完成状态未持久化，隔离现场保留'),
+        cleanupWarnings: [],
         journalWarning: messageOf(error) };
     }
 
