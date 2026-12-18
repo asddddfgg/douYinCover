@@ -519,8 +519,8 @@
     list.push(value);
   }
 
-  async function retainPresentStageEntries(entries) {
-    const available = await BackdropPhase0Quarantine.list();
+  async function retainPresentStageEntries(entries, availableNames) {
+    const available = Array.isArray(availableNames) ? availableNames : await BackdropPhase0Quarantine.list();
     const present = [];
     for (const entry of (Array.isArray(entries) ? entries : [])) {
       if (!entry || typeof entry.name !== 'string') continue;
@@ -1630,10 +1630,14 @@
           // journal write. Missing stages are filtered only after a successful
           // namespace enumeration; enumeration errors fail closed.
           const availableStageNames = await BackdropPhase0Quarantine.list();
-          const presentOwnership = trackedStageOwnership
-            .filter(item => item && availableStageNames.includes(item.name));
-          const unownedPresentNames = trackedStageNames.filter(name =>
-            availableStageNames.includes(name) && !presentOwnership.some(item => item.name === name));
+          const presentOwnership = await retainPresentStageEntries(trackedStageOwnership, availableStageNames);
+          const unownedPresentNames = [];
+          for (const name of trackedStageNames) {
+            if (presentOwnership.some(item => item.name === name)) continue;
+            if (availableStageNames.includes(name) || await stageDatabaseExists(name)) {
+              unownedPresentNames.push(name);
+            }
+          }
           if (unownedPresentNames.length) {
             fail('发现尚未建立内部归属的隔离库，保留现场：' + unownedPresentNames.join('、'));
           }
