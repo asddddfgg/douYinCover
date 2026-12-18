@@ -96,10 +96,82 @@
     return normalizeStageValues(entry, rows.map(item => item.value));
   }
 
-  // Ownership is proven by reading the actual staged database content and binding it
-  // to this operationId. Enrollment and verification share readOwnedStageRows(), so a
-  // journal that mixes in another operation's database name cannot produce a matching
-  // fingerprint and is refused at cleanup time (F3/F4).
+  const OWNERSHIP_STORE = '__local_backup_center_stage_ownership_v1__';
+  const OWNERSHIP_KEY = 'ownership';
+
+  function readStageOwnershipMarker(name) {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(name);
+      request.onsuccess = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
+          db.close();
+          resolve(null);
+          return;
+        }
+        const tx = db.transaction(OWNERSHIP_STORE, 'readonly');
+        const get = tx.objectStore(OWNERSHIP_STORE).get(OWNERSHIP_KEY);
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error || new Error('读取隔离库内部归属标记失败：' + name));
+        tx.oncomplete = () => db.close();
+        tx.onerror = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务失败：' + name)); };
+        tx.onabort = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务中止：' + name)); };
+      };
+      request.onerror = () => reject(request.error || new Error('无法打开隔离库读取内部归属标记：' + name));
+      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法读取内部归属标记：' + name));
+    });
+  }
+
+  async function writeStageOwnershipMarker(entry, marker) {
+    const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(entry.name, schema.databaseVersion + 1);
+      request.onupgradeneeded = () => {
+        const opened = request.result;
+        if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
+          opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error('无法为隔离库写入内部归属标记：' + entry.name));
+      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法写入内部归属标记：' + entry.name));
+    });
+    try {
+      if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
+        fail('隔离库内部归属标记仓库未创建：' + entry.name);
+      }
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(OWNERSHIP_STORE, 'readwrite');
+        tx.objectStore(OWNERSHIP_STORE).put({ key: OWNERSHIP_KEY, ...marker });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('写入隔离库内部归属标记失败：' + entry.name));
+        tx.onabort = () => reject(tx.error || new Error('写入隔离库内部归属标记事务中止：' + entry.name));
+      });
+    } finally {
+      db.close();
+    }
+    const actual = await readStageOwnershipMarker(entry.name);
+    if (!actual || stable(actual) !== stable({ key: OWNERSHIP_KEY, ...marker })) {
+      fail('隔离库内部归属标记写入后回读不一致：' + entry.name);
+    }
+  }
+
+  function assertStageOwnershipMarker(marker, entry, operationId, contentFingerprint) {
+    if (!marker || marker.key !== OWNERSHIP_KEY ||
+        marker.format !== 'local-backup-center-stage-ownership:v1' ||
+        marker.databaseName !== entry.name ||
+        marker.sourceName !== entry.sourceName ||
+        marker.storeName !== entry.storeName ||
+        marker.operationId !== operationId ||
+        marker.contentFingerprint !== contentFingerprint) {
+      fail('隔离库内部归属标记与当前恢复操作不一致，拒绝删除：' + entry.name);
+    }
+  }
+
+  // The journal is not the sole source of attribution: each staged database carries
+  // a separately stored ownership marker written before live data changes. This detects
+  // journal-only name/ownership substitution. It is not a defense against arbitrary
+  // same-origin script, which can rewrite both the journal and IndexedDB marker.
   async function assignOwnershipFingerprints(entries, operationId) {
     if (typeof operationId !== 'string' || !UUID_RE.test(operationId)) {
       fail('隔离库归属登记缺少有效 operationId，已停止。');
@@ -115,7 +187,22 @@
         fail('隔离库归属登记来源无效，已停止：' + String(entry.name));
       }
       const rows = await readOwnedStageRows(entry);
-      entry.fingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+      const contentFingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+      const marker = {
+        format: 'local-backup-center-stage-ownership:v1',
+        databaseName: entry.name,
+        sourceName: entry.sourceName,
+        storeName: entry.storeName,
+        operationId,
+        contentFingerprint
+      };
+      const existingMarker = await readStageOwnershipMarker(entry.name);
+      if (existingMarker) {
+        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
+      } else {
+        await writeStageOwnershipMarker(entry, marker);
+      }
+      entry.fingerprint = contentFingerprint;
     }
     return entries;
   }
@@ -127,6 +214,8 @@
         typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
       fail('隔离库归属信息无效，已停止清理：' + String(entry && entry.name));
     }
+    const marker = await readStageOwnershipMarker(entry.name);
+    assertStageOwnershipMarker(marker, entry, operationId, entry.fingerprint);
     const rows = await readOwnedStageRows(entry);
     const actual = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
     if (actual !== entry.fingerprint) {
