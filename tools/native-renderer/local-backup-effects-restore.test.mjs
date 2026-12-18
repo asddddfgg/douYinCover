@@ -1023,7 +1023,11 @@ test('B: IndexedDB transaction faults preserve or explicitly retain the scene', 
         assert.equal(result.journal, null, scenario.name);
         assert.deepEqual(result.stageNames, [], scenario.name);
         if (scenario.missingDb) {
-          assert.equal(result.hasEffectsDb, false, scenario.name);
+          // IndexedDB has no atomic compare-and-delete. A failed write against a
+          // newly opened database must retain the empty database shell rather than
+          // risk deleting another tab's concurrent write.
+          assert.equal(result.hasEffectsDb, true, scenario.name);
+          assert.deepEqual(result.rows, [], scenario.name);
         } else {
           assert.equal(result.hasEffectsDb, true, scenario.name);
           assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
@@ -1060,7 +1064,6 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
         const protection = await h.makeProtection(localStorage);
         const originalSettings = h.readSettings(localStorage);
         const keys = h.KEYS();
-        const rollbackKey = keys[1];
         let settingWrites = 0;
         let settingFaulted = false;
         let readbackArmed = false;
@@ -1076,7 +1079,7 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
             return localStorage.getItem(key);
           },
           removeItem(key) {
-            if (input.rollbackFail && rollbackArmed && key === rollbackKey) {
+            if (input.rollbackFail && rollbackArmed && keys.includes(key)) {
               rollbackFailed = true;
               throw new Error('synthetic setting rollback failure');
             }
@@ -1094,7 +1097,7 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
             localStorage.removeItem(key);
           },
           setItem(key, value) {
-            if (input.rollbackFail && rollbackArmed && key === rollbackKey) {
+            if (input.rollbackFail && rollbackArmed && keys.includes(key)) {
               rollbackFailed = true;
               throw new Error('synthetic setting rollback failure');
             }
@@ -1152,13 +1155,14 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
         assert.match(result.message, /自动回滚也未完成/, scenario.name);
         assert.equal(result.journal.phase, 'rollback-required', scenario.name);
         assert.ok(result.stageNames.length > 0, scenario.name);
-        if (scenario.trigger === 'readback') {
-          assert.equal(settingsEqual, false, scenario.name + ' | ' + result.message + ' | rollbackFailed=' + result.rollbackFailed);
-        } else {
-          assert.equal(settingsEqual, true, scenario.name);
-        }
-        assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
+        // A deliberately failed compensation must leave settings different from
+        // the protection point: for a partial-write fault, earlier keys may have
+        // been restored before the injected failure; for a readback fault, the
+        // restored target values remain. In both cases the journal preserves the
+        // incomplete scene and the injected rollback failure must be observed.
+        assert.equal(settingsEqual, false, scenario.name + ' | ' + result.message);
         assert.equal(result.rollbackFailed, true, scenario.name);
+        assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
       }
     });
   }
@@ -1463,23 +1467,22 @@ test('journal ownership refuses to overwrite another operation record', { timeou
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
-      let journalReads = 0;
+      let injected = false;
       let otherOperationId = null;
       const storage = {
-        getItem(key) {
-          if (key === h.JOURNAL_KEY) {
-            journalReads++;
-            if (journalReads === 5) {
-              const current = h.journal();
+        getItem(key) { return localStorage.getItem(key); },
+        setItem(key, value) {
+          if (key === h.JOURNAL_KEY && !injected) {
+            const candidate = JSON.parse(value);
+            if (candidate && candidate.restoreCompleted === true) {
               otherOperationId = crypto.randomUUID();
-              const other = { ...current, operationId: otherOperationId };
-              localStorage.setItem(key, JSON.stringify(other));
-              return JSON.stringify(other);
+              localStorage.setItem(key, JSON.stringify({ ...candidate, operationId: otherOperationId }));
+              injected = true;
+              return;
             }
           }
-          return localStorage.getItem(key);
+          localStorage.setItem(key, value);
         },
-        setItem(key, value) { localStorage.setItem(key, value); },
         removeItem(key) { localStorage.removeItem(key); }
       };
       const restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
@@ -1487,16 +1490,20 @@ test('journal ownership refuses to overwrite another operation record', { timeou
         createProtection: async () => protection
       });
       return {
+        injected,
         journalWarning: restored.journalWarning,
-        cleanupWarnings: restored.cleanupWarnings,
+        cleanupWarnings: restored.cleanupWarnings || [],
+        pendingCleanup: restored.pendingCleanup,
         journal: h.journal(),
         otherOperationId,
-        journalReads
+        stageNames: await h.stageNames()
       };
     });
-    assert.match(result.journalWarning, /其他操作/, 'ownership warning must be surfaced');
-    assert.equal(result.cleanupWarnings.length, 0);
-    assert.equal(result.journal.operationId, result.otherOperationId);
+    assert.equal(result.injected, true, 'test must replace the completion journal with a different operation');
+    assert.match(result.journalWarning, /其他操作|无法确认归属/, 'journal ownership/readback warning must be surfaced');
+    assert.equal(result.pendingCleanup, true, 'cleanup must stop when journal ownership is lost');
+    assert.equal(result.journal.operationId, result.otherOperationId, 'the other operation record must remain intact');
+    assert.ok(result.stageNames.length > 0, 'quarantine evidence must remain when completion ownership cannot be persisted');
   });
 });
 
@@ -1793,8 +1800,7 @@ test('P5-4: journal readback failure does not modify live data and keeps a diagn
     assert.match(result.message, /实时数据未修改/);
     assert.equal(result.actual.phase, 'applying');
     assert.equal(result.actual.operationId, result.journalAfter.operationId);
-    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'));
-    assert.equal(result.noStroke, '0');
+    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'));    assert.equal(result.noStroke, '0');
   });
 });
 
@@ -1947,7 +1953,7 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
         IDBFactory.prototype.deleteDatabase = originalDelete;
       }
       return {
-        result, thrown, journal: h.journal(), stageNames: await h.stageNames(),
+        result, thrown, journal: h.journal(), stageNames: await h.stageNames(), managedDeletes,
         rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(r => r.id + ':' + r.template).sort(),
         settings: h.readSettings(localStorage),
         protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
@@ -1962,6 +1968,7 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
     assert.equal(phase1.result.pendingCleanup, true);
     assert.equal(phase1.journal.phase, 'applying');
     assert.equal(phase1.journal.restoreCompleted, undefined);
+    assert.equal(phase1.managedDeletes, 0, 'no quarantine database may be deleted until completion marker is durable');
     assert.ok(phase1.stageNames.length > 0);
     // Live data already restored to the target version.
     assert.ok(phase1.rows.includes('effect-existing:color:#111111;'));
@@ -1999,6 +2006,169 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
     assert.deepEqual(phase2.rows, dataSnapshot);
     assert.deepEqual(phase2.settings, settingsSnapshot);
     assert.ok(phase2.rows.includes('effect-existing:color:#111111;'));
+  });
+});
+
+test('F2: completion marker is durable before the first quarantine deletion and later edits are cleanup-only', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      let markerSeenBeforeDelete = false;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          const journal = h.journal();
+          markerSeenBeforeDelete = journal && journal.restoreCompleted === true &&
+            journal.stageOwnership.length === journal.stageDatabaseNames.length;
+          throw new Error('synthetic interrupted cleanup after durable marker');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journalBeforeEdit = h.journal();
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic post-restore edit aborted'));
+      });
+      db.close();
+      const settingKey = h.KEYS()[0];
+      localStorage.setItem(settingKey, JSON.stringify('user-edited-after-restore'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
+      const resumed = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+        storage: localStorage, isJournalRecovery: true,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName
+      });
+      return {
+        first, markerSeenBeforeDelete, journalBeforeEdit, resumed,
+        userRows, userSettings,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(), stagesAfter: await h.stageNames()
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.markerSeenBeforeDelete, true, 'restoreCompleted and full ownership must be durable before cleanup starts');
+    assert.equal(result.journalBeforeEdit.restoreCompleted, true);
+    assert.equal(result.resumed.cleanupOnly, true, 'later edits must never trigger protection re-application');
+    assert.deepEqual(result.rowsAfter, result.userRows);
+    assert.deepEqual(result.settingsAfter, result.userSettings);
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stagesAfter, []);
+  });
+});
+
+test('F2: failed completion-marker write plus later user edits is ambiguous and never auto-overwritten', { timeout: 120000 }, async () => {
+  await withPage(async (page, { reload }) => {
+    const phase1 = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === h.JOURNAL_KEY) {
+            let parsed = null;
+            try { parsed = JSON.parse(value); } catch (_) {}
+            if (parsed && parsed.restoreCompleted === true) {
+              throw new Error('synthetic completion-marker quota failure');
+            }
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+        storage, createProtection: async () => protection
+      });
+      return {
+        result, journal: h.journal(), stages: await h.stageNames(),
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description
+      };
+    });
+    assert.equal(phase1.result.pendingCleanup, true);
+    assert.equal(phase1.journal.restoreCompleted, undefined);
+    assert.ok(phase1.journal.preRestoreDataFingerprint);
+    assert.ok(phase1.journal.intermediateDataFingerprints.length > 0);
+    assert.ok(phase1.stages.length > 0);
+
+    const edited = await page.evaluate(async () => {
+      const h = window.__harness;
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#fedcba;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic edit aborted'));
+      });
+      db.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edited-after-marker-failure'));
+      return {
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames()
+      };
+    });
+
+    await reload();
+    const phase2 = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage, isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message, journal: h.journal(), stages: await h.stageNames(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage)
+      };
+    }, phase1);
+
+    assert.match(phase2.message, /无法安全判断|不匹配恢复前/);
+    assert.deepEqual(phase2.rows, edited.rows, 'later IndexedDB edits must remain untouched');
+    assert.deepEqual(phase2.settings, edited.settings, 'later settings edits must remain untouched');
+    assert.deepEqual(phase2.stages, edited.stages, 'all quarantine evidence must remain');
+    assert.equal(phase2.journal.operationId, phase1.journal.operationId);
   });
 });
 
@@ -2378,6 +2548,357 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 });
 
 
+
+test('R10: effects, backdrop, and style-pack restores share one cross-tab lock', { timeout: 120000 }, async () => {
+  await withContext(async ({ openPage }) => {
+    const firstPage = await openPage();
+    const setup = await firstPage.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      window.__r10 = { entered: false, release: null, result: null, error: null };
+      window.__startR10Restore = async () => {
+        try {
+          window.__r10.result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+            storage: localStorage,
+            createProtection: async () => {
+              window.__r10.entered = true;
+              await new Promise(resolve => { window.__r10.release = resolve; });
+              return protection;
+            }
+          });
+        } catch (error) {
+          window.__r10.error = error && error.message || String(error);
+        }
+      };
+      return { hasWebLocks: Boolean(navigator.locks && typeof navigator.locks.request === 'function') };
+    });
+    assert.equal(setup.hasWebLocks, true, 'the local file origin must expose Web Locks before restore can be enabled');
+
+    await firstPage.evaluate(() => {
+      void window.__startR10Restore();
+      return true;
+    });
+    await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
+
+    const secondPage = await openPage();
+    for (const file of [
+      'style-pack-dependency-restore.js',
+      'local-backup-center-backdrops-restore.js',
+      'local-backup-center-style-packs-restore.js'
+    ]) {
+      await secondPage.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
+    const attempts = await secondPage.evaluate(async () => {
+      const definitions = [
+        ['effects', () => LocalBackupCenterEffectsRestore.restoreEffectsFrom],
+        ['backdrops', () => LocalBackupCenterBackdropsRestore.restoreBackdropsFrom],
+        ['style_packs', () => LocalBackupCenterStylePacksRestore.restoreStylePacksFrom]
+      ];
+      const results = [];
+      for (const [category, getRestore] of definitions) {
+        let protectionCalled = false;
+        let message = '';
+        try {
+          await getRestore()(new Blob(['invalid']), {
+            storage: localStorage,
+            createProtection: async () => {
+              protectionCalled = true;
+              return null;
+            }
+          });
+        } catch (error) {
+          message = error && error.message || String(error);
+        }
+        results.push({ category, message, protectionCalled });
+      }
+      return results;
+    });
+    assert.equal(attempts.length, 3);
+    for (const attempt of attempts) {
+      assert.match(attempt.message, /另一个窗口正在执行(?:特效|备份)恢复或续清理/);
+      assert.equal(attempt.protectionCalled, false, attempt.category + ' must stop before protection export or staging');
+    }
+
+    await firstPage.evaluate(() => window.__r10.release());
+    await firstPage.waitForFunction(() => window.__r10 && (window.__r10.result !== null || window.__r10.error !== null));
+    const first = await firstPage.evaluate(() => ({
+      error: window.__r10.error,
+      completed: Boolean(window.__r10.result && window.__r10.result.completed)
+    }));
+    assert.equal(first.error, null);
+    assert.equal(first.completed, true);
+    await firstPage.close();
+    await secondPage.close();
+  });
+});
+
+test('R9: a concurrent localStorage edit during the IndexedDB write is preserved before settings apply', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const firstKey = h.readSettings(localStorage)[0].key;
+      const prototype = IDBDatabase.prototype;
+      const originalTransaction = prototype.transaction;
+      let injected = false;
+      prototype.transaction = function (storeNames, mode, options) {
+        const names = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames || []);
+        const tx = originalTransaction.call(this, storeNames, mode, options);
+        if (!injected && this.name === h.EFFECTS_DB && mode === 'readwrite' && names.includes('effects')) {
+          injected = true;
+          tx.addEventListener('complete', () => {
+            localStorage.setItem(firstKey, '__external_concurrent_edit__');
+          }, { once: true });
+        }
+        return tx;
+      };
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      } finally {
+        prototype.transaction = originalTransaction;
+      }
+      return {
+        injected,
+        message,
+        firstKey,
+        firstValue: localStorage.getItem(firstKey),
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.injected, true);
+    assert.match(result.message, /设置写入前修改了设置/);
+    assert.match(result.message, /自动回滚也未完成/);
+    assert.equal(result.firstValue, '__external_concurrent_edit__');
+    assert.ok(result.journal);
+    assert.equal(result.journal.phase, 'rollback-required');
+    assert.ok(result.stageNames.length > 0);
+    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'));
+  });
+});
+
+test('R9: protection recovery preserves a concurrent settings edit during its IndexedDB write', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic initial cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+
+      const journal = h.journal();
+      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = editDb.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#333333;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup edit aborted'));
+      });
+      editDb.close();
+      h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
+
+      const firstKey = h.KEYS()[0];
+      const prototype = IDBDatabase.prototype;
+      const originalTransaction = prototype.transaction;
+      let injected = false;
+      prototype.transaction = function (storeNames, mode, options) {
+        const names = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames || []);
+        const tx = originalTransaction.call(this, storeNames, mode, options);
+        if (!injected && this.name === h.EFFECTS_DB && mode === 'readwrite' && names.includes('effects')) {
+          injected = true;
+          tx.addEventListener('complete', () => {
+            localStorage.setItem(firstKey, '__external_recovery_edit__');
+          }, { once: true });
+        }
+        return tx;
+      };
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      } finally {
+        prototype.transaction = originalTransaction;
+      }
+      return {
+        first,
+        injected,
+        message,
+        firstValue: localStorage.getItem(firstKey),
+        journal: h.journal(),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.injected, true, 'test must edit settings after the protection IndexedDB transaction commits');
+    assert.match(result.message, /保护版本恢复尚未完成/);
+    assert.match(result.message, /保护版本设置写入前修改了设置/);
+    assert.equal(result.firstValue, '__external_recovery_edit__');
+    assert.ok(result.journal);
+    assert.equal(result.journal.phase, 'rollback-required');
+    assert.ok(result.stageNames.length > 0, 'recovery staging databases must remain for explicit follow-up');
+  });
+});
+
+
+test('R8: a concurrent localStorage edit to a restored key is preserved when rollback starts', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const initialSettings = h.readSettings(localStorage);
+      const firstKey = initialSettings[0] && initialSettings[0].key;
+      const secondKey = initialSettings[1] && initialSettings[1].key;
+      if (!firstKey || !secondKey) throw new Error('test requires at least two effect settings');
+      let injected = false;
+      const applySettingMutation = (key, apply) => {
+        if (key === h.JOURNAL_KEY) {
+          apply();
+          return;
+        }
+        if (key === firstKey) {
+          apply();
+          // Simulate another tab editing the just-restored key before a later
+          // settings mutation fails and causes rollback to begin. The first
+          // restored value may be represented by either setItem or removeItem.
+          localStorage.setItem(key, '__external_concurrent_edit__');
+          injected = true;
+          return;
+        }
+        if (key === secondKey) throw new Error('synthetic later settings write failure');
+        apply();
+      };
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) {
+          applySettingMutation(key, () => localStorage.removeItem(key));
+        },
+        setItem(key, value) {
+          applySettingMutation(key, () => localStorage.setItem(key, value));
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage,
+          createProtection: async () => protection
+        });
+      } catch (error) { message = error.message; }
+      return {
+        injected,
+        message,
+        firstKey,
+        firstValue: localStorage.getItem(firstKey),
+        journal: h.journal(),
+        stageNames: await h.stageNames(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort()
+      };
+    });
+    assert.equal(result.injected, true, 'test must inject an external edit after the restore wrote the setting');
+    assert.match(result.message, /自动回滚也未完成/);
+    assert.match(result.message, /并发修改已恢复的特效设置/);
+    assert.equal(result.firstValue, '__external_concurrent_edit__', 'rollback must not overwrite the external setting edit');
+    assert.ok(result.journal, 'journal must remain to make the incomplete rollback diagnosable');
+    assert.equal(result.journal.phase, 'rollback-required');
+    assert.ok(result.stageNames.length > 0, 'staging databases must remain while rollback is incomplete');
+    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'), 'IndexedDB rollback should still return to the protection point');
+  });
+});
+
+test('R7: a concurrent IndexedDB edit queued after the final snapshot check is preserved by atomic compare-and-write', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const prototype = IDBDatabase.prototype;
+      const originalTransaction = prototype.transaction;
+      let injected = false;
+      prototype.transaction = function (storeNames, mode, options) {
+        const names = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames || []);
+        if (!injected && this.name === h.EFFECTS_DB && mode === 'readwrite' && names.includes('effects')) {
+          injected = true;
+          // Queue the competing tab's transaction first on the same database
+          // connection. The restore transaction is created immediately after it,
+          // so IndexedDB must serialize the edit before the restore CAS read.
+          const external = originalTransaction.call(this, 'effects', 'readwrite');
+          const store = external.objectStore('effects');
+          const request = store.get('effect-existing');
+          request.onsuccess = () => {
+            const row = request.result;
+            row.template = 'color:#abcdef;';
+            store.put(row);
+          };
+        }
+        return originalTransaction.call(this, storeNames, mode, options);
+      };
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      } finally {
+        prototype.transaction = originalTransaction;
+      }
+      return {
+        injected,
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.injected, true, 'test must inject the competing edit immediately before the restore write transaction');
+    assert.match(result.message, /原子写入比较失败/);
+    assert.ok(result.rows.includes('effect-existing:color:#abcdef;'), 'concurrent edit must remain intact');
+    assert.equal(result.journal, null, 'a rejected compare-and-write must be recorded as no restore write and cleaned safely');
+    assert.deepEqual(result.stageNames, [], 'verified staging databases should be cleaned after the no-write abort');
+  });
+});
 
 test('R3: IndexedDB edits after staging are detected before the first live restore write', { timeout: 90000 }, async () => {
   await withPage(async page => {

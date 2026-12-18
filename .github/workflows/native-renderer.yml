@@ -8,6 +8,7 @@ on:
       - fix/bd-risk-177-r4-sha256
       - fix/bd-risk-177-r1-r5-final
       - fix/bd-risk-177-r6-journal-quota-preflight
+      - fix/bd-risk-177-r7-atomic-compare-write
       - feat/local-backup-center
   pull_request:
     branches:
@@ -16,6 +17,7 @@ on:
       - fix/backdrop-ai-json-contract-clean
       - fix/bd-risk-177-r4-sha256
       - fix/bd-risk-177-r1-r5-final
+      - fix/bd-risk-177-r6-journal-quota-preflight
 
 jobs:
   renderer:

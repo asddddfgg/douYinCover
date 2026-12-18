@@ -12,6 +12,7 @@
   const MAX_RECORD_BYTES = 16 * 1024 * 1024;
   const SETTINGS_KEYS = globalThis.LocalBackupCenterCore?.effectSettingKeys || [];
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const KNOWN_CATEGORIES = ['effects', 'backdrops', 'style_packs'];
   const JOURNAL_PHASES = ['applying', 'rollback-required', 'completed', 'rolled-back'];
@@ -119,6 +120,28 @@
       rows: normalizeRows(plan.mergedRows),
       settings: plan.nextSettings
     };
+  }
+
+  async function expectedApplyIntermediateFingerprints(current, expectedData, nextSettings) {
+    const workingSettings = (current.settings || []).map(item => ({ ...item }))
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+    const targets = (nextSettings || []).map(item => ({ ...item }))
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+    if (workingSettings.length !== targets.length ||
+        workingSettings.some((item, index) => item.key !== targets[index].key)) {
+      fail('恢复设置快照与目标设置键集合不一致，无法建立安全中间态指纹。');
+    }
+    const fingerprints = [];
+    for (const target of targets) {
+      fingerprints.push(await dataFingerprint({
+        ...expectedData,
+        settings: workingSettings.map(item => ({ ...item }))
+      }, 2));
+      const index = workingSettings.findIndex(item => item.key === target.key);
+      if (index < 0) fail('恢复设置中间态缺少目标键：' + target.key);
+      workingSettings[index] = { ...target };
+    }
+    return Array.from(new Set(fingerprints));
   }
 
   function normalizeStageValues(entry, values) {
@@ -331,11 +354,20 @@
     const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
     if (journal.phase === 'rollback-required') return 'rollback-required';
-    // Once the completed data snapshot was durably recorded, a later mismatch is
-    // a subsequent live edit. Preserve it and resume cleanup only; never reapply
-    // the old protection archive over newer user work.
+    // Once a completion state was durably recorded, a later mismatch is a
+    // subsequent user edit: cleanup only, never reapply the old protection.
     if (journal.restoreCompleted === true || journal.rollbackCompleted === true ||
         journal.restoreNotApplied === true) return 'restored-edited';
+    // New journals distinguish the exact pre-write snapshot and every legal
+    // intermediate state of the IndexedDB write + ordered localStorage writes.
+    // Any other snapshot is ambiguous and must fail closed.
+    if (typeof journal.preRestoreDataFingerprint === 'string' &&
+        Array.isArray(journal.intermediateDataFingerprints)) {
+      if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+      if (journal.intermediateDataFingerprints.includes(actual)) return 'partially-applied';
+      return 'ambiguous';
+    }
+    // Legacy journals predate transition fingerprints; preserve compatibility.
     return 'not-restored';
   }
 
@@ -398,6 +430,14 @@
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
           (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          ((journal.preRestoreDataFingerprint === undefined) !==
+            (journal.intermediateDataFingerprints === undefined)) ||
+          (journal.preRestoreDataFingerprint !== undefined &&
+            (!FINGERPRINT_RE.test(journal.preRestoreDataFingerprint) ||
+             !Array.isArray(journal.intermediateDataFingerprints) ||
+             journal.intermediateDataFingerprints.length > SETTINGS_KEYS.length ||
+             journal.intermediateDataFingerprints.some(value =>
+               typeof value !== 'string' || !FINGERPRINT_RE.test(value)))) ||
           (journal.restoreCompleted === true && (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
           (journal.rollbackCompleted === true && journal.restoreNotApplied === true) ||
           (journal.phase === 'rollback-required' &&
@@ -1084,24 +1124,9 @@
     });
   }
 
-  async function deleteEffectsDatabase() {
-    await new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(DB_NAME);
-      request.onsuccess = resolve;
-      request.onerror = () => reject(request.error || new Error('回滚时无法删除新建的特效数据库。'));
-      request.onblocked = () => reject(new Error('回滚时特效数据库被其他页面阻塞。'));
-    });
-  }
-
-  function performWriteTransaction(db, rows, label) {
+  function performWriteTransaction(db, rows, label, expectedSnapshot) {
     return new Promise(resolve => {
       let tx;
-      try {
-        tx = db.transaction(STORE_NAME, 'readwrite');
-      } catch (error) {
-        resolve({ committed: false, error: error instanceof Error ? error : new Error(messageOf(error)) });
-        return;
-      }
       let syncError = null;
       let settled = false;
       const settle = result => {
@@ -1109,6 +1134,12 @@
         settled = true;
         resolve(result);
       };
+      try {
+        tx = db.transaction(STORE_NAME, 'readwrite');
+      } catch (error) {
+        settle({ committed: false, error: error instanceof Error ? error : new Error(messageOf(error)) });
+        return;
+      }
       tx.oncomplete = () => {
         settle(syncError
           ? { committed: true, error: new Error(label + '写入过程中发生同步异常，但事务仍已完成提交：' + syncError.message) }
@@ -1116,37 +1147,69 @@
       };
       tx.onabort = () => {
         const reason = syncError || tx.error || new Error(label + '事务中止。');
-        settle({
-          committed: false,
-          error: new Error(syncError
-            ? label + '写入事务已中止，未提交任何修改：' + syncError.message
-            : messageOf(reason))
-        });
+        settle({ committed: false, error: new Error(syncError
+          ? label + '写入事务已中止，未提交任何修改：' + syncError.message
+          : messageOf(reason)) });
       };
+
+      // The read and conditional clear/put deliberately share one readwrite
+      // transaction. Requests are queued synchronously; no await occurs while
+      // the transaction is active. A tab edit queued before this transaction
+      // commits first and is therefore visible to this comparison.
       try {
         const store = tx.objectStore(STORE_NAME);
-        store.clear();
-        for (const row of rows) store.put(row);
+        const actualKeyPath = store.keyPath;
+        const actualIndexes = Array.from(store.indexNames);
+        const expectedSchema = expectedSnapshot && expectedSnapshot.schema;
+        if (expectedSnapshot && expectedSnapshot.databasePresent === true &&
+            (!expectedSchema || db.version !== expectedSchema.databaseVersion ||
+             stable(actualKeyPath) !== stable(expectedSchema.keyPath) ||
+             store.autoIncrement !== expectedSchema.autoIncrement ||
+             actualIndexes.length !== expectedSchema.indexes.length)) {
+          syncError = new Error('特效数据库结构在恢复写入前发生变化，已拒绝覆盖。');
+          tx.abort();
+          return;
+        }
+        const read = store.getAll();
+        read.onsuccess = () => {
+          try {
+            const actualRows = normalizeRows(read.result || []);
+            const expectedRows = normalizeRows(expectedSnapshot && expectedSnapshot.rows || []);
+            if (stable(actualRows) !== stable(expectedRows)) {
+              syncError = new Error('检测到其他窗口在最后一次快照检查后修改了特效记录；原子写入比较失败，已保留并发编辑。');
+              tx.abort();
+              return;
+            }
+            store.clear();
+            for (const row of rows) store.put(row);
+          } catch (error) {
+            syncError = error instanceof Error ? error : new Error(messageOf(error));
+            try { tx.abort(); } catch (_) {}
+          }
+        };
+        read.onerror = () => {
+          syncError = read.error || new Error('恢复写入前无法读取特效记录。');
+          try { tx.abort(); } catch (_) {}
+        };
       } catch (error) {
         syncError = error instanceof Error ? error : new Error(messageOf(error));
-        try {
-          tx.abort();
-        } catch (abortError) {
-          settle({
-            committed: true,
-            error: new Error(label + '写入发生同步异常且无法中止事务：' + syncError.message +
-              '；中止错误：' + messageOf(abortError))
-          });
-        }
+        try { tx.abort(); } catch (_) {}
       }
     });
   }
 
-  async function writeEffectsRows(rows) {
+  async function writeEffectsRows(rows, expectedSnapshot) {
+    if (!expectedSnapshot || typeof expectedSnapshot.databasePresent !== 'boolean' ||
+        !Array.isArray(expectedSnapshot.rows)) {
+      fail('特效库写入缺少经过核验的预期快照，已停止。');
+    }
     const opened = await openEffectsDbForWrite();
     let outcome;
     try {
-      outcome = await performWriteTransaction(opened.db, rows, '特效库');
+      if (expectedSnapshot.databasePresent === opened.createdFresh) {
+        fail('特效数据库是否存在的状态在恢复写入前发生变化，已拒绝覆盖。');
+      }
+      outcome = await performWriteTransaction(opened.db, rows, '特效库', expectedSnapshot);
     } finally {
       try { opened.db.close(); } catch (_) {}
     }
@@ -1154,16 +1217,15 @@
       return { committed: true, createdFresh: opened.createdFresh };
     }
     let error = outcome.error || new Error('写入特效库失败。');
-    let leftover = false;
-    if (!outcome.committed && opened.createdFresh) {
-      try { await deleteEffectsDatabase(); }
-      catch (cleanupError) {
-        leftover = true;
-        error = new Error(error.message + '；新建的特效数据库清理失败：' + messageOf(cleanupError));
-      }
+    // Never delete a freshly created database after an aborted compare-and-write:
+    // another tab may already have queued data into it. IndexedDB offers no
+    // atomic compare-and-delete. Keep the empty database shell/any competing edit.
+    if (opened.createdFresh) {
+      error = new Error(error.message + '；本次新建的特效数据库未自动删除，以避免删除其他窗口可能写入的数据。');
     }
     error.committed = outcome.committed === true;
-    error.leftover = leftover;
+    error.leftover = false;
+    error.databaseCreated = opened.createdFresh;
     throw error;
   }
 
@@ -1213,7 +1275,7 @@
       if (stable(liveRows) !== stable(plan.mergedRows)) {
         fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
       }
-      await writeEffectsRows(protectionData.effects);
+      await writeEffectsRows(protectionData.effects, live);
       const check = await readCurrentEffects(storage);
       if (!check.databasePresent || stable(check.rows) !== stable(protectionRows)) {
         fail('回滚后特效库回读与保护点不一致。');
@@ -1224,24 +1286,36 @@
     if (stable(liveRows) !== stable(plan.mergedRows)) {
       fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
     }
-    await deleteEffectsDatabase();
-    const names = new Set((await indexedDB.databases()).map(item => item.name));
-    if (names.has(DB_NAME)) fail('回滚后新建的特效数据库仍存在。');
+    // IndexedDB has no atomic compare-and-delete operation. A read transaction
+    // followed by deleteDatabase() would reopen the TOCTOU window and could erase
+    // a tab's intervening edit. Preserve the database and fail closed instead.
+    fail('保护点原本不存在特效数据库，但恢复期间已创建数据库；浏览器不提供原子比较并删除，已停止自动回滚并保留现场，避免覆盖其他窗口的数据。');
   }
 
-  function rollbackSettings(storage, protectionSettings, writtenKeys) {
+  function rollbackSettings(storage, protectionSettings, writtenKeys, restoredSettings) {
     const current = readSettings(storage);
     const protectionByKey = new Map(protectionSettings.map(item => [item.key, item]));
+    const restoredByKey = new Map((Array.isArray(restoredSettings) ? restoredSettings : [])
+      .map(item => [item.key, item]));
+    const written = new Set(Array.isArray(writtenKeys) ? writtenKeys : []);
     for (const item of current) {
-      if (writtenKeys && writtenKeys.includes(item.key)) continue;
+      if (written.has(item.key)) {
+        const expected = restoredByKey.get(item.key);
+        if (!expected || item.present !== expected.present || item.value !== expected.value) {
+          fail('检测到其他窗口并发修改已恢复的特效设置，已停止自动回滚并保留该编辑。');
+        }
+        continue;
+      }
       const expected = protectionByKey.get(item.key);
       if (!expected || item.present !== expected.present || item.value !== expected.value) {
         fail('检测到其他窗口并发修改特效设置，已停止自动回滚。');
       }
     }
-    applySettings(storage, protectionSettings);
+    // Restore only keys this operation actually wrote. Unchanged keys are not
+    // rewritten, reducing the surface for overwriting a concurrent tab edit.
+    applySettings(storage, protectionSettings.filter(item => written.has(item.key)));
     if (stable(readSettings(storage)) !== stable(protectionSettings)) {
-      fail('特效设置回滚后回读与保护点不一致。');
+      fail('特效设置回滚后回读与保护点不一致，可能存在并发编辑。');
     }
   }
 
@@ -1256,29 +1330,21 @@
   }
 
   async function finishRestoredFlow(storage, journal, base) {
-    const cleanup = await cleanupStageNames(journal.stageOwnership, journal.operationId);
-    const remaining = cleanup.failures.map(item => item.name);
-    const warnings = cleanupWarningText(cleanup.failures);
-    // F3: stageDatabaseNames and stageOwnership must stay in lockstep. Filtering only
-    // the names while leaving stale ownership entries behind makes the next
-    // readPendingJournal() reject the record as invalid, which would permanently
-    // lock cleanup after a partial failure.
-    const remainingSet = new Set(remaining);
-    const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
-      .filter(item => item && remainingSet.has(item.name));
     const rollbackCompleted = journal.rollbackCompleted === true;
     const restoreNotApplied = journal.restoreNotApplied === true;
     const dataPhaseFinalized = rollbackCompleted || restoreNotApplied;
+    // Persist the completed live-data fingerprint and the FULL stage ownership
+    // list before deleting even one quarantine database. If the page stops during
+    // cleanup, restart can distinguish later user edits from an unfinished apply.
     const next = {
       ...journal,
       phase: 'applying',
       restoreCompleted: dataPhaseFinalized ? false : true,
       rollbackCompleted,
       restoreNotApplied,
-      stageDatabaseNames: remaining,
-      stageOwnership: nextOwnership,
-      cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
-      lastCleanupError: warnings.length ? warnings.join('；') : null
+      stageDatabaseNames: (Array.isArray(journal.stageDatabaseNames) ? journal.stageDatabaseNames : []).slice(),
+      stageOwnership: (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : []).map(item => ({ ...item })),
+      cleanupAttempts: (journal.cleanupAttempts || 0) + 1
     };
     const result = {
       ...base,
@@ -1286,29 +1352,63 @@
       rolledBack: rollbackCompleted,
       restoreNotApplied,
       operationId: journal.operationId,
-      cleanupWarnings: warnings,
+      cleanupWarnings: [],
       journalWarning: null
     };
     try {
       writeOwnedJournal(storage, next);
     } catch (error) {
-      // The live-data fingerprint remains authoritative across restarts, so this
-      // write failure must never be interpreted as "data not restored".
+      // Without a durable completion marker, deleting stage evidence would make
+      // a later live-data mismatch indistinguishable from an interrupted apply.
+      return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
+        cleanupWarnings: [],
+        journalWarning: messageOf(error) };
+    }
+
+    let cleanup;
+    try {
+      cleanup = await cleanupStageNames(next.stageOwnership, next.operationId);
+    } catch (error) {
+      cleanup = {
+        deleted: [],
+        failures: next.stageOwnership.map(item => ({
+          name: item && item.name,
+          message: '隔离库清理异常，现场保留：' + messageOf(error)
+        }))
+      };
+    }
+    const remaining = cleanup.failures.map(item => item.name).filter(Boolean);
+    const warnings = cleanupWarningText(cleanup.failures);
+    const remainingSet = new Set(remaining);
+    const nextOwnership = next.stageOwnership.filter(item => item && remainingSet.has(item.name));
+    const afterCleanup = {
+      ...next,
+      stageDatabaseNames: remaining,
+      stageOwnership: nextOwnership,
+      lastCleanupError: warnings.length ? warnings.join('；') : null
+    };
+    result.cleanupWarnings = warnings;
+
+    // If this write fails, the pre-cleanup journal remains authoritative. Its
+    // full ownership list is safe: already-removed stages are handled idempotently.
+    try {
+      writeOwnedJournal(storage, afterCleanup);
+    } catch (error) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
         journalWarning: messageOf(error) };
     }
     if (remaining.length) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
     }
-    const terminalWarning = writeJournalTerminal(storage, next, dataPhaseFinalized ? 'rolled-back' : 'completed');
+    const terminalWarning = writeJournalTerminal(storage, afterCleanup, dataPhaseFinalized ? 'rolled-back' : 'completed');
     if (terminalWarning) {
-      const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
+      const pending = { ...afterCleanup, pendingFinalize: true, lastError: terminalWarning };
       try { writeOwnedJournal(storage, pending); }
       catch (error) { result.journalWarning = messageOf(error); }
       return { ...result, completed: false, pendingCleanup: false, pendingFinalize: true,
         journalWarning: result.journalWarning || terminalWarning };
     }
-    const clearWarning = clearJournalOwned(storage, next);
+    const clearWarning = clearJournalOwned(storage, afterCleanup);
     return { ...result, completed: clearWarning === null, pendingCleanup: false,
       pendingFinalize: false, journalWarning: clearWarning };
   }
@@ -1317,7 +1417,7 @@
     return finishRestoredFlow(storage, journal, base);
   }
 
-  async function finishPendingCleanup(options = {}) {
+  async function finishPendingCleanupGuarded(options = {}) {
     assertDependencies();
     if (typeof options.expectedOperationId !== 'string' || !UUID_RE.test(options.expectedOperationId)) {
       fail('续清理必须提供有效且属于本次恢复的 operationId，未执行清理。');
@@ -1389,7 +1489,14 @@
       );
       if (guard) guard.assert();
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
-        await writeEffectsRows(plan.mergedRows);
+        await writeEffectsRows(plan.mergedRows, liveBefore);
+      }
+      // Protection recovery has the same cross-tab window as the initial restore:
+      // IndexedDB commits asynchronously, while localStorage remains independently
+      // mutable. Re-check the complete settings snapshot before applying protection.
+      // This is detection, not atomic CAS; localStorage has no compare-and-set API.
+      if (stable(readSettings(storage)) !== stable(liveBefore.settings)) {
+        fail('检测到其他窗口在保护版本设置写入前修改了设置；已拒绝覆盖并保留并发编辑。');
       }
       applySettings(storage, plan.nextSettings);
       if (guard) guard.assert();
@@ -1434,13 +1541,35 @@
   }
 
   async function restoreEffectsFrom(file, options = {}) {
-    assertDependencies();
-    const guard = createStorageGuard();
-    try {
-      return await restoreEffectsFromGuarded(file, options, guard);
-    } finally {
-      guard.dispose();
+    return withRestoreLock(async () => {
+      assertDependencies();
+      const guard = createStorageGuard();
+      try {
+        return await restoreEffectsFromGuarded(file, options, guard);
+      } finally {
+        guard.dispose();
+      }
+    });
+  }
+
+  async function finishPendingCleanup(options = {}) {
+    return withRestoreLock(() => finishPendingCleanupGuarded(options));
+  }
+
+  async function withRestoreLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      fail('当前浏览器不支持跨标签页特效恢复互斥锁，已停止恢复与续清理。请使用支持 Web Locks 的 Chromium 浏览器。');
     }
+    return locks.request(RESTORE_LOCK_NAME, {
+      mode: 'exclusive',
+      ifAvailable: true
+    }, async lock => {
+      if (!lock) {
+        fail('另一个窗口正在执行特效恢复或续清理，请等待完成后重试。');
+      }
+      return task();
+    });
   }
 
   // Fail before creating any quarantine databases if localStorage cannot safely
@@ -1513,15 +1642,21 @@
       fail('所选文件不是上次未完成特效恢复对应的保护版本。');
     }
     if (pendingJournal && !isJournalRecovery) {
+      if (pendingDataStage === 'ambiguous') {
+        fail('上次恢复的实时数据既不匹配恢复前快照，也不匹配本次恢复的合法中间状态；可能存在后续编辑或异常写入。为避免覆盖，已停止自动恢复并保留隔离现场。');
+      }
       fail(pendingDataStage === 'restored'
         ? '上次特效恢复的数据部分已完成，但临时数据尚未清理。请选择同一保护点继续清理，数据不会被重复修改。'
         : '发现上次未完成的特效恢复。请先从历史记录中恢复对应的保护版本。');
     }
     if (isJournalRecovery) {
-      // F2: never re-apply protection or target once live data matches the
-      // fingerprint recorded before the first live write.
+      // F2: completed snapshots and later edits are cleanup-only. Ambiguous
+      // snapshots must never be overwritten by an automatic protection replay.
       if (pendingDataStage === 'restored' || pendingDataStage === 'restored-edited') {
-        return finishPendingCleanup({ storage, expectedOperationId: pendingJournal.operationId });
+        return finishPendingCleanupGuarded({ storage, expectedOperationId: pendingJournal.operationId });
+      }
+      if (pendingDataStage === 'ambiguous') {
+        fail('实时数据不匹配恢复前、恢复中间态或目标快照，无法安全判断是否存在用户编辑；已拒绝自动覆盖，保护备份和隔离现场均保留。');
       }
       return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
     }
@@ -1605,6 +1740,10 @@
         stageOwnership,
         dataFingerprintVersion: 2,
         dataFingerprint: await dataFingerprint(expectedData, 2),
+        preRestoreDataFingerprint: await dataFingerprint(current, 2),
+        intermediateDataFingerprints: await expectedApplyIntermediateFingerprints(
+          current, expectedData, plan.nextSettings
+        ),
         startedAt: new Date().toISOString()
       };
       journalWriteAttempted = true;
@@ -1617,18 +1756,32 @@
         fail('恢复操作记录在写入前被清除，已停止恢复。');
       }
 
-      liveChanged = true;
       if (beforeWrite.databasePresent || targetData.effects.length > 0) {
         try {
-          await writeEffectsRows(plan.mergedRows);
+          await writeEffectsRows(plan.mergedRows, beforeWrite);
           databaseWritten = true;
+          liveChanged = true;
         } catch (writeError) {
           if (writeError && (writeError.committed === true || writeError.leftover === true)) {
             databaseWritten = true;
+            liveChanged = true;
           }
           throw writeError;
         }
       }
+      // IndexedDB is asynchronous, so re-check the settings snapshot after its
+      // transaction has committed and immediately before the first localStorage
+      // write. This catches edits made by another tab while the DB write was queued.
+      // localStorage still has no atomic compare-and-set; the check only narrows
+      // the remaining read/write race and must never be described as a full CAS.
+      if (stable(readSettings(storage)) !== stable(beforeWrite.settings)) {
+        const conflict = new Error('检测到其他窗口在特效设置写入前修改了设置；已拒绝覆盖并保留并发编辑。');
+        conflict.concurrentSettingsEdit = true;
+        throw conflict;
+      }
+      // Settings are outside IndexedDB. Mark the live phase immediately before
+      // the first localStorage mutation, after the guarded database transaction.
+      liveChanged = true;
       settingsStarted = true;
       applySettings(storage, plan.nextSettings, settingsWrittenKeys);
       if (guard) guard.assert();
@@ -1654,13 +1807,19 @@
     } catch (error) {
       const reason = messageOf(error);
       const rollbackErrors = [];
+      if (error && error.concurrentSettingsEdit === true) {
+        // Preserve the other tab's settings. Even if the database compensation
+        // succeeds, the overall restore is not a completed rollback: retain the
+        // journal and staged protection evidence for explicit recovery.
+        rollbackErrors.push('检测到设置写入前的并发编辑，已停止自动完成回滚并保留该编辑。');
+      }
       if (liveChanged) {
         if (databaseWritten) {
           try { await rollbackDatabase(storage, protectionData, plan); }
           catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + messageOf(rollbackError)); }
         }
         if (settingsStarted) {
-          try { rollbackSettings(storage, protectionData.settings, settingsWrittenKeys); }
+          try { rollbackSettings(storage, protectionData.settings, settingsWrittenKeys, plan && plan.nextSettings); }
           catch (rollbackError) { rollbackErrors.push('特效设置回滚失败：' + messageOf(rollbackError)); }
         }
       }
