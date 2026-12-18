@@ -2317,3 +2317,80 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.deepEqual(final.fileLines, [q.originalName]);
   });
 });
+
+test('effects backup deletion requires confirmation and removes only the selected archive and sidecar', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedEffectsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标特效版本', '特效');
+    await page.evaluate(() => {
+      window.__confirmDecision = false;
+      window.confirm = message => {
+        window.__confirmMessages.push(message);
+        return window.__confirmDecision;
+      };
+      window.__dir._files.set('effects-delete-keep-sentinel.txt', new TextEncoder().encode('KEEP_UNRELATED_FILE'));
+    });
+
+    const target = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'effects');
+      return { fileName: meta.fileName, backupId: meta.backupId, description: meta.description };
+    });
+    const row = panel.locator('div[data-file-name="' + target.fileName + '"]');
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).count(), 1);
+
+    // Cancel first: the prompt must identify the exact local effects archive, and no file may change.
+    await row.getByRole('button', { name: '删除备份' }).click();
+    const cancelled = await page.evaluate(name => ({
+      message: window.__confirmMessages.at(-1),
+      archiveExists: window.__dir._files.has(name),
+      sidecarExists: window.__dir._files.has(name + '.meta.json'),
+      removeCalls: window.__dir._removeCalls.slice(),
+      keep: new TextDecoder().decode(window.__dir._files.get('effects-delete-keep-sentinel.txt'))
+    }), target.fileName);
+    assert.match(cancelled.message, /永久删除这份本机特效备份/);
+    assert.match(cancelled.message, /备份类别：特效/);
+    assert.match(cancelled.message, /备份说明：目标特效版本/);
+    assert.ok(cancelled.message.includes('文件：' + target.fileName));
+    assert.match(cancelled.message, /删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。/);
+    assert.equal(cancelled.archiveExists, true);
+    assert.equal(cancelled.sidecarExists, true);
+    assert.deepEqual(cancelled.removeCalls, []);
+    assert.equal(cancelled.keep, 'KEEP_UNRELATED_FILE');
+
+    // Confirm: exactly the selected sidecar and archive are removed; live effects and unrelated data stay intact.
+    await page.evaluate(() => { window.__confirmDecision = true; });
+    await row.getByRole('button', { name: '删除备份' }).click();
+    await waitForRestoreStatus(page, '所选备份及其历史索引已删除');
+    const after = await page.evaluate(async name => {
+      const H = window.__lb;
+      return {
+        status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+        archiveExists: window.__dir._files.has(name),
+        sidecarExists: window.__dir._files.has(name + '.meta.json'),
+        fileNames: Array.from(window.__dir._files.keys()).sort(),
+        removeCalls: window.__dir._removeCalls.slice(),
+        effects: (await H.readAll('douyin_effects_db', 'effects')).map(row => ({ id: row.id, name: row.name })).sort((a, b) => a.id.localeCompare(b.id)),
+        customEffects: localStorage.getItem('douyin_custom_effects_v3'),
+        states: localStorage.getItem('douyin_effects_states_v3'),
+        unrelated: localStorage.getItem('douyin_autosave_project_id'),
+        backdropSentinel: (await H.readKey('douyin_backdrops_db', 'backdrops', 9))?.name,
+        projectSentinel: (await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel'))?.title,
+        deleteButtons: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
+      };
+    }, target.fileName);
+    assert.match(after.status, /所选备份及其历史索引已删除/);
+    assert.equal(after.archiveExists, false);
+    assert.equal(after.sidecarExists, false);
+    assert.deepEqual(after.removeCalls, [target.fileName + '.meta.json', target.fileName]);
+    assert.deepEqual(after.fileNames, ['effects-delete-keep-sentinel.txt']);
+    assert.deepEqual(after.effects, [{ id: 'eff-current', name: '当前特效' }]);
+    assert.equal(after.customEffects, JSON.stringify(['current-custom']));
+    assert.equal(after.states, JSON.stringify({ 'eff-current': { hidden: false } }));
+    assert.equal(after.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(after.backdropSentinel, 'BACKDROP_UNTOUCHED');
+    assert.equal(after.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(after.deleteButtons, 0);
+  });
+});
