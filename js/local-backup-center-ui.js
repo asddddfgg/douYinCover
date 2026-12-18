@@ -700,8 +700,8 @@
       await refreshHistoryWithPermission(directory, true);
       status.textContent = successMessage;
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent = successMessage + '\n备份已保存，但历史列表刷新失败：' + reason + '。请点击“刷新历史记录”查看。';
+      const warning = markHistoryUnavailable(error);
+      status.textContent = successMessage + '\n' + warning;
     }
   }
 
@@ -732,6 +732,7 @@
 
   async function backupBackdrops() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = '历史记录当前不可用，请先刷新历史记录或重新选择文件夹。'; return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -756,6 +757,7 @@
 
   async function backupStylePacks() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = '历史记录当前不可用，请先刷新历史记录或重新选择文件夹。'; return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -1085,10 +1087,10 @@
       try {
         await refreshHistoryWithPermission(directory, true);
       } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+        refreshFailure = markHistoryUnavailable(refreshError);
       }
       status.textContent = successMessage + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看。'
+        ? '\n' + refreshFailure
         : '');
     } finally {
       state.busy = false;
@@ -1260,10 +1262,10 @@
       try {
         await refreshHistoryWithPermission(directory, true);
       } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+        refreshFailure = markHistoryUnavailable(refreshError);
       }
       status.textContent = successMessage + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看本次生成的保护点。'
+        ? '\n' + refreshFailure
         : '');
     } catch (error) {
       refreshPendingJournal();
@@ -1272,7 +1274,7 @@
         try {
           await refreshHistoryWithPermission(directory, true);
         } catch (refreshError) {
-          historyRefreshWarning = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+          historyRefreshWarning = markHistoryUnavailable(refreshError);
         }
       }
       status.textContent = categoryLabel + '恢复未完成：' + error.message +
@@ -1318,9 +1320,11 @@
         }
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
-        try { await refreshHistoryWithPermission(state.directory, true); } catch (_) {}
+        let refreshWarning = null;
+        try { await refreshHistoryWithPermission(state.directory, true); }
+        catch (refreshError) { refreshWarning = markHistoryUnavailable(refreshError); }
         status.textContent = '删除备份未完成：' + error.message +
-          '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
+          (refreshWarning ? '\n' + refreshWarning : '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
         return;
       }
       // UI-05A F2: deleteBackupFiles already succeeded. A later history refresh failure only adds a
@@ -1330,10 +1334,10 @@
       try {
         await refreshHistoryWithPermission(directory, true);
       } catch (refreshError) {
-        refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
+        refreshFailure = markHistoryUnavailable(refreshError);
       }
       status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。' + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看最新列表。'
+        ? '\n' + refreshFailure
         : '');
     } finally {
       state.busy = false;
