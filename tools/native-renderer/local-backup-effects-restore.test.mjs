@@ -2886,6 +2886,54 @@ test('R5: successful rollback persists a cleanup journal and later user edits ar
   });
 });
 
+
+
+test('R5: legacy terminal effects journal with owned stages remains resumable', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const pending = h.journal();
+      h.setJournal({
+        ...pending,
+        phase: 'completed',
+        restoreCompleted: true
+      });
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage,
+        expectedOperationId: pending.operationId
+      });
+      return {
+        first,
+        pendingNames: pending.stageDatabaseNames,
+        resumed,
+        journalAfter: h.journal(),
+        stageNamesAfter: await h.stageNames()
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.ok(result.pendingNames.length > 0);
+    assert.equal(result.resumed.completed, true);
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stageNamesAfter, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
