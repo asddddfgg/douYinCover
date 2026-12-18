@@ -2317,6 +2317,158 @@ test('R2: missing or tampered internal ownership markers retain staged databases
   }
 });
 
+
+
+test('R3: IndexedDB edits after staging are detected before the first live restore write', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const subtle = crypto.subtle;
+      const originalDescriptor = Object.getOwnPropertyDescriptor(subtle, 'digest');
+      const originalDigest = subtle.digest.bind(subtle);
+      const originalSettings = h.readSettings(localStorage);
+      let mutated = false;
+      Object.defineProperty(subtle, 'digest', {
+        configurable: true,
+        writable: true,
+        value: async function (algorithm, data) {
+          const serialized = new TextDecoder().decode(data);
+          if (!mutated && serialized.startsWith('{"rows":')) {
+            mutated = true;
+            const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+            await new Promise((resolve, reject) => {
+              const tx = db.transaction('effects', 'readwrite');
+              const store = tx.objectStore('effects');
+              const request = store.get('effect-existing');
+              request.onsuccess = () => {
+                const row = request.result;
+                row.template = 'color:#abcdef;';
+                store.put(row);
+              };
+              tx.oncomplete = resolve;
+              tx.onerror = () => reject(tx.error);
+              tx.onabort = () => reject(tx.error || new Error('synthetic external edit aborted'));
+            });
+            db.close();
+          }
+          return originalDigest(algorithm, data);
+        }
+      });
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        if (originalDescriptor) Object.defineProperty(subtle, 'digest', originalDescriptor);
+        else delete subtle.digest;
+      }
+      return {
+        mutated,
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        originalSettings,
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.mutated, true, 'test must edit the live IndexedDB after staging');
+    assert.match(result.message, /保护备份后特效记录发生变化/);
+    assert.equal(result.journal, null, 'no live restore has started, so no pending journal should remain');
+    assert.deepEqual(result.stageNames, [], 'all verified staging databases should be cleaned');
+    assert.ok(result.rows.includes('effect-existing:color:#abcdef;'), 'external edit must not be overwritten');
+    assert.deepEqual(result.settings, result.originalSettings, 'settings must remain unchanged');
+  });
+});
+
+test('R3: recovery after a user edit must not reapply the old protection snapshot', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journalBefore = h.journal();
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#222222;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic user edit aborted'));
+      });
+      db.close();
+      const userEditKey = h.KEYS()[0];
+      localStorage.setItem(userEditKey, JSON.stringify('user-edited-after-restore'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
+
+      let recovered = null;
+      let message = '';
+      try {
+        recovered = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName
+        });
+      } catch (error) {
+        message = error.message;
+      }
+      return {
+        first,
+        journalBefore,
+        recovered,
+        message,
+        userRows,
+        userSettings,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(),
+        stageNamesAfter: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.journalBefore.restoreCompleted, true);
+    assert.equal(result.message, '', result.message);
+    assert.equal(result.recovered && result.recovered.cleanupOnly, true,
+      'a completed restore with later user edits must resume cleanup, not restore the old protection snapshot');
+    assert.deepEqual(result.rowsAfter, result.userRows, 'user-edited IndexedDB records must be preserved');
+    assert.deepEqual(result.settingsAfter, result.userSettings, 'user-edited settings must be preserved');
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stageNamesAfter, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
