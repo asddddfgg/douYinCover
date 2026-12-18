@@ -1600,7 +1600,7 @@
 
       let journalWarning = null;
       let cleanupWarnings = [];
-      if (journalWritten || trackedStageOwnership.length) {
+      if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
         try {
           // A successful rollback is itself a durable data phase. Persist that
           // state before deleting any stage, including failures before the first
