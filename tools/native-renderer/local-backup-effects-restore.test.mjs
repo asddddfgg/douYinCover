@@ -145,6 +145,7 @@ window.__harness = (() => {
   function makeJournal(overrides) {
     const base = {
       version: 1,
+      fingerprintAlgorithm: 'sha256:v1',
       category: 'effects',
       operationId: crypto.randomUUID(),
       phase: 'applying',
@@ -2263,3 +2264,105 @@ test('F2: restart cleanup after a successful restore never rewrites live data', 
 function hCompare(a, b) {
   return a.key === b.key && a.present === b.present && a.value === b.value;
 }
+
+
+async function runFingerprintFailureCase(mode) {
+  await withPage(async page => {
+    const result = await page.evaluate(async mode => {
+      const h = window.__harness;
+      await h.seedBackupAndCurrent();
+      const journal = h.makeJournal();
+      h.setJournal(journal);
+      const subtle = crypto.subtle;
+      const originalDescriptor = Object.getOwnPropertyDescriptor(subtle, 'digest');
+      const replacement = mode === 'missing'
+        ? undefined
+        : (async () => {
+          if (mode === 'throws') throw new Error('synthetic digest failure');
+          return new ArrayBuffer(31);
+        });
+      Object.defineProperty(subtle, 'digest', {
+        configurable: true,
+        writable: true,
+        value: replacement
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+          storage: localStorage,
+          expectedOperationId: journal.operationId
+        });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        if (originalDescriptor) Object.defineProperty(subtle, 'digest', originalDescriptor);
+        else delete subtle.digest;
+      }
+      return {
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stageNames: await h.stageNames()
+      };
+    }, mode);
+    assert.ok(result.message, 'fingerprint failure must stop cleanup');
+    assert.ok(result.journal, 'journal must remain after fingerprint failure');
+    assert.equal(result.journal.phase, 'applying');
+    assert.deepEqual(result.stageNames, []);
+    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'));
+    assert.deepEqual(result.settings.length, 9);
+    if (mode === 'missing') assert.match(result.message, /SHA-256/);
+    if (mode === 'throws') assert.match(result.message, /SHA-256.*失败/);
+    if (mode === 'short') assert.match(result.message, /摘要长度/);
+  });
+}
+
+test('R1: missing SubtleCrypto digest fails closed without clearing journal or changing live data', { timeout: 60000 }, async () => {
+  await runFingerprintFailureCase('missing');
+});
+
+test('R1: rejected SHA-256 digest fails closed without clearing journal or changing live data', { timeout: 60000 }, async () => {
+  await runFingerprintFailureCase('throws');
+});
+
+test('R1: malformed SHA-256 digest length fails closed without clearing journal or changing live data', { timeout: 60000 }, async () => {
+  await runFingerprintFailureCase('short');
+});
+
+test('R1: legacy FNV fingerprints and unknown journal algorithms are rejected', { timeout: 60000 }, async () => {
+  const mutations = [
+    { label: 'legacy FNV fingerprint', patch: { dataFingerprint: 'fnv64:0123456789abcdef' } },
+    { label: 'unknown algorithm', patch: { fingerprintAlgorithm: 'sha512:v1' } }
+  ];
+  for (const mutation of mutations) {
+    await withPage(async page => {
+      const result = await page.evaluate(async patch => {
+        const h = window.__harness;
+        await h.seedBackupAndCurrent();
+        const journal = h.makeJournal(patch);
+        h.setJournal(journal);
+        let message = '';
+        try {
+          await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+            storage: localStorage,
+            expectedOperationId: journal.operationId
+          });
+        } catch (error) {
+          message = error.message;
+        }
+        return {
+          message,
+          journal: h.journal(),
+          rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+          settings: h.readSettings(localStorage)
+        };
+      }, mutation.patch);
+      assert.match(result.message, /没有可继续处理/);
+      assert.ok(result.journal, mutation.label + ': malformed journal must remain');
+      assert.equal(result.journal.phase, 'applying');
+      assert.ok(result.rows.includes('effect-existing:color:#ff0000;'));
+      assert.equal(result.settings.length, 9);
+    });
+  }
+});
