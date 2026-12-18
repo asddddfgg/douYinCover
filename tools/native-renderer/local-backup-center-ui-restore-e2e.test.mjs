@@ -674,7 +674,7 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const deniedRestore = await collectState(page);
-    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹读写权限/);
+    assert.match(deniedRestore.status, /样式包恢复未完成：未获得备份文件夹访问权限。请重新选择文件夹并允许读写后重试。/);
     assert.equal(/历史列表自动刷新失败/.test(deniedRestore.status), false, '权限拒绝时不得追加历史刷新失败提示');
     assert.equal(await page.evaluate(() => window.__dir._entriesCalls), entriesBeforeDeniedRestore, '权限拒绝时不得触发自动历史刷新');
     assert.equal(deniedRestore.confirmMessages.length, 1);
@@ -2214,7 +2214,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    await qa06WaitStatusText(page, '删除备份未完成：未能确认所选备份已删除');
     const sidecarFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2232,7 +2232,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       };
     });
     assert.equal(sidecarFailure.status,
-      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '删除备份未完成：未能确认所选备份已删除。请刷新历史记录核对；若记录仍存在，文件可能仍保留。当前项目数据不会因此被删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.ok(sidecarFailure.status.includes('\n'));
     assert.ok(!sidecarFailure.status.includes('\\n'));
