@@ -1412,7 +1412,7 @@
       );
       if (guard) guard.assert();
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
-        await writeEffectsRows(plan.mergedRows);
+        await writeEffectsRows(plan.mergedRows, liveBefore);
       }
       applySettings(storage, plan.nextSettings);
       if (guard) guard.assert();
