@@ -1660,7 +1660,13 @@
           if (!protectionData || !protection || !headerMeta) {
             fail('回滚后的保护数据或归档身份无法确认，保留全部隔离现场。');
           }
-          await assertLiveMatchesStage(protectionData, storage, current.schema);
+          // If no live restore write was attempted, a concurrent user edit is the
+          // reason for this pre-write abort, not a rollback failure. Preserve that
+          // newer live snapshot in the cleanup journal and remove only independently
+          // verified staging databases; never require it to match the older protection
+          // snapshot. Once live writes have started, the protection snapshot remains
+          // mandatory before cleanup.
+          if (liveChanged) await assertLiveMatchesStage(protectionData, storage, current.schema);
           const rollbackSnapshot = await readCurrentEffects(storage);
           const baseJournal = journal || {
             version: 1,
