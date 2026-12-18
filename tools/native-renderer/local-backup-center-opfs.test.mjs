@@ -79,7 +79,7 @@ test('local backup center UI writes, verifies, restores, and offers one-click un
       return button && !button.disabled;
     });
     await backupButton.click();
-    await page.waitForFunction(() => document.body.innerText.includes('特效备份成功并通过完整性验证'));
+    await page.waitForFunction(() => document.body.innerText.includes('特效备份成功'));
     assert.equal(await panel.getByText('OPFS集成测试版本').count(), 1);
     assert.equal(await panel.getByRole('button', { name: '验证' }).count(), 1);
 

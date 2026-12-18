@@ -1122,3 +1122,279 @@ test('QA-03 preserves legacy archive restore compatibility when live dependencie
     assert.deepEqual(result.stageDbs, []);
   });
 });
+
+test('BD-RISK-176 protection backup using dependencyFallback completes final verification and keeps live data untouched', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const danglingRecord = {
+        id: 'fx-z-dangling', name: '悬空特效', template: '.dangling{}', params: { strength: 1 }, createdAt: 1
+      };
+      const danglingHash = await StylePackStreamingHash.hashRecord(danglingRecord);
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
+        id: 'pack-fallback-ok', name: '保护点悬空包',
+        effects: [{ id: 'fx-z-dangling' }], backdrop: null, background: null, createdAt: 1, updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      qa.setSettings([{ id: 'uncategorized', name: '未分类', builtin: true }], { enabled: false }, { samples: 1 });
+      window.VisualRegistry = {
+        getPreset(id) { return id === 'fx-z-dangling' ? { id, custom: true } : null; },
+        getSnapshot() { return { presets: [] }; }
+      };
+      const fallbackCalls = [];
+      const dependencyFallback = {
+        async resolve(reference, liveError) {
+          fallbackCalls.push(reference.id);
+          if (reference.type !== 'effect' || reference.id !== 'fx-z-dangling') throw liveError;
+          return {
+            kind: 'custom', formatVersion: 1, contentHash: danglingHash,
+            record: JSON.parse(JSON.stringify(danglingRecord))
+          };
+        }
+      };
+      const parts = [];
+      let wrote = false, closed = false, aborted = false;
+      const sink = {
+        async write(bytes) { wrote = true; parts.push(bytes.slice()); },
+        async close() { closed = true; },
+        async abort() { aborted = true; }
+      };
+      let error = '';
+      let exported = null;
+      try {
+        exported = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          description: '保护点悬空补齐最终复核',
+          isProtection: true,
+          dependencyFallback
+        });
+      } catch (failure) { error = failure.message; }
+      const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+      const verified = await BackdropPhase0ArchiveRestore.verify(
+        new File([bytes], 'protection-fallback.dycbak', { type: 'application/octet-stream' })
+      );
+      const after = await qa.snapshot();
+      return {
+        error,
+        written: exported && exported.written,
+        verified: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        dependencyCount: verified.header?.categoryBackup?.dependencies?.dependencyCount,
+        fallbackCalls,
+        wrote, closed, aborted,
+        effects: after.effects.map(item => item.id),
+        packCount: after.packs.length,
+        journal: after.journal,
+        stageDbs: after.stageDbs
+      };
+    });
+
+    assert.equal(result.error, '');
+    assert.equal(result.written, true);
+    assert.equal(result.verified, true);
+    assert.equal(result.headerIntegrity, 'sha256');
+    assert.equal(result.isProtection, true);
+    assert.equal(result.dependencyCount, 1);
+    assert.equal(result.fallbackCalls.length >= 1, true);
+    assert.equal(result.fallbackCalls.every(id => id === 'fx-z-dangling'), true);
+    assert.equal(result.wrote, true);
+    assert.equal(result.closed, true);
+    assert.equal(result.aborted, false);
+    assert.deepEqual(result.effects, []);
+    assert.equal(result.packCount, 1);
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageDbs, []);
+  });
+});
+
+test('BD-RISK-176 protection backup aborts when a live-resolved dependency is modified during backup even with fallback present', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const liveRecord = {
+        id: 'fx-a-live', name: '实时特效', template: '.live{}', params: { strength: 1 }, createdAt: 1
+      };
+      const danglingRecord = {
+        id: 'fx-z-dangling', name: '悬空特效', template: '.dangling{}', params: { strength: 1 }, createdAt: 1
+      };
+      const liveHash = await StylePackStreamingHash.hashRecord(liveRecord);
+      const danglingHash = await StylePackStreamingHash.hashRecord(danglingRecord);
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
+        id: 'pack-fallback-race', name: '保护点竞态包',
+        effects: [{ id: 'fx-a-live' }, { id: 'fx-z-dangling' }], backdrop: null, background: null, createdAt: 1, updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, [liveRecord]);
+      qa.setSettings([{ id: 'uncategorized', name: '未分类', builtin: true }], { enabled: false }, { samples: 1 });
+      window.VisualRegistry = {
+        getPreset(id) { return (id === 'fx-a-live' || id === 'fx-z-dangling') ? { id, custom: true } : null; },
+        getSnapshot() { return { presets: [] }; }
+      };
+      const fallbackRecords = { 'fx-a-live': liveRecord, 'fx-z-dangling': danglingRecord };
+      const fallbackHashes = { 'fx-a-live': liveHash, 'fx-z-dangling': danglingHash };
+      const fallbackCalls = [];
+      const dependencyFallback = {
+        async resolve(reference, liveError) {
+          fallbackCalls.push(reference.id);
+          if (reference.type !== 'effect' || !Object.prototype.hasOwnProperty.call(fallbackRecords, reference.id)) throw liveError;
+          return {
+            kind: 'custom', formatVersion: 1, contentHash: fallbackHashes[reference.id],
+            record: JSON.parse(JSON.stringify(fallbackRecords[reference.id]))
+          };
+        }
+      };
+      const effectDb = await qa.openDb(qa.EFFECTS_DB, 1);
+      let changed = false;
+      let mutationDone = null;
+      const sink = { async write() {}, async close() {}, async abort() {} };
+      let wrote = false, closed = false, aborted = false;
+      sink.write = async () => { wrote = true; };
+      sink.close = async () => { closed = true; };
+      sink.abort = async () => { aborted = true; };
+      let error = '';
+      try {
+        await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          description: '保护点实时依赖修改竞态',
+          isProtection: true,
+          dependencyFallback,
+          onProgress(progress) {
+            if (!changed && progress.storeName === 'dependencies') {
+              changed = true;
+              mutationDone = new Promise((resolve, reject) => {
+                const tx = effectDb.transaction('effects', 'readwrite');
+                tx.objectStore('effects').put({
+                  id: 'fx-a-live', name: '备份期间被修改', template: '.changed{}', params: { strength: 9 }, createdAt: 1
+                });
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+              });
+            }
+          }
+        });
+      } catch (failure) { error = failure.message; }
+      if (mutationDone) { try { await mutationDone; } catch (_) {} }
+      effectDb.close();
+      const after = await qa.snapshot();
+      return {
+        error,
+        changed,
+        fallbackCalls,
+        wrote, closed, aborted,
+        currentTemplate: after.effects.find(item => item.id === 'fx-a-live')?.template || null,
+        packCount: after.packs.length,
+        journal: after.journal,
+        stageDbs: after.stageDbs
+      };
+    });
+
+    assert.match(result.error, /样式包依赖在备份期间发生变化/);
+    assert.equal(result.changed, true);
+    assert.equal(result.fallbackCalls.includes('fx-z-dangling'), true);
+    assert.equal(result.fallbackCalls.includes('fx-a-live'), false);
+    assert.equal(result.wrote, true);
+    assert.equal(result.aborted, true);
+    assert.equal(result.closed, false);
+    assert.equal(result.currentTemplate, '.changed{}');
+    assert.equal(result.packCount, 1);
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageDbs, []);
+  });
+});
+
+test('BD-RISK-176 protection backup aborts when a live-resolved dependency is deleted during backup and fallback cannot mask it', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const liveRecord = {
+        id: 'fx-a-live', name: '实时特效', template: '.live{}', params: { strength: 1 }, createdAt: 1
+      };
+      const danglingRecord = {
+        id: 'fx-z-dangling', name: '悬空特效', template: '.dangling{}', params: { strength: 1 }, createdAt: 1
+      };
+      const liveHash = await StylePackStreamingHash.hashRecord(liveRecord);
+      const danglingHash = await StylePackStreamingHash.hashRecord(danglingRecord);
+      await qa.seed(qa.PACK_DB, qa.PACK_STORE, [{
+        id: 'pack-fallback-delete-race', name: '保护点删除竞态包',
+        effects: [{ id: 'fx-a-live' }, { id: 'fx-z-dangling' }], backdrop: null, background: null, createdAt: 1, updatedAt: 1
+      }], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+      await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, [liveRecord]);
+      qa.setSettings([{ id: 'uncategorized', name: '未分类', builtin: true }], { enabled: false }, { samples: 1 });
+      window.VisualRegistry = {
+        getPreset(id) { return (id === 'fx-a-live' || id === 'fx-z-dangling') ? { id, custom: true } : null; },
+        getSnapshot() { return { presets: [] }; }
+      };
+      const fallbackRecords = { 'fx-a-live': liveRecord, 'fx-z-dangling': danglingRecord };
+      const fallbackHashes = { 'fx-a-live': liveHash, 'fx-z-dangling': danglingHash };
+      const fallbackCalls = [];
+      const dependencyFallback = {
+        async resolve(reference, liveError) {
+          fallbackCalls.push(reference.id);
+          if (reference.type !== 'effect' || !Object.prototype.hasOwnProperty.call(fallbackRecords, reference.id)) throw liveError;
+          return {
+            kind: 'custom', formatVersion: 1, contentHash: fallbackHashes[reference.id],
+            record: JSON.parse(JSON.stringify(fallbackRecords[reference.id]))
+          };
+        }
+      };
+      const effectDb = await qa.openDb(qa.EFFECTS_DB, 1);
+      let changed = false;
+      let mutationDone = null;
+      let wrote = false, closed = false, aborted = false;
+      const sink = {
+        async write() { wrote = true; },
+        async close() { closed = true; },
+        async abort() { aborted = true; }
+      };
+      let error = '';
+      try {
+        await LocalBackupCenterCore.exportStylePacksTo(sink, {
+          storage: localStorage,
+          description: '保护点实时依赖删除竞态',
+          isProtection: true,
+          dependencyFallback,
+          onProgress(progress) {
+            if (!changed && progress.storeName === 'dependencies') {
+              changed = true;
+              mutationDone = new Promise((resolve, reject) => {
+                const tx = effectDb.transaction('effects', 'readwrite');
+                tx.objectStore('effects').delete('fx-a-live');
+                tx.oncomplete = resolve;
+                tx.onerror = () => reject(tx.error);
+                tx.onabort = () => reject(tx.error);
+              });
+            }
+          }
+        });
+      } catch (failure) { error = failure.message; }
+      if (mutationDone) { try { await mutationDone; } catch (_) {} }
+      effectDb.close();
+      const after = await qa.snapshot();
+      return {
+        error,
+        changed,
+        fallbackCalls,
+        wrote, closed, aborted,
+        liveEffects: after.effects.map(item => item.id),
+        packCount: after.packs.length,
+        journal: after.journal,
+        stageDbs: after.stageDbs
+      };
+    });
+
+    assert.match(result.error, /本地自定义依赖不存在：effect\/fx-a-live/);
+    assert.equal(result.changed, true);
+    assert.equal(result.fallbackCalls.includes('fx-z-dangling'), true);
+    assert.equal(result.fallbackCalls.includes('fx-a-live'), false);
+    assert.equal(result.wrote, true);
+    assert.equal(result.aborted, true);
+    assert.equal(result.closed, false);
+    assert.deepEqual(result.liveEffects, []);
+    assert.equal(result.packCount, 1);
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageDbs, []);
+  });
+});

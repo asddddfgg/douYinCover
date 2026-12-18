@@ -523,6 +523,7 @@
     });
     const manifestItems = [];
     const writtenKeys = new Set();
+    const fallbackKeys = new Set();
 
     // References are globally sorted by the same key used by the phase-0 chunk builder.
     // Resolve and stream one payload at a time; never buffer all image dependencies in memory.
@@ -530,6 +531,7 @@
       const key = stylePackDependencyKey(reference);
       if (writtenKeys.has(key)) fail('样式包依赖出现重复主键：' + key);
       let resolved;
+      let usedFallback = false;
       if (reference.type === 'embeddedImage') {
         const match = /^packs\[(\d+)\]\./.exec(reference.id);
         if (!match) fail('内嵌图片依赖路径无法定位样式包记录：' + reference.id);
@@ -551,8 +553,10 @@
         } catch (error) {
           if (!dependencyFallback) throw error;
           resolved = await dependencyFallback.resolve(reference, error);
+          usedFallback = true;
         }
       }
+      if (usedFallback) fallbackKeys.add(key);
 
       if (!resolved || !['builtin', 'custom', 'embedded'].includes(resolved.kind) ||
           !Number.isSafeInteger(resolved.formatVersion) || resolved.formatVersion < 1 ||
@@ -638,8 +642,76 @@
     return Object.freeze({
       dependencyCount: writtenKeys.size,
       manifestVersion: manifest.version,
-      manifestHash: await StylePackStreamingHash.hashRecord(manifest)
+      manifestHash: await StylePackStreamingHash.hashRecord(manifest),
+      manifest,
+      fallbackKeys: Object.freeze(Array.from(fallbackKeys).sort())
     });
+  }
+
+  // Re-read every pack and dependency after the archive payloads have been written.
+  // This catches edits that occur after an individual resource was first resolved.
+  // IndexedDB has no cross-database snapshot transaction, so this remains an
+  // operational-freeze check rather than a claim of atomic snapshot isolation.
+  async function verifyStylePackBackupSnapshot(schema, references, packHashes, packKeys, manifest, options = {}) {
+    let verifiedPackCount = 0;
+    await scanStylePackRecords(schema, async (pack, key, packIndex) => {
+      if (packKeys[packIndex] !== key) {
+        fail('样式包记录主键在依赖归档完成前发生变化，拒绝完成备份：' + packIndex);
+      }
+      const currentHash = await StylePackStreamingHash.hashRecord(pack);
+      if (packHashes[packIndex] !== currentHash) {
+        fail('样式包记录在依赖归档完成前发生变化，拒绝完成备份：' + packIndex);
+      }
+      verifiedPackCount++;
+    });
+    if (verifiedPackCount !== packHashes.length) fail('样式包备份最终核验数量不一致。');
+
+    const fallbackKeys = options.fallbackKeys instanceof Set
+      ? options.fallbackKeys
+      : new Set(Array.isArray(options.fallbackKeys) ? options.fallbackKeys : []);
+    const metadataByKey = new Map(manifest.dependencies.map(item => [stylePackDependencyKey(item), item]));
+    if (metadataByKey.size !== references.length) fail('样式包依赖最终核验清单数量不一致。');
+    for (const reference of references) {
+      const key = stylePackDependencyKey(reference);
+      const expected = metadataByKey.get(key);
+      if (!expected) fail('样式包依赖最终核验缺少manifest条目：' + key);
+
+      let resolved;
+      if (reference.type === 'embeddedImage') {
+        const match = /^packs\[(\d+)\]\./.exec(reference.id);
+        if (!match) fail('内嵌图片依赖路径无法定位样式包记录：' + reference.id);
+        const packKey = packKeys[Number(match[1])];
+        if (packKey === undefined) fail('内嵌图片依赖指向不存在的样式包：' + reference.id);
+        const pack = await readStylePackRecordByKey(packKey);
+        if (!pack) fail('内嵌图片依赖对应的样式包记录已消失：' + reference.id);
+        const localId = reference.id.replace(/^packs\[\d+\]/, 'packs[0]');
+        const localPaths = reference.paths.map(path => path.replace(/^packs\[\d+\]/, 'packs[0]'));
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [pack] });
+        resolved = await resolver.resolve({ type: reference.type, id: localId, paths: localPaths });
+      } else {
+        const resolver = StylePackLocalDependencyResolver.create({ packs: [] });
+        if (fallbackKeys.has(key) && options.dependencyFallback &&
+            typeof options.dependencyFallback.resolve === 'function') {
+          try {
+            resolved = await resolver.resolve(reference);
+          } catch (error) {
+            resolved = await options.dependencyFallback.resolve(reference, error);
+          }
+        } else {
+          // A dependency originally resolved from live data must resolve from live data again.
+          // Reusing the protection fallback here would hide deletions or mutations during backup.
+          resolved = await resolver.resolve(reference);
+        }
+      }
+
+      if (!resolved || resolved.kind !== expected.kind ||
+          resolved.formatVersion !== expected.formatVersion ||
+          resolved.contentHash !== expected.contentHash ||
+          resolved.sourceId !== expected.sourceId) {
+        fail('样式包依赖在备份期间发生变化，拒绝完成备份：' + key);
+      }
+    }
+    return true;
   }
 
 
@@ -914,9 +986,13 @@
     try {
       await writer.start();
       const packHashes = [];
+      const packKeys = [];
       const packCount = await writeSegmentedStore(
         writer, STYLE_PACK_DB, STYLE_PACK_STORE, stylePackSchema, total, options.onProgress, 'style_packs',
-        async pack => { packHashes.push(await StylePackStreamingHash.hashRecord(pack)); }
+        async (pack, key) => {
+          packHashes.push(await StylePackStreamingHash.hashRecord(pack));
+          packKeys.push(key);
+        }
       );
       endCounts.push({ databaseName: STYLE_PACK_DB, storeName: STYLE_PACK_STORE, count: packCount });
 
@@ -946,6 +1022,10 @@
       const dependencyResult = await writeStylePackDependencyRecords(
         writer, stylePackSchema, dependencyReferences, packHashes, total, options.onProgress,
         dependencyFallback
+      );
+      await verifyStylePackBackupSnapshot(
+        stylePackSchema, dependencyReferences, packHashes, packKeys, dependencyResult.manifest,
+        { dependencyFallback, fallbackKeys: dependencyResult.fallbackKeys }
       );
       endCounts.push({
         databaseName: STYLE_PACK_DEPENDENCY_DB,

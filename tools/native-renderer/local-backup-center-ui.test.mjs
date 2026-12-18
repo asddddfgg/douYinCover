@@ -29,8 +29,8 @@ test('local backup center UI is manual-only and does not create a category backu
     await panel.getByRole('button', { name: '样式包' }).click();
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).count(), 1);
     assert.match(await panel.locator('textarea').getAttribute('placeholder'), /风格包/);
-    assert.match(await panel.locator('div').filter({ hasText: /恢复时会按需补齐样式包引用/ }).last().innerText(), /已有资源不覆盖/);
-    assert.match(await panel.getByRole('status').innerText(), /恢复会按需补齐其实际引用的自定义依赖/);
+    assert.match(await panel.locator('div').filter({ hasText: /恢复时会一并补齐样式包用到的特效/ }).last().innerText(), /不会覆盖你现有的资源/);
+    assert.equal(/策略基线|ID冲突|改写引用|自定义依赖/.test(await panel.innerText()), false, '备份创建区不得出现内部实现术语');
     await panel.getByRole('button', { name: '特效' }).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent === '立即备份特效' && button.disabled));
 
@@ -118,7 +118,12 @@ test('style-pack restore confirmation explains dependency closure and cancel per
     assert.match(result.confirmMessage, /CSS底衬/);
     assert.match(result.confirmMessage, /背景图片/);
     assert.match(result.confirmMessage, /同内容资源优先复用/);
-    assert.match(result.confirmMessage, /分配新ID并同步改写样式包引用/);
+    assert.match(result.confirmMessage, /作为新资源补齐并自动更新样式包引用/);
+    assert.match(result.confirmMessage, /恢复版本：.+合成UI确认测试/);
+    assert.match(result.confirmMessage, /不会影响：其他类别和作品数据不会被改动；当前独有的风格包和分类会保留/);
+    assert.match(result.confirmMessage, /恢复前系统会再次完整校验这份备份并建立保护版本/);
+    assert.match(result.confirmMessage, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
+    assert.equal(/synthetic-style-packs-ui\.dycbak|journal|sidecar|隔离暂存库|manifest|SHA-256|重映射/.test(result.confirmMessage), false, '恢复确认不得展示内部文件名或内部术语');
     assert.equal(result.restoreCalls, 0);
     assert.ok(!result.databaseNames.includes('douyin_style_packs_db'));
     assert.ok(!result.databaseNames.includes('douyin_effects_db'));
@@ -303,6 +308,8 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
     assert.match(result.message, /恢复到操作前的保护版本/);
     assert.match(result.message, /上次恢复新增的依赖资源可能继续保留/);
     assert.match(result.message, /不会自动删除/);
+    assert.match(result.message, /恢复版本：.+中断恢复保护点/);
+    assert.equal(/synthetic-style-packs-protection\.dycbak|journal|sidecar|隔离暂存库|manifest|SHA-256/.test(result.message), false, '中断恢复确认不得展示内部文件名或内部术语');
     assert.ok(result.journal, '取消确认不得清除待恢复journal');
   } finally {
     await browser.close();
@@ -368,12 +375,16 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
     await panel.getByRole('button', { name: '删除备份' }).click();
     const result = await page.evaluate(() => ({
       message: window.__confirmMessage,
-      deleteCalls: window.__deleteDirectory.deleteCalls
+      deleteCalls: window.__deleteDirectory.deleteCalls,
+      timeText: new Date('2026-12-17T00:00:00.000Z').toLocaleString()
     }));
     assert.equal(result.message,
       '永久删除这份本机样式包备份？\n' +
+      '备份时间：' + result.timeText + '\n' +
+      '备份类别：样式包\n' +
+      '备份说明：删除取消测试\n' +
       '文件：synthetic-style-packs-delete-cancel.dycbak\n' +
-      '不会删除当前项目数据，也不会影响其他备份。');
+      '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。');
     assert.ok(!result.message.includes('\\n'), '删除确认框不得包含字面量反斜杠n');
     assert.deepEqual(result.deleteCalls, []);
   } finally {
@@ -399,6 +410,7 @@ test('backup deletion confirmations use real newlines across all categories and 
         { category: 'style_packs', description: '样式包删除确认', fileName: '20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak', backupId: 'synthetic-delete-style-packs', isProtection: false },
         { category: 'style_packs', description: '保护点删除确认', fileName: '20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak', backupId: 'synthetic-delete-protection', isProtection: true }
       ];
+      window.__metaTimes = metas.map((item, index) => new Date('2026-12-17T00:0' + index + ':00.000Z').toLocaleString());
       const files = metas.flatMap((item, index) => {
         const meta = {
           version: 1, category: item.category, backupId: item.backupId,
@@ -450,27 +462,39 @@ test('backup deletion confirmations use real newlines across all categories and 
     const cases = [
       {
         description: '特效删除确认',
-        expected: '永久删除这份本机特效备份？\n' +
+        expected: time => '永久删除这份本机特效备份？\n' +
+          '备份时间：' + time + '\n' +
+          '备份类别：特效\n' +
+          '备份说明：特效删除确认\n' +
           '文件：20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak\n' +
-          '不会删除当前项目数据，也不会影响其他备份。'
+          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
       },
       {
         description: '底衬删除确认',
-        expected: '永久删除这份本机底衬备份？\n' +
+        expected: time => '永久删除这份本机底衬备份？\n' +
+          '备份时间：' + time + '\n' +
+          '备份类别：底衬\n' +
+          '备份说明：底衬删除确认\n' +
           '文件：20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak\n' +
-          '不会删除当前项目数据，也不会影响其他备份。'
+          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
       },
       {
         description: '样式包删除确认',
-        expected: '永久删除这份本机样式包备份？\n' +
+        expected: time => '永久删除这份本机样式包备份？\n' +
+          '备份时间：' + time + '\n' +
+          '备份类别：样式包\n' +
+          '备份说明：样式包删除确认\n' +
           '文件：20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak\n' +
-          '不会删除当前项目数据，也不会影响其他备份。'
+          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
       },
       {
         description: '保护点删除确认',
-        expected: '永久删除这份本机样式包备份？\n' +
+        expected: time => '永久删除这份本机样式包备份？\n' +
+          '备份时间：' + time + '\n' +
+          '备份类别：样式包\n' +
+          '备份说明：保护点删除确认\n' +
           '文件：20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak\n' +
-          '不会删除当前项目数据，也不会影响其他备份。\n\n' +
+          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。\n\n' +
           '注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
       }
     ];
@@ -480,12 +504,13 @@ test('backup deletion confirmations use real newlines across all categories and 
     }
     const result = await page.evaluate(() => ({
       messages: window.__confirmMessages,
-      removeCalls: window.__deleteDirectory.removeCalls
+      removeCalls: window.__deleteDirectory.removeCalls,
+      times: window.__metaTimes
     }));
     assert.equal(result.messages.length, cases.length);
     cases.forEach((item, index) => {
       const message = result.messages[index];
-      assert.equal(message, item.expected, item.description + ' 确认文案换行不正确');
+      assert.equal(message, item.expected(result.times[index]), item.description + ' 确认文案换行不正确');
       assert.ok(message.includes('\n'), item.description + ' 必须包含真实换行');
       assert.ok(!message.includes('\\n'), item.description + ' 不得包含字面量反斜杠n');
     });

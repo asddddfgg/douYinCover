@@ -397,13 +397,14 @@ test('style-pack restore succeeds through real UI clicks and verifies data, refe
     const state = await collectState(page);
 
     assert.match(state.status, /样式包恢复成功/);
-    assert.match(state.status, /恢复风格包：2款/);
-    assert.match(state.status, /当前独有风格包：1款保留/);
-    assert.match(state.status, /依赖资源：新增 0 项，复用 0 项，引用ID调整 0 项/);
-    assert.match(state.status, /现有资源未被覆盖，当前独有资源保留，作品数据未改动/);
-    assert.match(state.status, /恢复前保护点：\d{8}-\d{6}-style-packs-[0-9a-f-]+\.dycbak/);
+    assert.match(state.status, /恢复版本：.+目标样式包版本/);
+    assert.match(state.status, /撤销恢复/);
+    assert.equal(/恢复前保护点：|依赖资源：|引用ID调整|当前独有风格包：|隔离暂存库|journal|sidecar|manifest|SHA-256/.test(state.status), false, '成功提示不得暴露内部实现术语');
     assert.equal(state.confirmMessages.length, 1, '双击恢复只能确认一次');
     assert.equal(state.confirmMessages[0].includes('确定恢复这份样式包备份吗'), true);
+    assert.match(state.confirmMessages[0], /恢复版本：.+目标样式包版本/);
+    assert.match(state.confirmMessages[0], /恢复前系统会再次完整校验这份备份并建立保护版本/);
+    assert.match(state.confirmMessages[0], /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
 
     assert.deepEqual(state.packs, [
       { id: 'pack-1', name: '目标版本风格包', color: '#123456', categoryId: 'cat-old' },
@@ -437,11 +438,108 @@ test('style-pack restore succeeds through real UI clicks and verifies data, refe
     const protectionName = protections[0].fileName;
     assert.ok(state.fileNames.includes(protectionName));
     assert.ok(state.fileNames.includes(protectionName + '.meta.json'));
+    // UI-03 fix: success hint must bind to the actual protection point created by this restore.
+    assert.equal(state.status.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + protectionName + '”的记录，点击“撤销恢复”。'), true, '成功提示必须精确指向本次生成的保护点文件名');
+    const restoredTargetName = state.metas.find(item => !item.isProtection).fileName;
+    assert.equal(state.status.includes('“文件：' + restoredTargetName + '”'), false, '撤销指引不得指向被恢复的普通备份自身');
+    const protectionRow = panel.locator('div[data-file-name="' + protectionName + '"]');
+    assert.equal(await protectionRow.count(), 1, '保护点记录必须出现在历史列表中');
+    assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    await protectionRow.locator('summary').click();
+    const protectionDetails = await protectionRow.locator('details').innerText();
+    assert.equal(protectionDetails.includes('文件：' + protectionName), true, '历史详情中可核对该唯一标识');
+    assert.match(protectionDetails, /类型：恢复前保护点/);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
     assert.equal(await panel.getByRole('status').isVisible(), true);
+  });
+});
+
+test('effects restore success hint uniquely identifies the protection point it created', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedEffectsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标特效版本', '特效');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '特效恢复成功');
+    const state = await collectEffectsState(page);
+    const protections = state.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1, '特效恢复成功只生成一个保护点');
+    const protectionName = protections[0].fileName;
+    assert.equal(protections[0].description, '恢复前保护点 · 特效');
+    assert.equal(state.protectionVerify.valid, true);
+    assert.equal(state.protectionVerify.category, 'effects');
+    assert.equal(state.protectionVerify.isProtection, true);
+    assert.equal(state.status.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + protectionName + '”的记录，点击“撤销恢复”。'), true, '特效成功提示必须绑定本次生成的特效保护点');
+    const targetName = state.metas.find(item => !item.isProtection).fileName;
+    assert.equal(state.status.includes('“文件：' + targetName + '”'), false);
+    const protectionRow = panel.locator('div[data-file-name="' + protectionName + '"]');
+    assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    await protectionRow.locator('summary').click();
+    assert.equal((await protectionRow.locator('details').innerText()).includes('文件：' + protectionName), true);
+    assert.equal(state.confirmMessages.length, 1);
+    assert.equal(state.journal, null);
+    assert.deepEqual(state.stageDbs, []);
+  });
+});
+
+test('undo restore creates a new protection point and the success hint uniquely identifies it', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '样式包恢复成功');
+    const afterRestore = await collectState(page);
+    const firstProtection = afterRestore.metas.filter(item => item.isProtection)[0];
+    assert.equal(afterRestore.status.includes('“文件：' + firstProtection.fileName + '”'), true);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+
+    await panel.getByRole('button', { name: '撤销恢复' }).click();
+    await waitForRestoreStatus(page, '样式包恢复成功');
+    const afterUndo = await collectState(page);
+    const protections = afterUndo.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 2, '撤销恢复本身也会生成新的保护点');
+    const secondProtection = protections.find(item => item.fileName !== firstProtection.fileName);
+    assert.equal(secondProtection.description, '恢复前保护点 · 样式包');
+    assert.equal(secondProtection.isProtection, true);
+    assert.equal(afterUndo.status.includes('本次撤销前的状态已保存为新的保护点。如需回到撤销前的状态，请在历史记录中展开“详情”，找到“文件：' + secondProtection.fileName + '”的记录，点击“撤销恢复”。'), true,
+      '撤销恢复后的指引必须精确指向本次新生成的保护点');
+    assert.equal(afterUndo.status.includes('“文件：' + firstProtection.fileName + '”'), false, '不得再指向刚被恢复的旧保护点');
+    assert.equal(/找到说明为|可在历史版本中找到说明为/.test(afterUndo.status), false, '不得输出无法区分多个保护点的泛化指引');
+    // Merge protection keeps current-only items: pack-3 stays, while pack-1 is back to the pre-restore (P1) definition.
+    assert.deepEqual(afterUndo.packs, [
+      { id: 'pack-1', name: '当前修改风格包', color: '#ff0000', categoryId: 'cat-current' },
+      { id: 'pack-2', name: '当前独有风格包', color: '#00ff00', categoryId: 'cat-current' },
+      { id: 'pack-3', name: '目标新增风格包', color: '#654321', categoryId: 'cat-old' }
+    ]);
+    assert.deepEqual(afterUndo.categories.map(item => item.id), ['uncategorized', 'cat-current', 'cat-old']);
+    assert.deepEqual(afterUndo.evolve, CURRENT_EVOLVE);
+    assert.deepEqual(afterUndo.policy, CURRENT_POLICY);
+    assert.equal(afterUndo.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(afterUndo.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(afterUndo.journal, null);
+    assert.deepEqual(afterUndo.stageDbs, []);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 2);
+    assert.equal(await panel.locator('div[data-file-name="' + secondProtection.fileName + '"]').getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.locator('div[data-file-name="' + firstProtection.fileName + '"]').getByRole('button', { name: '撤销恢复' }).count(), 1);
+    const newVerify = await page.evaluate(async name => {
+      const handle = await window.__dir.getFileHandle(name);
+      const file = await handle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      return {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection
+      };
+    }, secondProtection.fileName);
+    assert.deepEqual(newVerify, { valid: true, headerIntegrity: 'sha256', category: 'style_packs', isProtection: true });
+    assert.equal(afterUndo.confirmMessages.length, 2);
+    assert.equal(afterUndo.confirmMessages[1].includes('确定恢复这份样式包备份吗'), true);
+    assert.match(afterUndo.confirmMessages[1], /恢复版本：.+恢复前保护点 · 样式包/);
   });
 });
 
@@ -469,6 +567,7 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.match(failed.status, /样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
     assert.match(failed.status, /原因：synthetic policy baseline quota failure/);
     assert.equal(/样式包恢复成功/.test(failed.status), false);
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.deepEqual(failed.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)));
     assert.deepEqual(failed.categories, CURRENT_CATEGORIES);
     assert.deepEqual(failed.evolve, CURRENT_EVOLVE);
@@ -486,7 +585,7 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.equal(failed.protectionVerify.valid, true);
     assert.equal(failed.protectionVerify.isProtection, true);
     // QA-02: the failure path must refresh the history list automatically; no manual refresh click here.
-    await panel.getByText('样式包恢复保护点', { exact: false }).first().waitFor();
+    await panel.locator('div[data-file-name="' + failedProtections[0].fileName + '"]').waitFor();
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1, '失败回滚后保护点必须自动出现且只出现一次');
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
@@ -509,7 +608,17 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     assert.deepEqual(retried.policy, TARGET_POLICY);
     assert.equal(retried.journal, null);
     assert.deepEqual(retried.stageDbs, []);
-    assert.equal(retried.metas.filter(item => item.isProtection).length, 2, '失败尝试的保护点与重试的保护点都保留');
+    const retriedProtections = retried.metas.filter(item => item.isProtection);
+    assert.equal(retriedProtections.length, 2, '失败尝试的保护点与重试的保护点都保留');
+    // UI-03 fix: the failed attempt left a same-name protection point behind; the retry hint must point to the NEW one.
+    const failedProtectionName = failedProtections[0].fileName;
+    const retriedProtectionName = retriedProtections.find(item => item.fileName !== failedProtectionName).fileName;
+    assert.equal(retried.status.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + retriedProtectionName + '”的记录，点击“撤销恢复”。'), true,
+      '重试成功提示必须指向本次重试生成的保护点');
+    assert.equal(retried.status.includes('“文件：' + failedProtectionName + '”'), false, '失败尝试留下的保护点不得被误认为本次成功恢复生成的保护点');
+    assert.equal(await panel.locator('div[data-file-name="' + retriedProtectionName + '"]').getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.locator('div[data-file-name="' + failedProtectionName + '"]').getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 2);
     assert.equal(retried.confirmMessages.length, 2);
   });
 });
@@ -629,6 +738,8 @@ test('restore in progress locks conflicting controls and ignores repeated restor
         backupDisabled: Array.from(buttons).find(button => /^立即备份/.test(button.textContent)).disabled,
         confirmCount: window.__confirmMessages.length,
         deleteButtons: buttons.filter(button => button.textContent === '删除备份').map(button => button.disabled),
+        restoreButtons: buttons.filter(button => button.getAttribute('data-action') === 'restore')
+          .map(button => ({ disabled: button.disabled, text: button.textContent })),
         files: Array.from(window.__dir._files.keys()).sort(),
         metas: window.__lb.readDirMeta(window.__dir).metas,
         closedWrites: window.__dir._closedWrites.slice()
@@ -641,8 +752,20 @@ test('restore in progress locks conflicting controls and ignores repeated restor
     assert.equal(locked.metas.length, 1, '恢复进行中尚未登记保护点索引');
     assert.equal(locked.metas.filter(item => item.isProtection).length, 0);
     assert.deepEqual(locked.closedWrites, [], '恢复进行中尚未完成任何文件写入');
-    await panel.getByRole('button', { name: '删除备份' }).first().click();
-    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    assert.deepEqual(locked.deleteButtons, [true], '恢复进行中历史行删除按钮必须原生禁用');
+    assert.equal(locked.restoreButtons.length, 1, '恢复进行中应存在当前记录的恢复按钮');
+    assert.equal(locked.restoreButtons[0].disabled, true, '恢复进行中历史行恢复按钮必须原生禁用');
+    assert.match(locked.restoreButtons[0].text, /^恢复中/, '恢复进行中按钮应显示进行中文案');
+    // UI-06: disabled buttons cannot be clicked through normal pointer interaction, so dispatch the
+    // click event directly to prove the handler-level busy guard still ignores repeated actions.
+    await page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const deleteButton = dialog.querySelector('button[data-action="delete"]');
+      const restoreButton = dialog.querySelector('button[data-action="restore"]');
+      if (!deleteButton || !restoreButton) throw new Error('missing history action buttons');
+      deleteButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+      restoreButton.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+    });
     const duringBusy = await page.evaluate(() => ({
       confirmCount: window.__confirmMessages.length,
       removeCalls: window.__dir._removeCalls.slice(),
@@ -990,6 +1113,7 @@ test('effects restore failure rolls back data and auto-refreshes history to show
     assert.match(failed.status, /特效恢复未完成：特效恢复失败，当前数据已回滚；恢复前保护备份仍保留/);
     assert.match(failed.status, /原因：synthetic effects settings failure/);
     assert.equal(/特效恢复成功/.test(failed.status), false);
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
     assert.deepEqual(failed.effects, [{ id: 'eff-current', name: '当前特效', hidden: false }]);
     assert.equal(failed.customEffects, JSON.stringify(['current-custom']));
@@ -1014,7 +1138,7 @@ test('effects restore failure rolls back data and auto-refreshes history to show
     assert.equal(failed.protectionVerify.backupIdMatches, true);
 
     // QA-02: no manual refresh click; the protection point must already be listed as undoable.
-    await panel.getByText('特效恢复保护点', { exact: false }).first().waitFor();
+    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
@@ -1038,6 +1162,7 @@ test('backdrop restore failure auto-rolls back, compensates created assets and a
     assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留/);
     assert.match(failed.status, /原因：synthetic backdrop map failure/);
     assert.equal(/底衬恢复成功/.test(failed.status), false);
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
     assert.deepEqual(failed.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
     assert.deepEqual(failed.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
@@ -1066,7 +1191,7 @@ test('backdrop restore failure auto-rolls back, compensates created assets and a
     assert.equal(failed.protectionVerify.backupIdMatches, true);
 
     // QA-02: no manual refresh click; the protection point must already be listed as undoable.
-    await panel.getByText('底衬恢复保护点', { exact: false }).first().waitFor();
+    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
@@ -1112,7 +1237,7 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     assert.equal(failed.protectionVerify.backupIdMatches, true);
 
     // QA-02: history must be refreshed automatically; only the protection point is actionable.
-    await panel.getByText('底衬恢复保护点', { exact: false }).first().waitFor();
+    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
     assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 1);
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
@@ -1128,9 +1253,13 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     const recovered = await collectBackdropsState(page);
 
     assert.match(recovered.status, /上次中断的底衬恢复已安全回到保护版本/);
-    assert.match(recovered.status, /原保护备份：\d{8}-\d{6}-backdrops-[0-9a-f-]+\.dycbak/);
+    assert.match(recovered.status, /恢复版本：.+恢复前保护点 · 底衬/);
+    assert.equal(/\.dycbak|原保护备份：|保护点文件名/.test(recovered.status), false, '中断恢复成功提示不得展示保护点文件名');
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(recovered.status), false, '中断恢复不得显示普通恢复成功或撤销指引');
     assert.equal(recovered.confirmMessages.length, 2);
     assert.equal(recovered.confirmMessages[1].includes('检测到上次底衬恢复中断'), true);
+    assert.match(recovered.confirmMessages[1], /恢复版本：.+恢复前保护点 · 底衬/);
+    assert.match(recovered.confirmMessages[1], /上次恢复新增的依赖资源可能继续保留，不会自动删除/);
     assert.equal(recovered.journal, null);
     assert.deepEqual(recovered.stageDbs, []);
     assert.deepEqual(recovered.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
@@ -1395,7 +1524,7 @@ async function withTwoTabs(run) {
 }
 
 function qa06RowByFileName(panel, fileName) {
-  return panel.getByText('文件：' + fileName, { exact: true }).locator('..');
+  return panel.locator('div[data-file-name="' + fileName + '"]');
 }
 
 async function qa06WaitStatusText(page, pattern) {
@@ -1449,7 +1578,7 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByText('文件：copy-style-packs-orphan-qa06.dycbak', { exact: true }).waitFor();
+    await panel.locator('div[data-file-name="copy-style-packs-orphan-qa06.dycbak"]').waitFor();
 
     const q = await page.evaluate(() => window.__qa06);
     const orphanRow = qa06RowByFileName(panel, q.orphanName);
@@ -1480,9 +1609,17 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
 
     const orphanTitle = await orphanRow.locator('strong').innerText();
     const originalTitle = await originalRow.locator('strong').innerText();
-    assert.match(orphanTitle, /自动找回/);
-    assert.doesNotMatch(originalTitle, /自动找回/);
-    assert.doesNotMatch(originalTitle, /旧版来源未记录/);
+    // UI-03: the main history row only shows time / category / description / actions; provenance lives in details.
+    assert.doesNotMatch(orphanTitle, /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(originalTitle, /自动找回|旧版来源未记录/);
+    assert.equal(await orphanRow.locator('details').evaluate(node => node.open), false, '技术详情默认收起');
+    assert.equal(await originalRow.locator('details').evaluate(node => node.open), false, '技术详情默认收起');
+    await orphanRow.locator('summary').click();
+    await originalRow.locator('summary').click();
+    assert.match(await orphanRow.locator('details').innerText(), /来源：自动找回（缺少索引的完整备份）/);
+    assert.match(await orphanRow.locator('details').innerText(), /找回时间：/);
+    assert.match(await originalRow.locator('details').innerText(), /来源：未记录/);
+    assert.doesNotMatch(await originalRow.locator('details').innerText(), /自动找回|疑似/);
     assert.equal(await orphanRow.getByText('文件：' + q.orphanName, { exact: true }).count(), 1);
     assert.equal(await originalRow.getByText('文件：' + q.originalName, { exact: true }).count(), 1);
 
@@ -1493,8 +1630,12 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
       const H = window.__lb;
       const dir = window.__dir;
       const q = window.__qa06;
+      const orphanMeta = JSON.parse(H.dec.decode(dir._files.get(q.orphanName + '.meta.json')));
       return {
         confirmMessage: window.__confirmMessages[window.__confirmMessages.length - 1],
+        orphanTimeText: new Date(orphanMeta.createdAt).toLocaleString(),
+        orphanDescription: orphanMeta.description,
+        orphanFileName: orphanMeta.fileName,
         removeCalls: dir._removeCalls.slice(),
         orphanExists: dir._files.has(q.orphanName),
         orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
@@ -1505,8 +1646,12 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
     });
     assert.equal(cancelled.confirmMessage,
       '永久删除这份本机样式包备份？\n' +
-      '文件：copy-style-packs-orphan-qa06.dycbak\n' +
-      '不会删除当前项目数据，也不会影响其他备份。');
+      '备份时间：' + cancelled.orphanTimeText + '\n' +
+      '备份类别：样式包\n' +
+      '备份说明：' + cancelled.orphanDescription + '\n' +
+      '文件：' + cancelled.orphanFileName + '\n' +
+      '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。');
+    assert.equal(cancelled.orphanFileName, 'copy-style-packs-orphan-qa06.dycbak');
     assert.equal(cancelled.confirmMessage.includes('\\n'), false);
     assert.deepEqual(cancelled.removeCalls, []);
     assert.equal(cancelled.orphanExists, true);
@@ -1643,7 +1788,7 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByText('文件：legacy-style-packs-copy-qa06.dycbak', { exact: true }).waitFor();
+    await panel.locator('div[data-file-name="legacy-style-packs-copy-qa06.dycbak"]').waitFor();
     const q = await page.evaluate(() => window.__qa06);
 
     const initial = await page.evaluate(() => {
@@ -1655,12 +1800,21 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
     });
     assert.doesNotMatch(initial.status, /已自动找回/);
     assert.equal(initial.deleteButtons, 3);
-    const legacyTitle = await qa06RowByFileName(panel, q.legacyName).locator('strong').innerText();
-    const unverifiedTitle = await qa06RowByFileName(panel, q.unverifiedName).locator('strong').innerText();
-    const originalTitle = await qa06RowByFileName(panel, q.originalName).locator('strong').innerText();
-    assert.match(legacyTitle, /旧版来源未记录（疑似自动找回）/);
-    assert.doesNotMatch(unverifiedTitle, /自动找回|疑似/);
-    assert.doesNotMatch(originalTitle, /自动找回|疑似/);
+    const legacyRow = qa06RowByFileName(panel, q.legacyName);
+    const unverifiedRow = qa06RowByFileName(panel, q.unverifiedName);
+    const originalRow = qa06RowByFileName(panel, q.originalName);
+    // UI-03: main row titles never claim a provenance; the details area keeps the QA-06 source marker.
+    assert.doesNotMatch(await legacyRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(await unverifiedRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(await originalRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    await legacyRow.locator('summary').click();
+    await unverifiedRow.locator('summary').click();
+    await originalRow.locator('summary').click();
+    assert.match(await legacyRow.locator('details').innerText(), /来源：旧版来源未记录（疑似自动找回）/);
+    assert.doesNotMatch(await unverifiedRow.locator('details').innerText(), /自动找回|疑似/);
+    assert.match(await unverifiedRow.locator('details').innerText(), /来源：未记录/);
+    assert.doesNotMatch(await originalRow.locator('details').innerText(), /自动找回|疑似/);
+    assert.match(await originalRow.locator('details').innerText(), /来源：未记录/);
 
     // Legacy verified record deletes through the compatibility branch.
     await qa06RowByFileName(panel, q.legacyName).getByRole('button', { name: '删除备份' }).click();
@@ -1929,7 +2083,7 @@ test('QA-06 deleting while another tab refreshes leaves the original untouched a
     assert.equal(disk.files.has(orphanName), false);
     assert.equal(disk.files.has(orphanName + '.meta.json'), false);
     releaseRead();
-    await panelB.getByText(/备份文件缺失或为空/).waitFor();
+    await qa06RowByFileName(panelB, orphanName).locator('details').getByText(/备份文件缺失或为空/).waitFor({ state: 'attached' });
     const stateB = await qa06ReadPanelState(pageB);
     assert.equal(stateB.fileLines.filter(name => name === orphanName).length, 1);
     assert.equal(stateB.fileLines.filter(name => name === originalName).length, 1);

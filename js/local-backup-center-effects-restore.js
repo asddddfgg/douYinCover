@@ -1,4 +1,4 @@
-/* Local Backup Center — selective effects restore with pre-restore protection. */
+/* Local Backup Center — crash-consistent selective effects restore. */
 (() => {
   'use strict';
 
@@ -11,18 +11,367 @@
   const CHUNK_BYTES = 1024 * 1024;
   const MAX_RECORD_BYTES = 16 * 1024 * 1024;
   const SETTINGS_KEYS = globalThis.LocalBackupCenterCore?.effectSettingKeys || [];
+  const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const KNOWN_CATEGORIES = ['effects', 'backdrops', 'style_packs'];
+  const JOURNAL_PHASES = ['applying', 'rollback-required', 'completed', 'rolled-back'];
+  const TERMINAL_PHASES = ['completed', 'rolled-back'];
+  const EFFECT_STATES_KEY = 'douyin_effects_states_v3';
+  const STORAGE_GUARD_KEYS = new Set([JOURNAL_KEY, ...SETTINGS_KEYS]);
 
   const fail = message => { throw new Error(message); };
   const stable = value => JSON.stringify(value);
-  const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+  const messageOf = error => error && error.message ? error.message : String(error);
+  const FINGERPRINT_RE = /^(?:sha256:[0-9a-f]{64}|fnv64:[0-9a-f]{16})$/;
+
+  function storeNameForSource(sourceName) {
+    if (sourceName === DB_NAME) return STORE_NAME;
+    if (sourceName === SETTINGS_DB) return SETTINGS_STORE;
+    fail('隔离库来源不受本次特效恢复授权：' + String(sourceName));
+  }
+
+  function ownershipEntry(name, sourceName) {
+    if (!BackdropPhase0Quarantine.isManagedName(name)) {
+      fail('隔离库名称不属于受控命名空间，已停止。');
+    }
+    return { name, sourceName, storeName: storeNameForSource(sourceName), fingerprint: null };
+  }
+
+  async function fingerprint(value) {
+    const bytes = new TextEncoder().encode(stable(value));
+    if (globalThis.crypto && crypto.subtle && typeof crypto.subtle.digest === 'function') {
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return 'sha256:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    // Deterministic fallback for environments without SubtleCrypto. This is not a
+    // security boundary; the same-origin attacker model already implies script control.
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (const byte of bytes) {
+      h1 = Math.imul(h1 ^ byte, 0x01000193) >>> 0;
+      h2 = Math.imul(h2 ^ byte, 0x85ebca6b) >>> 0;
+    }
+    return 'fnv64:' + h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+  }
+
+  async function dataFingerprint(data) {
+    return fingerprint({ rows: normalizeRows(data.rows || []), settings: data.settings || [] });
+  }
+
+  function normalizeStageValues(entry, values) {
+    if (entry.sourceName === DB_NAME) return normalizeRows(values);
+    return values.slice()
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+  }
+
+  async function readOwnedStageRows(entry) {
+    const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
+    if (schema.databaseName !== entry.name || schema.storeName !== entry.storeName) {
+      fail('隔离库身份与登记信息不一致：' + entry.name);
+    }
+    const rows = [];
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: entry.name,
+        storeName: entry.storeName,
+        afterKey,
+        maxRecords: 256,
+        maxBatchBytes: CHUNK_BYTES,
+        maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail('隔离库读取无进展：' + entry.name);
+      rows.push(...batch.rows);
+      if (rows.length > MAX_RECORDS) fail('隔离库记录数超过安全上限：' + entry.name);
+      if (!batch.hasMore) break;
+      afterKey = batch.nextAfterKey;
+    }
+    if (rows.length !== schema.count) fail('隔离库盘点数量不一致：' + entry.name);
+    return normalizeStageValues(entry, rows.map(item => item.value));
+  }
+
+  // Ownership is proven by reading the actual staged database content and binding it
+  // to this operationId. Enrollment and verification share readOwnedStageRows(), so a
+  // journal that mixes in another operation's database name cannot produce a matching
+  // fingerprint and is refused at cleanup time (F3/F4).
+  async function assignOwnershipFingerprints(entries, operationId) {
+    if (typeof operationId !== 'string' || !UUID_RE.test(operationId)) {
+      fail('隔离库归属登记缺少有效 operationId，已停止。');
+    }
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        fail('隔离库归属登记条目无效，已停止。');
+      }
+      if (entry.fingerprint) continue;
+      if (!BackdropPhase0Quarantine.isManagedName(entry.name) ||
+          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
+          entry.storeName !== storeNameForSource(entry.sourceName)) {
+        fail('隔离库归属登记来源无效，已停止：' + String(entry.name));
+      }
+      const rows = await readOwnedStageRows(entry);
+      entry.fingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+    }
+    return entries;
+  }
+
+  async function verifyOwnedStage(entry, operationId) {
+    if (!entry || !BackdropPhase0Quarantine.isManagedName(entry.name) ||
+        ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
+        entry.storeName !== storeNameForSource(entry.sourceName) ||
+        typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
+      fail('隔离库归属信息无效，已停止清理：' + String(entry && entry.name));
+    }
+    const rows = await readOwnedStageRows(entry);
+    const actual = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+    if (actual !== entry.fingerprint) {
+      fail('隔离库内容与本次操作登记不一致，拒绝删除：' + entry.name);
+    }
+  }
+
+  async function resolveDataStage(journal, storage) {
+    if (!journal || typeof journal.dataFingerprint !== 'string' || !FINGERPRINT_RE.test(journal.dataFingerprint)) {
+      fail('恢复操作记录缺少数据阶段校验信息，已停止。');
+    }
+    const current = await readCurrentEffects(storage);
+    const actual = await dataFingerprint(current);
+    if (actual === journal.dataFingerprint) return 'restored';
+    if (journal.phase === 'rollback-required') return 'rollback-required';
+    return 'not-restored';
+  }
 
   function assertDependencies() {
     if (!globalThis.BackdropPhase0ArchiveFrames ||
         !globalThis.BackdropPhase0RecordCodec ||
         !globalThis.BackdropPhase0CursorReader ||
+        !globalThis.BackdropPhase0ArchiveRestore ||
+        !globalThis.BackdropPhase0Quarantine ||
         !globalThis.LocalBackupCenterCore) {
       fail('本地备份中心恢复组件未完整加载。');
     }
+    if (!SETTINGS_KEYS.length) fail('特效设置键清单缺失，已停止恢复。');
+    if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== 'function') {
+      fail('当前浏览器缺少安全随机UUID，已停止恢复。');
+    }
+  }
+
+  function journalCategoryLabel(category) {
+    return category === 'effects' ? '特效' : (category === 'backdrops' ? '底衬' : '样式包');
+  }
+
+  function readPendingJournal(storage) {
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) return { state: 'none', journal: null };
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) { return { state: 'invalid', journal: null }; }
+    if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+        journal.version !== 1 || !KNOWN_CATEGORIES.includes(journal.category) ||
+        typeof journal.protectionBackupId !== 'string' ||
+        typeof journal.protectionFileName !== 'string' ||
+        !Array.isArray(journal.stageDatabaseNames) ||
+        journal.stageDatabaseNames.some(name => typeof name !== 'string' || !name) ||
+        !JOURNAL_PHASES.includes(journal.phase)) {
+      return { state: 'invalid', journal: null };
+    }
+    // P4/F2/F3: effects journals must pass strict structural validation before any
+    // terminal cleanup or stage cleanup. backdrops/style_packs keep HEAD semantics.
+    if (journal.category === 'effects') {
+      if (!journal.protectionBackupId || !journal.protectionFileName ||
+          typeof journal.operationId !== 'string' || !UUID_RE.test(journal.operationId) ||
+          typeof journal.targetBackupId !== 'string' || !journal.targetBackupId ||
+          typeof journal.targetFileName !== 'string' ||
+          typeof journal.protectionDescription !== 'string' || !journal.protectionDescription ||
+          typeof journal.startedAt !== 'string' || !journal.startedAt ||
+          typeof journal.dataFingerprint !== 'string' || !FINGERPRINT_RE.test(journal.dataFingerprint) ||
+          !Array.isArray(journal.stageOwnership)) {
+        return { state: 'invalid', journal: null };
+      }
+      const names = new Set(journal.stageDatabaseNames);
+      const owned = new Set();
+      for (const item of journal.stageOwnership) {
+        const expectedStore = item && item.sourceName === DB_NAME ? STORE_NAME
+          : (item && item.sourceName === SETTINGS_DB ? SETTINGS_STORE : null);
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            !BackdropPhase0Quarantine.isManagedName(item.name) ||
+            expectedStore === null ||
+            item.storeName !== expectedStore ||
+            typeof item.fingerprint !== 'string' || !FINGERPRINT_RE.test(item.fingerprint) ||
+            owned.has(item.name)) {
+          return { state: 'invalid', journal: null };
+        }
+        owned.add(item.name);
+      }
+      if (owned.size !== names.size || Array.from(owned).some(name => !names.has(name))) {
+        return { state: 'invalid', journal: null };
+      }
+    }
+    if (TERMINAL_PHASES.includes(journal.phase)) {
+      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+      return { state: 'none', journal: null };
+    }
+    if (journal.category !== 'effects') return { state: 'other', journal };
+    return { state: 'effects', journal };
+  }
+
+  function verifyJournalWrite(storage, journal) {
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) return '恢复操作记录写入后未能读回。';
+    try {
+      if (stable(JSON.parse(raw)) !== stable(journal)) return '恢复操作记录写入后与预期不一致。';
+    } catch (_) {
+      return '恢复操作记录写入后无法解析。';
+    }
+    return null;
+  }
+
+  function writePendingJournal(storage, journal) {
+    try {
+      storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+    } catch (error) {
+      fail('恢复操作记录写入失败，实时数据尚未修改：' + messageOf(error));
+    }
+    const warning = verifyJournalWrite(storage, journal);
+    if (!warning) return;
+    // P2: distinguish a failed setItem from a persisted journal that failed readback/ownership.
+    // Never delete a journal whose ownership cannot be confirmed.
+    let owned;
+    try { owned = currentOwnedJournal(storage, journal); }
+    catch (_) { owned = undefined; }
+    if (owned && owned.operationId === journal.operationId) {
+      fail('恢复操作记录已写入但读回校验失败；实时数据未修改，记录可能仍保留门禁。请保留恢复前保护备份，并从历史记录中恢复对应保护版本。');
+    }
+    fail('恢复操作记录读回失败且无法确认归属，已停止；实时数据未修改，未删除任何记录。');
+  }
+
+  function currentOwnedJournal(storage, journal) {
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) return null;
+    let current;
+    try { current = JSON.parse(raw); } catch (_) { return undefined; }
+    if (!current || typeof current !== 'object' || Array.isArray(current)) return undefined;
+    return current.operationId === journal.operationId ? current : undefined;
+  }
+
+  function writeOwnedJournal(storage, journal) {
+    if (currentOwnedJournal(storage, journal) === undefined) {
+      fail('恢复操作记录已被其他操作更新，未覆盖其他恢复操作的记录。');
+    }
+    writePendingJournal(storage, journal);
+  }
+
+  function writeJournalTerminal(storage, journal, phase) {
+    if (!journal || typeof journal.operationId !== 'string') return '恢复操作记录缺少操作标识，无法写入终态。';
+    const terminal = { ...journal, phase, finishedAt: new Date().toISOString() };
+    try {
+      writeOwnedJournal(storage, terminal);
+      return null;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  function clearJournalOwned(storage, journal) {
+    try {
+      if (currentOwnedJournal(storage, journal) === undefined) {
+        return '恢复操作记录已被其他操作更新，未删除其他恢复操作的记录。';
+      }
+      storage.removeItem(JOURNAL_KEY);
+      if (storage.getItem(JOURNAL_KEY) !== null) return '恢复操作记录清理后重新读取仍未清除。';
+      return null;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  function createStorageGuard() {
+    let conflict = null;
+    const handler = event => {
+      if (!event || !STORAGE_GUARD_KEYS.has(event.key) || conflict) return;
+      conflict = event.key === JOURNAL_KEY
+        ? '检测到其他标签页在恢复期间修改恢复操作记录，已停止本次特效恢复。'
+        : '检测到其他标签页在恢复期间修改特效设置，已停止本次特效恢复。';
+    };
+    const listen = typeof globalThis.addEventListener === 'function';
+    const unlisten = typeof globalThis.removeEventListener === 'function';
+    if (listen) globalThis.addEventListener('storage', handler);
+    return {
+      assert() { if (conflict) fail(conflict); },
+      dispose() { if (listen && unlisten) globalThis.removeEventListener('storage', handler); }
+    };
+  }
+
+  function uniquePush(list, value) {
+    if (typeof value !== 'string' || !value || list.includes(value)) return;
+    list.push(value);
+  }
+
+  async function cleanupStageNames(entries, options = {}) {
+    const verifyFingerprint = options.verifyFingerprint !== false;
+    const operationId = options.operationId;
+    const deleted = [];
+    const failures = [];
+    const seen = new Set();
+    const items = Array.isArray(entries) ? entries : [];
+    let available;
+    let enumFailed = false;
+    try {
+      available = await BackdropPhase0Quarantine.list();
+    } catch (error) {
+      // Enumeration failure is not the same as "not found". Keep every name in the journal.
+      return {
+        deleted,
+        failures: items.map(item => ({ name: item && item.name, message: '隔离库枚举失败：' + messageOf(error) })),
+        enumFailed: true
+      };
+    }
+    for (const entry of items) {
+      const name = entry && entry.name;
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      if (!BackdropPhase0Quarantine.isManagedName(name) ||
+          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName)) {
+        failures.push({ name, message: '隔离库归属信息无效，未删除。' });
+        continue;
+      }
+      if (!available.includes(name)) {
+        // Verified absence from a successful enumeration is idempotent success.
+        deleted.push(name);
+        continue;
+      }
+      try {
+        if (verifyFingerprint) await verifyOwnedStage(entry, operationId);
+        await BackdropPhase0Quarantine.deleteOne(name, name);
+        // Re-enumerate after every deletion; a successful deleteDatabase call alone is not proof.
+        let remaining;
+        try { remaining = await BackdropPhase0Quarantine.list(); }
+        catch (error) { throw new Error('删除后重新枚举失败：' + messageOf(error)); }
+        if (remaining.includes(name)) throw new Error('删除后重新枚举仍能发现该隔离库。');
+        deleted.push(name);
+      } catch (error) {
+        failures.push({ name, message: messageOf(error) });
+      }
+    }
+    try {
+      const remaining = await BackdropPhase0Quarantine.list();
+      for (const name of remaining) {
+        if (!seen.has(name)) continue;
+        if (!failures.some(item => item.name === name)) {
+          failures.push({ name, message: '最终枚举仍能发现该隔离库。' });
+        }
+      }
+    } catch (error) {
+      enumFailed = true;
+      for (const entry of items) {
+        const name = entry && entry.name;
+        if (name && !failures.some(item => item.name === name)) {
+          failures.push({ name, message: '最终枚举失败：' + messageOf(error) });
+        }
+      }
+    }
+    return { deleted, failures, enumFailed };
+  }
+
+  function cleanupWarningText(failures) {
+    return failures.map(item => item.name + '：' + item.message);
   }
 
   function validateEffect(value, key) {
@@ -49,10 +398,71 @@
     }
     for (const field of ['hidden', 'deleted']) {
       if (value[field] !== undefined && typeof value[field] !== 'boolean') {
-        fail('归档中的特效状态字段无效：' + field);
+        fail('归档中的特效状态字段无效。');
       }
     }
     return value;
+  }
+
+  function validateEffectsHeader(header) {
+    if (!header || typeof header !== 'object' || Array.isArray(header) ||
+        header.format !== 'douyin-backdrop-archive' || header.formatVersion !== 2) {
+      fail('归档不是受支持的特效分类备份，拒绝恢复。');
+    }
+    const meta = header.categoryBackup;
+    if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
+        typeof meta.backupId !== 'string' || !UUID_RE.test(meta.backupId) ||
+        typeof meta.createdAt !== 'string' || !Number.isFinite(Date.parse(meta.createdAt)) ||
+        typeof meta.description !== 'string' || meta.description.length > 500 ||
+        (meta.isProtection !== undefined && typeof meta.isProtection !== 'boolean') ||
+        !Array.isArray(meta.settingsKeys) || stable(meta.settingsKeys) !== stable(SETTINGS_KEYS)) {
+      fail('归档不是受支持的特效分类备份，拒绝恢复。');
+    }
+    if (!Array.isArray(header.databases)) fail('特效备份Header数据库清单无效。');
+    const names = header.databases.map(database => database && database.name);
+    if (names.some(name => name !== DB_NAME && name !== SETTINGS_DB) ||
+        new Set(names).size !== names.length) {
+      fail('特效备份Header包含未授权数据库。');
+    }
+    const settingsDb = header.databases.find(database => database.name === SETTINGS_DB);
+    if (!settingsDb || settingsDb.version !== 1 || !Array.isArray(settingsDb.stores) ||
+        settingsDb.stores.length !== 1 || settingsDb.stores[0].name !== SETTINGS_STORE ||
+        settingsDb.stores[0].keyPath !== 'key' || settingsDb.stores[0].autoIncrement !== false ||
+        !Array.isArray(settingsDb.stores[0].indexes) || settingsDb.stores[0].indexes.length !== 0 ||
+        settingsDb.stores[0].count !== SETTINGS_KEYS.length) {
+      fail('特效备份设置仓库结构不符合契约。');
+    }
+    const effectsDb = header.databases.find(database => database.name === DB_NAME);
+    if (effectsDb && (effectsDb.version !== 1 || !Array.isArray(effectsDb.stores) ||
+        effectsDb.stores.length !== 1 || effectsDb.stores[0].name !== STORE_NAME ||
+        effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false ||
+        !Array.isArray(effectsDb.stores[0].indexes) || effectsDb.stores[0].indexes.length !== 0)) {
+      fail('特效备份数据仓库结构不符合契约。');
+    }
+    return meta;
+  }
+
+  function headerEffectsCount(header) {
+    const database = header.databases.find(item => item.name === DB_NAME);
+    const store = database && database.stores.find(item => item.name === STORE_NAME);
+    return store ? store.count : 0;
+  }
+
+  async function verifyEffectsArchive(file) {
+    assertDependencies();
+    if (!(file instanceof Blob) || typeof file.stream !== 'function') {
+      throw new TypeError('请选择本地特效备份文件。');
+    }
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    if (!verified || verified.valid !== true || verified.headerIntegrity !== 'sha256') {
+      fail('特效备份缺少完整性锚定或未通过完整验证，拒绝恢复。');
+    }
+    const meta = validateEffectsHeader(verified.header);
+    const expectedTotal = verified.header.databases.reduce(
+      (total, database) => total + database.stores.reduce((sum, store) => sum + store.count, 0), 0);
+    if (verified.recordCount !== expectedTotal) fail('特效备份记录数量与Header清单不一致。');
+    if (verified.recordCount > MAX_RECORDS + SETTINGS_KEYS.length) fail('特效备份记录数量超过安全上限。');
+    return { verified, meta };
   }
 
   function parseChunkRecords(chunk) {
@@ -90,64 +500,38 @@
     let result;
     try {
       result = await reader.read(async chunk => {
-      totalBytes += chunk.payload.byteLength;
-      if (totalBytes > MAX_TOTAL_BYTES) fail('特效备份超过64MiB安全读取预算。');
-      const rows = parseChunkRecords(chunk);
-      totalRecords += rows.length;
-      if (totalRecords > MAX_RECORDS + SETTINGS_KEYS.length) fail('特效备份记录数量超过安全上限。');
-      if (chunk.header.databaseName === DB_NAME && chunk.header.storeName === STORE_NAME) {
-        for (const row of rows) effects.push(validateEffect(row.value, row.key));
-      } else if (chunk.header.databaseName === SETTINGS_DB && chunk.header.storeName === SETTINGS_STORE) {
-        for (const row of rows) {
-          const value = row.value;
-          if (!value || typeof value !== 'object' || typeof value.key !== 'string' ||
-              row.key !== value.key || !SETTINGS_KEYS.includes(value.key) ||
-              typeof value.present !== 'boolean' ||
-              (value.present ? typeof value.value !== 'string' : value.value !== null) ||
-              settings.has(value.key)) {
-            fail('特效备份中的设置记录无效或重复。');
+        totalBytes += chunk.payload.byteLength;
+        if (totalBytes > MAX_TOTAL_BYTES) fail('特效备份超过64MiB安全读取预算。');
+        const rows = parseChunkRecords(chunk);
+        totalRecords += rows.length;
+        if (totalRecords > MAX_RECORDS + SETTINGS_KEYS.length) fail('特效备份记录数量超过安全上限。');
+        if (chunk.header.databaseName === DB_NAME && chunk.header.storeName === STORE_NAME) {
+          for (const row of rows) effects.push(validateEffect(row.value, row.key));
+        } else if (chunk.header.databaseName === SETTINGS_DB && chunk.header.storeName === SETTINGS_STORE) {
+          for (const row of rows) {
+            const value = row.value;
+            if (!value || typeof value !== 'object' || typeof value.key !== 'string' ||
+                row.key !== value.key || !SETTINGS_KEYS.includes(value.key) ||
+                typeof value.present !== 'boolean' ||
+                (value.present ? typeof value.value !== 'string' : value.value !== null) ||
+                settings.has(value.key)) {
+              fail('特效备份中的设置记录无效或重复。');
+            }
+            settings.set(value.key, { key: value.key, present: value.present, value: value.value });
           }
-          settings.set(value.key, { key: value.key, present: value.present, value: value.value });
+        } else {
+          fail('特效备份包含未授权的数据类别或对象仓库。');
         }
-      } else {
-        fail('特效备份包含未授权的数据类别或对象仓库。');
-      }
-    }, value => {
-      header = value;
-      const meta = value && value.categoryBackup;
-      if (!meta || meta.version !== 1 || meta.category !== 'effects' ||
-          typeof meta.backupId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(meta.backupId) ||
-          typeof meta.createdAt !== 'string' || !Number.isFinite(Date.parse(meta.createdAt)) ||
-          typeof meta.description !== 'string' || meta.description.length > 500 ||
-          (meta.isProtection !== undefined && typeof meta.isProtection !== 'boolean') ||
-          !Array.isArray(meta.settingsKeys) || stable(meta.settingsKeys) !== stable(SETTINGS_KEYS)) {
-        fail('归档不是受支持的特效分类备份，拒绝恢复。');
-      }
-      const names = value.databases.map(database => database.name);
-      if (names.some(name => name !== DB_NAME && name !== SETTINGS_DB) ||
-          new Set(names).size !== names.length) {
-        fail('特效备份Header包含未授权数据库。');
-      }
-      const settingsDb = value.databases.find(database => database.name === SETTINGS_DB);
-      if (!settingsDb || settingsDb.version !== 1 || settingsDb.stores.length !== 1 ||
-          settingsDb.stores[0].name !== SETTINGS_STORE || settingsDb.stores[0].keyPath !== 'key' ||
-          settingsDb.stores[0].autoIncrement !== false || settingsDb.stores[0].indexes.length !== 0) {
-        fail('特效备份设置仓库结构不符合契约。');
-      }
-      const effectsDb = value.databases.find(database => database.name === DB_NAME);
-      if (effectsDb && (effectsDb.version !== 1 || effectsDb.stores.length !== 1 || effectsDb.stores[0].name !== STORE_NAME ||
-          effectsDb.stores[0].keyPath !== 'id' || effectsDb.stores[0].autoIncrement !== false || effectsDb.stores[0].indexes.length !== 0)) {
-        fail('特效备份数据仓库结构不符合契约。');
-      }
+      }, value => {
+        header = value;
+        validateEffectsHeader(value);
       });
     } finally {
       try { await reader.cancel(); } catch (_) {}
     }
-
     if (result.headerIntegrity !== 'sha256') fail('特效备份Header缺少完整性锚定。');
     if (!header || settings.size !== SETTINGS_KEYS.length) fail('特效备份缺少完整设置清单。');
-    const expectedEffects = header.databases.find(database => database.name === DB_NAME)
-      ?.stores.find(store => store.name === STORE_NAME)?.count ?? 0;
+    const expectedEffects = headerEffectsCount(header);
     if (effects.length !== expectedEffects ||
         totalRecords !== expectedEffects + SETTINGS_KEYS.length) {
       fail('特效备份记录数量与Header清单不一致。');
@@ -167,21 +551,38 @@
     };
   }
 
+  function readSettings(storage) {
+    return SETTINGS_KEYS.map(key => {
+      const value = storage.getItem(key);
+      return { key, present: value !== null, value };
+    }).sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+  }
+
+  function assertEffectsSchema(schema) {
+    if (!schema) return;
+    if (schema.databaseName !== DB_NAME || schema.storeName !== STORE_NAME ||
+        schema.databaseVersion !== 1 || stable(schema.keyPath) !== stable('id') ||
+        schema.autoIncrement !== false || !Array.isArray(schema.indexes) || schema.indexes.length !== 0) {
+      fail('当前特效数据库结构不符合恢复契约，已停止恢复。');
+    }
+  }
+
+  function normalizeRows(rows) {
+    return rows.slice().sort((a, b) => a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+  }
+
   async function readCurrentEffects(storage) {
     const names = new Set((await indexedDB.databases()).map(item => item.name));
     const rows = [];
     let schema = null;
     if (names.has(DB_NAME)) {
       schema = await BackdropPhase0CursorReader.inspectStore(DB_NAME, STORE_NAME);
+      assertEffectsSchema(schema);
       let afterKey;
       while (true) {
         const batch = await BackdropPhase0CursorReader.readBatch({
-          databaseName: DB_NAME,
-          storeName: STORE_NAME,
-          afterKey,
-          maxRecords: 256,
-          maxBatchBytes: CHUNK_BYTES,
-          maxRecordBytes: MAX_RECORD_BYTES
+          databaseName: DB_NAME, storeName: STORE_NAME, afterKey,
+          maxRecords: 256, maxBatchBytes: CHUNK_BYTES, maxRecordBytes: MAX_RECORD_BYTES
         });
         rows.push(...batch.rows.map(row => row.value));
         if (rows.length > MAX_RECORDS) fail('当前特效库超过恢复安全上限。');
@@ -191,15 +592,7 @@
       }
       if (rows.length !== schema.count) fail('当前特效库盘点数量不一致。');
     }
-    const settings = SETTINGS_KEYS.map(key => {
-      const value = storage.getItem(key);
-      return { key, present: value !== null, value };
-    }).sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
-    return { rows, settings, schema, databasePresent: names.has(DB_NAME) };
-  }
-
-  function normalizeRows(rows) {
-    return rows.slice().sort((a, b) => a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+    return { rows: normalizeRows(rows), settings: readSettings(storage), schema, databasePresent: names.has(DB_NAME) };
   }
 
   function parseStateObject(raw) {
@@ -217,23 +610,19 @@
     const currentOnly = current.rows.filter(effect => !targetIds.has(effect.id));
     const mergedRows = archive.effects.map(effect => structuredClone(effect));
     for (const effect of currentOnly) {
-      // Keep current-only definitions available to existing projects, but hide
-      // them from the active library instead of deleting referenced resources.
       mergedRows.push({ ...structuredClone(effect), hidden: true });
     }
-
     const backupSettings = new Map(archive.settings.map(item => [item.key, item]));
     const currentSettings = new Map(current.settings.map(item => [item.key, item]));
     const nextSettings = new Map();
     for (const key of SETTINGS_KEYS) {
       const item = backupSettings.get(key);
+      if (!item) fail('恢复计划缺少特效设置：' + key);
       nextSettings.set(key, { ...item });
     }
-
-    const stateKey = 'douyin_effects_states_v3';
-    const backupState = backupSettings.get(stateKey);
+    const backupState = backupSettings.get(EFFECT_STATES_KEY);
     const backupStateObject = parseStateObject(backupState && backupState.present ? backupState.value : null);
-    const currentState = currentSettings.get(stateKey);
+    const currentState = currentSettings.get(EFFECT_STATES_KEY);
     const currentStateObject = parseStateObject(currentState && currentState.present ? currentState.value : null);
     const mergedState = { ...backupStateObject };
     for (const effect of currentOnly) {
@@ -246,24 +635,188 @@
       };
     }
     if (currentOnly.length) {
-      nextSettings.set(stateKey, {
-        key: stateKey,
+      nextSettings.set(EFFECT_STATES_KEY, {
+        key: EFFECT_STATES_KEY,
         present: true,
         value: JSON.stringify(mergedState)
       });
     }
-
     return {
       mergedRows: normalizeRows(mergedRows),
       currentOnlyCount: currentOnly.length,
-      nextSettings: SETTINGS_KEYS.map(key => nextSettings.get(key)).sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0))
+      nextSettings: SETTINGS_KEYS.map(key => nextSettings.get(key))
+        .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0))
     };
+  }
+
+  function stageDatabase(stage, sourceName, optional, label) {
+    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) {
+      fail(label + '隔离暂存归档尚未通过完整恢复验证。');
+    }
+    const item = stage.databases.find(database => database.sourceName === sourceName);
+    if (!item) {
+      if (optional) return null;
+      fail(label + '隔离暂存数据库缺失：' + sourceName);
+    }
+    if (item.complete !== true || !BackdropPhase0Quarantine.isManagedName(item.name)) {
+      fail(label + '隔离暂存数据库未完成或名称不受管理：' + sourceName);
+    }
+    return item.name;
+  }
+
+  async function readStageArchive(stage, label) {
+    const effectsDb = stageDatabase(stage, DB_NAME, true, label);
+    const settingsDb = stageDatabase(stage, SETTINGS_DB, false, label);
+    const effects = [];
+    if (effectsDb) {
+      const expectedCount = headerEffectsCount(stage.header);
+      let afterKey;
+      while (true) {
+        const batch = await BackdropPhase0CursorReader.readBatch({
+          databaseName: effectsDb, storeName: STORE_NAME, afterKey,
+          maxRecords: 256, maxBatchBytes: CHUNK_BYTES, maxRecordBytes: MAX_RECORD_BYTES
+        });
+        if (!batch.rows.length && batch.hasMore) fail(label + '隔离特效库读取无进展，已停止恢复。');
+        for (const row of batch.rows) {
+          if (typeof row.key !== 'string' || !row.value || row.value.id !== row.key) {
+            fail(label + '隔离特效记录主键无效。');
+          }
+          effects.push(validateEffect(row.value, row.key));
+        }
+        if (effects.length > MAX_RECORDS) fail(label + '隔离特效库超过恢复安全上限。');
+        if (!batch.hasMore) break;
+        afterKey = batch.nextAfterKey;
+      }
+      if (effects.length !== expectedCount) fail(label + '隔离暂存特效记录数与归档清单不一致。');
+    } else if (stage.header.databases.some(database => database.name === DB_NAME)) {
+      fail(label + '隔离暂存缺少特效数据库。');
+    }
+    const ids = new Set();
+    for (const effect of effects) {
+      if (ids.has(effect.id)) fail(label + '隔离暂存特效包含重复ID。');
+      ids.add(effect.id);
+    }
+
+    const settingsRows = [];
+    let afterKey;
+    while (true) {
+      const batch = await BackdropPhase0CursorReader.readBatch({
+        databaseName: settingsDb, storeName: SETTINGS_STORE, afterKey,
+        maxRecords: SETTINGS_KEYS.length + 1, maxBatchBytes: CHUNK_BYTES, maxRecordBytes: MAX_RECORD_BYTES
+      });
+      if (!batch.rows.length && batch.hasMore) fail(label + '隔离设置库读取无进展，已停止恢复。');
+      settingsRows.push(...batch.rows);
+      if (settingsRows.length > SETTINGS_KEYS.length) fail(label + '隔离暂存设置记录数量超过契约。');
+      if (!batch.hasMore) break;
+      afterKey = batch.nextAfterKey;
+    }
+    const map = new Map();
+    for (const row of settingsRows) {
+      const value = row.value;
+      if (!value || typeof value !== 'object' || Array.isArray(value) ||
+          typeof value.key !== 'string' || row.key !== value.key ||
+          !SETTINGS_KEYS.includes(value.key) || typeof value.present !== 'boolean' ||
+          (value.present ? typeof value.value !== 'string' : value.value !== null) ||
+          map.has(value.key)) {
+        fail(label + '隔离暂存设置记录无效或重复。');
+      }
+      map.set(value.key, { key: value.key, present: value.present, value: value.value });
+    }
+    if (map.size !== SETTINGS_KEYS.length) fail(label + '隔离暂存设置清单不完整。');
+    const settings = SETTINGS_KEYS.map(key => map.get(key))
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+    return { effects: normalizeRows(effects), settings, hasEffectsDb: Boolean(effectsDb) };
+  }
+
+  function trackStageDatabases(stage, label, tracked, ownership) {
+    if (!stage || !Array.isArray(stage.databases)) fail(label + '隔离暂存结果缺少数据库清单。');
+    for (const item of stage.databases) {
+      if (!item || ![DB_NAME, SETTINGS_DB].includes(item.sourceName) ||
+          !BackdropPhase0Quarantine.isManagedName(item.name)) {
+        fail(label + '发现非本次授权来源的隔离数据库，已停止。');
+      }
+      uniquePush(tracked, item.name);
+      if (Array.isArray(ownership) && !ownership.some(entry => entry && entry.name === item.name)) {
+        ownership.push(ownershipEntry(item.name, item.sourceName));
+      }
+    }
+    return stage;
+  }
+
+  async function restoreStage(file, expected, label, tracked, ownership) {
+    if (!(file instanceof Blob) || typeof file.stream !== 'function') {
+      fail(label + '归档文件不可读取，已取消恢复。');
+    }
+    if (expected.fileName && file.name && file.name !== expected.fileName) {
+      fail(label + '归档文件名与预期不一致，已取消恢复。');
+    }
+    let result;
+    try {
+      result = await BackdropPhase0ArchiveRestore.restore(file, {
+        confirm: header => {
+          const meta = validateEffectsHeader(header);
+          if (meta.backupId !== expected.backupId) fail(label + '归档身份与预期不一致，已取消恢复。');
+          if (meta.description !== expected.description) fail(label + '归档说明与预期不一致，已取消恢复。');
+          if (expected.isProtection !== undefined && Boolean(meta.isProtection) !== expected.isProtection) {
+            fail(label + '归档保护点标识与预期不一致，已取消恢复。');
+          }
+          return true;
+        }
+      });
+    } catch (error) {
+      const created = error && Array.isArray(error.restoreDatabases) ? error.restoreDatabases : [];
+      for (const item of created) {
+        if (item && [DB_NAME, SETTINGS_DB].includes(item.sourceName) &&
+            BackdropPhase0Quarantine.isManagedName(item.name)) {
+          uniquePush(tracked, item.name);
+          if (Array.isArray(ownership) && !ownership.some(entry => entry && entry.name === item.name)) {
+            ownership.push(ownershipEntry(item.name, item.sourceName));
+          }
+        }
+      }
+      throw error;
+    }
+    if (!result || result.valid !== true || result.headerIntegrity !== 'sha256') {
+      fail(label + '隔离暂存归档未通过完整验证。');
+    }
+    return trackStageDatabases(result, label, tracked, ownership);
+  }
+
+  async function verifyProtection(protection, options) {
+    if (!protection || typeof protection !== 'object' ||
+        protection.verified !== true || protection.category !== 'effects' ||
+        typeof protection.backupId !== 'string' || !UUID_RE.test(protection.backupId) ||
+        typeof protection.fileName !== 'string' || !protection.fileName.trim() ||
+        typeof protection.description !== 'string' || !protection.description.trim() ||
+        protection.isProtection !== true ||
+        !(protection.file instanceof Blob) || typeof protection.file.stream !== 'function') {
+      fail('恢复前保护备份未通过验证，已取消恢复。');
+    }
+    if (protection.file.name && protection.file.name !== protection.fileName) {
+      fail('恢复前保护备份文件名与文件身份不一致，已取消恢复。');
+    }
+    if (options && options.expectedProtectionFileName &&
+        options.expectedProtectionFileName !== protection.fileName) {
+      fail('恢复前保护备份文件名与预期不一致，已取消恢复。');
+    }
+    let verifiedResult;
+    try { verifiedResult = await verifyEffectsArchive(protection.file); }
+    catch (error) { fail('恢复前保护备份未通过验证：' + messageOf(error)); }
+    const meta = verifiedResult.meta;
+    if (meta.backupId !== protection.backupId ||
+        meta.description !== protection.description ||
+        meta.category !== 'effects' || meta.isProtection !== true) {
+      fail('恢复前保护备份未通过验证：归档头身份与返回元数据不一致，已取消恢复。');
+    }
+    return verifiedResult;
   }
 
   function openEffectsDbForWrite() {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(DB_NAME);
-      request.onupgradeneeded = () => {
+      let createdFresh = false;
+      request.onupgradeneeded = event => {
+        if (event && event.oldVersion === 0) createdFresh = true;
         const db = request.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: 'id' });
@@ -276,7 +829,7 @@
           reject(new Error('特效数据库缺少预期对象仓库，拒绝修改。'));
           return;
         }
-        resolve(db);
+        resolve({ db, createdFresh });
       };
       request.onerror = () => reject(request.error || new Error('无法打开特效数据库。'));
       request.onblocked = () => reject(new Error('特效数据库被其他页面阻塞，未执行恢复。'));
@@ -292,27 +845,85 @@
     });
   }
 
-  async function writeEffectsRows(rows) {
-    const db = await openEffectsDbForWrite();
-    try {
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite');
+  function performWriteTransaction(db, rows, label) {
+    return new Promise(resolve => {
+      let tx;
+      try {
+        tx = db.transaction(STORE_NAME, 'readwrite');
+      } catch (error) {
+        resolve({ committed: false, error: error instanceof Error ? error : new Error(messageOf(error)) });
+        return;
+      }
+      let syncError = null;
+      let settled = false;
+      const settle = result => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      tx.oncomplete = () => {
+        settle(syncError
+          ? { committed: true, error: new Error(label + '写入过程中发生同步异常，但事务仍已完成提交：' + syncError.message) }
+          : { committed: true, error: null });
+      };
+      tx.onabort = () => {
+        const reason = syncError || tx.error || new Error(label + '事务中止。');
+        settle({
+          committed: false,
+          error: new Error(syncError
+            ? label + '写入事务已中止，未提交任何修改：' + syncError.message
+            : messageOf(reason))
+        });
+      };
+      try {
         const store = tx.objectStore(STORE_NAME);
         store.clear();
         for (const row of rows) store.put(row);
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error || new Error('写入特效库失败。'));
-        tx.onabort = () => reject(tx.error || new Error('特效库写入事务中止。'));
-      });
-    } finally {
-      db.close();
-    }
+      } catch (error) {
+        syncError = error instanceof Error ? error : new Error(messageOf(error));
+        try {
+          tx.abort();
+        } catch (abortError) {
+          settle({
+            committed: true,
+            error: new Error(label + '写入发生同步异常且无法中止事务：' + syncError.message +
+              '；中止错误：' + messageOf(abortError))
+          });
+        }
+      }
+    });
   }
 
-  function applySettings(storage, settings) {
+  async function writeEffectsRows(rows) {
+    const opened = await openEffectsDbForWrite();
+    let outcome;
+    try {
+      outcome = await performWriteTransaction(opened.db, rows, '特效库');
+    } finally {
+      try { opened.db.close(); } catch (_) {}
+    }
+    if (outcome.committed && !outcome.error) {
+      return { committed: true, createdFresh: opened.createdFresh };
+    }
+    let error = outcome.error || new Error('写入特效库失败。');
+    let leftover = false;
+    if (!outcome.committed && opened.createdFresh) {
+      try { await deleteEffectsDatabase(); }
+      catch (cleanupError) {
+        leftover = true;
+        error = new Error(error.message + '；新建的特效数据库清理失败：' + messageOf(cleanupError));
+      }
+    }
+    error.committed = outcome.committed === true;
+    error.leftover = leftover;
+    throw error;
+  }
+
+  function applySettings(storage, settings, writtenKeys) {
     for (const item of settings) {
       if (item.present) storage.setItem(item.key, item.value);
       else storage.removeItem(item.key);
+      if (writtenKeys) uniquePush(writtenKeys, item.key);
     }
   }
 
@@ -321,93 +932,478 @@
       globalThis.__effectsCustomListCache = rows.map(row => structuredClone(row));
       if (typeof globalThis.renderEffectsGrid === 'function') globalThis.renderEffectsGrid();
       if (typeof globalThis.renderHiddenBinList === 'function') globalThis.renderHiddenBinList();
-    } catch (_) {}
+      return null;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  async function assertLiveMatchesStage(stageData, storage, baselineSchema) {
+    const live = await readCurrentEffects(storage);
+    if (live.databasePresent !== stageData.hasEffectsDb) {
+      fail('保护备份后特效数据库状态发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    }
+    if (live.databasePresent && baselineSchema && stable(live.schema) !== stable(baselineSchema)) {
+      fail('保护备份后特效数据库结构发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    }
+    if (stable(live.rows) !== stable(stageData.effects)) {
+      fail('保护备份后特效记录发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    }
+    if (stable(live.settings) !== stable(stageData.settings)) {
+      fail('保护备份后特效设置发生变化，可能有其他窗口正在编辑；已取消恢复。');
+    }
+    return live;
+  }
+
+  async function rollbackDatabase(storage, protectionData, plan) {
+    const live = await readCurrentEffects(storage);
+    const protectionRows = normalizeRows(protectionData.effects);
+    const liveRows = normalizeRows(live.rows);
+    if (protectionData.hasEffectsDb) {
+      if (live.databasePresent && stable(liveRows) === stable(protectionRows)) return;
+      if (!live.databasePresent) fail('回滚前特效数据库意外缺失。');
+      if (stable(liveRows) !== stable(plan.mergedRows)) {
+        fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
+      }
+      await writeEffectsRows(protectionData.effects);
+      const check = await readCurrentEffects(storage);
+      if (!check.databasePresent || stable(check.rows) !== stable(protectionRows)) {
+        fail('回滚后特效库回读与保护点不一致。');
+      }
+      return;
+    }
+    if (!live.databasePresent) return;
+    if (stable(liveRows) !== stable(plan.mergedRows)) {
+      fail('检测到其他窗口并发修改特效记录，已停止自动回滚。');
+    }
+    await deleteEffectsDatabase();
+    const names = new Set((await indexedDB.databases()).map(item => item.name));
+    if (names.has(DB_NAME)) fail('回滚后新建的特效数据库仍存在。');
+  }
+
+  function rollbackSettings(storage, protectionSettings, writtenKeys) {
+    const current = readSettings(storage);
+    const protectionByKey = new Map(protectionSettings.map(item => [item.key, item]));
+    for (const item of current) {
+      if (writtenKeys && writtenKeys.includes(item.key)) continue;
+      const expected = protectionByKey.get(item.key);
+      if (!expected || item.present !== expected.present || item.value !== expected.value) {
+        fail('检测到其他窗口并发修改特效设置，已停止自动回滚。');
+      }
+    }
+    applySettings(storage, protectionSettings);
+    if (stable(readSettings(storage)) !== stable(protectionSettings)) {
+      fail('特效设置回滚后回读与保护点不一致。');
+    }
+  }
+
+  function stageNamesOf(stage, tracked) {
+    if (stage && Array.isArray(stage.databases)) {
+      for (const item of stage.databases) {
+        if (item && [DB_NAME, SETTINGS_DB].includes(item.sourceName) &&
+            BackdropPhase0Quarantine.isManagedName(item.name)) uniquePush(tracked, item.name);
+      }
+    }
+    return tracked.slice();
+  }
+
+  async function finishRestoredFlow(storage, journal, base) {
+    const cleanup = await cleanupStageNames(journal.stageOwnership, {
+      operationId: journal.operationId,
+      verifyFingerprint: true
+    });
+    const remaining = cleanup.failures.map(item => item.name);
+    const warnings = cleanupWarningText(cleanup.failures);
+    // F3: stageDatabaseNames and stageOwnership must stay in lockstep. Filtering only
+    // the names while leaving stale ownership entries behind makes the next
+    // readPendingJournal() reject the record as invalid, which would permanently
+    // lock cleanup after a partial failure.
+    const remainingSet = new Set(remaining);
+    const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
+      .filter(item => item && remainingSet.has(item.name));
+    const next = {
+      ...journal,
+      restoreCompleted: true,
+      stageDatabaseNames: remaining,
+      stageOwnership: nextOwnership,
+      cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
+      lastCleanupError: warnings.length ? warnings.join('；') : null
+    };
+    const result = {
+      ...base,
+      restored: true,
+      operationId: journal.operationId,
+      cleanupWarnings: warnings,
+      journalWarning: null
+    };
+    try {
+      writeOwnedJournal(storage, next);
+    } catch (error) {
+      // The live-data fingerprint remains authoritative across restarts, so this
+      // write failure must never be interpreted as "data not restored".
+      return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
+        journalWarning: messageOf(error) };
+    }
+    if (remaining.length) {
+      return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
+    }
+    const terminalWarning = writeJournalTerminal(storage, next, 'completed');
+    if (terminalWarning) {
+      const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
+      try { writeOwnedJournal(storage, pending); }
+      catch (error) { result.journalWarning = messageOf(error); }
+      return { ...result, completed: false, pendingCleanup: false, pendingFinalize: true,
+        journalWarning: result.journalWarning || terminalWarning };
+    }
+    const clearWarning = clearJournalOwned(storage, next);
+    return { ...result, completed: clearWarning === null, pendingCleanup: false,
+      pendingFinalize: false, journalWarning: clearWarning };
+  }
+
+  async function finalizeCompletedRestore(storage, journal, base) {
+    return finishRestoredFlow(storage, journal, base);
+  }
+
+  async function finishPendingCleanup(options = {}) {
+    assertDependencies();
+    if (typeof options.expectedOperationId !== 'string' || !UUID_RE.test(options.expectedOperationId)) {
+      fail('续清理必须提供有效且属于本次恢复的 operationId，未执行清理。');
+    }
+    const storage = options.storage || localStorage;
+    const state = readPendingJournal(storage);
+    if (state.state !== 'effects') fail('没有可继续处理的特效恢复清理记录。');
+    const journal = state.journal;
+    if (journal.operationId !== options.expectedOperationId) {
+      fail('恢复操作记录已被其他操作更新，未执行清理。');
+    }
+    // F2: data stage is derived from the live-data fingerprint, not from a flag
+    // that may have failed to persist during a previous cleanup attempt.
+    let dataStage;
+    try { dataStage = await resolveDataStage(journal, storage); }
+    catch (error) { fail('无法确认实时数据阶段，已停止清理：' + messageOf(error)); }
+    if (dataStage !== 'restored') {
+      fail('实时数据不处于“已恢复、仅待清理”阶段，未执行清理；请勿重复恢复。');
+    }
+    return finishRestoredFlow(storage, journal, {
+      restored: true,
+      cleanupOnly: true
+    });
+  }
+
+  async function recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard) {
+    if (guard) guard.assert();
+    const tracked = Array.isArray(pendingJournal.stageDatabaseNames)
+      ? pendingJournal.stageDatabaseNames.slice() : [];
+    const ownership = Array.isArray(pendingJournal.stageOwnership)
+      ? pendingJournal.stageOwnership.map(item => ({ ...item })) : [];
+    let recoveryJournal = null;
+    try {
+      const recoveryStage = await restoreStage(file, {
+        backupId: pendingJournal.protectionBackupId,
+        description: pendingJournal.protectionDescription,
+        fileName: pendingJournal.protectionFileName,
+        isProtection: true
+      }, '保护版本', tracked, ownership);
+      const recoveryData = await readStageArchive(recoveryStage, '保护版本');
+      if (guard) guard.assert();
+      if (recoveryData.effects.length !== headerEffectsCount(recoveryStage.header) ||
+          recoveryData.settings.length !== SETTINGS_KEYS.length) {
+        fail('保护版本未包含完整的特效记录和设置，无法恢复。');
+      }
+      await assignOwnershipFingerprints(ownership, pendingJournal.operationId);
+      recoveryJournal = {
+        ...pendingJournal,
+        stageDatabaseNames: stageNamesOf(recoveryStage, tracked),
+        stageOwnership: ownership,
+        recoveryAttemptedAt: new Date().toISOString()
+      };
+      writeOwnedJournal(storage, recoveryJournal);
+      const liveBefore = await readCurrentEffects(storage);
+      const plan = makeRestorePlan(
+        { effects: recoveryData.effects, settings: recoveryData.settings },
+        { rows: liveBefore.rows, settings: liveBefore.settings }
+      );
+      if (guard) guard.assert();
+      if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
+        await writeEffectsRows(plan.mergedRows);
+      }
+      applySettings(storage, plan.nextSettings);
+      if (guard) guard.assert();
+      const readback = await readCurrentEffects(storage);
+      if (stable(readback.rows) !== stable(plan.mergedRows) ||
+          stable(readback.settings) !== stable(plan.nextSettings)) {
+        fail('保护版本恢复后的逐项回读与目标版本不一致。');
+      }
+      const uiWarning = refreshEffects(plan.mergedRows);
+      if (guard) guard.assert();
+      // After protection recovery the live state is the protection version, not the
+      // original target. Persist that fingerprint before cleanup so a later restart
+      // never applies protection a second time.
+      recoveryJournal = {
+        ...recoveryJournal,
+        dataFingerprint: await dataFingerprint(readback)
+      };
+      writeOwnedJournal(storage, recoveryJournal);
+      return await finalizeCompletedRestore(storage, recoveryJournal, {
+        recovery: true, category: 'effects',
+        restoredEffectCount: recoveryData.effects.length,
+        retainedHiddenEffectCount: plan.currentOnlyCount,
+        protection: { fileName: pendingJournal.protectionFileName },
+        backupId: headerMeta.backupId,
+        description: headerMeta.description,
+        uiWarning
+      });
+    } catch (error) {
+      const names = stageNamesOf(null, tracked);
+      const failureJournal = {
+        ...(recoveryJournal || pendingJournal),
+        phase: 'rollback-required',
+        stageDatabaseNames: names,
+        lastError: messageOf(error),
+        failedAt: new Date().toISOString()
+      };
+      try { writeOwnedJournal(storage, failureJournal); } catch (_) {}
+      throw new Error('特效保护版本恢复尚未完成，请不要编辑特效，可再次选择同一保护点重试。原因：' +
+        messageOf(error) + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
+    }
   }
 
   async function restoreEffectsFrom(file, options = {}) {
     assertDependencies();
+    const guard = createStorageGuard();
+    try {
+      return await restoreEffectsFromGuarded(file, options, guard);
+    } finally {
+      guard.dispose();
+    }
+  }
+
+  async function restoreEffectsFromGuarded(file, options = {}, guard) {
     const storage = options.storage || localStorage;
+    if (guard) guard.assert();
+    const pendingState = readPendingJournal(storage);
+    if (pendingState.state === 'invalid') {
+      fail('发现无法读取或格式异常的恢复操作记录；为保护数据，已停止特效恢复操作。');
+    }
+    if (pendingState.state === 'other') {
+      fail('发现' + journalCategoryLabel(pendingState.journal.category) +
+        '恢复尚未完成，请先恢复对应保护版本。');
+    }
+    const pendingJournal = pendingState.state === 'effects' ? pendingState.journal : null;
+    let pendingDataStage = null;
+    if (pendingJournal) {
+      try { pendingDataStage = await resolveDataStage(pendingJournal, storage); }
+      catch (error) { fail('无法确认上次恢复的实时数据阶段，已停止：' + messageOf(error)); }
+    }
+
+    const verifiedResult = await verifyEffectsArchive(file);
+    if (guard) guard.assert();
+    const headerMeta = verifiedResult.meta;
+    if (options.expectedBackupId && headerMeta.backupId !== options.expectedBackupId) {
+      fail('所选历史记录与备份文件ID不一致，拒绝恢复。');
+    }
+    if (options.expectedDescription !== undefined &&
+        headerMeta.description !== options.expectedDescription) {
+      fail('所选历史记录说明与备份文件不一致，拒绝恢复。');
+    }
+
+    const isJournalRecovery = options.isJournalRecovery === true &&
+      pendingJournal && pendingJournal.category === 'effects' &&
+      pendingJournal.protectionBackupId === headerMeta.backupId &&
+      pendingJournal.protectionFileName === (options.expectedFileName || pendingJournal.protectionFileName) &&
+      file.name === pendingJournal.protectionFileName &&
+      pendingJournal.protectionDescription === headerMeta.description &&
+      headerMeta.isProtection === true;
+    if (options.isJournalRecovery && !isJournalRecovery) {
+      fail('所选文件不是上次未完成特效恢复对应的保护版本。');
+    }
+    if (pendingJournal && !isJournalRecovery) {
+      fail(pendingDataStage === 'restored'
+        ? '上次特效恢复的数据部分已完成，但临时数据尚未清理。请选择同一保护点继续清理，数据不会被重复修改。'
+        : '发现上次未完成的特效恢复。请先从历史记录中恢复对应的保护版本。');
+    }
+    if (isJournalRecovery) {
+      // F2: never re-apply protection or target once live data matches the
+      // fingerprint recorded before the first live write.
+      if (pendingDataStage === 'restored') {
+        return finishPendingCleanup({ storage, expectedOperationId: pendingJournal.operationId });
+      }
+      return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
+    }
     if (typeof options.createProtection !== 'function') {
       fail('恢复前必须先创建并验证当前特效保护备份。');
     }
 
-    const archive = await readEffectsArchive(file);
-    if (options.expectedBackupId && archive.header.categoryBackup.backupId !== options.expectedBackupId) {
-      fail('所选历史记录与备份文件ID不一致，拒绝恢复。');
-    }
-    if (options.expectedDescription !== undefined && archive.header.categoryBackup.description !== options.expectedDescription) {
-      fail('所选历史记录说明与备份文件不一致，拒绝恢复。');
-    }
     const current = await readCurrentEffects(storage);
-    const currentRowsBefore = normalizeRows(current.rows);
-    const currentSettingsBefore = current.settings.map(item => ({ ...item }));
-
     const protection = await options.createProtection({
       description: '恢复前保护点 · 特效',
-      currentRecordCount: currentRowsBefore.length
+      currentRecordCount: current.rows.length
     });
-    if (!protection || protection.verified !== true || protection.category !== 'effects') {
-      fail('恢复前保护备份未通过验证，已取消恢复。');
-    }
+    await verifyProtection(protection, options);
+    if (guard) guard.assert();
 
-    const latest = await readCurrentEffects(storage);
-    if (stable(normalizeRows(latest.rows)) !== stable(currentRowsBefore) ||
-        stable(latest.settings) !== stable(currentSettingsBefore) ||
-        stable(latest.schema) !== stable(current.schema) ||
-        latest.databasePresent !== current.databasePresent) {
-      fail('创建保护备份期间特效数据发生变化，已取消恢复。');
-    }
-
-    const plan = makeRestorePlan(archive, current);
+    const trackedStageNames = [];
+    const trackedStageOwnership = [];
+    let targetStage = null;
+    let protectionStage = null;
+    let targetData = null;
+    let protectionData = null;
+    let plan = null;
+    let journal = null;
+    let journalWritten = false;
+    let liveChanged = false;
     let databaseWritten = false;
     let settingsStarted = false;
+    const settingsWrittenKeys = [];
+
     try {
-      if (current.databasePresent || archive.effects.length > 0) {
-        await writeEffectsRows(plan.mergedRows);
-        databaseWritten = true;
+      targetStage = await restoreStage(file, {
+        backupId: headerMeta.backupId,
+        description: headerMeta.description,
+        fileName: options.expectedFileName || file.name
+      }, '目标备份', trackedStageNames, trackedStageOwnership);
+      targetData = await readStageArchive(targetStage, '目标备份');
+
+      protectionStage = await restoreStage(protection.file, {
+        backupId: protection.backupId,
+        description: protection.description,
+        fileName: protection.fileName,
+        isProtection: true
+      }, '保护备份', trackedStageNames, trackedStageOwnership);
+      protectionData = await readStageArchive(protectionStage, '保护备份');
+      if (protectionData.effects.length !== headerEffectsCount(protectionStage.header) ||
+          protectionData.settings.length !== SETTINGS_KEYS.length) {
+        fail('保护备份未包含完整的特效记录和设置，已取消恢复。');
+      }
+
+      plan = makeRestorePlan(
+        { effects: targetData.effects, settings: targetData.settings },
+        { rows: protectionData.effects, settings: protectionData.settings }
+      );
+      await assertLiveMatchesStage(protectionData, storage, current.schema);
+
+      const conflict = readPendingJournal(storage);
+      if (guard) guard.assert();
+      if (conflict.state !== 'none') {
+        fail('检测到其他恢复操作记录，已停止本次特效恢复。');
+      }
+      const operationId = crypto.randomUUID();
+      const expectedData = {
+        rows: normalizeRows(plan.mergedRows),
+        settings: plan.nextSettings
+      };
+      const stageOwnership = await assignOwnershipFingerprints(
+        trackedStageOwnership.map(item => ({ ...item })), operationId);
+      journal = {
+        version: 1,
+        category: 'effects',
+        operationId,
+        phase: 'applying',
+        targetBackupId: headerMeta.backupId,
+        targetFileName: options.expectedFileName || file.name || '',
+        protectionBackupId: protection.backupId,
+        protectionFileName: protection.fileName,
+        protectionDescription: protection.description,
+        stageDatabaseNames: trackedStageNames.slice(),
+        stageOwnership,
+        dataFingerprint: await dataFingerprint(expectedData),
+        startedAt: new Date().toISOString()
+      };
+      writePendingJournal(storage, journal);
+      journalWritten = true;
+      if (guard) guard.assert();
+
+      const beforeWrite = await assertLiveMatchesStage(protectionData, storage, current.schema);
+      if (currentOwnedJournal(storage, journal) === null) {
+        fail('恢复操作记录在写入前被清除，已停止恢复。');
+      }
+
+      liveChanged = true;
+      if (beforeWrite.databasePresent || targetData.effects.length > 0) {
+        try {
+          await writeEffectsRows(plan.mergedRows);
+          databaseWritten = true;
+        } catch (writeError) {
+          if (writeError && (writeError.committed === true || writeError.leftover === true)) {
+            databaseWritten = true;
+          }
+          throw writeError;
+        }
       }
       settingsStarted = true;
-      applySettings(storage, plan.nextSettings);
+      applySettings(storage, plan.nextSettings, settingsWrittenKeys);
+      if (guard) guard.assert();
 
       const readback = await readCurrentEffects(storage);
-      if (stable(normalizeRows(readback.rows)) !== stable(plan.mergedRows) ||
-          stable(readback.settings) !== stable(plan.nextSettings)) {
+      if (stable(readback.rows) !== stable(plan.mergedRows) ||
+          stable(readback.settings) !== stable(plan.nextSettings) ||
+          await dataFingerprint(readback) !== journal.dataFingerprint) {
         fail('特效恢复后的逐项回读与目标版本不一致。');
       }
 
-      refreshEffects(plan.mergedRows);
-      return Object.freeze({
-        restored: true,
+      const uiWarning = refreshEffects(plan.mergedRows);
+      if (guard) guard.assert();
+      return await finalizeCompletedRestore(storage, journal, {
         category: 'effects',
-        restoredEffectCount: archive.effects.length,
+        restoredEffectCount: targetData.effects.length,
         retainedHiddenEffectCount: plan.currentOnlyCount,
         protection,
-        backupId: archive.header.categoryBackup.backupId,
-        description: archive.header.categoryBackup.description
+        backupId: headerMeta.backupId,
+        description: headerMeta.description,
+        uiWarning
       });
     } catch (error) {
+      const reason = messageOf(error);
       const rollbackErrors = [];
-      if (databaseWritten) {
-        try {
-          if (current.databasePresent) await writeEffectsRows(currentRowsBefore);
-          else await deleteEffectsDatabase();
-        } catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + rollbackError.message); }
+      if (liveChanged) {
+        if (databaseWritten) {
+          try { await rollbackDatabase(storage, protectionData, plan); }
+          catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + messageOf(rollbackError)); }
+        }
+        if (settingsStarted) {
+          try { rollbackSettings(storage, protectionData.settings, settingsWrittenKeys); }
+          catch (rollbackError) { rollbackErrors.push('特效设置回滚失败：' + messageOf(rollbackError)); }
+        }
       }
-      if (settingsStarted) {
-        try { applySettings(storage, currentSettingsBefore); }
-        catch (rollbackError) { rollbackErrors.push('特效设置回滚失败：' + rollbackError.message); }
+      if (rollbackErrors.length) {
+        if (journal) {
+          const failureJournal = {
+            ...journal,
+            phase: 'rollback-required',
+            stageDatabaseNames: stageNamesOf(null, trackedStageNames),
+            lastError: reason,
+            rollbackErrors: rollbackErrors.slice(),
+            failedAt: new Date().toISOString()
+          };
+          try { writeOwnedJournal(storage, failureJournal); } catch (_) {}
+        }
+        throw new Error('特效恢复失败，自动回滚也未完成。请保留恢复前保护备份，不要继续编辑。' +
+          '恢复错误：' + reason + '；回滚错误：' + rollbackErrors.join('；') +
+          (trackedStageNames.length ? '；隔离暂存库：' + trackedStageNames.join('、') : ''));
       }
-      if (!rollbackErrors.length) {
-        refreshEffects(currentRowsBefore);
-        throw new Error('特效恢复失败，当前数据已回滚；恢复前保护备份仍保留。原因：' + error.message);
+
+      let journalWarning = null;
+      if (journalWritten && journal) {
+        const terminalWarning = writeJournalTerminal(storage, journal, 'rolled-back');
+        // P3: only clear the journal after the terminal record is durably written.
+        journalWarning = terminalWarning || clearJournalOwned(storage, journal);
       }
-      throw new Error('特效恢复失败，且自动回滚未能全部完成。请保留恢复前保护备份，不要继续编辑。' +
-        rollbackErrors.join('；') + '；原始原因：' + error.message);
+      const cleanupResult = await cleanupStageNames(trackedStageOwnership, {
+        verifyFingerprint: false,
+        operationId: journal && journal.operationId
+      });
+      const cleanupWarnings = cleanupWarningText(cleanupResult.failures);
+      refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
+      throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
+        '恢复前保护备份仍保留。原因：' + reason +
+        (cleanupWarnings.length ? '；另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+        (journalWarning ? '；恢复操作记录清理提示：' + journalWarning : ''));
     }
   }
 
   globalThis.LocalBackupCenterEffectsRestore = Object.freeze({
     readEffectsArchive,
-    restoreEffectsFrom
+    restoreEffectsFrom,
+    finishPendingCleanup
   });
 })();
