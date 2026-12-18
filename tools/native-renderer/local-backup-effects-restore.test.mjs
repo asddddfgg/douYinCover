@@ -1064,7 +1064,6 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
         const protection = await h.makeProtection(localStorage);
         const originalSettings = h.readSettings(localStorage);
         const keys = h.KEYS();
-        const rollbackKey = keys[0];
         let settingWrites = 0;
         let settingFaulted = false;
         let readbackArmed = false;
@@ -1080,7 +1079,7 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
             return localStorage.getItem(key);
           },
           removeItem(key) {
-            if (input.rollbackFail && rollbackArmed && key === rollbackKey) {
+            if (input.rollbackFail && rollbackArmed && keys.includes(key)) {
               rollbackFailed = true;
               throw new Error('synthetic setting rollback failure');
             }
@@ -1098,7 +1097,7 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
             localStorage.removeItem(key);
           },
           setItem(key, value) {
-            if (input.rollbackFail && rollbackArmed && key === rollbackKey) {
+            if (input.rollbackFail && rollbackArmed && keys.includes(key)) {
               rollbackFailed = true;
               throw new Error('synthetic setting rollback failure');
             }
