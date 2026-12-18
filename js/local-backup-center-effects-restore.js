@@ -297,8 +297,7 @@
       };
       const existingMarker = await readStageOwnershipMarker(entry.name);
       if (existingMarker) {
-        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
-      } else {
+        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);      } else {
         await writeStageOwnershipMarker(entry, marker);
       }
       entry.fingerprint = contentFingerprint;
@@ -597,8 +596,7 @@
         failures.push({ name, message: messageOf(error) });
       }
     }
-    try {
-      const remaining = await BackdropPhase0Quarantine.list();
+    try {      const remaining = await BackdropPhase0Quarantine.list();
       for (const entry of items) {
         const name = entry && entry.name;
         if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
@@ -897,8 +895,7 @@
     };
   }
 
-  function stageDatabase(stage, sourceName, optional, label) {
-    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) {
+  function stageDatabase(stage, sourceName, optional, label) {    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) {
       fail(label + '隔离暂存归档尚未通过完整恢复验证。');
     }
     const item = stage.databases.find(database => database.sourceName === sourceName);
@@ -1197,8 +1194,7 @@
     }
   }
 
-  function refreshEffects(rows) {
-    try {
+  function refreshEffects(rows) {    try {
       globalThis.__effectsCustomListCache = rows.map(row => structuredClone(row));
       if (typeof globalThis.renderEffectsGrid === 'function') globalThis.renderEffectsGrid();
       if (typeof globalThis.renderHiddenBinList === 'function') globalThis.renderHiddenBinList();
@@ -1497,8 +1493,7 @@
       if (written) {
         try {
           storage.removeItem(probeKey);
-          if (storage.getItem(probeKey) !== null) {
-            fail('恢复日志容量预检临时记录未能清除，已停止恢复。');
+          if (storage.getItem(probeKey) !== null) {            fail('恢复日志容量预检临时记录未能清除，已停止恢复。');
           }
         } catch (error) {
           fail('恢复日志容量预检临时记录清理失败，已停止恢复；请勿继续操作。原因：' + messageOf(error));
@@ -1664,6 +1659,16 @@
           throw writeError;
         }
       }
+      // IndexedDB is asynchronous, so re-check the settings snapshot after its
+      // transaction has committed and immediately before the first localStorage
+      // write. This catches edits made by another tab while the DB write was queued.
+      // localStorage still has no atomic compare-and-set; the check only narrows
+      // the remaining read/write race and must never be described as a full CAS.
+      if (stable(readSettings(storage)) !== stable(beforeWrite.settings)) {
+        const conflict = new Error('检测到其他窗口在特效设置写入前修改了设置；已拒绝覆盖并保留并发编辑。');
+        conflict.concurrentSettingsEdit = true;
+        throw conflict;
+      }
       // Settings are outside IndexedDB. Mark the live phase immediately before
       // the first localStorage mutation, after the guarded database transaction.
       liveChanged = true;
@@ -1692,6 +1697,12 @@
     } catch (error) {
       const reason = messageOf(error);
       const rollbackErrors = [];
+      if (error && error.concurrentSettingsEdit === true) {
+        // Preserve the other tab's settings. Even if the database compensation
+        // succeeds, the overall restore is not a completed rollback: retain the
+        // journal and staged protection evidence for explicit recovery.
+        rollbackErrors.push('检测到设置写入前的并发编辑，已停止自动完成回滚并保留该编辑。');
+      }
       if (liveChanged) {
         if (databaseWritten) {
           try { await rollbackDatabase(storage, protectionData, plan); }
@@ -1798,18 +1809,3 @@
             (item && item.name ? item.name + '：' : '') + '无法建立可续办的归属清理记录，未删除：' + messageOf(cleanupError));
           journalWarning = messageOf(cleanupError);
         }
-      }
-      refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
-      throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
-        '恢复前保护备份仍保留。原因：' + reason +
-        (cleanupWarnings.length ? '；另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
-        (journalWarning ? '；恢复操作记录提示：' + journalWarning : ''));
-    }
-  }
-
-  globalThis.LocalBackupCenterEffectsRestore = Object.freeze({
-    readEffectsArchive,
-    restoreEffectsFrom,
-    finishPendingCleanup
-  });
-})();
