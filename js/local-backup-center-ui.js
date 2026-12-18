@@ -336,6 +336,7 @@
       if (journal.dataFingerprintVersion !== undefined && ![1, 2].includes(journal.dataFingerprintVersion)) return false;
       if (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') return false;
       if (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') return false;
+      if (journal.restoreCompleted === true && journal.rollbackCompleted === true) return false;
       if (typeof journal.dataFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(journal.dataFingerprint)) return false;
       if (!Array.isArray(journal.stageOwnership)) return false;
       const names = new Set(journal.stageDatabaseNames);
@@ -397,8 +398,8 @@
       journal = {
         ...journal,
         phase: 'applying',
-        restoreCompleted: journal.phase === 'completed' ? true : journal.restoreCompleted,
-        rollbackCompleted: journal.phase === 'rolled-back' ? true : journal.rollbackCompleted
+        restoreCompleted: journal.phase === 'completed',
+        rollbackCompleted: journal.phase === 'rolled-back'
       };
     }
     if (!isValidPendingJournalShape(journal)) {
