@@ -7,6 +7,20 @@ import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
 
+test('R6: journal quota is preflighted before protection export or quarantine staging', async () => {
+  const source = await readFile(new URL('../../js/local-backup-center-effects-restore.js', import.meta.url), 'utf8');
+  assert.match(source, /function assertRestoreJournalStorageCapacity\(storage\)/);
+  assert.match(source, /16 \* 1024/);
+  assert.match(source, /storage\.removeItem\(probeKey\)/);
+  const restoreStart = source.indexOf('async function restoreEffectsFromGuarded');
+  const preflight = source.indexOf('assertRestoreJournalStorageCapacity(storage);', restoreStart);
+  const protection = source.indexOf('options.createProtection({', restoreStart);
+  const staging = source.indexOf('restoreStage(file,', restoreStart);
+  assert.ok(restoreStart >= 0 && preflight > restoreStart);
+  assert.ok(protection > preflight, 'quota preflight must precede protection export');
+  assert.ok(staging > preflight, 'quota preflight must precede quarantine database creation');
+});
+
 test('R2: cleanup has no ownership-verification opt-out', async () => {
   const source = await readFile(new URL('../../js/local-backup-center-effects-restore.js', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /verifyFingerprint/);
