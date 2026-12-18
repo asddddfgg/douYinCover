@@ -1282,6 +1282,9 @@
       await assignOwnershipFingerprints(ownership, pendingJournal.operationId);
       recoveryJournal = {
         ...pendingJournal,
+        // A successful protection recovery starts a new apply phase. Do not
+        // carry the prior rollback-required phase into its completed cleanup state.
+        phase: 'applying',
         stageDatabaseNames: stageNamesOf(recoveryStage, tracked),
         stageOwnership: ownership,
         recoveryAttemptedAt: new Date().toISOString()
