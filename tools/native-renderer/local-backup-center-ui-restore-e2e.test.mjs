@@ -2317,3 +2317,48 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.deepEqual(final.fileLines, [q.originalName]);
   });
 });
+
+test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked damaged and cannot be restored', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
+      const archive = window.__dir._files.get(meta.fileName);
+      if (!archive || archive.byteLength < 64) throw new Error('synthetic archive unexpectedly too small');
+      archive[Math.floor(archive.byteLength / 2)] ^= 0x40;
+      return {
+        fileName: meta.fileName,
+        sidecarName: meta.fileName + '.meta.json',
+        archive: Array.from(archive),
+        sidecar: Array.from(window.__dir._files.get(meta.fileName + '.meta.json')),
+        size: archive.byteLength
+      };
+    });
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
+    assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual deletion');
+    await row.locator('summary').click();
+    const details = await row.locator('details').innerText();
+    assert.match(details, /备份时校验：已通过/);
+    assert.match(details, /当前文件：当前文件未通过完整性验证，已禁用恢复/);
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '验证', exact: true }).isDisabled(), false);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证失败');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    const after = await page.evaluate(({ fileName, sidecarName }) => ({
+      archive: Array.from(window.__dir._files.get(fileName)),
+      sidecar: Array.from(window.__dir._files.get(sidecarName)),
+      archiveSize: window.__dir._files.get(fileName)?.byteLength
+    }), { fileName: before.fileName, sidecarName: before.sidecarName });
+    assert.equal(after.archiveSize, before.size);
+    assert.deepEqual(after.archive, before.archive, 'scan and verify must not rewrite damaged archive bytes');
+    assert.deepEqual(after.sidecar, before.sidecar, 'scan and failed verify must not rewrite sidecar bytes');
+  });
+});
