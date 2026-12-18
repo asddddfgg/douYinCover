@@ -2079,6 +2079,99 @@ test('F2: completion marker is durable before the first quarantine deletion and 
   });
 });
 
+test('F2: failed completion-marker write plus later user edits is ambiguous and never auto-overwritten', { timeout: 120000 }, async () => {
+  await withPage(async (page, { reload }) => {
+    const phase1 = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === h.JOURNAL_KEY) {
+            let parsed = null;
+            try { parsed = JSON.parse(value); } catch (_) {}
+            if (parsed && parsed.restoreCompleted === true) {
+              throw new Error('synthetic completion-marker quota failure');
+            }
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+        storage, createProtection: async () => protection
+      });
+      return {
+        result, journal: h.journal(), stages: await h.stageNames(),
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description
+      };
+    });
+    assert.equal(phase1.result.pendingCleanup, true);
+    assert.equal(phase1.journal.restoreCompleted, undefined);
+    assert.ok(phase1.journal.preRestoreDataFingerprint);
+    assert.ok(phase1.journal.intermediateDataFingerprints.length > 0);
+    assert.ok(phase1.stages.length > 0);
+
+    const edited = await page.evaluate(async () => {
+      const h = window.__harness;
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#fedcba;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic edit aborted'));
+      });
+      db.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edited-after-marker-failure'));
+      return {
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames()
+      };
+    });
+
+    await reload();
+    const phase2 = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage, isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message, journal: h.journal(), stages: await h.stageNames(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage)
+      };
+    }, phase1);
+
+    assert.match(phase2.message, /无法安全判断|不匹配恢复前/);
+    assert.deepEqual(phase2.rows, edited.rows, 'later IndexedDB edits must remain untouched');
+    assert.deepEqual(phase2.settings, edited.settings, 'later settings edits must remain untouched');
+    assert.deepEqual(phase2.stages, edited.stages, 'all quarantine evidence must remain');
+    assert.equal(phase2.journal.operationId, phase1.journal.operationId);
+  });
+});
+
 test('F1: already-missing staged database is treated as cleaned idempotently', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {

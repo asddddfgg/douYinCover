@@ -122,6 +122,28 @@
     };
   }
 
+  async function expectedApplyIntermediateFingerprints(current, expectedData, nextSettings) {
+    const workingSettings = (current.settings || []).map(item => ({ ...item }))
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+    const targets = (nextSettings || []).map(item => ({ ...item }))
+      .sort((a, b) => a.key < b.key ? -1 : (a.key > b.key ? 1 : 0));
+    if (workingSettings.length !== targets.length ||
+        workingSettings.some((item, index) => item.key !== targets[index].key)) {
+      fail('恢复设置快照与目标设置键集合不一致，无法建立安全中间态指纹。');
+    }
+    const fingerprints = [];
+    for (const target of targets) {
+      fingerprints.push(await dataFingerprint({
+        ...expectedData,
+        settings: workingSettings.map(item => ({ ...item }))
+      }, 2));
+      const index = workingSettings.findIndex(item => item.key === target.key);
+      if (index < 0) fail('恢复设置中间态缺少目标键：' + target.key);
+      workingSettings[index] = { ...target };
+    }
+    return Array.from(new Set(fingerprints));
+  }
+
   function normalizeStageValues(entry, values) {
     if (entry.sourceName === DB_NAME) return normalizeRows(values);
     return values.slice()
@@ -332,11 +354,20 @@
     const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
     if (journal.phase === 'rollback-required') return 'rollback-required';
-    // Once the completed data snapshot was durably recorded, a later mismatch is
-    // a subsequent live edit. Preserve it and resume cleanup only; never reapply
-    // the old protection archive over newer user work.
+    // Once a completion state was durably recorded, a later mismatch is a
+    // subsequent user edit: cleanup only, never reapply the old protection.
     if (journal.restoreCompleted === true || journal.rollbackCompleted === true ||
         journal.restoreNotApplied === true) return 'restored-edited';
+    // New journals distinguish the exact pre-write snapshot and every legal
+    // intermediate state of the IndexedDB write + ordered localStorage writes.
+    // Any other snapshot is ambiguous and must fail closed.
+    if (typeof journal.preRestoreDataFingerprint === 'string' &&
+        Array.isArray(journal.intermediateDataFingerprints)) {
+      if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+      if (journal.intermediateDataFingerprints.includes(actual)) return 'partially-applied';
+      return 'ambiguous';
+    }
+    // Legacy journals predate transition fingerprints; preserve compatibility.
     return 'not-restored';
   }
 
@@ -399,6 +430,14 @@
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
           (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          ((journal.preRestoreDataFingerprint === undefined) !==
+            (journal.intermediateDataFingerprints === undefined)) ||
+          (journal.preRestoreDataFingerprint !== undefined &&
+            (!FINGERPRINT_RE.test(journal.preRestoreDataFingerprint) ||
+             !Array.isArray(journal.intermediateDataFingerprints) ||
+             journal.intermediateDataFingerprints.length > SETTINGS_KEYS.length ||
+             journal.intermediateDataFingerprints.some(value =>
+               typeof value !== 'string' || !FINGERPRINT_RE.test(value)))) ||
           (journal.restoreCompleted === true && (journal.rollbackCompleted === true || journal.restoreNotApplied === true)) ||
           (journal.rollbackCompleted === true && journal.restoreNotApplied === true) ||
           (journal.phase === 'rollback-required' &&
@@ -1603,15 +1642,21 @@
       fail('所选文件不是上次未完成特效恢复对应的保护版本。');
     }
     if (pendingJournal && !isJournalRecovery) {
+      if (pendingDataStage === 'ambiguous') {
+        fail('上次恢复的实时数据既不匹配恢复前快照，也不匹配本次恢复的合法中间状态；可能存在后续编辑或异常写入。为避免覆盖，已停止自动恢复并保留隔离现场。');
+      }
       fail(pendingDataStage === 'restored'
         ? '上次特效恢复的数据部分已完成，但临时数据尚未清理。请选择同一保护点继续清理，数据不会被重复修改。'
         : '发现上次未完成的特效恢复。请先从历史记录中恢复对应的保护版本。');
     }
     if (isJournalRecovery) {
-      // F2: never re-apply protection or target once live data matches the
-      // fingerprint recorded before the first live write.
+      // F2: completed snapshots and later edits are cleanup-only. Ambiguous
+      // snapshots must never be overwritten by an automatic protection replay.
       if (pendingDataStage === 'restored' || pendingDataStage === 'restored-edited') {
         return finishPendingCleanupGuarded({ storage, expectedOperationId: pendingJournal.operationId });
+      }
+      if (pendingDataStage === 'ambiguous') {
+        fail('实时数据不匹配恢复前、恢复中间态或目标快照，无法安全判断是否存在用户编辑；已拒绝自动覆盖，保护备份和隔离现场均保留。');
       }
       return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
     }
@@ -1695,6 +1740,10 @@
         stageOwnership,
         dataFingerprintVersion: 2,
         dataFingerprint: await dataFingerprint(expectedData, 2),
+        preRestoreDataFingerprint: await dataFingerprint(current, 2),
+        intermediateDataFingerprints: await expectedApplyIntermediateFingerprints(
+          current, expectedData, plan.nextSettings
+        ),
         startedAt: new Date().toISOString()
       };
       journalWriteAttempted = true;
