@@ -180,7 +180,6 @@
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
         fail('隔离库归属登记条目无效，已停止。');
       }
-      if (entry.fingerprint) continue;
       if (!BackdropPhase0Quarantine.isManagedName(entry.name) ||
           ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
           entry.storeName !== storeNameForSource(entry.sourceName)) {
@@ -188,6 +187,9 @@
       }
       const rows = await readOwnedStageRows(entry);
       const contentFingerprint = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
+      if (entry.fingerprint && entry.fingerprint !== contentFingerprint) {
+        fail('隔离库内容与 journal 归属指纹不一致，拒绝登记：' + entry.name);
+      }
       const marker = {
         format: 'local-backup-center-stage-ownership:v1',
         databaseName: entry.name,
