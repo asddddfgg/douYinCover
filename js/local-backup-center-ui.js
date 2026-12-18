@@ -320,7 +320,7 @@
       await refreshHistoryWithPermission(handle);
     } catch (error) {
       const reason = error && error.message ? error.message : String(error);
-      status.textContent = markHistoryUnavailable(error);
+      status.textContent = '已选择保存文件夹。历史版本会保存在这个本机文件夹中。\n' + markHistoryUnavailable(error);
     }
   }
 
@@ -1283,9 +1283,7 @@
         }
       }
       status.textContent = categoryLabel + '恢复未完成：' + error.message +
-        (historyRefreshWarning
-          ? '\n历史列表自动刷新失败：' + historyRefreshWarning + '。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。'
-          : '');
+        (historyRefreshWarning ? '\n' + historyRefreshWarning : '');
     } finally {
       state.busy = false;
       state.activeOperation = null;
