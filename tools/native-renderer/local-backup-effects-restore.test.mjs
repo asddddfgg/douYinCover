@@ -2934,6 +2934,85 @@ test('R5: legacy terminal effects journal with owned stages remains resumable', 
   });
 });
 
+
+
+test('R5: a pre-journal snapshot failure persists a resumable cleanup record before stage deletion', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const beforeRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const beforeSettings = h.readSettings(localStorage);
+      const subtle = crypto.subtle;
+      const originalDigestDescriptor = Object.getOwnPropertyDescriptor(subtle, 'digest');
+      const originalDigest = subtle.digest.bind(subtle);
+      let failOnce = true;
+      Object.defineProperty(subtle, 'digest', {
+        configurable: true,
+        writable: true,
+        value: async function (algorithm, data) {
+          const serialized = new TextDecoder().decode(data);
+          if (failOnce && serialized.startsWith('{"databasePresent":')) {
+            failOnce = false;
+            throw new Error('synthetic pre-journal snapshot digest failure');
+          }
+          return originalDigest(algorithm, data);
+        }
+      });
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic pre-journal cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error.message;
+      } finally {
+        if (originalDigestDescriptor) Object.defineProperty(subtle, 'digest', originalDigestDescriptor);
+        else delete subtle.digest;
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      const namesBeforeResume = await h.stageNames();
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage,
+        expectedOperationId: journal.operationId
+      });
+      return {
+        message,
+        journal,
+        namesBeforeResume,
+        resumed,
+        rowsBefore: beforeRows,
+        settingsBefore: beforeSettings,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(),
+        stageNamesAfter: await h.stageNames()
+      };
+    });
+    assert.match(result.message, /synthetic pre-journal snapshot digest failure/);
+    assert.ok(result.journal, 'staged databases created before journal creation must gain a cleanup journal');
+    assert.equal(result.journal.phase, 'applying');
+    assert.equal(result.journal.rollbackCompleted, true);
+    assert.equal(result.journal.restoreCompleted, false);
+    assert.equal(result.journal.dataFingerprintVersion, 2);
+    assert.ok(result.namesBeforeResume.length > 0);
+    assert.equal(result.resumed.rolledBack, true);
+    assert.equal(result.resumed.completed, true);
+    assert.deepEqual(result.rowsAfter, result.rowsBefore);
+    assert.deepEqual(result.settingsAfter, result.settingsBefore);
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stageNamesAfter, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
