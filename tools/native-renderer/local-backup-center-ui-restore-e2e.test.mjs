@@ -1314,7 +1314,7 @@ test('history refresh failure after restore failure preserves original error, jo
     assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
     assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
-    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 0, '历史刷新失败后不得保留旧恢复按钮');
     assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 0, '历史刷新失败后不得保留可操作的旧历史行');
 
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
