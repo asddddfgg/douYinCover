@@ -2391,7 +2391,7 @@ test('R3: IndexedDB edits after staging are detected before the first live resto
     assert.equal(result.mutated, true, 'test must edit the live IndexedDB after staging');
     assert.match(result.message, /保护备份后特效记录发生变化/);
     assert.equal(result.journal, null, 'no live restore has started, so no pending journal should remain');
-    assert.deepEqual(result.stageNames, [], 'all verified staging databases should be cleaned');
+    assert.deepEqual(result.stageNames, [], 'all verified staging databases should be cleaned; restore error: ' + result.message);
     assert.ok(result.rows.includes('effect-existing:color:#abcdef;'), 'external edit must not be overwritten');
     assert.deepEqual(result.settings, result.originalSettings, 'settings must remain unchanged');
   });
