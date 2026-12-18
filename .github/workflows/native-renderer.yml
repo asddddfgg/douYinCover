@@ -9,6 +9,7 @@ on:
       - fix/bd-risk-177-r1-r5-final
       - fix/bd-risk-177-r6-journal-quota-preflight
       - fix/bd-risk-177-r7-atomic-compare-write
+      - fix/bd-risk-177-f2-rollback-required-fingerprint
       - feat/local-backup-center
   pull_request:
     branches:
