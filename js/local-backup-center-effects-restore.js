@@ -1425,6 +1425,13 @@
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
         await writeEffectsRows(plan.mergedRows, liveBefore);
       }
+      // Protection recovery has the same cross-tab window as the initial restore:
+      // IndexedDB commits asynchronously, while localStorage remains independently
+      // mutable. Re-check the complete settings snapshot before applying protection.
+      // This is detection, not atomic CAS; localStorage has no compare-and-set API.
+      if (stable(readSettings(storage)) !== stable(liveBefore.settings)) {
+        fail('检测到其他窗口在保护版本设置写入前修改了设置；已拒绝覆盖并保留并发编辑。');
+      }
       applySettings(storage, plan.nextSettings);
       if (guard) guard.assert();
       const readback = await readCurrentEffects(storage);
