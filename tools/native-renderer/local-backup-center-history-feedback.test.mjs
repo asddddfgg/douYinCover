@@ -537,7 +537,7 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     // Restore failure + history refresh failure keeps the original combined failure message.
     await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
-    const combined = await waitForStatus(page, panel, '历史列表自动刷新失败');
+    const combined = await waitForStatus(page, panel, '历史列表刷新失败');
     assert.equal(combined,
       '样式包恢复未完成：' + failureMessage + '\n' +
       '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');

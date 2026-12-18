@@ -2280,7 +2280,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
         removeCalls: dir._removeCalls.slice()
       };
     });
-    assert.match(archiveFailure.status, /^删除备份未完成：系统无法确认所有相关文件均已删除。\n/);
+    assert.match(archiveFailure.status, /^删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n/);
     assert.ok(!archiveFailure.status.includes('\\n'));
     assert.equal(archiveFailure.orphanExists, true, '归档删除失败后归档仍在');
     assert.equal(archiveFailure.orphanSidecarExists, true, '自动刷新应重新找回并重建索引');
