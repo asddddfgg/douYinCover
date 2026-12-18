@@ -1291,29 +1291,21 @@
   }
 
   async function finishRestoredFlow(storage, journal, base) {
-    const cleanup = await cleanupStageNames(journal.stageOwnership, journal.operationId);
-    const remaining = cleanup.failures.map(item => item.name);
-    const warnings = cleanupWarningText(cleanup.failures);
-    // F3: stageDatabaseNames and stageOwnership must stay in lockstep. Filtering only
-    // the names while leaving stale ownership entries behind makes the next
-    // readPendingJournal() reject the record as invalid, which would permanently
-    // lock cleanup after a partial failure.
-    const remainingSet = new Set(remaining);
-    const nextOwnership = (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : [])
-      .filter(item => item && remainingSet.has(item.name));
     const rollbackCompleted = journal.rollbackCompleted === true;
     const restoreNotApplied = journal.restoreNotApplied === true;
     const dataPhaseFinalized = rollbackCompleted || restoreNotApplied;
+    // Persist the completed live-data fingerprint and the FULL stage ownership
+    // list before deleting even one quarantine database. If the page stops during
+    // cleanup, restart can distinguish later user edits from an unfinished apply.
     const next = {
       ...journal,
       phase: 'applying',
       restoreCompleted: dataPhaseFinalized ? false : true,
       rollbackCompleted,
       restoreNotApplied,
-      stageDatabaseNames: remaining,
-      stageOwnership: nextOwnership,
-      cleanupAttempts: (journal.cleanupAttempts || 0) + 1,
-      lastCleanupError: warnings.length ? warnings.join('；') : null
+      stageDatabaseNames: (Array.isArray(journal.stageDatabaseNames) ? journal.stageDatabaseNames : []).slice(),
+      stageOwnership: (Array.isArray(journal.stageOwnership) ? journal.stageOwnership : []).map(item => ({ ...item })),
+      cleanupAttempts: (journal.cleanupAttempts || 0) + 1
     };
     const result = {
       ...base,
@@ -1321,29 +1313,63 @@
       rolledBack: rollbackCompleted,
       restoreNotApplied,
       operationId: journal.operationId,
-      cleanupWarnings: warnings,
+      cleanupWarnings: [],
       journalWarning: null
     };
     try {
       writeOwnedJournal(storage, next);
     } catch (error) {
-      // The live-data fingerprint remains authoritative across restarts, so this
-      // write failure must never be interpreted as "data not restored".
+      // Without a durable completion marker, deleting stage evidence would make
+      // a later live-data mismatch indistinguishable from an interrupted apply.
+      return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
+        cleanupWarnings: next.stageDatabaseNames.map(name => name + '：完成状态未持久化，隔离现场保留'),
+        journalWarning: messageOf(error) };
+    }
+
+    let cleanup;
+    try {
+      cleanup = await cleanupStageNames(next.stageOwnership, next.operationId);
+    } catch (error) {
+      cleanup = {
+        deleted: [],
+        failures: next.stageOwnership.map(item => ({
+          name: item && item.name,
+          message: '隔离库清理异常，现场保留：' + messageOf(error)
+        }))
+      };
+    }
+    const remaining = cleanup.failures.map(item => item.name).filter(Boolean);
+    const warnings = cleanupWarningText(cleanup.failures);
+    const remainingSet = new Set(remaining);
+    const nextOwnership = next.stageOwnership.filter(item => item && remainingSet.has(item.name));
+    const afterCleanup = {
+      ...next,
+      stageDatabaseNames: remaining,
+      stageOwnership: nextOwnership,
+      lastCleanupError: warnings.length ? warnings.join('；') : null
+    };
+    result.cleanupWarnings = warnings;
+
+    // If this write fails, the pre-cleanup journal remains authoritative. Its
+    // full ownership list is safe: already-removed stages are handled idempotently.
+    try {
+      writeOwnedJournal(storage, afterCleanup);
+    } catch (error) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false,
         journalWarning: messageOf(error) };
     }
     if (remaining.length) {
       return { ...result, completed: false, pendingCleanup: true, pendingFinalize: false };
     }
-    const terminalWarning = writeJournalTerminal(storage, next, dataPhaseFinalized ? 'rolled-back' : 'completed');
+    const terminalWarning = writeJournalTerminal(storage, afterCleanup, dataPhaseFinalized ? 'rolled-back' : 'completed');
     if (terminalWarning) {
-      const pending = { ...next, pendingFinalize: true, lastError: terminalWarning };
+      const pending = { ...afterCleanup, pendingFinalize: true, lastError: terminalWarning };
       try { writeOwnedJournal(storage, pending); }
       catch (error) { result.journalWarning = messageOf(error); }
       return { ...result, completed: false, pendingCleanup: false, pendingFinalize: true,
         journalWarning: result.journalWarning || terminalWarning };
     }
-    const clearWarning = clearJournalOwned(storage, next);
+    const clearWarning = clearJournalOwned(storage, afterCleanup);
     return { ...result, completed: clearWarning === null, pendingCleanup: false,
       pendingFinalize: false, journalWarning: clearWarning };
   }

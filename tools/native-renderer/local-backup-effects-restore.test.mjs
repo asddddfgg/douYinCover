@@ -2005,6 +2005,76 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
   });
 });
 
+test('F2: completion marker is durable before the first quarantine deletion and later edits are cleanup-only', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      let markerSeenBeforeDelete = false;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          const journal = h.journal();
+          markerSeenBeforeDelete = journal && journal.restoreCompleted === true &&
+            journal.stageOwnership.length === journal.stageDatabaseNames.length;
+          throw new Error('synthetic interrupted cleanup after durable marker');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journalBeforeEdit = h.journal();
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic post-restore edit aborted'));
+      });
+      db.close();
+      const settingKey = h.KEYS()[0];
+      localStorage.setItem(settingKey, JSON.stringify('user-edited-after-restore'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
+      const resumed = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+        storage: localStorage, isJournalRecovery: true,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName
+      });
+      return {
+        first, markerSeenBeforeDelete, journalBeforeEdit, resumed,
+        userRows, userSettings,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(), stagesAfter: await h.stageNames()
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.markerSeenBeforeDelete, true, 'restoreCompleted and full ownership must be durable before cleanup starts');
+    assert.equal(result.journalBeforeEdit.restoreCompleted, true);
+    assert.equal(result.resumed.cleanupOnly, true, 'later edits must never trigger protection re-application');
+    assert.deepEqual(result.rowsAfter, result.userRows);
+    assert.deepEqual(result.settingsAfter, result.userSettings);
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stagesAfter, []);
+  });
+});
+
 test('F1: already-missing staged database is treated as cleaned idempotently', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
