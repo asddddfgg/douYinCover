@@ -2327,7 +2327,7 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
       const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
       const archive = window.__dir._files.get(meta.fileName);
       if (!archive || archive.byteLength < 64) throw new Error('synthetic archive unexpectedly too small');
-      const corrupted = archive.slice(0, 64);
+      const corrupted = archive.slice(0, Math.min(16, archive.byteLength - 1));
       window.__dir._files.set(meta.fileName, corrupted);
       return {
         fileName: meta.fileName,
