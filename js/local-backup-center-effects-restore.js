@@ -1606,7 +1606,14 @@
           // state before deleting any stage, including failures before the first
           // journal write. Missing stages are filtered only after a successful
           // namespace enumeration; enumeration errors fail closed.
-          const presentOwnership = await retainPresentStageEntries(trackedStageOwnership);
+          const availableStageNames = await BackdropPhase0Quarantine.list();
+          const presentOwnership = trackedStageOwnership
+            .filter(item => item && availableStageNames.includes(item.name));
+          const unownedPresentNames = trackedStageNames.filter(name =>
+            availableStageNames.includes(name) && !presentOwnership.some(item => item.name === name));
+          if (unownedPresentNames.length) {
+            fail('发现尚未建立内部归属的隔离库，保留现场：' + unownedPresentNames.join('、'));
+          }
           trackedStageOwnership.splice(0, trackedStageOwnership.length, ...presentOwnership);
           trackedStageNames.splice(0, trackedStageNames.length, ...presentOwnership.map(item => item.name));
           await assignOwnershipFingerprints(trackedStageOwnership, operationId);
