@@ -1084,15 +1084,6 @@
     });
   }
 
-  async function deleteEffectsDatabase() {
-    await new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(DB_NAME);
-      request.onsuccess = resolve;
-      request.onerror = () => reject(request.error || new Error('回滚时无法删除新建的特效数据库。'));
-      request.onblocked = () => reject(new Error('回滚时特效数据库被其他页面阻塞。'));
-    });
-  }
-
   function performWriteTransaction(db, rows, label, expectedSnapshot) {
     return new Promise(resolve => {
       let tx;
@@ -1186,16 +1177,15 @@
       return { committed: true, createdFresh: opened.createdFresh };
     }
     let error = outcome.error || new Error('写入特效库失败。');
-    let leftover = false;
-    if (!outcome.committed && opened.createdFresh) {
-      try { await deleteEffectsDatabase(); }
-      catch (cleanupError) {
-        leftover = true;
-        error = new Error(error.message + '；新建的特效数据库清理失败：' + messageOf(cleanupError));
-      }
+    // Never delete a freshly created database after an aborted compare-and-write:
+    // another tab may already have queued data into it. IndexedDB offers no
+    // atomic compare-and-delete. Keep the empty database shell/any competing edit.
+    if (opened.createdFresh) {
+      error = new Error(error.message + '；本次新建的特效数据库未自动删除，以避免删除其他窗口可能写入的数据。');
     }
     error.committed = outcome.committed === true;
-    error.leftover = leftover;
+    error.leftover = false;
+    error.databaseCreated = opened.createdFresh;
     throw error;
   }
 
