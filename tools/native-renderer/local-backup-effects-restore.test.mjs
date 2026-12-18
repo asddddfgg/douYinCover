@@ -3013,6 +3013,67 @@ test('R5: a pre-journal snapshot failure persists a resumable cleanup record bef
   });
 });
 
+
+
+test('R5: an incomplete database enumeration cannot make an existing owned stage look absent', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      const hiddenName = journal.stageDatabaseNames[0];
+      const factory = indexedDB;
+      const originalDescriptor = Object.getOwnPropertyDescriptor(factory, 'databases');
+      const originalDatabases = factory.databases.bind(factory);
+      Object.defineProperty(factory, 'databases', {
+        configurable: true,
+        writable: true,
+        value: async function () {
+          const databases = await originalDatabases();
+          return databases.filter(item => !item || item.name !== hiddenName);
+        }
+      });
+      let resumed;
+      try {
+        resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+          storage: localStorage,
+          expectedOperationId: journal.operationId
+        });
+      } finally {
+        if (originalDescriptor) Object.defineProperty(factory, 'databases', originalDescriptor);
+        else delete factory.databases;
+      }
+      return {
+        first,
+        hiddenName,
+        resumed,
+        finalJournal: h.journal(),
+        finalNames: await h.stageNames()
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.resumed.completed, true);
+    assert.equal(result.finalJournal, null);
+    assert.ok(!result.finalNames.includes(result.hiddenName));
+    assert.deepEqual(result.finalNames, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
