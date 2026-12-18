@@ -309,7 +309,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     const status = await waitForStatus(page, panel, '验证通过：');
     assert.equal(status,
       '验证通过：' + items[0].fileName + '，共7条记录。\n' +
-      '历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看。');
+      '当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏，备份、验证、恢复和删除已暂停。请检查文件夹权限或内容后，点击“刷新历史记录”重试。');
     assert.equal(/备份验证失败/.test(status), false, '刷新失败不得被报告为验证失败');
     const after = await snapshot(page);
     assert.equal(after.verifyCalls, 1, '刷新失败不得重新执行验证');
@@ -419,6 +419,9 @@ test('UI-05A: delete success + history refresh failure still reports deletion su
     assert.equal(await panel.locator('div[data-file-name]').count(), 0, 'failed refresh must hide stale rows');
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await waitForStatus(page, panel, '历史记录已刷新');
+    assert.equal(await panel.locator('div[data-file-name]').count(), 0, '刷新失败后旧历史行必须隐藏');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, panel, '历史记录已刷新');
     assert.equal(await panel.locator('div[data-file-name]').count(), 2);
     assert.equal((await snapshot(page)).deleteCalls, 1);
   });
@@ -503,7 +506,7 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const status = await waitForStatus(page, panel, '样式包恢复成功');
     assert.equal(status.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看本次生成的保护点。$'));
+    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏，备份、验证、恢复和删除已暂停。请检查文件夹权限或内容后，点击“刷新历史记录”重试。$'));
     assert.equal(/恢复未完成/.test(status), false, '刷新失败不得进入恢复失败分支');
     assert.equal(/自动刷新失败/.test(status), false, '刷新失败不得走恢复失败分支的旧提示');
     assert.equal(status.split(PROTECTION_FILE).length - 1, 1, '本次保护点身份必须完整保留且只出现一次');
