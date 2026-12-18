@@ -2279,6 +2279,7 @@ async function runFingerprintFailureCase(mode) {
         ? undefined
         : (async () => {
           if (mode === 'throws') throw new Error('synthetic digest failure');
+          if (mode === 'wrong-type') return new Uint8Array(32);
           return new ArrayBuffer(31);
         });
       Object.defineProperty(subtle, 'digest', {
@@ -2314,7 +2315,8 @@ async function runFingerprintFailureCase(mode) {
     assert.deepEqual(result.settings.length, 9);
     if (mode === 'missing') assert.match(result.message, /SHA-256/);
     if (mode === 'throws') assert.match(result.message, /SHA-256.*失败/);
-    if (mode === 'short') assert.match(result.message, /摘要长度/);
+    if (mode === 'short') assert.match(result.message, /摘要类型或长度/);
+    if (mode === 'wrong-type') assert.match(result.message, /摘要类型或长度/);
   });
 }
 
@@ -2365,4 +2367,9 @@ test('R1: legacy FNV fingerprints and unknown journal algorithms are rejected', 
       assert.equal(result.settings.length, 9);
     });
   }
+});
+
+
+test('R1: non-ArrayBuffer SHA-256 output is rejected even when it contains 32 bytes', { timeout: 60000 }, async () => {
+  await runFingerprintFailureCase('wrong-type');
 });
