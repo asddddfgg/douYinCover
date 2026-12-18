@@ -1938,7 +1938,7 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
     await pageA.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
       return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
-    }, { timeout: 30000 });
+    }, undefined, { timeout: 30000 });
     const afterA = await qa06ReadPanelState(pageA);
     if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
       assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
@@ -2239,7 +2239,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       };
     });
     assert.equal(sidecarFailure.status,
-      '删除备份未完成：系统无法确认所有相关文件均已删除。\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.ok(sidecarFailure.status.includes('\n'));
     assert.ok(!sidecarFailure.status.includes('\\n'));

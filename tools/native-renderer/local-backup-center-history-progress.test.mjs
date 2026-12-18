@@ -131,7 +131,7 @@ async function preparePage(page, spec) {
         window.__restoreGateOpen = true;
         if (window.__restoreGate) await window.__restoreGate;
         if (window.__restoreFail) {
-          throw new Error('系统已回到恢复前状态，保护备份仍保留。请检查后再重试。；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
+          throw new Error('系统已停止本次操作。请保留备份和保护点，核对后再重试。；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
         }
         return {
           restored: true,
@@ -552,7 +552,7 @@ test('UI-06: restore failure restores row buttons and labels after the async ope
 
     await releaseGate(page, 'restore');
     const status = await waitStatus(page, '样式包恢复未完成：');
-    assert.match(status, /^样式包恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。/);
+    assert.match(status, /^样式包恢复未完成：系统已停止本次操作。请保留备份和保护点，核对后再重试。/);
     ui = await readUi(page);
     assert.equal(ui.restoreCalls, 1);
     assert.equal(ui.confirmMessages.length, 1);

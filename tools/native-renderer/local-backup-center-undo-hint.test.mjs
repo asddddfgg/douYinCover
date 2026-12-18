@@ -322,7 +322,7 @@ test('UI-03 fix: missing protection identity falls back safely and failures/reco
 
     // 9) Protection verification failure: restore fails, no success text and no undo guidance.
     await rowByFileName(panel, NORMAL_B).getByRole('button', { name: '恢复', exact: true }).click();
-    const verifyFailedStatus = await waitForStatus(page, panel, '样式包恢复未完成');
+    const verifyFailedStatus = await waitForStatus(page, panel, '样式包备份未通过完整性验证');
     assert.equal(verifyFailedStatus === '样式包备份未通过完整性验证，本次恢复未执行。请保留原文件并选择其他有效备份。', true);
     assert.equal(/样式包恢复成功|撤销恢复|保护点已保存/.test(verifyFailedStatus), false);
     assert.equal(/“文件：[^”]+”/.test(verifyFailedStatus), false);

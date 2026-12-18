@@ -177,7 +177,7 @@ async function preparePage(page, items, options = {}) {
       async restoreStylePacksFrom() {
         window.__restoreCalls++;
         if (window.__restoreFail) {
-          throw new Error('系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+          throw new Error('系统已停止本次操作。请保留备份和保护点，核对后再重试。');
         }
         return {
           restored: true,
@@ -524,7 +524,7 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
       window.__confirmDecision = true;
       window.__restoreFail = true;
     });
-    const failureMessage = '系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
+    const failureMessage = '系统已停止本次操作。请保留备份和保护点，核对后再重试。';
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const status = await waitForStatus(page, panel, '样式包恢复未完成');
