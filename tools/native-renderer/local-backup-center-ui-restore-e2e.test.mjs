@@ -2317,3 +2317,87 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.deepEqual(final.fileLines, [q.originalName]);
   });
 });
+
+test('backdrop restore and undo both succeed through real UI clicks and identify their protection points', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+
+    const afterRestore = await collectBackdropsState(page);
+    const firstProtection = afterRestore.metas.find(item => item.isProtection);
+    assert.ok(firstProtection, '首次恢复必须创建恢复前保护点');
+    assert.equal(firstProtection.category, 'backdrops');
+    assert.equal(firstProtection.description, '恢复前保护点 · 底衬');
+    assert.equal(firstProtection.verified, true);
+    assert.equal(afterRestore.protectionVerify.valid, true);
+    assert.equal(afterRestore.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(afterRestore.protectionVerify.category, 'backdrops');
+    assert.equal(afterRestore.protectionVerify.isProtection, true);
+    assert.equal(afterRestore.protectionVerify.backupIdMatches, true);
+    assert.equal(afterRestore.status.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + firstProtection.fileName + '”的记录，点击“撤销恢复”。'), true);
+    assert.equal(afterRestore.status.includes('“文件：' + afterRestore.metas.find(item => !item.isProtection).fileName + '”'), false);
+    assert.deepEqual(afterRestore.backdrops, [
+      { id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', archived: false }
+    ]);
+    assert.equal(afterRestore.styles.some(item => item.id === 'style-target' && item.archived === false), true);
+    assert.equal(afterRestore.styles.some(item => item.id === 'style-current' && item.archived === true), true);
+    assert.deepEqual(afterRestore.map, { '1': BACKDROP_ASSET_TARGET });
+    assert.equal(afterRestore.assets.some(item => item.id === BACKDROP_ASSET_SENTINEL), true);
+    assert.equal(afterRestore.assets.some(item => item.id === STICKER_ASSET_SENTINEL), true);
+    assert.equal(afterRestore.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(afterRestore.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(afterRestore.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(afterRestore.journal, null);
+    assert.deepEqual(afterRestore.stageDbs, []);
+
+    const firstProtectionRow = panel.locator('div[data-file-name="' + firstProtection.fileName + '"]');
+    assert.equal(await firstProtectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    await firstProtectionRow.getByRole('button', { name: '撤销恢复' }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+
+    const afterUndo = await collectBackdropsState(page);
+    const protections = afterUndo.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 2, '撤销恢复本身必须创建新的保护点');
+    const secondProtection = protections.find(item => item.fileName !== firstProtection.fileName);
+    assert.ok(secondProtection);
+    assert.equal(secondProtection.category, 'backdrops');
+    assert.equal(secondProtection.description, '恢复前保护点 · 底衬');
+    assert.equal(secondProtection.verified, true);
+    assert.equal(afterUndo.status.includes('本次撤销前的状态已保存为新的保护点。如需回到撤销前的状态，请在历史记录中展开“详情”，找到“文件：' + secondProtection.fileName + '”的记录，点击“撤销恢复”。'), true);
+    assert.equal(afterUndo.status.includes('“文件：' + firstProtection.fileName + '”'), false, '撤销指引必须指向新保护点，而不是旧保护点');
+    assert.deepEqual(afterUndo.backdrops, [
+      { id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }
+    ]);
+    assert.equal(afterUndo.styles.some(item => item.id === 'style-current' && item.archived === false), true);
+    assert.equal(afterUndo.styles.some(item => item.id === 'style-target' && item.archived === true), true);
+    assert.deepEqual(afterUndo.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.equal(afterUndo.assets.some(item => item.id === BACKDROP_ASSET_SENTINEL), true);
+    assert.equal(afterUndo.assets.some(item => item.id === STICKER_ASSET_SENTINEL), true);
+    assert.equal(afterUndo.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(afterUndo.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(afterUndo.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(afterUndo.journal, null);
+    assert.deepEqual(afterUndo.stageDbs, []);
+    assert.equal(afterUndo.confirmMessages.length, 2);
+    assert.equal(afterUndo.confirmMessages[0].includes('确定恢复这份底衬备份吗'), true);
+    assert.equal(afterUndo.confirmMessages[1].includes('确定恢复这份底衬备份吗'), true);
+    assert.match(afterUndo.confirmMessages[1], /恢复版本：.+恢复前保护点 · 底衬/);
+
+    const secondVerify = await page.evaluate(async name => {
+      const handle = await window.__dir.getFileHandle(name);
+      const verified = await BackdropPhase0ArchiveRestore.verify(await handle.getFile());
+      return {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection
+      };
+    }, secondProtection.fileName);
+    assert.deepEqual(secondVerify, { valid: true, headerIntegrity: 'sha256', category: 'backdrops', isProtection: true });
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 2);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+  });
+});
