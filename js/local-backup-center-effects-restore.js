@@ -49,8 +49,9 @@
     } catch (error) {
       fail('Web Crypto SHA-256 指纹计算失败，已停止：' + messageOf(error));
     }
-    if (!digest || typeof digest.byteLength !== 'number' || digest.byteLength !== 32) {
-      fail('Web Crypto SHA-256 返回了无效摘要长度，已停止。');
+    if (!digest || Object.prototype.toString.call(digest) !== '[object ArrayBuffer]' ||
+        digest.byteLength !== 32) {
+      fail('Web Crypto SHA-256 返回了无效摘要类型或长度，已停止。');
     }
     const digestBytes = new Uint8Array(digest);
     if (digestBytes.length !== 32) {
