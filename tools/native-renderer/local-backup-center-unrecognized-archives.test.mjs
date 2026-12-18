@@ -9,8 +9,8 @@ import { chromium } from 'playwright';
 // UI-05B-01: unrecognized backup files must never be silently skipped during history scan.
 // Every test goes through the real UI history scan (choose folder / refresh), with synthetic
 // files in an isolated browser page. No real user data is read or written.
-// The archive verifier is stubbed only for orphan archives (archives without a sidecar), because
-// real archive format verification is covered by local-backup-center-ui-restore-e2e.test.mjs.
+// Sidecar-backed archive verification is stubbed from the matching synthetic sidecar metadata;
+// orphan verification uses the explicit response map. Real archive verification is covered by the E2E suite.
 
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
 
@@ -102,11 +102,20 @@ async function preparePage(page, spec) {
       files.set(entry.name, new File([enc.encode(entry.text)], entry.name, { type: 'application/octet-stream' }));
     }
     window.__verifyResponses = spec.verifyResponses || {};
+    window.__archiveMetas = {};
+    for (const entry of spec.files) {
+      if (entry.name.endsWith('.meta.json')) {
+        try { const meta = JSON.parse(entry.text); if (meta && meta.fileName) window.__archiveMetas[meta.fileName] = meta; } catch (_) {}
+      }
+    }
     window.__verifyCalls = [];
     window.BackdropPhase0ArchiveRestore = {
-      async verify(file) {
-        window.__verifyCalls.push(file.name);
+      async verify(file, options = {}) {
+        if (options.purpose !== 'history-scan') window.__verifyCalls.push(file.name);
         const response = window.__verifyResponses[file.name];
+        if (!response && options.purpose === 'history-scan' && window.__archiveMetas[file.name]) {
+          return verifyResponseFor(window.__archiveMetas[file.name]);
+        }
         if (!response) throw new Error('unexpected verify call: ' + file.name);
         if (response === 'throw') throw new Error('synthetic verify failure');
         return response;
