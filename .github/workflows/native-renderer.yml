@@ -6,7 +6,6 @@ on:
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
       - fix/bd-risk-177-r4-sha256
-      - fix/bd-risk-178-journal-fallback
       - feat/local-backup-center
   pull_request:
     branches:
