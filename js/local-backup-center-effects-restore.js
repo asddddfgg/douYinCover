@@ -1636,18 +1636,7 @@
 
       let journalWarning = null;
       let cleanupWarnings = [];
-      if (!journalWriteAttempted && !journalWritten && !liveChanged) {
-        // No live write and no journal write was attempted. This is a pre-write
-        // abort (for example, an external IndexedDB edit during fingerprinting):
-        // delete only stages whose per-database ownership markers still verify.
-        try {
-          const cleanup = await cleanupStageNames(trackedStageOwnership, operationId);
-          cleanupWarnings = cleanupWarningText(cleanup.failures);
-        } catch (cleanupError) {
-          cleanupWarnings = trackedStageOwnership.map(item =>
-            (item && item.name ? item.name + '：' : '') + '预写入中止后的隔离库清理失败，未触碰实时数据：' + messageOf(cleanupError));
-        }
-      } else if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
+      if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
         try {
           // A successful rollback is itself a durable data phase. Persist that
           // state before deleting any stage, including failures before the first
