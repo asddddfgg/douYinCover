@@ -2585,6 +2585,119 @@ test('R4: legacy SHA-256 v1 journals without snapshot version remain recoverable
   });
 });
 
+
+
+test('R4: completed protection recovery leaves applying state so later edits are cleanup-only', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic first cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+
+      const journal = h.journal();
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#333333;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic partial recovery edit aborted'));
+      });
+      db.close();
+      h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
+
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic recovery cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let recovered;
+      try {
+        recovered = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const recoveryJournal = h.journal();
+
+      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = editDb.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#444444;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic post-recovery edit aborted'));
+      });
+      editDb.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edit-after-protection-recovery'));
+      const userRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const userSettings = h.readSettings(localStorage);
+
+      const resumed = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(protection.file, {
+        storage: localStorage,
+        isJournalRecovery: true,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName
+      });
+      return {
+        first,
+        recovered,
+        recoveryJournal,
+        resumed,
+        userRows,
+        userSettings,
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfter: h.readSettings(localStorage),
+        journalAfter: h.journal(),
+        stageNamesAfter: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.recovered.recovery, true);
+    assert.equal(result.recovered.pendingCleanup, true);
+    assert.equal(result.recoveryJournal.phase, 'applying');
+    assert.equal(result.recoveryJournal.restoreCompleted, true);
+    assert.equal(result.resumed.cleanupOnly, true);
+    assert.deepEqual(result.rowsAfter, result.userRows);
+    assert.deepEqual(result.settingsAfter, result.userSettings);
+    assert.equal(result.journalAfter, null);
+    assert.deepEqual(result.stageNamesAfter, []);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
