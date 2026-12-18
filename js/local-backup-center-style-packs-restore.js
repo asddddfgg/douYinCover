@@ -932,7 +932,12 @@
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
-        await validateStageDependencyClosure(recoveryStage, headerMeta);
+        const recoveryClosure = await validateStageDependencyClosure(recoveryStage, headerMeta, {
+          compareLive: false
+        });
+        const dependencyFallback = await createProtectionDependencyFallback(recoveryStage, recoveryClosure);
+        await validateStageDependencyClosure(recoveryStage, headerMeta,
+          dependencyFallback ? { dependencyFallback } : {});
         const recoveryJournal = {
           ...pendingJournal,
           stageDatabaseNames: Array.from(new Set([
