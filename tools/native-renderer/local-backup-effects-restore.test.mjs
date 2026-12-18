@@ -1474,7 +1474,7 @@ test('journal ownership refuses to overwrite another operation record', { timeou
         setItem(key, value) {
           if (key === h.JOURNAL_KEY && !injected) {
             const candidate = JSON.parse(value);
-            if (candidate && candidate.phase === 'applying') {
+            if (candidate && candidate.restoreCompleted === true) {
               otherOperationId = crypto.randomUUID();
               localStorage.setItem(key, JSON.stringify({ ...candidate, operationId: otherOperationId }));
               injected = true;
@@ -1493,19 +1493,17 @@ test('journal ownership refuses to overwrite another operation record', { timeou
         injected,
         journalWarning: restored.journalWarning,
         cleanupWarnings: restored.cleanupWarnings || [],
+        pendingCleanup: restored.pendingCleanup,
         journal: h.journal(),
         otherOperationId,
         stageNames: await h.stageNames()
       };
     });
-    assert.equal(result.injected, true, 'test must replace the initial applying journal with a different operation');
+    assert.equal(result.injected, true, 'test must replace the completion journal with a different operation');
     assert.match(result.journalWarning, /其他操作/, 'ownership warning must be surfaced');
+    assert.equal(result.pendingCleanup, true, 'cleanup must stop when journal ownership is lost');
     assert.equal(result.journal.operationId, result.otherOperationId, 'the other operation record must remain intact');
-    if (result.cleanupWarnings.length) {
-      assert.ok(result.stageNames.length > 0, 'if owned staging cleanup cannot be completed, evidence must remain');
-    } else {
-      assert.deepEqual(result.stageNames, [], 'successfully cleaned owned staging databases should be absent');
-    }
+    assert.ok(result.stageNames.length > 0, 'quarantine evidence must remain when completion ownership cannot be persisted');
   });
 });
 
