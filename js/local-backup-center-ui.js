@@ -49,6 +49,46 @@
     return '未记录';
   }
 
+  function operationErrorForUser(error, operation, meta) {
+    const raw = error && typeof error.message === 'string'
+      ? error.message : String(error || '未知错误');
+    try {
+      console.warn('[local-backup-center] 操作失败诊断', {
+        operation,
+        category: meta && meta.category,
+        errorName: error && error.name ? error.name : 'Error',
+        errorMessage: raw
+      });
+    } catch (_) {}
+
+    if (/NotAllowedError|SecurityError|没有获得.{0,12}权限|授权.{0,8}失败/i.test(raw)) {
+      return '未获得备份文件夹访问权限。请重新选择文件夹并允许读写后重试。';
+    }
+    if (/NotFoundError|找不到.{0,12}(?:文件|文件夹)|file or directory could not be found/i.test(raw)) {
+      return '找不到所选备份文件或文件夹内容已变化。请刷新历史记录后重试。';
+    }
+    if (/QuotaExceededError|存储空间不足|quota/i.test(raw)) {
+      return '浏览器可用存储空间不足，无法完成本次操作。请先释放空间后重试。';
+    }
+
+    const internalDetails = /__phase0_restore__|隔离暂存库|隔离数据库|manifest|\bHeader\b|\bFooter\b|\bChunk\b|分段|SHA-?256|IndexedDB|localStorage|\bjournal\b|sidecar|schema|transaction|ownership|fingerprint|rollback-required|DOMException|AbortError|DataError|ConstraintError|OPFS|Base64/i.test(raw);
+    if (!internalDetails) return raw;
+
+    if (operation === 'verify') {
+      return '无法确认这份备份文件完整有效。请保留原文件，不要覆盖或删除；可刷新历史记录后重新验证。';
+    }
+    if (operation === 'delete') {
+      return '未能确认所选备份已删除。请刷新历史记录核对；若记录仍存在，文件可能仍保留。当前项目数据不会因此被删除。';
+    }
+    if (/自动回滚也未完成|回滚未完成|rollback-required/i.test(raw)) {
+      return '恢复和自动还原都未能完成。请保留备份文件及恢复前保护版本，暂时不要继续修改此类别数据；重新打开备份中心，按提示恢复对应保护版本。';
+    }
+    if (/已恢复.*保护版本|回滚成功|已回滚到恢复前/i.test(raw)) {
+      return '本次恢复未完成，系统已还原到恢复前的保护版本。请刷新历史记录核对后再重试。';
+    }
+    return '本次恢复未能安全完成。请保留原备份和恢复前保护版本，刷新历史记录后再重试；在确认恢复状态前，请勿继续修改此类别数据。';
+  }
+
   // UI-03 fix: the undo hint must point at the protection point created by THIS restore.
   // Protection points of the same category share the same description, so the hint binds to the
   // actual archive file name returned by the restore module (visible in each row's 详情 -> 文件：).
@@ -1058,7 +1098,7 @@
         await writeJsonFile(directory, meta.metaFileName, next);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
-        status.textContent = '备份验证失败：' + error.message;
+        status.textContent = '备份验证失败：' + operationErrorForUser(error, 'verify', meta);
         return;
       }
       // UI-05A F1: verification already succeeded and its result is saved. A later history refresh
@@ -1258,7 +1298,7 @@
           historyRefreshWarning = refreshError && refreshError.message ? refreshError.message : String(refreshError);
         }
       }
-      status.textContent = categoryLabel + '恢复未完成：' + error.message +
+      status.textContent = categoryLabel + '恢复未完成：' + operationErrorForUser(error, 'restore', meta) +
         (historyRefreshWarning
           ? '\n历史列表自动刷新失败：' + historyRefreshWarning + '。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。'
           : '');
@@ -1302,7 +1342,7 @@
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
         try { await refreshHistoryWithPermission(state.directory, true); } catch (_) {}
-        status.textContent = '删除备份未完成：' + error.message +
+        status.textContent = '删除备份未完成：' + operationErrorForUser(error, 'delete', meta) +
           '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
         return;
       }
