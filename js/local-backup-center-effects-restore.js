@@ -12,6 +12,7 @@
   const MAX_RECORD_BYTES = 16 * 1024 * 1024;
   const SETTINGS_KEYS = globalThis.LocalBackupCenterCore?.effectSettingKeys || [];
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const RESTORE_LOCK_NAME = 'local-backup-center-effects-restore-v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const KNOWN_CATEGORIES = ['effects', 'backdrops', 'style_packs'];
   const JOURNAL_PHASES = ['applying', 'rollback-required', 'completed', 'rolled-back'];
@@ -1351,7 +1352,7 @@
     return finishRestoredFlow(storage, journal, base);
   }
 
-  async function finishPendingCleanup(options = {}) {
+  async function finishPendingCleanupGuarded(options = {}) {
     assertDependencies();
     if (typeof options.expectedOperationId !== 'string' || !UUID_RE.test(options.expectedOperationId)) {
       fail('续清理必须提供有效且属于本次恢复的 operationId，未执行清理。');
@@ -1475,13 +1476,35 @@
   }
 
   async function restoreEffectsFrom(file, options = {}) {
-    assertDependencies();
-    const guard = createStorageGuard();
-    try {
-      return await restoreEffectsFromGuarded(file, options, guard);
-    } finally {
-      guard.dispose();
+    return withRestoreLock(async () => {
+      assertDependencies();
+      const guard = createStorageGuard();
+      try {
+        return await restoreEffectsFromGuarded(file, options, guard);
+      } finally {
+        guard.dispose();
+      }
+    });
+  }
+
+  async function finishPendingCleanup(options = {}) {
+    return withRestoreLock(() => finishPendingCleanupGuarded(options));
+  }
+
+  async function withRestoreLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      fail('当前浏览器不支持跨标签页特效恢复互斥锁，已停止恢复与续清理。请使用支持 Web Locks 的 Chromium 浏览器。');
     }
+    return locks.request(RESTORE_LOCK_NAME, {
+      mode: 'exclusive',
+      ifAvailable: true
+    }, async lock => {
+      if (!lock) {
+        fail('另一个窗口正在执行特效恢复或续清理，请等待完成后重试。');
+      }
+      return task();
+    });
   }
 
   // Fail before creating any quarantine databases if localStorage cannot safely
@@ -1562,7 +1585,7 @@
       // F2: never re-apply protection or target once live data matches the
       // fingerprint recorded before the first live write.
       if (pendingDataStage === 'restored' || pendingDataStage === 'restored-edited') {
-        return finishPendingCleanup({ storage, expectedOperationId: pendingJournal.operationId });
+        return finishPendingCleanupGuarded({ storage, expectedOperationId: pendingJournal.operationId });
       }
       return recoverEffectsProtection(file, headerMeta, pendingJournal, storage, guard);
     }
