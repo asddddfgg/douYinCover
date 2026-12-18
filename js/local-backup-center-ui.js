@@ -508,7 +508,7 @@
         throw new Error('特效备份写入结果与本次任务不一致。');
       }
       const file = await fileHandle.getFile();
-      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      const verified = await BackdropPhase0ArchiveRestore.verify(file, { purpose: 'history-scan' });
       if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
           verified.header.categoryBackup?.category !== 'effects' ||
           verified.header.categoryBackup?.backupId !== written.backupId) {
@@ -864,7 +864,7 @@
             size = archiveFile.size;
             if (exists && globalThis.BackdropPhase0ArchiveRestore &&
                 typeof BackdropPhase0ArchiveRestore.verify === 'function') {
-              const verified = await BackdropPhase0ArchiveRestore.verify(archiveFile);
+              const verified = await BackdropPhase0ArchiveRestore.verify(archiveFile, { purpose: 'history-scan' });
               const archiveMeta = verified.header?.categoryBackup;
               currentVerified = verified.valid === true && verified.headerIntegrity === 'sha256' &&
                 archiveMeta?.category === meta.category &&
@@ -946,7 +946,7 @@
     const scanWarnings = [];
     if (recoveredOrphans) scanWarnings.push('已自动找回' + recoveredOrphans + '份缺少索引的完整备份。');
     if (incompleteArchives) scanWarnings.push('有' + incompleteArchives + '个未完成或空归档文件无法验证，未将其当作可恢复备份。');
-    if (invalidArchives) scanWarnings.push('有' + invalidArchives + '个无法验证的孤立归档文件，未将其当作可恢复备份。');
+    if (invalidArchives) scanWarnings.push('有' + invalidArchives + '个无法验证的归档文件，未将其当作可恢复备份。');
     if (damagedIndexedArchives) scanWarnings.push('有' + damagedIndexedArchives + '份带索引的备份当前未通过完整性校验，已禁用恢复；原文件未被修改或删除。');
     if (unreadableSidecars) scanWarnings.push('有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。');
     if (state.unrecognizedBackups.length) {
@@ -1040,7 +1040,7 @@
         el('div', {}, '类型：' + (meta.isProtection ? '恢复前保护点' : '普通备份')),
         el('div', {}, '备份时校验：' + (meta.verified === true ? '已通过' : '未记录')),
         el('div', {}, '当前文件：' + (!meta.exists
-          ? '文件缺失或为空'
+          ? '备份文件缺失或为空'
           : (meta.currentVerified === true
             ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
             : '当前文件未通过完整性验证，已禁用恢复；原文件未被修改'))),
