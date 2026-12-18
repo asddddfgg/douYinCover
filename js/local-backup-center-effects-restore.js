@@ -1493,6 +1493,20 @@
         { effects: recoveryData.effects, settings: recoveryData.settings },
         { rows: liveBefore.rows, settings: liveBefore.settings }
       );
+      // Protection recovery is a new write attempt. Replace the previous
+      // operation's F2 fingerprints with this attempt's exact pre-write snapshot
+      // and legal IndexedDB/localStorage intermediate states before touching live data.
+      const expectedRecoveryData = expectedRestoredSnapshot(liveBefore, recoveryData, plan);
+      recoveryJournal = {
+        ...recoveryJournal,
+        dataFingerprintVersion: 2,
+        dataFingerprint: await dataFingerprint(expectedRecoveryData, 2),
+        preRestoreDataFingerprint: await dataFingerprint(liveBefore, 2),
+        intermediateDataFingerprints: await expectedApplyIntermediateFingerprints(
+          liveBefore, expectedRecoveryData, plan.nextSettings
+        )
+      };
+      writeOwnedJournal(storage, recoveryJournal);
       if (guard) guard.assert();
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
         await writeEffectsRows(plan.mergedRows, liveBefore);
