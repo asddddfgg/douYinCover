@@ -1356,6 +1356,7 @@
     let protectionData = null;
     let plan = null;
     let journal = null;
+    const operationId = crypto.randomUUID();
     let journalWritten = false;
     let liveChanged = false;
     let databaseWritten = false;
@@ -1393,13 +1394,11 @@
       if (conflict.state !== 'none') {
         fail('检测到其他恢复操作记录，已停止本次特效恢复。');
       }
-      const operationId = crypto.randomUUID();
       const expectedData = {
         rows: normalizeRows(plan.mergedRows),
         settings: plan.nextSettings
       };
-      const stageOwnership = await assignOwnershipFingerprints(
-        trackedStageOwnership.map(item => ({ ...item })), operationId);
+      const stageOwnership = await assignOwnershipFingerprints(trackedStageOwnership, operationId);
       journal = {
         version: 1,
         fingerprintAlgorithm: 'sha256:v1',
@@ -1495,10 +1494,24 @@
         // P3: only clear the journal after the terminal record is durably written.
         journalWarning = terminalWarning || clearJournalOwned(storage, journal);
       }
-      const cleanupResult = await cleanupStageNames(trackedStageOwnership, {
-        verifyFingerprint: false,
-        operationId: journal && journal.operationId
-      });
+      let cleanupResult;
+      try {
+        // Even pre-journal failures must enroll each staged database in its own
+        // ownership store before cleanup. If enrollment cannot be proven, retain it.
+        await assignOwnershipFingerprints(trackedStageOwnership, operationId);
+        cleanupResult = await cleanupStageNames(trackedStageOwnership, {
+          verifyFingerprint: true,
+          operationId
+        });
+      } catch (cleanupError) {
+        cleanupResult = {
+          deleted: [],
+          failures: trackedStageOwnership.map(item => ({
+            name: item && item.name,
+            message: '无法建立或验证隔离库内部归属，未删除：' + messageOf(cleanupError)
+          }))
+        };
+      }
       const cleanupWarnings = cleanupWarningText(cleanupResult.failures);
       refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
       throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
