@@ -159,6 +159,12 @@
   function openExistingStageDatabase(name, version, onUpgrade) {
     return new Promise((resolve, reject) => {
       const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
+      let settled = false;
+      const rejectOnce = error => {
+        if (settled) return;
+        settled = true;
+        reject(error);
+      };
       request.onupgradeneeded = event => {
         // indexedDB.open(name) creates a database when it is absent. Abort that
         // implicit creation so a concurrent deletion cannot become an empty orphan.
@@ -166,20 +172,27 @@
           const error = new Error('隔离库已不存在，拒绝重新创建：' + name);
           error.code = 'STAGE_DATABASE_MISSING';
           try { request.transaction.abort(); } catch (_) {}
-          reject(error);
+          rejectOnce(error);
           return;
         }
         if (typeof onUpgrade === 'function') {
           try { onUpgrade(request.result, event); }
           catch (error) {
             try { request.transaction.abort(); } catch (_) {}
-            reject(error);
+            rejectOnce(error);
           }
         }
       };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('打开现有隔离库失败：' + name));
-      request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法打开：' + name));
+      request.onsuccess = () => {
+        if (settled) {
+          try { request.result.close(); } catch (_) {}
+          return;
+        }
+        settled = true;
+        resolve(request.result);
+      };
+      request.onerror = () => rejectOnce(request.error || new Error('打开现有隔离库失败：' + name));
+      request.onblocked = () => rejectOnce(new Error('隔离库被其他页面阻塞，无法打开：' + name));
     });
   }
 
