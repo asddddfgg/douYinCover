@@ -2177,6 +2177,139 @@ test('R2: replacing both journal stage name and ownership with another operation
   });
 });
 
+
+test('R2: missing or tampered internal ownership markers retain staged databases', { timeout: 180000 }, async () => {
+  const mutations = [
+    'missing-marker',
+    'databaseName',
+    'sourceName',
+    'storeName',
+    'operationId',
+    'contentFingerprint',
+    'stage-content'
+  ];
+  for (const mutation of mutations) {
+    await withPage(async page => {
+      const result = await page.evaluate(async mutationName => {
+        const h = window.__harness;
+        const backup = await h.seedBackupAndCurrent();
+        const protection = await h.makeProtection(localStorage);
+        const originalDelete = IDBFactory.prototype.deleteDatabase;
+        IDBFactory.prototype.deleteDatabase = function (name) {
+          if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+          return originalDelete.call(this, name);
+        };
+        let first;
+        try {
+          first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+            storage: localStorage, createProtection: async () => protection
+          });
+        } finally {
+          IDBFactory.prototype.deleteDatabase = originalDelete;
+        }
+
+        const journal = h.journal();
+        const entry = journal.stageOwnership.find(item => item.sourceName === h.EFFECTS_DB);
+        if (!entry) throw new Error('test fixture did not create an effects stage');
+        const beforeRows = await h.readAll(h.EFFECTS_DB, 'effects');
+        const beforeSettings = h.readSettings(localStorage);
+        const markerStore = '__local_backup_center_stage_ownership_v1__';
+
+        if (mutationName === 'stage-content') {
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open(entry.name);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(entry.storeName, 'readwrite');
+            const store = tx.objectStore(entry.storeName);
+            const request = store.getAll();
+            request.onsuccess = () => {
+              const rows = request.result;
+              if (!rows.length) {
+                reject(new Error('test fixture stage has no rows'));
+                try { tx.abort(); } catch (_) {}
+                return;
+              }
+              rows[0].template = String(rows[0].template || '') + ':tampered';
+              store.put(rows[0]);
+            };
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error || new Error('stage mutation aborted'));
+          });
+          db.close();
+        } else {
+          const db = await new Promise((resolve, reject) => {
+            const request = indexedDB.open(entry.name);
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+          });
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(markerStore, 'readwrite');
+            const store = tx.objectStore(markerStore);
+            const request = store.get('ownership');
+            request.onsuccess = () => {
+              if (mutationName === 'missing-marker') {
+                store.delete('ownership');
+                return;
+              }
+              const marker = request.result;
+              if (!marker) {
+                reject(new Error('test fixture ownership marker is missing'));
+                try { tx.abort(); } catch (_) {}
+                return;
+              }
+              if (mutationName === 'databaseName') marker.databaseName += '-tampered';
+              else if (mutationName === 'sourceName') marker.sourceName = h.SETTINGS_DB;
+              else if (mutationName === 'storeName') marker.storeName = 'settings';
+              else if (mutationName === 'operationId') marker.operationId = crypto.randomUUID();
+              else if (mutationName === 'contentFingerprint') marker.contentFingerprint = 'sha256:' + '0'.repeat(64);
+              store.put(marker);
+            };
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+            tx.onabort = () => reject(tx.error || new Error('marker mutation aborted'));
+          });
+          db.close();
+        }
+
+        const stageBefore = await h.databaseNames();
+        let message = '';
+        try {
+          await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+            storage: localStorage,
+            expectedOperationId: journal.operationId
+          });
+        } catch (error) {
+          message = error.message;
+        }
+        return {
+          first,
+          mutationName,
+          message,
+          journalAfter: h.journal(),
+          stagePresent: (await h.databaseNames()).includes(entry.name),
+          stageBeforePresent: stageBefore.includes(entry.name),
+          beforeRows,
+          afterRows: await h.readAll(h.EFFECTS_DB, 'effects'),
+          beforeSettings,
+          afterSettings: h.readSettings(localStorage)
+        };
+      }, mutation);
+
+      assert.equal(result.first.pendingCleanup, true, mutation + ': fixture must leave cleanup pending');
+      assert.match(result.message, /内部归属标记|内容与本次操作登记|内容与 journal 归属指纹/, mutation);
+      assert.ok(result.journalAfter, mutation + ': journal must remain');
+      assert.equal(result.stageBeforePresent, true, mutation + ': staged database must exist before cleanup');
+      assert.equal(result.stagePresent, true, mutation + ': tampered staged database must not be deleted');
+      assert.deepEqual(result.afterRows, result.beforeRows, mutation + ': live IndexedDB must remain unchanged');
+      assert.deepEqual(result.afterSettings, result.beforeSettings, mutation + ': live settings must remain unchanged');
+    });
+  }
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
