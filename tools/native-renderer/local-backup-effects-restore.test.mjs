@@ -2383,6 +2383,65 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 
 
 
+test('R8: a concurrent localStorage edit to a restored key is preserved when rollback starts', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const initialSettings = h.readSettings(localStorage);
+      const firstKey = initialSettings[0] && initialSettings[0].key;
+      const secondKey = initialSettings[1] && initialSettings[1].key;
+      if (!firstKey || !secondKey) throw new Error('test requires at least two effect settings');
+      let injected = false;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { return localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === h.JOURNAL_KEY) {
+            localStorage.setItem(key, value);
+            return;
+          }
+          if (key === firstKey) {
+            localStorage.setItem(key, value);
+            // Simulate another tab editing the just-restored key before a later
+            // settings write fails and causes rollback to begin.
+            localStorage.setItem(key, '__external_concurrent_edit__');
+            injected = true;
+            return;
+          }
+          if (key === secondKey) throw new Error('synthetic later settings write failure');
+          localStorage.setItem(key, value);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage,
+          createProtection: async () => protection
+        });
+      } catch (error) { message = error.message; }
+      return {
+        injected,
+        message,
+        firstKey,
+        firstValue: localStorage.getItem(firstKey),
+        journal: h.journal(),
+        stageNames: await h.stageNames(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort()
+      };
+    });
+    assert.equal(result.injected, true, 'test must inject an external edit after the restore wrote the setting');
+    assert.match(result.message, /自动回滚也未完成/);
+    assert.match(result.message, /并发修改已恢复的特效设置/);
+    assert.equal(result.firstValue, '__external_concurrent_edit__', 'rollback must not overwrite the external setting edit');
+    assert.ok(result.journal, 'journal must remain to make the incomplete rollback diagnosable');
+    assert.equal(result.journal.phase, 'rollback-required');
+    assert.ok(result.stageNames.length > 0, 'staging databases must remain while rollback is incomplete');
+    assert.ok(result.rows.includes('effect-existing:color:#ff0000;'), 'IndexedDB rollback should still return to the protection point');
+  });
+});
+
 test('R7: a concurrent IndexedDB edit queued after the final snapshot check is preserved by atomic compare-and-write', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
