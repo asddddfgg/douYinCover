@@ -532,6 +532,51 @@ test('BD-177 UI: malformed terminal effects journal is not silently cleared', { 
 });
 
 
+
+
+test('BD-177 UI: legacy rolled-back journal with remaining owned stages stays visible as cleanup-only', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page);
+    const raw = await page.evaluate(() => {
+      const H = window.__bd177;
+      const stageName = '__phase0_restore__effects__00000000-0000-4000-8000-000000000001';
+      const journal = {
+        version: 1,
+        category: 'effects',
+        phase: 'rolled-back',
+        operationId: '11111111-1111-4111-8111-111111111111',
+        targetBackupId: H.T_ID,
+        targetFileName: H.fileName('effects', H.T_ID, '100000'),
+        protectionBackupId: H.P_ID,
+        protectionFileName: H.fileName('effects', H.P_ID, '100000'),
+        protectionDescription: '恢复前保护点 · 特效',
+        startedAt: '2026-12-18T09:30:00.000Z',
+        fingerprintAlgorithm: 'sha256:v1',
+        dataFingerprint: 'sha256:' + '0'.repeat(64),
+        stageDatabaseNames: [stageName],
+        stageOwnership: [{
+          name: stageName,
+          sourceName: 'douyin_effects_db',
+          storeName: 'effects',
+          fingerprint: 'sha256:' + '1'.repeat(64)
+        }]
+      };
+      const value = JSON.stringify(journal);
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', value);
+      return value;
+    });
+    const panel = await openPanel(page);
+    assert.match(await panel.innerText(), /恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理/);
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')),
+      raw,
+      'UI must not silently clear or rewrite a legacy terminal journal'
+    );
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+  });
+});
+
 test('BD-177 UI: legacy FNV and unknown effects fingerprint algorithms are treated as malformed journals', { timeout: 60000 }, async () => {
   for (const overrides of [
     { dataFingerprint: 'fnv64:0123456789abcdef' },
