@@ -2726,12 +2726,15 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
       const originalDescriptor = Object.getOwnPropertyDescriptor(factory, 'databases');
       const originalDatabases = factory.databases.bind(factory);
       let injected = false;
+      let enumerationCalls = 0;
       Object.defineProperty(factory, 'databases', {
         configurable: true,
         writable: true,
         value: async function () {
           const databases = await originalDatabases();
-          if (!injected && databases.some(item => item && item.name === vanishedName)) {
+          enumerationCalls += 1;
+          if (!injected && enumerationCalls === 2 &&
+              databases.some(item => item && item.name === vanishedName)) {
             injected = true;
             await new Promise((resolve, reject) => {
               const request = factory.deleteDatabase(vanishedName);
