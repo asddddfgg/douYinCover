@@ -674,7 +674,7 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const deniedRestore = await collectState(page);
-    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹读写权限/);
+    assert.match(deniedRestore.status, /样式包恢复未完成：未获得备份文件夹访问权限。请重新选择文件夹并允许读写后重试。/);
     assert.equal(/历史列表自动刷新失败/.test(deniedRestore.status), false, '权限拒绝时不得追加历史刷新失败提示');
     assert.equal(await page.evaluate(() => window.__dir._entriesCalls), entriesBeforeDeniedRestore, '权限拒绝时不得触发自动历史刷新');
     assert.equal(deniedRestore.confirmMessages.length, 1);
@@ -1212,9 +1212,8 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /底衬恢复未完成：恢复和自动还原都未能完成。请保留备份文件及恢复前保护版本/);
+    assert.doesNotMatch(failed.status, /隔离暂存库|恢复错误：|回滚错误：/);
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
     assert.ok(failed.journal, 'rollback-required journal must be kept');
     assert.equal(failed.journal.phase, 'rollback-required');
@@ -1297,9 +1296,8 @@ test('history refresh failure after restore failure preserves original error, jo
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /底衬恢复未完成：恢复和自动还原都未能完成。请保留备份文件及恢复前保护版本/);
+    assert.doesNotMatch(failed.status, /隔离暂存库|恢复错误：|回滚错误：/);
     assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
     assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
     assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
@@ -2216,7 +2214,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    await qa06WaitStatusText(page, '删除备份未完成：未能确认所选备份已删除');
     const sidecarFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2234,7 +2232,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       };
     });
     assert.equal(sidecarFailure.status,
-      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '删除备份未完成：未能确认所选备份已删除。请刷新历史记录核对；若记录仍存在，文件可能仍保留。当前项目数据不会因此被删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.ok(sidecarFailure.status.includes('\n'));
     assert.ok(!sidecarFailure.status.includes('\\n'));
@@ -2315,5 +2313,74 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.equal(final.keepSame, true);
     assert.equal(final.deleteButtons, 1);
     assert.deepEqual(final.fileLines, [q.originalName]);
+  });
+});
+
+test('BD-RISK-179 verification, restore and delete failures hide internal diagnostics but retain console warnings', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    await page.evaluate(() => {
+      window.__backupCenterWarnings = [];
+      console.warn = (...args) => {
+        window.__backupCenterWarnings.push({
+          label: args[0],
+          details: args[1] || null
+        });
+      };
+      const archiveRestore = window.BackdropPhase0ArchiveRestore;
+      const realVerify = archiveRestore.verify.bind(archiveRestore);
+      window.__archiveVerifyMode = 'fail';
+      window.BackdropPhase0ArchiveRestore = Object.assign({}, archiveRestore, {
+        async verify(file) {
+          if (window.__archiveVerifyMode === 'fail') {
+            throw new Error('Chunk SHA-256 manifest failure in __phase0_restore__synthetic-stage');
+          }
+          return realVerify(file);
+        }
+      });
+    });
+
+    await panel.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证失败');
+    const verifyStatus = await panel.getByRole('status').innerText();
+    assert.match(verifyStatus, /无法确认这份备份文件完整有效/);
+    assert.doesNotMatch(verifyStatus, /Chunk|SHA-256|manifest|__phase0_restore__/);
+
+    await page.evaluate(() => {
+      window.__archiveVerifyMode = 'pass';
+      window.LocalBackupCenterStylePacksRestore = {
+        async restoreStylePacksFrom() {
+          throw new Error('IndexedDB transaction failed; manifest invalid in __phase0_restore__synthetic-stage');
+        }
+      };
+    });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '样式包恢复未完成');
+    const restoreStatus = await panel.getByRole('status').innerText();
+    assert.match(restoreStatus, /本次恢复未能安全完成/);
+    assert.doesNotMatch(restoreStatus, /IndexedDB|transaction|manifest|__phase0_restore__/);
+
+    await page.evaluate(() => {
+      window.LocalBackupCenterDelete = {
+        async deleteBackupFiles() {
+          throw new Error('sidecar IndexedDB transaction failed in __phase0_restore__synthetic-stage');
+        }
+      };
+    });
+    await panel.getByRole('button', { name: '删除备份' }).click();
+    await waitForRestoreStatus(page, '删除备份未完成');
+    const deleteStatus = await panel.getByRole('status').innerText();
+    assert.match(deleteStatus, /未能确认所选备份已删除/);
+    assert.doesNotMatch(deleteStatus, /sidecar|IndexedDB|transaction|__phase0_restore__/);
+
+    const diagnostics = await page.evaluate(() => window.__backupCenterWarnings);
+    assert.equal(diagnostics.length, 3);
+    assert.equal(diagnostics.every(item => item.label === '[local-backup-center] 操作失败诊断'), true);
+    assert.match(diagnostics[0].details.errorMessage, /Chunk SHA-256 manifest failure/);
+    assert.match(diagnostics[1].details.errorMessage, /IndexedDB transaction failed/);
+    assert.match(diagnostics[2].details.errorMessage, /sidecar IndexedDB transaction failed/);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
   });
 });
