@@ -2527,6 +2527,64 @@ test('R4: versioned data fingerprint distinguishes an absent effects database fr
   });
 });
 
+
+
+test('R4: legacy SHA-256 v1 journals without snapshot version remain recoverable', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup failure');
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const rows = (await h.readAll(h.EFFECTS_DB, 'effects')).sort((a, b) => a.id < b.id ? -1 : (a.id > b.id ? 1 : 0));
+      const settings = h.readSettings(localStorage);
+      const digest = new Uint8Array(await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(JSON.stringify({ rows, settings }))
+      ));
+      const legacyFingerprint = 'sha256:' + Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+      const journal = h.journal();
+      delete journal.dataFingerprintVersion;
+      journal.dataFingerprint = legacyFingerprint;
+      h.setJournal(journal);
+
+      const resumed = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
+        storage: localStorage,
+        expectedOperationId: journal.operationId
+      });
+      return {
+        first,
+        resumed,
+        journal: h.journal(),
+        stageNames: await h.stageNames(),
+        rowsAfter: (await h.readAll(h.EFFECTS_DB, 'effects')).sort((a, b) => a.id < b.id ? -1 : (a.id > b.id ? 1 : 0)),
+        rows,
+        settingsAfter: h.readSettings(localStorage),
+        settings
+      };
+    });
+    assert.equal(result.first.pendingCleanup, true);
+    assert.equal(result.resumed.completed, true);
+    assert.equal(result.journal, null);
+    assert.deepEqual(result.stageNames, []);
+    assert.deepEqual(result.rowsAfter, result.rows);
+    assert.deepEqual(result.settingsAfter, result.settings);
+  });
+});
+
 test('F4: finishPendingCleanup refuses a missing or invalid expectedOperationId', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
