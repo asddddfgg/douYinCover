@@ -164,6 +164,7 @@
         // implicit creation so a concurrent deletion cannot become an empty orphan.
         if (event.oldVersion === 0) {
           const error = new Error('隔离库已不存在，拒绝重新创建：' + name);
+          error.code = 'STAGE_DATABASE_MISSING';
           try { request.transaction.abort(); } catch (_) {}
           reject(error);
           return;
@@ -180,6 +181,17 @@
       request.onerror = () => reject(request.error || new Error('打开现有隔离库失败：' + name));
       request.onblocked = () => reject(new Error('隔离库被其他页面阻塞，无法打开：' + name));
     });
+  }
+
+  async function stageDatabaseExists(name) {
+    try {
+      const db = await openExistingStageDatabase(name);
+      try { db.close(); } catch (_) {}
+      return true;
+    } catch (error) {
+      if (error && error.code === 'STAGE_DATABASE_MISSING') return false;
+      throw error;
+    }
   }
 
   function readStageOwnershipMarker(name) {
@@ -509,8 +521,12 @@
 
   async function retainPresentStageEntries(entries) {
     const available = await BackdropPhase0Quarantine.list();
-    return (Array.isArray(entries) ? entries : [])
-      .filter(entry => entry && available.includes(entry.name));
+    const present = [];
+    for (const entry of (Array.isArray(entries) ? entries : [])) {
+      if (!entry || typeof entry.name !== 'string') continue;
+      if (available.includes(entry.name) || await stageDatabaseExists(entry.name)) present.push(entry);
+    }
+    return present;
   }
 
   async function cleanupStageNames(entries, operationId) {
@@ -539,19 +555,25 @@
         failures.push({ name, message: '隔离库归属信息无效，未删除。' });
         continue;
       }
-      if (!available.includes(name)) {
-        // Verified absence from a successful enumeration is idempotent success.
+      let exists = available.includes(name);
+      if (!exists) {
+        // Do not trust a possibly incomplete enumeration as proof of absence.
+        exists = await stageDatabaseExists(name);
+      }
+      if (!exists) {
         deleted.push(name);
         continue;
       }
       try {
         await verifyOwnedStage(entry, operationId);
         await BackdropPhase0Quarantine.deleteOne(name, name);
-        // Re-enumerate after every deletion; a successful deleteDatabase call alone is not proof.
+        // Re-enumerate and independently probe after every deletion.
         let remaining;
         try { remaining = await BackdropPhase0Quarantine.list(); }
         catch (error) { throw new Error('删除后重新枚举失败：' + messageOf(error)); }
-        if (remaining.includes(name)) throw new Error('删除后重新枚举仍能发现该隔离库。');
+        if (remaining.includes(name) || await stageDatabaseExists(name)) {
+          throw new Error('删除后仍能发现该隔离库。');
+        }
         deleted.push(name);
       } catch (error) {
         failures.push({ name, message: messageOf(error) });
@@ -559,10 +581,11 @@
     }
     try {
       const remaining = await BackdropPhase0Quarantine.list();
-      for (const name of remaining) {
-        if (!seen.has(name)) continue;
-        if (!failures.some(item => item.name === name)) {
-          failures.push({ name, message: '最终枚举仍能发现该隔离库。' });
+      for (const entry of items) {
+        const name = entry && entry.name;
+        if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
+        if (remaining.includes(name) || await stageDatabaseExists(name)) {
+          failures.push({ name, message: '最终检查仍能发现该隔离库。' });
         }
       }
     } catch (error) {
