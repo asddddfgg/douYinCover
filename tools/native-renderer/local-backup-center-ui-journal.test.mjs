@@ -584,7 +584,9 @@ test('BD-177 UI: legacy FNV and unknown effects fingerprint algorithms are treat
     { dataFingerprintVersion: 3 },
     { restoreCompleted: 'true' },
     { rollbackCompleted: 'true' },
-    { restoreCompleted: true, rollbackCompleted: true }
+    { restoreNotApplied: 'true' },
+    { restoreCompleted: true, rollbackCompleted: true },
+    { rollbackCompleted: true, restoreNotApplied: true }
   ]) {
     await withPage(async page => {
       await page.addScriptTag({ content: HARNESS });
