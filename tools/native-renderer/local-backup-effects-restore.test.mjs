@@ -2379,6 +2379,62 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 
 
 
+test('R7: a concurrent IndexedDB edit queued after the final snapshot check is preserved by atomic compare-and-write', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const prototype = IDBDatabase.prototype;
+      const originalTransaction = prototype.transaction;
+      let injected = false;
+      prototype.transaction = function (storeNames, mode, options) {
+        const names = typeof storeNames === 'string' ? [storeNames] : Array.from(storeNames || []);
+        if (!injected && this.name === h.EFFECTS_DB && mode === 'readwrite' && names.includes('effects')) {
+          injected = true;
+          // Queue the competing tab's transaction first on the same database
+          // connection. The restore transaction is created immediately after it,
+          // so IndexedDB must serialize the edit before the restore CAS read.
+          const external = originalTransaction.call(this, 'effects', 'readwrite');
+          const store = external.objectStore('effects');
+          const request = store.get('effect-existing');
+          request.onsuccess = () => {
+            const row = request.result;
+            row.template = 'color:#abcdef;';
+            store.put(row);
+          };
+        }
+        return originalTransaction.call(this, storeNames, mode, options);
+      };
+
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      } finally {
+        prototype.transaction = originalTransaction;
+      }
+      return {
+        injected,
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        stageNames: await h.stageNames()
+      };
+    });
+
+    assert.equal(result.injected, true, 'test must inject the competing edit immediately before the restore write transaction');
+    assert.match(result.message, /原子写入比较失败/);
+    assert.ok(result.rows.includes('effect-existing:color:#abcdef;'), 'concurrent edit must remain intact');
+    assert.equal(result.journal, null, 'a rejected compare-and-write must be recorded as no restore write and cleaned safely');
+    assert.deepEqual(result.stageNames, [], 'verified staging databases should be cleaned after the no-write abort');
+  });
+});
+
 test('R3: IndexedDB edits after staging are detected before the first live restore write', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
