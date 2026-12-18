@@ -109,7 +109,7 @@ async function preparePage(page, spec) {
         return {
           valid: true,
           headerIntegrity: 'sha256',
-          header: { categoryBackup: { category: meta.category, backupId: meta.backupId, description: meta.description } },
+          header: { categoryBackup: { category: meta.category, backupId: meta.backupId, description: meta.description, isProtection: Boolean(meta.isProtection) } },
           recordCount: meta.recordCount,
           chunkCount: meta.chunkCount
         };
