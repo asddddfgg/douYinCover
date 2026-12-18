@@ -508,7 +508,7 @@
         throw new Error('特效备份写入结果与本次任务不一致。');
       }
       const file = await fileHandle.getFile();
-      const verified = await BackdropPhase0ArchiveRestore.verify(file, { purpose: 'history-scan' });
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
       if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
           verified.header.categoryBackup?.category !== 'effects' ||
           verified.header.categoryBackup?.backupId !== written.backupId) {
@@ -894,7 +894,7 @@
           incompleteArchives++;
           continue;
         }
-        const verified = await BackdropPhase0ArchiveRestore.verify(file);
+        const verified = await BackdropPhase0ArchiveRestore.verify(file, { purpose: 'history-scan' });
         const archiveMeta = verified.header?.categoryBackup;
         if (!verified.valid || verified.headerIntegrity !== 'sha256') {
           invalidArchives++;
