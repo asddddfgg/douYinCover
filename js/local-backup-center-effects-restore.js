@@ -368,11 +368,12 @@
       if (journal.intermediateDataFingerprints.includes(actual)) return 'partially-applied';
       return 'ambiguous';
     }
-    // Legacy rollback-required journals predate transition fingerprints. Keep
-    // their explicit recovery behavior for compatibility, but never let a new
-    // journal bypass its stronger snapshot classification.
-    if (journal.phase === 'rollback-required') return 'rollback-required';
-    // Legacy journals predate transition fingerprints; preserve compatibility.
+    // Legacy journals cannot prove that the live snapshot is the exact
+    // pre-write state or a legal intermediate state. In particular,
+    // rollback-required is an operation phase, not evidence of data ownership.
+    // Fail closed and preserve the protection backup + quarantine databases.
+    if (journal.phase === 'rollback-required') return 'ambiguous';
+    // Legacy non-rollback journals retain their historical retry behavior.
     return 'not-restored';
   }
 
