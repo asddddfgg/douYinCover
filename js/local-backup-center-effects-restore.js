@@ -1598,32 +1598,66 @@
       }
 
       let journalWarning = null;
-      if (journalWritten && journal) {
-        const terminalWarning = writeJournalTerminal(storage, journal, 'rolled-back');
-        // P3: only clear the journal after the terminal record is durably written.
-        journalWarning = terminalWarning || clearJournalOwned(storage, journal);
+      let cleanupWarnings = [];
+      if (journalWritten || trackedStageOwnership.length) {
+        try {
+          // A successful rollback is itself a durable data phase. Persist that
+          // state before deleting any stage, including failures before the first
+          // journal write. Missing stages are filtered only after a successful
+          // namespace enumeration; enumeration errors fail closed.
+          const presentOwnership = await retainPresentStageEntries(trackedStageOwnership);
+          trackedStageOwnership.splice(0, trackedStageOwnership.length, ...presentOwnership);
+          trackedStageNames.splice(0, trackedStageNames.length, ...presentOwnership.map(item => item.name));
+          await assignOwnershipFingerprints(trackedStageOwnership, operationId);
+          if (!protectionData || !protection || !headerMeta) {
+            fail('回滚后的保护数据或归档身份无法确认，保留全部隔离现场。');
+          }
+          await assertLiveMatchesStage(protectionData, storage, current.schema);
+          const rollbackSnapshot = await readCurrentEffects(storage);
+          const baseJournal = journal || {
+            version: 1,
+            category: 'effects',
+            operationId,
+            targetBackupId: headerMeta.backupId,
+            targetFileName: file.name,
+            protectionBackupId: protection.backupId,
+            protectionFileName: protection.fileName,
+            protectionDescription: protection.description,
+            startedAt: new Date().toISOString(),
+            fingerprintAlgorithm: 'sha256:v1'
+          };
+          const cleanupJournal = {
+            ...baseJournal,
+            phase: 'applying',
+            restoreCompleted: false,
+            rollbackCompleted: true,
+            dataFingerprintVersion: 2,
+            dataFingerprint: await dataFingerprint(rollbackSnapshot, 2),
+            stageDatabaseNames: trackedStageOwnership.map(item => item.name),
+            stageOwnership: trackedStageOwnership.map(item => ({ ...item })),
+            rollbackCompletedAt: new Date().toISOString(),
+            lastError: reason
+          };
+          // Do not delete a single stage until this cleanup-only journal is durable.
+          writeOwnedJournal(storage, cleanupJournal);
+          const cleanupOutcome = await finishRestoredFlow(storage, cleanupJournal, {
+            restored: false,
+            rolledBack: true,
+            cleanupOnly: true
+          });
+          cleanupWarnings = cleanupOutcome.cleanupWarnings || [];
+          journalWarning = cleanupOutcome.journalWarning || null;
+        } catch (cleanupError) {
+          cleanupWarnings = trackedStageOwnership.map(item =>
+            (item && item.name ? item.name + '：' : '') + '无法建立可续办的归属清理记录，未删除：' + messageOf(cleanupError));
+          journalWarning = messageOf(cleanupError);
+        }
       }
-      let cleanupResult;
-      try {
-        // Even pre-journal failures must enroll each staged database in its own
-        // ownership store before cleanup. If enrollment cannot be proven, retain it.
-        await assignOwnershipFingerprints(trackedStageOwnership, operationId);
-        cleanupResult = await cleanupStageNames(trackedStageOwnership, operationId);
-      } catch (cleanupError) {
-        cleanupResult = {
-          deleted: [],
-          failures: trackedStageOwnership.map(item => ({
-            name: item && item.name,
-            message: '无法建立或验证隔离库内部归属，未删除：' + messageOf(cleanupError)
-          }))
-        };
-      }
-      const cleanupWarnings = cleanupWarningText(cleanupResult.failures);
       refreshEffects(liveChanged && protectionData ? protectionData.effects : current.rows);
       throw new Error((liveChanged ? '特效恢复失败，当前数据已回滚；' : '特效恢复失败，当前数据未发生修改；') +
         '恢复前保护备份仍保留。原因：' + reason +
         (cleanupWarnings.length ? '；另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
-        (journalWarning ? '；恢复操作记录清理提示：' + journalWarning : ''));
+        (journalWarning ? '；恢复操作记录提示：' + journalWarning : ''));
     }
   }
 
