@@ -1650,18 +1650,22 @@
         fail('恢复操作记录在写入前被清除，已停止恢复。');
       }
 
-      liveChanged = true;
       if (beforeWrite.databasePresent || targetData.effects.length > 0) {
         try {
           await writeEffectsRows(plan.mergedRows, beforeWrite);
           databaseWritten = true;
+          liveChanged = true;
         } catch (writeError) {
           if (writeError && (writeError.committed === true || writeError.leftover === true)) {
             databaseWritten = true;
+            liveChanged = true;
           }
           throw writeError;
         }
       }
+      // Settings are outside IndexedDB. Mark the live phase immediately before
+      // the first localStorage mutation, after the guarded database transaction.
+      liveChanged = true;
       settingsStarted = true;
       applySettings(storage, plan.nextSettings, settingsWrittenKeys);
       if (guard) guard.assert();
