@@ -2726,12 +2726,17 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
       const originalDescriptor = Object.getOwnPropertyDescriptor(factory, 'databases');
       const originalDatabases = factory.databases.bind(factory);
       let injected = false;
+      let enumerationCount = 0;
       Object.defineProperty(factory, 'databases', {
         configurable: true,
         writable: true,
         value: async function () {
           const databases = await originalDatabases();
-          if (!injected && databases.some(item => item && item.name === vanishedName)) {
+          enumerationCount++;
+          // finishPendingCleanup first enumerates live data to verify its fingerprint.
+          // Inject the race on the following enumeration, which belongs to stage cleanup.
+          if (!injected && enumerationCount >= 2 &&
+              databases.some(item => item && item.name === vanishedName)) {
             injected = true;
             await new Promise((resolve, reject) => {
               const request = factory.deleteDatabase(vanishedName);
@@ -2763,6 +2768,7 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
       return {
         first,
         injected,
+        enumerationCount,
         vanishedName,
         firstCleanup,
         afterFirstNames,
@@ -2775,6 +2781,7 @@ test('R5: a stage deleted between enumeration and marker open is not recreated a
 
     assert.equal(result.first.pendingCleanup, true);
     assert.equal(result.injected, true);
+    assert.ok(result.enumerationCount >= 2, 'race must occur during cleanup enumeration, after live fingerprint enumeration');
     assert.equal(result.firstCleanup.pendingCleanup, true);
     assert.ok(result.journalAfterFirst, 'failed race verification must keep a resumable journal');
     assert.ok(!result.afterFirstNames.includes(result.vanishedName), 'a vanished stage must remain absent');
