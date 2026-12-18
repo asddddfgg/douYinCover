@@ -780,7 +780,7 @@
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || busy;
-    restoreButton.disabled = !meta.exists || meta.currentVerified !== true || !canRestore || busy;
+    restoreButton.disabled = !meta.exists || meta.currentVerified === false || !canRestore || busy;
     deleteButton.disabled = Boolean(state.pendingJournal) || busy;
   }
 
@@ -856,7 +856,7 @@
           }
           let exists = false;
           let size = 0;
-          let currentVerified = false;
+          let currentVerified = null;
           try {
             const archiveHandle = await directory.getFileHandle(meta.fileName);
             const archiveFile = await archiveHandle.getFile();
@@ -875,7 +875,7 @@
           } catch (_) {
             currentVerified = false;
           }
-          if (exists && !currentVerified) damagedIndexedArchives++;
+          if (exists && currentVerified === false) damagedIndexedArchives++;
           indexedArchives.add(meta.fileName);
           items.push({ ...meta, exists, currentVerified, actualByteLength: size, metaFileName: name });
         } catch (_) {
@@ -1043,7 +1043,9 @@
           ? '备份文件缺失或为空'
           : (meta.currentVerified === true
             ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
-            : '当前文件未通过完整性验证，已禁用恢复；原文件未被修改'))),
+            : (meta.currentVerified === false
+              ? '当前文件未通过完整性验证，已禁用恢复；原文件未被修改'
+              : '当前文件尚未重新验证；恢复时仍会再次完整校验')))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
