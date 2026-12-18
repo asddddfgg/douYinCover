@@ -1252,19 +1252,30 @@
     fail('保护点原本不存在特效数据库，但恢复期间已创建数据库；浏览器不提供原子比较并删除，已停止自动回滚并保留现场，避免覆盖其他窗口的数据。');
   }
 
-  function rollbackSettings(storage, protectionSettings, writtenKeys) {
+  function rollbackSettings(storage, protectionSettings, writtenKeys, restoredSettings) {
     const current = readSettings(storage);
     const protectionByKey = new Map(protectionSettings.map(item => [item.key, item]));
+    const restoredByKey = new Map((Array.isArray(restoredSettings) ? restoredSettings : [])
+      .map(item => [item.key, item]));
+    const written = new Set(Array.isArray(writtenKeys) ? writtenKeys : []);
     for (const item of current) {
-      if (writtenKeys && writtenKeys.includes(item.key)) continue;
+      if (written.has(item.key)) {
+        const expected = restoredByKey.get(item.key);
+        if (!expected || item.present !== expected.present || item.value !== expected.value) {
+          fail('检测到其他窗口并发修改已恢复的特效设置，已停止自动回滚并保留该编辑。');
+        }
+        continue;
+      }
       const expected = protectionByKey.get(item.key);
       if (!expected || item.present !== expected.present || item.value !== expected.value) {
         fail('检测到其他窗口并发修改特效设置，已停止自动回滚。');
       }
     }
-    applySettings(storage, protectionSettings);
+    // Restore only keys this operation actually wrote. Unchanged keys are not
+    // rewritten, reducing the surface for overwriting a concurrent tab edit.
+    applySettings(storage, protectionSettings.filter(item => written.has(item.key)));
     if (stable(readSettings(storage)) !== stable(protectionSettings)) {
-      fail('特效设置回滚后回读与保护点不一致。');
+      fail('特效设置回滚后回读与保护点不一致，可能存在并发编辑。');
     }
   }
 
@@ -1687,7 +1698,7 @@
           catch (rollbackError) { rollbackErrors.push('特效库回滚失败：' + messageOf(rollbackError)); }
         }
         if (settingsStarted) {
-          try { rollbackSettings(storage, protectionData.settings, settingsWrittenKeys); }
+          try { rollbackSettings(storage, protectionData.settings, settingsWrittenKeys, plan && plan.nextSettings); }
           catch (rollbackError) { rollbackErrors.push('特效设置回滚失败：' + messageOf(rollbackError)); }
         }
       }
