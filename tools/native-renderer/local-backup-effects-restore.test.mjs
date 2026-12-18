@@ -2335,7 +2335,7 @@ test('R3: IndexedDB edits after staging are detected before the first live resto
         writable: true,
         value: async function (algorithm, data) {
           const serialized = new TextDecoder().decode(data);
-          if (!mutated && serialized.startsWith('{"rows":')) {
+          if (!mutated && serialized.startsWith('{"databasePresent":')) {
             mutated = true;
             const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
             await new Promise((resolve, reject) => {
@@ -2557,6 +2557,8 @@ test('F5: malformed terminal effects journals with wrong types, wrong category a
     { label: 'wrong type operationId', mutate: j => { j.operationId = 123; } },
     { label: 'wrong type stageOwnership', mutate: j => { j.stageOwnership = 'not-array'; } },
     { label: 'wrong type dataFingerprint', mutate: j => { j.dataFingerprint = 42; } },
+    { label: 'unknown dataFingerprintVersion', mutate: j => { j.dataFingerprintVersion = 3; } },
+    { label: 'wrong type restoreCompleted', mutate: j => { j.restoreCompleted = 'true'; } },
     { label: 'wrong category', mutate: j => { j.category = 'effects-corrupted'; } },
     { label: 'missing protectionFileName', mutate: j => { delete j.protectionFileName; } },
     { label: 'missing startedAt', mutate: j => { delete j.startedAt; } },
@@ -2574,6 +2576,8 @@ test('F5: malformed terminal effects journals with wrong types, wrong category a
           if (input.label === 'wrong type operationId') journal.operationId = 123;
           else if (input.label === 'wrong type stageOwnership') journal.stageOwnership = 'not-array';
           else if (input.label === 'wrong type dataFingerprint') journal.dataFingerprint = 42;
+          else if (input.label === 'unknown dataFingerprintVersion') journal.dataFingerprintVersion = 3;
+          else if (input.label === 'wrong type restoreCompleted') journal.restoreCompleted = 'true';
           else if (input.label === 'wrong category') journal.category = 'effects-corrupted';
           else if (input.label === 'missing protectionFileName') delete journal.protectionFileName;
           else if (input.label === 'missing startedAt') delete journal.startedAt;
