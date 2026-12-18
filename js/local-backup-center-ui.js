@@ -676,6 +676,56 @@
     return label + '备份失败：' + reason + permissionHint + '\n本次备份没有完成。';
   }
 
+  function logOperationFailure(operation, label, error) {
+    const detail = error && error.message ? error.message : String(error);
+    try {
+      if (globalThis.console && typeof globalThis.console.warn === 'function') {
+        globalThis.console.warn('[local-backup-center] 操作失败诊断', {
+          operation,
+          category: label || null,
+          errorName: error && error.name ? error.name : 'Error',
+          message: detail
+        });
+      }
+    } catch (_) {}
+    return detail;
+  }
+
+  function userFacingOperationFailure(operation, label, error) {
+    const detail = logOperationFailure(operation, label, error);
+    const permissionDenied = /NotAllowedError|SecurityError|没有获得.*权限|权限被拒绝|permission denied/i.test(detail);
+    if (operation === 'verify') {
+      if (permissionDenied) return '备份验证未完成：没有获得备份文件夹读取权限。请重新授权后重试。';
+      return '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。';
+    }
+    if (operation === 'delete') {
+      if (permissionDenied) return '删除备份未完成：没有获得备份文件夹访问权限。请重新授权并刷新历史记录。';
+      if (/备份文件名与类别不匹配|备份索引与当前选中记录不一致/.test(detail)) {
+        return '删除备份已停止：所选记录与当前文件不一致。请刷新历史记录后重新选择。';
+      }
+      return '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。';
+    }
+    if (operation === 'restore') {
+      if (permissionDenied) return label + '恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复。请重新授权后重试。';
+      if (/回滚.*未完成|rollback-required|隔离暂存库|__phase0_restore__|保护版本恢复尚未完成/i.test(detail)) {
+        return label + '恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。';
+      }
+      if (/已恢复.*保护版本|已自动回滚|已回滚到恢复前|当前数据已回滚/.test(detail)) {
+        return label + '恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
+      }
+      if (/归档|完整性|校验|manifest|Header|Footer|Chunk|分段|损坏|不支持/i.test(detail)) {
+        return label + '备份未通过完整性验证，本次恢复未执行。请保留原文件并选择其他有效备份。';
+      }
+      return label + '恢复未完成：系统已停止本次操作。请保留备份和保护点，核对后再重试。';
+    }
+    return '操作未完成。请保留现有备份并刷新历史记录核对状态。';
+  }
+
+  function historyRefreshFailureNotice(error, label) {
+    logOperationFailure('history-refresh', label || '备份历史', error);
+    return '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。';
+  }
+
   function backupSuccessMessage(label, meta) {
     return label + '备份成功。\n时间：' + new Date(meta.createdAt).toLocaleString() +
       '\n说明：' + (meta.description || '（未填写）');
@@ -1058,7 +1108,7 @@
         await writeJsonFile(directory, meta.metaFileName, next);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
-        status.textContent = '备份验证失败：' + error.message;
+        status.textContent = userFacingOperationFailure('verify', journalCategoryLabel(meta.category), error);
         return;
       }
       // UI-05A F1: verification already succeeded and its result is saved. A later history refresh
@@ -1071,7 +1121,7 @@
         refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
       }
       status.textContent = successMessage + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看。'
+        ? '\n' + historyRefreshFailureNotice(refreshError, journalCategoryLabel(meta.category))
         : '');
     } finally {
       state.busy = false;
@@ -1246,7 +1296,7 @@
         refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
       }
       status.textContent = successMessage + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看本次生成的保护点。'
+        ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel)
         : '');
     } catch (error) {
       refreshPendingJournal();
@@ -1258,9 +1308,9 @@
           historyRefreshWarning = refreshError && refreshError.message ? refreshError.message : String(refreshError);
         }
       }
-      status.textContent = categoryLabel + '恢复未完成：' + error.message +
+      status.textContent = userFacingOperationFailure('restore', categoryLabel, error) +
         (historyRefreshWarning
-          ? '\n历史列表自动刷新失败：' + historyRefreshWarning + '。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。'
+          ? '\n历史列表未能自动刷新，请稍后点击“刷新历史记录”核对备份记录。'
           : '');
     } finally {
       state.busy = false;
@@ -1301,9 +1351,12 @@
         }
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
-        try { await refreshHistoryWithPermission(state.directory, true); } catch (_) {}
-        status.textContent = '删除备份未完成：' + error.message +
-          '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
+        let refreshError = null;
+        try { await refreshHistoryWithPermission(state.directory, true); }
+        catch (error) { refreshError = error; }
+        status.textContent = userFacingOperationFailure('delete', categoryLabel, error) +
+          '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。' +
+          (refreshError ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel) : '');
         return;
       }
       // UI-05A F2: deleteBackupFiles already succeeded. A later history refresh failure only adds a
@@ -1316,7 +1369,7 @@
         refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
       }
       status.textContent = '所选备份及其历史索引已删除；当前项目数据和其他备份未修改。' + (refreshFailure
-        ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看最新列表。'
+        ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel)
         : '');
     } finally {
       state.busy = false;
