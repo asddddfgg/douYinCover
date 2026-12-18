@@ -412,16 +412,11 @@ test('UI-05A: delete success + history refresh failure still reports deletion su
     assert.equal(after.writes.length, before.writes.length, '删除流程不得产生额外写入');
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
 
-    // The stale list is hidden until the user refreshes; manual refresh restores only current rows.
+    // The stale list is hidden until a successful manual refresh restores current rows.
+    assert.equal(await panel.locator('div[data-file-name]').count(), 0, 'failed refresh must hide stale rows');
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     const refreshStatus = await waitForStatus(page, panel, '历史记录已刷新');
     assert.match(refreshStatus, /^历史记录已刷新。/);
-    assert.equal(await panel.locator('div[data-file-name]').count(), 0, 'failed refresh must hide stale rows');
-    await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await waitForStatus(page, panel, '历史记录已刷新');
-    assert.equal(await panel.locator('div[data-file-name]').count(), 0, '刷新失败后旧历史行必须隐藏');
-    await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await waitForStatus(page, panel, '历史记录已刷新');
     assert.equal(await panel.locator('div[data-file-name]').count(), 2);
     assert.equal((await snapshot(page)).deleteCalls, 1);
   });
