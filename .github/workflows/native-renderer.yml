@@ -6,12 +6,14 @@ on:
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
       - fix/bd-risk-177-r4-sha256
+      - test/effects-backup-delete-e2e
       - feat/local-backup-center
   pull_request:
     branches:
       - main
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
+      - fix/bd-risk-177-r4-sha256
 
 jobs:
   renderer:
