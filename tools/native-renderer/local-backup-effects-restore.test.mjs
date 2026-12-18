@@ -3003,11 +3003,13 @@ test('R5: a pre-journal snapshot failure persists a resumable cleanup record bef
     assert.match(result.message, /synthetic pre-journal snapshot digest failure/);
     assert.ok(result.journal, 'staged databases created before journal creation must gain a cleanup journal');
     assert.equal(result.journal.phase, 'applying');
-    assert.equal(result.journal.rollbackCompleted, true);
+    assert.equal(result.journal.rollbackCompleted, false);
+    assert.equal(result.journal.restoreNotApplied, true);
     assert.equal(result.journal.restoreCompleted, false);
     assert.equal(result.journal.dataFingerprintVersion, 2);
     assert.ok(result.namesBeforeResume.length > 0);
-    assert.equal(result.resumed.rolledBack, true);
+    assert.equal(result.resumed.restoreNotApplied, true);
+    assert.equal(result.resumed.rolledBack, false);
     assert.equal(result.resumed.completed, true);
     assert.deepEqual(result.rowsAfter, result.rowsBefore);
     assert.deepEqual(result.settingsAfter, result.settingsBefore);
