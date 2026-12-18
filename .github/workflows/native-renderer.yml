@@ -7,12 +7,15 @@ on:
       - fix/backdrop-ai-json-contract-clean
       - fix/bd-risk-177-r4-sha256
       - fix/bd-risk-177-r1-r5-final
+      - fix/bd-risk-177-r6-journal-quota-preflight
       - feat/local-backup-center
   pull_request:
     branches:
       - main
       - feat/chromium-unified-renderer
       - fix/backdrop-ai-json-contract-clean
+      - fix/bd-risk-177-r4-sha256
+      - fix/bd-risk-177-r1-r5-final
 
 jobs:
   renderer:
@@ -28,7 +31,18 @@ jobs:
       - name: Install renderer dependencies
         working-directory: tools/native-renderer
         run: npm install --no-audit --no-fund
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('tools/native-renderer/package.json') }}
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: tools/native-renderer
+        run: npm exec -- playwright install-deps chromium
       - name: Install Chromium for end-to-end tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: tools/native-renderer
         run: npm exec -- playwright install --with-deps chromium
       - name: Check JavaScript syntax
@@ -90,7 +104,14 @@ jobs:
       - name: Install renderer dependencies
         working-directory: tools/native-renderer
         run: npm install --no-audit --no-fund
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('tools/native-renderer/package.json') }}
       - name: Install Chromium for Windows end-to-end tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: tools/native-renderer
         run: npx playwright install chromium
       - name: Run renderer tests on Windows
