@@ -297,7 +297,8 @@
       };
       const existingMarker = await readStageOwnershipMarker(entry.name);
       if (existingMarker) {
-        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);      } else {
+        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
+      } else {
         await writeStageOwnershipMarker(entry, marker);
       }
       entry.fingerprint = contentFingerprint;
@@ -596,7 +597,8 @@
         failures.push({ name, message: messageOf(error) });
       }
     }
-    try {      const remaining = await BackdropPhase0Quarantine.list();
+    try {
+      const remaining = await BackdropPhase0Quarantine.list();
       for (const entry of items) {
         const name = entry && entry.name;
         if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
@@ -895,7 +897,8 @@
     };
   }
 
-  function stageDatabase(stage, sourceName, optional, label) {    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) {
+  function stageDatabase(stage, sourceName, optional, label) {
+    if (!stage || stage.valid !== true || !Array.isArray(stage.databases)) {
       fail(label + '隔离暂存归档尚未通过完整恢复验证。');
     }
     const item = stage.databases.find(database => database.sourceName === sourceName);
@@ -1194,7 +1197,8 @@
     }
   }
 
-  function refreshEffects(rows) {    try {
+  function refreshEffects(rows) {
+    try {
       globalThis.__effectsCustomListCache = rows.map(row => structuredClone(row));
       if (typeof globalThis.renderEffectsGrid === 'function') globalThis.renderEffectsGrid();
       if (typeof globalThis.renderHiddenBinList === 'function') globalThis.renderHiddenBinList();
@@ -1493,7 +1497,8 @@
       if (written) {
         try {
           storage.removeItem(probeKey);
-          if (storage.getItem(probeKey) !== null) {            fail('恢复日志容量预检临时记录未能清除，已停止恢复。');
+          if (storage.getItem(probeKey) !== null) {
+            fail('恢复日志容量预检临时记录未能清除，已停止恢复。');
           }
         } catch (error) {
           fail('恢复日志容量预检临时记录清理失败，已停止恢复；请勿继续操作。原因：' + messageOf(error));
