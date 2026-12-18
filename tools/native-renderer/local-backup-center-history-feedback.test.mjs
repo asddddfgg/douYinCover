@@ -412,10 +412,13 @@ test('UI-05A: delete success + history refresh failure still reports deletion su
     assert.equal(after.writes.length, before.writes.length, '删除流程不得产生额外写入');
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
 
-    // The stale list still shows the removed row until the user refreshes; manual refresh fixes it.
+    // The stale list is hidden until the user refreshes; manual refresh restores only current rows.
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     const refreshStatus = await waitForStatus(page, panel, '历史记录已刷新');
     assert.match(refreshStatus, /^历史记录已刷新。/);
+    assert.equal(await panel.locator('div[data-file-name]').count(), 0, 'failed refresh must hide stale rows');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, panel, '历史记录已刷新');
     assert.equal(await panel.locator('div[data-file-name]').count(), 2);
     assert.equal((await snapshot(page)).deleteCalls, 1);
   });
@@ -511,7 +514,8 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     assert.deepEqual(after.removeCalls, [], '刷新失败不得删除任何备份或保护点文件');
     assert.equal(after.storage.includes(PENDING_JOURNAL_KEY), false, '不得写入待恢复记录');
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史刷新失败后备份入口必须暂停');
+    assert.equal(await panel.locator('div[data-file-name]').count(), 0, '刷新失败后旧历史行必须隐藏');
     const confirmCount = await page.evaluate(() => window.__confirmMessages.length);
     assert.equal(confirmCount, 1);
   });
@@ -537,10 +541,10 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     // Restore failure + history refresh failure keeps the original combined failure message.
     await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
-    const combined = await waitForStatus(page, panel, '历史列表自动刷新失败');
+    const combined = await waitForStatus(page, panel, '历史记录暂时无法读取');
     assert.equal(combined,
       '样式包恢复未完成：' + failureMessage + '\n' +
-      '历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。');
+      '当前备份文件夹的历史记录暂时无法读取。为避免误操作，旧记录已隐藏，备份、验证、恢复和删除已暂停。请检查文件夹权限或内容后，点击“刷新历史记录”重试。');
     assert.equal(/样式包恢复成功|如需撤销/.test(combined), false);
     const afterSecond = await snapshot(page);
     assert.equal(afterSecond.restoreCalls, 2);
