@@ -2332,9 +2332,9 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
       return {
         fileName: meta.fileName,
         sidecarName: meta.fileName + '.meta.json',
-        archive: Array.from(archive),
+        archive: Array.from(corrupted),
         sidecar: Array.from(window.__dir._files.get(meta.fileName + '.meta.json')),
-        size: archive.byteLength
+        size: corrupted.byteLength
       };
     });
 
