@@ -372,6 +372,7 @@
             ![1, 2].includes(journal.dataFingerprintVersion)) ||
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
+          (journal.restoreCompleted === true && journal.rollbackCompleted === true) ||
           !Array.isArray(journal.stageOwnership)) {
         return { state: 'invalid', journal: null };
       }
@@ -402,8 +403,8 @@
         journal = {
           ...journal,
           phase: 'applying',
-          restoreCompleted: journal.phase === 'completed' ? true : journal.restoreCompleted,
-          rollbackCompleted: journal.phase === 'rolled-back' ? true : journal.rollbackCompleted
+          restoreCompleted: journal.phase === 'completed',
+          rollbackCompleted: journal.phase === 'rolled-back'
         };
       } else {
         try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
