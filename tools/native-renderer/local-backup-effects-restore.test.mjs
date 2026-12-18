@@ -2876,6 +2876,8 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
+      const preRestoreRows = await h.readAll(h.EFFECTS_DB, 'effects');
+      const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic initial cleanup failure');
@@ -2892,21 +2894,22 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       }
 
       const journal = h.journal();
+      // Return to the exact pre-restore snapshot so F2 can prove ownership.
       const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
       await new Promise((resolve, reject) => {
         const tx = editDb.transaction('effects', 'readwrite');
         const store = tx.objectStore('effects');
-        const request = store.get('effect-existing');
-        request.onsuccess = () => {
-          const row = request.result;
-          row.template = 'color:#333333;';
-          store.put(row);
-        };
+        store.clear();
+        preRestoreRows.forEach(row => store.put(row));
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup edit aborted'));
+        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup reset aborted'));
       });
       editDb.close();
+      for (const item of preRestoreSettings) {
+        if (item.present) localStorage.setItem(item.key, item.value);
+        else localStorage.removeItem(item.key);
+      }
       h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
 
       const firstKey = h.KEYS()[0];
@@ -3356,6 +3359,8 @@ test('R4: completed protection recovery leaves applying state so later edits are
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
+      const preRestoreRows = await h.readAll(h.EFFECTS_DB, 'effects');
+      const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic first cleanup failure');
@@ -3372,21 +3377,22 @@ test('R4: completed protection recovery leaves applying state so later edits are
       }
 
       const journal = h.journal();
+      // Recovery is allowed only from the exact pre-restore snapshot.
       const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
       await new Promise((resolve, reject) => {
         const tx = db.transaction('effects', 'readwrite');
         const store = tx.objectStore('effects');
-        const request = store.get('effect-existing');
-        request.onsuccess = () => {
-          const row = request.result;
-          row.template = 'color:#333333;';
-          store.put(row);
-        };
+        store.clear();
+        preRestoreRows.forEach(row => store.put(row));
         tx.oncomplete = resolve;
         tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic partial recovery edit aborted'));
+        tx.onabort = () => reject(tx.error || new Error('synthetic partial recovery reset aborted'));
       });
       db.close();
+      for (const item of preRestoreSettings) {
+        if (item.present) localStorage.setItem(item.key, item.value);
+        else localStorage.removeItem(item.key);
+      }
       h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
 
       IDBFactory.prototype.deleteDatabase = function (name) {
