@@ -280,7 +280,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.match(unverifiedText, /来源：未记录/);
     assert.equal(/自动找回|疑似/.test(unverifiedText), false, '不得根据文件名推测来源');
     assert.match(unverifiedText, /类型：普通备份/);
-    assert.match(unverifiedText, /校验状态：备份文件缺失或为空/);
+    assert.match(unverifiedText, /当前文件：备份文件缺失或为空/);
     assert.match(unverifiedText, /记录数量：0条/);
 
     // 8) Collapse again: information stays in the DOM and no writes happened while toggling.
