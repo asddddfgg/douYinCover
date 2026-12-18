@@ -1244,8 +1244,9 @@
     if (journal.operationId !== options.expectedOperationId) {
       fail('恢复操作记录已被其他操作更新，未执行清理。');
     }
-    // F2: data stage is derived from the live-data fingerprint, not from a flag
-    // that may have failed to persist during a previous cleanup attempt.
+    // F2/R4: prefer an exact live snapshot match. If restoreCompleted was
+    // durably persisted, a later mismatch is treated as a subsequent user edit:
+    // cleanup only, never reapply the older protection snapshot.
     let dataStage;
     try { dataStage = await resolveDataStage(journal, storage); }
     catch (error) { fail('无法确认实时数据阶段，已停止清理：' + messageOf(error)); }
