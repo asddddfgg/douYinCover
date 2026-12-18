@@ -2552,7 +2552,6 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 test('R10: effects, backdrop, and style-pack restores share one cross-tab lock', { timeout: 120000 }, async () => {
   await withContext(async ({ openPage }) => {
     const firstPage = await openPage();
-    const secondPage = await openPage();
     const setup = await firstPage.evaluate(async () => {
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
@@ -2579,6 +2578,14 @@ test('R10: effects, backdrop, and style-pack restores share one cross-tab lock',
     const firstPromise = firstPage.evaluate(() => window.__startR10Restore());
     await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
 
+    const secondPage = await openPage();
+    for (const file of [
+      'style-pack-dependency-restore.js',
+      'local-backup-center-backdrops-restore.js',
+      'local-backup-center-style-packs-restore.js'
+    ]) {
+      await secondPage.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
     const attempts = await secondPage.evaluate(async () => {
       const definitions = [
         ['effects', () => LocalBackupCenterEffectsRestore.restoreEffectsFrom],
