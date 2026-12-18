@@ -2272,6 +2272,110 @@ test('F2: rollback-required journals still reject unknown live snapshots after l
   });
 });
 
+test('F2: legacy rollback-required journals without fingerprints reject automatic recovery', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const phase1 = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          throw new Error('synthetic cleanup interruption');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      if (!journal || !Array.isArray(journal.intermediateDataFingerprints)) {
+        throw new Error('new transition fingerprints were not persisted');
+      }
+      // Model an operation that was subsequently marked rollback-required before
+      // the user returned. The phase alone must not bypass the stronger snapshot check.
+      const legacyJournal = { ...journal };
+      delete legacyJournal.preRestoreDataFingerprint;
+      delete legacyJournal.intermediateDataFingerprints;
+      h.setJournal({
+        ...legacyJournal,
+        phase: 'rollback-required',
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false
+      });
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic later edit aborted'));
+      });
+      db.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edit-after-rollback-required'));
+      return {
+        first,
+        operationId: journal.operationId,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames(),
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description
+      };
+    });
+    assert.equal(phase1.first.pendingCleanup, true);
+    assert.ok(phase1.stages.length > 0);
+
+    const phase2 = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames()
+      };
+    }, phase1);
+
+    assert.match(phase2.message, /无法安全判断|不匹配恢复前/);
+    assert.deepEqual(phase2.rows, phase1.rows, 'later IndexedDB edits must remain untouched');
+    assert.deepEqual(phase2.settings, phase1.settings, 'later localStorage edits must remain untouched');
+    assert.deepEqual(phase2.stages, phase1.stages, 'all quarantine evidence must remain');
+    assert.equal(phase2.journal.operationId, phase1.operationId);
+    assert.equal(phase2.journal.phase, 'rollback-required');
+  });
+});
+
+
 test('F1: already-missing staged database is treated as cleaned idempotently', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
