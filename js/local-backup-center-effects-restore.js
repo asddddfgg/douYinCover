@@ -412,9 +412,7 @@
     list.push(value);
   }
 
-  async function cleanupStageNames(entries, options = {}) {
-    const verifyFingerprint = options.verifyFingerprint !== false;
-    const operationId = options.operationId;
+  async function cleanupStageNames(entries, operationId) {
     const deleted = [];
     const failures = [];
     const seen = new Set();
@@ -446,7 +444,7 @@
         continue;
       }
       try {
-        if (verifyFingerprint) await verifyOwnedStage(entry, operationId);
+        await verifyOwnedStage(entry, operationId);
         await BackdropPhase0Quarantine.deleteOne(name, name);
         // Re-enumerate after every deletion; a successful deleteDatabase call alone is not proof.
         let remaining;
@@ -1116,10 +1114,7 @@
   }
 
   async function finishRestoredFlow(storage, journal, base) {
-    const cleanup = await cleanupStageNames(journal.stageOwnership, {
-      operationId: journal.operationId,
-      verifyFingerprint: true
-    });
+    const cleanup = await cleanupStageNames(journal.stageOwnership, journal.operationId);
     const remaining = cleanup.failures.map(item => item.name);
     const warnings = cleanupWarningText(cleanup.failures);
     // F3: stageDatabaseNames and stageOwnership must stay in lockstep. Filtering only
@@ -1501,10 +1496,7 @@
         // Even pre-journal failures must enroll each staged database in its own
         // ownership store before cleanup. If enrollment cannot be proven, retain it.
         await assignOwnershipFingerprints(trackedStageOwnership, operationId);
-        cleanupResult = await cleanupStageNames(trackedStageOwnership, {
-          verifyFingerprint: true,
-          operationId
-        });
+        cleanupResult = await cleanupStageNames(trackedStageOwnership, operationId);
       } catch (cleanupError) {
         cleanupResult = {
           deleted: [],
