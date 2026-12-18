@@ -1650,7 +1650,14 @@
 
       let journalWarning = null;
       let cleanupWarnings = [];
-      if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
+      if (journalWriteAttempted && !journalWritten) {
+        // A failed journal write/readback is an integrity signal. Do not retry
+        // through the same storage and then delete stages; retain the original
+        // journal/ownership evidence for an explicit later recovery attempt.
+        cleanupWarnings = trackedStageNames.map(name =>
+          name + '：初始恢复操作记录写入或读回未确认，隔离现场保留');
+        journalWarning = '初始恢复操作记录写入/读回校验失败，未执行隔离库清理。';
+      } else if (journalWritten || trackedStageOwnership.length || trackedStageNames.length) {
         try {
           // A successful rollback is itself a durable data phase. Persist that
           // state before deleting any stage, including failures before the first
@@ -1672,9 +1679,13 @@
           trackedStageNames.splice(0, trackedStageNames.length, ...presentOwnership.map(item => item.name));
           await assignOwnershipFingerprints(trackedStageOwnership, operationId);
           if (!protectionData || !protection || !headerMeta) {
-            fail('回滚后的保护数据或归档身份无法确认，保留全部隔离现场。');
+            fail('恢复前保护数据或归档身份无法确认，保留全部隔离现场。');
           }
-          await assertLiveMatchesStage(protectionData, storage, current.schema);
+          if (liveChanged) {
+            await assertLiveMatchesStage(protectionData, storage, current.schema);
+          }
+          // If no live write began, preserve any external edit as-is. If a write
+          // began, the rollback must first prove an exact return to protection.
           const rollbackSnapshot = await readCurrentEffects(storage);
           const baseJournal = journal || {
             version: 1,
@@ -1692,7 +1703,8 @@
             ...baseJournal,
             phase: 'applying',
             restoreCompleted: false,
-            rollbackCompleted: true,
+            rollbackCompleted: liveChanged,
+            restoreNotApplied: !liveChanged,
             dataFingerprintVersion: 2,
             dataFingerprint: await dataFingerprint(rollbackSnapshot, 2),
             stageDatabaseNames: trackedStageOwnership.map(item => item.name),
@@ -1704,7 +1716,8 @@
           writeOwnedJournal(storage, cleanupJournal);
           const cleanupOutcome = await finishRestoredFlow(storage, cleanupJournal, {
             restored: false,
-            rolledBack: true,
+            rolledBack: liveChanged,
+            restoreNotApplied: !liveChanged,
             cleanupOnly: true
           });
           cleanupWarnings = cleanupOutcome.cleanupWarnings || [];
