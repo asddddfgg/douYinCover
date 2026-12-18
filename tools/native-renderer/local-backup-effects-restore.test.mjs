@@ -1953,7 +1953,7 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
         IDBFactory.prototype.deleteDatabase = originalDelete;
       }
       return {
-        result, thrown, journal: h.journal(), stageNames: await h.stageNames(),
+        result, thrown, journal: h.journal(), stageNames: await h.stageNames(), managedDeletes,
         rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(r => r.id + ':' + r.template).sort(),
         settings: h.readSettings(localStorage),
         protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
@@ -1968,6 +1968,7 @@ test('F2: restored data with partial cleanup plus journal-update failure resumes
     assert.equal(phase1.result.pendingCleanup, true);
     assert.equal(phase1.journal.phase, 'applying');
     assert.equal(phase1.journal.restoreCompleted, undefined);
+    assert.equal(phase1.managedDeletes, 0, 'no quarantine database may be deleted until completion marker is durable');
     assert.ok(phase1.stageNames.length > 0);
     // Live data already restored to the target version.
     assert.ok(phase1.rows.includes('effect-existing:color:#111111;'));
