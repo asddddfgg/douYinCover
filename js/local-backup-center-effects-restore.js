@@ -1308,6 +1308,9 @@
       ? pendingJournal.stageOwnership.map(item => ({ ...item })) : [];
     let recoveryJournal = null;
     try {
+      const presentOwnership = await retainPresentStageEntries(ownership);
+      ownership.splice(0, ownership.length, ...presentOwnership);
+      tracked.splice(0, tracked.length, ...presentOwnership.map(item => item.name));
       const recoveryStage = await restoreStage(file, {
         backupId: pendingJournal.protectionBackupId,
         description: pendingJournal.protectionDescription,
