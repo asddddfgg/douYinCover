@@ -2382,6 +2382,68 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 
 
 
+test('R10: a second file-origin tab cannot start effects restore while the first tab holds the restore lock', { timeout: 120000 }, async () => {
+  await withContext(async ({ openPage }) => {
+    const firstPage = await openPage();
+    const secondPage = await openPage();
+    const setup = await firstPage.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      window.__r10 = { entered: false, release: null, result: null, error: null };
+      window.__startR10Restore = async () => {
+        try {
+          window.__r10.result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+            storage: localStorage,
+            createProtection: async () => {
+              window.__r10.entered = true;
+              await new Promise(resolve => { window.__r10.release = resolve; });
+              return protection;
+            }
+          });
+        } catch (error) {
+          window.__r10.error = error && error.message || String(error);
+        }
+      };
+      return { hasWebLocks: Boolean(navigator.locks && typeof navigator.locks.request === 'function') };
+    });
+    assert.equal(setup.hasWebLocks, true, 'the local file origin must expose Web Locks before restore can be enabled');
+
+    const firstPromise = firstPage.evaluate(() => window.__startR10Restore());
+    await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
+
+    const second = await secondPage.evaluate(async () => {
+      let protectionCalled = false;
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(new Blob(['invalid']), {
+          storage: localStorage,
+          createProtection: async () => {
+            protectionCalled = true;
+            return null;
+          }
+        });
+      } catch (error) {
+        message = error && error.message || String(error);
+      }
+      return { message, protectionCalled };
+    });
+    assert.match(second.message, /另一个窗口正在执行特效恢复或续清理/);
+    assert.equal(second.protectionCalled, false, 'a rejected second tab must stop before protection export or staging');
+
+    await firstPage.evaluate(() => window.__r10.release());
+    await firstPromise;
+    const first = await firstPage.evaluate(() => ({
+      error: window.__r10.error,
+      completed: Boolean(window.__r10.result && window.__r10.result.completed)
+    }));
+    assert.equal(first.error, null);
+    assert.equal(first.completed, true, 'the lock owner must finish normally after releasing the test gate');
+    await firstPage.close();
+    await secondPage.close();
+  });
+});
+
 test('R9: a concurrent localStorage edit during the IndexedDB write is preserved before settings apply', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
