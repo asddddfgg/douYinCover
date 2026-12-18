@@ -330,6 +330,23 @@
       if (typeof journal.targetFileName !== 'string') return false;
       if (typeof journal.protectionDescription !== 'string' || !journal.protectionDescription) return false;
       if (typeof journal.startedAt !== 'string' || !journal.startedAt) return false;
+      // New effects journals pin SHA-256 v1. Legacy SHA-256 journals without a
+      // marker remain readable, but FNV and unknown algorithms must stay gated.
+      if (journal.fingerprintAlgorithm !== undefined && journal.fingerprintAlgorithm !== 'sha256:v1') return false;
+      if (typeof journal.dataFingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(journal.dataFingerprint)) return false;
+      if (!Array.isArray(journal.stageOwnership)) return false;
+      const names = new Set(journal.stageDatabaseNames);
+      const owned = new Set();
+      for (const item of journal.stageOwnership) {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.name !== 'string' || !item.name ||
+            !['douyin_effects_db', '__local_backup_center_settings__'].includes(item.sourceName) ||
+            item.storeName !== (item.sourceName === 'douyin_effects_db' ? 'effects' : 'settings') ||
+            typeof item.fingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(item.fingerprint) ||
+            owned.has(item.name)) return false;
+        owned.add(item.name);
+      }
+      if (owned.size !== names.size || Array.from(owned).some(name => !names.has(name))) return false;
     }
     return true;
   }
