@@ -1023,7 +1023,11 @@ test('B: IndexedDB transaction faults preserve or explicitly retain the scene', 
         assert.equal(result.journal, null, scenario.name);
         assert.deepEqual(result.stageNames, [], scenario.name);
         if (scenario.missingDb) {
-          assert.equal(result.hasEffectsDb, false, scenario.name);
+          // IndexedDB has no atomic compare-and-delete. A failed write against a
+          // newly opened database must retain the empty database shell rather than
+          // risk deleting another tab's concurrent write.
+          assert.equal(result.hasEffectsDb, true, scenario.name);
+          assert.deepEqual(result.rows, [], scenario.name);
         } else {
           assert.equal(result.hasEffectsDb, true, scenario.name);
           assert.equal(result.rows.find(row => row.id === 'effect-existing').template, 'color:#ff0000;', scenario.name);
