@@ -62,6 +62,43 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal('backdrop' in layer, false);
   await assert.rejects(api.applyBackdropToLayer({ type: 'image', x: 1 }, 'image:7'));
   await assert.rejects(api.applyBackdropToLayer({ type: 'text' }, 'image:404'));
+  const attachedLayer = { type: 'text', content: 'attached', backdrop: { color: '#111111' } };
+  const attachedPage = { layers: [attachedLayer] };
+  window.state = { pages: [attachedPage] };
+  assert.equal(await api.applyBackdropToAttachedLayer(attachedLayer, 'image:7'), true);
+  assert.equal(attachedLayer.backdrop.customId, 7);
+
+  let resolveDetached;
+  const detachedLayer = { type: 'text', content: 'detached', backdrop: { color: '#222222' } };
+  const detachedPage = { layers: [detachedLayer] };
+  window.state.pages = [detachedPage];
+  window.BackdropDB.getBackdropById = () => new Promise(resolve => { resolveDetached = resolve; });
+  const detachedApply = api.applyBackdropToAttachedLayer(detachedLayer, 'image:7');
+  detachedPage.layers = [];
+  resolveDetached(images[0]);
+  assert.equal(await detachedApply, false);
+  assert.equal(detachedLayer.backdrop.color, '#222222');
+  assert.equal(detachedLayer.backdrop.customId, undefined);
+
+  let resolveEdited;
+  const editedLayer = { type: 'text', content: 'edited', backdrop: { color: '#333333' } };
+  const editedPage = { layers: [editedLayer] };
+  window.state.pages = [editedPage];
+  window.BackdropDB.getBackdropById = () => new Promise(resolve => { resolveEdited = resolve; });
+  const editedApply = api.applyBackdropToAttachedLayer(editedLayer, 'image:7');
+  editedLayer.backdrop.color = '#ABCDEF';
+  resolveEdited(images[0]);
+  assert.equal(await editedApply, false);
+  assert.equal(editedLayer.backdrop.color, '#ABCDEF');
+  assert.equal(editedLayer.backdrop.customId, undefined);
+
+  const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
+  assert.match(panelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
+  assert.match(workshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
+  assert.doesNotMatch(panelSource, /applyBackdropToLayer\(layer, 'image:'/);
+  assert.doesNotMatch(workshopSource, /applyBackdropToLayer\(layer, 'css:'/);
+
   let resolveSlow;
   window.BackdropDB.getBackdropById = id => id === 7
     ? new Promise(resolve => { resolveSlow = resolve; })
@@ -114,5 +151,5 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
   assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
   assert.match(workshopSource, /if \(item\.backupArchived \|\| item\.deletedAt\) return/);
-  console.log('PASS backdrop-library + AI + soft-delete protections: 43 checks / scenarios');
+  console.log('PASS backdrop-library + AI + soft-delete protections: 50 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });

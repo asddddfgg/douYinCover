@@ -137,5 +137,34 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer };
+    async function applyBackdropToAttachedLayer(layer, id) {
+        const currentState = w.state;
+        if (!currentState || !Array.isArray(currentState.pages)) fail('项目页面数据不可用，未修改底衬');
+        const page = currentState.pages.find(candidate =>
+            candidate && Array.isArray(candidate.layers) && candidate.layers.indexOf(layer) >= 0);
+        if (!page || !layer || layer.type !== 'text') fail('原文字图层已不存在，未修改底衬');
+        const before = layer.backdrop && typeof layer.backdrop === 'object'
+            ? JSON.stringify(layer.backdrop) : null;
+        const draft = Object.assign({}, layer);
+        if (layer.backdrop && typeof layer.backdrop === 'object') {
+            draft.backdrop = Object.assign({}, layer.backdrop);
+        } else {
+            delete draft.backdrop;
+        }
+        const applied = await applyBackdropToLayer(draft, id);
+        if (applied !== true) return false;
+        if (!Array.isArray(currentState.pages) || currentState.pages.indexOf(page) < 0 ||
+            !Array.isArray(page.layers) || page.layers.indexOf(layer) < 0) return false;
+        const current = layer.backdrop && typeof layer.backdrop === 'object'
+            ? JSON.stringify(layer.backdrop) : null;
+        if (current !== before) return false;
+        if (draft.backdrop && typeof draft.backdrop === 'object') {
+            layer.backdrop = draft.backdrop;
+        } else {
+            delete layer.backdrop;
+        }
+        return true;
+    }
+
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);

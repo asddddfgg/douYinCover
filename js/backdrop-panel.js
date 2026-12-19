@@ -195,7 +195,11 @@ async function renderCustomBackdropGrid(grid) {
                     return;
                 }
                 try {
-                    await BackdropLibrary.applyBackdropToLayer(layer, 'image:' + item.id);
+                    const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, 'image:' + item.id);
+                    if (!applied) {
+                        alert('应用期间原图层已移除或底衬已变化，本次操作未写入项目。');
+                        return;
+                    }
                     state.saveState();
                     renderCanvas();
                     syncBackdropPanelToLayer(layer);
