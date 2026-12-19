@@ -1301,12 +1301,12 @@
           : '上次' + categoryLabel + '恢复已完成，临时隔离库也已清理干净。\n保护备份：' + formatHistoryVersion(meta);
       } else if (restoreNotApplied) {
         successMessage = stillPending
-          ? '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
-          : '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
+          ? categoryLabel + '恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
+          : categoryLabel + '恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
       } else if (rollbackCompleted) {
         successMessage = stillPending
-          ? '特效恢复已回滚到恢复前保护点，但临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
-          : '特效恢复已回滚到恢复前保护点，临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
+          ? categoryLabel + '恢复已回滚到恢复前保护点，但临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
+          : categoryLabel + '恢复已回滚到恢复前保护点，临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);
       } else if (restored.recovery) {
         successMessage = stillPending
           ? '上次中断的' + categoryLabel + '恢复已回到保护版本，但临时数据尚未清理完成。\n恢复版本：' + formatHistoryVersion(meta)

@@ -16,6 +16,7 @@ const NORMAL_B = '20261217-100000-style-packs-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb
 const PROT_OLD_1 = '20261216-080000-style-packs-11111111-1111-4111-8111-111111111111.dycbak';
 const PROT_OLD_2 = '20261217-080000-style-packs-22222222-2222-4222-8222-222222222222.dycbak';
 const NORMAL_C = '20261217-070000-effects-cccccccc-cccc-4ccc-8ccc-cccccccccccc.dycbak';
+const NORMAL_D = '20261217-110000-backdrops-dddddddd-dddd-4ddd-8ddd-dddddddddddd.dycbak';
 const PROT_NEW_3 = '20261217-120000-style-packs-33333333-3333-4333-8333-333333333333.dycbak';
 const PROT_NEW_4 = '20261217-130000-style-packs-44444444-4444-4444-8444-444444444444.dycbak';
 const PROT_NEW_5 = '20261217-140000-effects-55555555-5555-4555-8555-555555555555.dycbak';
@@ -31,7 +32,8 @@ function baseItems() {
     item({ category: 'style_packs', backupId: 'normal-b', fileName: NORMAL_B, createdAt: '2026-12-17T10:00:00.000Z', description: '备份B' }),
     item({ category: 'style_packs', backupId: 'prot-1', fileName: PROT_OLD_1, createdAt: '2026-12-16T08:00:00.000Z', description: '恢复前保护点 · 样式包', isProtection: true }),
     item({ category: 'style_packs', backupId: 'prot-2', fileName: PROT_OLD_2, createdAt: '2026-12-17T08:00:00.000Z', description: '恢复前保护点 · 样式包', isProtection: true }),
-    item({ category: 'effects', backupId: 'normal-c', fileName: NORMAL_C, createdAt: '2026-12-17T07:00:00.000Z', description: '特效备份C' })
+    item({ category: 'effects', backupId: 'normal-c', fileName: NORMAL_C, createdAt: '2026-12-17T07:00:00.000Z', description: '特效备份C' }),
+    item({ category: 'backdrops', backupId: 'normal-d', fileName: NORMAL_D, createdAt: '2026-12-17T11:00:00.000Z', description: '底衬备份D' })
   ];
 }
 
@@ -381,6 +383,44 @@ test('UI-03 fix: interrupted recovery success never shows a normal restore succe
     }));
     assert.equal(state.journal, null);
     assert.deepEqual(state.calls, ['style_packs']);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
+test('UI: restore-not-applied and rollback status use the selected category label for all restore categories', { timeout: 40000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-category-status-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>category restore status</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    const cases = [
+      { file: NORMAL_C, label: '特效', flag: 'restoreNotApplied' },
+      { file: NORMAL_D, label: '底衬', flag: 'restoreNotApplied' },
+      { file: NORMAL_B, label: '样式包', flag: 'restoreNotApplied' },
+      { file: NORMAL_C, label: '特效', flag: 'rolledBack' },
+      { file: NORMAL_D, label: '底衬', flag: 'rolledBack' },
+      { file: NORMAL_B, label: '样式包', flag: 'rolledBack' }
+    ];
+    await openFixture(page, baseItems(), {
+      queue: cases.map(item => ({ resultExtra: { [item.flag]: true } }))
+    });
+    const panel = await openPanel(page);
+    for (const item of cases) {
+      await rowByFileName(panel, item.file).getByRole('button', { name: '恢复', exact: true }).click();
+      const status = await waitForStatus(page, panel, item.label + '恢复');
+      assert.match(status, new RegExp('^' + item.label + '恢复'));
+      assert.equal(status.includes('特效恢复') && item.label !== '特效', false, '不得把其他类别误报为特效');
+      assert.equal(status.includes('底衬恢复') && item.label !== '底衬', false, '不得把其他类别误报为底衬');
+      assert.equal(status.includes('样式包恢复') && item.label !== '样式包', false, '不得把其他类别误报为样式包');
+      assert.equal(status.includes('ownership'), false);
+      assert.equal(status.includes('Journal'), false);
+    }
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
