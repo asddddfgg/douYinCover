@@ -227,6 +227,48 @@ const EffectsDB = (function () {
         });
     }
 
+    async function putEffectsBatch(effects) {
+        if (!Array.isArray(effects)) throw new TypeError('特效批量数据必须是数组');
+        if (effects.length === 0) return 0;
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                let settled = false;
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                tx.oncomplete = () => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(effects.length);
+                };
+                tx.onerror = () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(tx.error || new Error('特效批量保存失败'));
+                };
+                tx.onabort = () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(tx.error || new Error('特效批量保存已取消'));
+                };
+                try {
+                    effects.forEach(effect => {
+                        if (!effect || typeof effect !== 'object' || typeof effect.id !== 'string' || !effect.id) {
+                            throw new TypeError('特效记录缺少有效 ID');
+                        }
+                        store.put(effect);
+                    });
+                } catch (error) {
+                    try { tx.abort(); } catch (_) {}
+                    if (!settled) {
+                        settled = true;
+                        reject(error);
+                    }
+                }
+            });
+        });
+    }
+
     async function deleteEffect(id) {
         return withEffectsWriteLock(async () => {
             const db = await openDB();
@@ -251,7 +293,7 @@ const EffectsDB = (function () {
         });
     }
 
-    return { getAllEffects, putEffect, deleteEffect, clearAll };
+    return { getAllEffects, putEffect, putEffectsBatch, deleteEffect, clearAll };
 })();
 window.EffectsDB = EffectsDB;
 
