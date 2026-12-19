@@ -723,8 +723,30 @@
         // batch API directly; deleteOne is the separately locked manual UI path.
         await BackdropPhase0Quarantine.deleteOwnedBatch(candidates);
       } catch (error) {
+        // The batch API continues after an individual deletion fault. Reconcile
+        // both stores so the journal retains only databases or registry records
+        // that still exist; if reconciliation itself fails, retain every candidate.
+        let currentNames;
+        try {
+          currentNames = await BackdropPhase0Quarantine.list();
+        } catch (recheckError) {
+          for (const item of candidates) {
+            failures.push({ name: item.name, message: '批量清理后重新枚举失败，保留原凭证：' + messageOf(recheckError) });
+          }
+          return { deleted, failures, enumFailed: true };
+        }
         for (const item of candidates) {
-          failures.push({ name: item.name, message: '隔离库整批所有权清理未完成：' + messageOf(error) });
+          try {
+            const exists = currentNames.includes(item.name) || await stageDatabaseExists(item.name);
+            const record = await BackdropPhase0Quarantine.readOwnershipRecord(item.name);
+            if (exists || record) {
+              failures.push({ name: item.name, message: '隔离库整批所有权清理未完成：' + messageOf(error) });
+            } else {
+              deleted.push(item.name);
+            }
+          } catch (recheckError) {
+            failures.push({ name: item.name, message: '批量清理后无法确认隔离库状态：' + messageOf(recheckError) });
+          }
         }
         return { deleted, failures, enumFailed: false };
       }
