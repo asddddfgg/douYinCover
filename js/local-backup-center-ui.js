@@ -359,8 +359,34 @@
     return true;
   }
 
+  // BD-RISK-178: a finalized journal has already completed all live-data work.
+  // Its literal terminal phase is authoritative; stageDatabaseNames is the exact
+  // cleanup workload. UI must never downgrade it to an ordinary restore journal
+  // or offer to replay the protection snapshot over later user edits.
+  function isFinalizedCleanupJournal(journal) {
+    if (!hasValidJournalStructure(journal) || journal.dataFinalized !== true) return false;
+    if (!['completed', 'rolled-back'].includes(journal.phase)) return false;
+    if (!['completed', 'rolled-back', 'restore-not-applied'].includes(journal.finalOutcome)) return false;
+    const expectedPhase = journal.finalOutcome === 'completed' ? 'completed' : 'rolled-back';
+    if (journal.phase !== expectedPhase) return false;
+    if (typeof journal.finalizedAt !== 'string' || !Number.isFinite(Date.parse(journal.finalizedAt))) return false;
+    if (journal.restoreCompleted !== (journal.finalOutcome === 'completed')) return false;
+    if (journal.rollbackCompleted !== (journal.finalOutcome === 'rolled-back')) return false;
+    if (journal.restoreNotApplied !== (journal.finalOutcome === 'restore-not-applied')) return false;
+    return true;
+  }
+
+  function isResumableTerminalJournal(journal) {
+    return Boolean(hasValidJournalStructure(journal) &&
+      ['completed', 'rolled-back'].includes(journal.phase) &&
+      Array.isArray(journal.stageDatabaseNames) &&
+      journal.stageDatabaseNames.length > 0 &&
+      (journal.dataFinalized !== true || isFinalizedCleanupJournal(journal)));
+  }
+
   function isValidPendingJournalShape(journal) {
     if (!hasValidJournalStructure(journal)) return false;
+    if (isResumableTerminalJournal(journal)) return true;
     if (journal.category === 'effects' &&
         ['completed', 'rolled-back'].includes(journal.phase) &&
         journal.stageDatabaseNames.length > 0) return true;
@@ -383,6 +409,43 @@
       state.pendingJournal = { invalid: true };
       pendingBanner.style.display = 'block';
       pendingBanner.textContent = '发现无法读取的恢复操作记录。为保护数据，已暂停新的备份、恢复和删除操作。请勿修改相关类别数据，先联系维护人员处理。';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    if (journal && journal.dataFinalized === true && !isFinalizedCleanupJournal(journal)) {
+      state.pendingJournal = { invalid: true };
+      pendingBanner.style.display = 'block';
+      pendingBanner.textContent = '发现格式异常的完成终态恢复记录。为保护数据，已暂停新的备份、恢复和删除操作；不会据此清理临时库或覆盖数据，请联系维护人员处理。';
+      setButtons();
+      renderHistory();
+      return;
+    }
+    if (isResumableTerminalJournal(journal)) {
+      if (journal.stageDatabaseNames.length === 0) {
+        // All live and staged work is already done; this is only the final journal
+        // residue left by a failed removal. Deleting it here cannot restore data.
+        try { localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'); } catch (_) {}
+        state.pendingJournal = null;
+        pendingBanner.style.display = 'none';
+        pendingBanner.textContent = '';
+        setButtons();
+        renderHistory();
+        return;
+      }
+      // Keep the literal terminal phase. The matching protection point is only a
+      // key for the cleanup continuation; the restore module will detect
+      // dataFinalized and skip every live-data replay path.
+      pendingBanner.style.display = 'block';
+      const pendingLabel = journalCategoryLabel(journal.category);
+      pendingBanner.textContent = journal.restoreNotApplied === true
+        ? '上次' + pendingLabel + '恢复已在写入实时数据前安全结束，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会写入实时数据。\n保护备份：' + journal.protectionFileName
+        : (journal.rollbackCompleted === true
+          ? '上次' + pendingLabel + '恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会重新写入数据。\n保护备份：' + journal.protectionFileName
+          : (journal.phase === 'rolled-back'
+            ? '上次' + pendingLabel + '恢复已回滚，实时数据已回到保护点，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会重新写入数据。\n保护备份：' + journal.protectionFileName
+            : '上次' + pendingLabel + '恢复的数据部分已完成，仅剩临时隔离库清理。请再次选择同一保护点继续清理；不会重复修改数据。\n保护备份：' + journal.protectionFileName));
+      state.pendingJournal = journal;
       setButtons();
       renderHistory();
       return;
@@ -1085,6 +1148,7 @@
     const isJournalRecovery = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
+    const isCleanupOnly = isJournalRecovery && isResumableTerminalJournal(state.pendingJournal);
     if (state.pendingJournal && !isJournalRecovery) {
       const pendingLabel = journalCategoryLabel(state.pendingJournal.category);
       status.textContent = '存在未完成的' + pendingLabel + '恢复。只能先恢复对应的保护版本，其他备份和删除操作暂时停用。';
@@ -1095,7 +1159,11 @@
     const isStylePacks = meta.category === 'style_packs';
     const categoryLabel = isEffects ? '特效' : (isBackdrops ? '底衬' : '样式包');
     const protectHint = '保护机制：恢复前系统会再次完整校验这份备份并建立保护版本；如果恢复失败，系统会自动尝试恢复到恢复前的状态，但无法保证在所有情况下都能完全还原。';
-    const confirmMessage = isJournalRecovery
+    const confirmMessage = isCleanupOnly
+      ? '检测到上次' + categoryLabel + '恢复已经完成，仅剩临时隔离库清理。\n\n' +
+        '保护点：' + formatHistoryVersion(meta) + '\n' +
+        '只会清理上次恢复留下的临时隔离库；不会重新写入' + categoryLabel + '数据，也不会覆盖你之后所做的编辑。请确认继续。'
+      : isJournalRecovery
       ? '检测到上次' + categoryLabel + '恢复中断。现在将恢复到操作前的保护版本，撤销那次未完成的恢复。\n\n' +
         '恢复版本：' + formatHistoryVersion(meta) + '\n' +
         '只影响' + categoryLabel + '，其他类别数据会保留。为避免破坏其他作品可能已引用的素材，上次恢复新增的依赖资源可能继续保留，不会自动删除。请确认继续。'
@@ -1123,7 +1191,9 @@
       directory = await permissionRequest;
       const fileHandle = await directory.getFileHandle(meta.fileName);
       const file = await fileHandle.getFile();
-      status.textContent = isJournalRecovery ? '正在恢复上次操作前的' + categoryLabel + '保护版本……' : '正在验证' + categoryLabel + '备份并创建恢复前保护点……';
+      status.textContent = isCleanupOnly
+        ? '正在清理上次' + categoryLabel + '恢复留下的临时隔离库……'
+        : (isJournalRecovery ? '正在恢复上次操作前的' + categoryLabel + '保护版本……' : '正在验证' + categoryLabel + '备份并创建恢复前保护点……');
       let restored;
       if (isEffects) {
         const restoreOptions = {
@@ -1194,7 +1264,11 @@
       const rollbackCompleted = restored.rolledBack === true || (cleanupResult && cleanupResult.rolledBack === true);
       const restoreNotApplied = restored.restoreNotApplied === true || (cleanupResult && cleanupResult.restoreNotApplied === true);
       let successMessage;
-      if (restoreNotApplied) {
+      if (isCleanupOnly && restored && restored.resumedCleanup === true) {
+        successMessage = stillPending
+          ? '上次' + categoryLabel + '恢复已完成；临时隔离库尚未清理干净，保护记录已保留，可再次选择同一保护点继续清理。\n保护备份：' + formatHistoryVersion(meta)
+          : '上次' + categoryLabel + '恢复已完成，临时隔离库也已清理干净。\n保护备份：' + formatHistoryVersion(meta);
+      } else if (restoreNotApplied) {
         successMessage = stillPending
           ? '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库尚未清理完成。\n保护版本：' + formatHistoryVersion(meta)
           : '特效恢复在写入实时数据前已安全停止，实时数据未被修改；临时隔离库清理完成。\n保护版本：' + formatHistoryVersion(meta);

@@ -6,6 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
+const UI_PATH = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
+
 const HELPER_SOURCE = `
 (() => {
   const PACK_DB = 'douyin_style_packs_db';
@@ -1552,5 +1554,440 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
     assert.equal(result.journalPhaseAtCleanup, 'completed', 'terminal marker must be durable before stage cleanup begins');
     assert.match(result.journalWarning, /synthetic terminal journal removal failure/);
     assert.deepEqual(result.stageDbs, []);
+  });
+});
+
+// ============================================================================
+// BD-RISK-178 stage 1: completed journal lifecycle fault-injection tests.
+// Each scenario builds a real protection archive + real staged databases, then
+// hand-crafts a durable finalized journal at a specific crash point and re-enters
+// the real restore entry point (isJournalRecovery) to verify resume behavior.
+// ============================================================================
+
+async function stage1Setup(page, scenario) {
+  return page.evaluate(async scenario => {
+    const qa = window.__qa03;
+    const KEY = qa.JOURNAL_KEY;
+    // Seed current live data (with a sentinel the user may edit after finalize).
+    const pack = { id: 's1-pack', name: '生命周期测试包', effects: [], backdrop: null, background: null, createdAt: 1, updatedAt: 1 };
+    await qa.seed(qa.PACK_DB, qa.PACK_STORE, [pack], { indexes: [{ name: 'createdAt', keyPath: 'createdAt' }] });
+    // Dependency resolver requires all backing databases to exist (even empty).
+    await qa.seed(qa.EFFECTS_DB, qa.EFFECTS_STORE, []);
+    await qa.seed(qa.BACKDROPS_DB, qa.BACKDROPS_STORE, [], { autoIncrement: true });
+    await qa.seed(qa.STYLES_DB, qa.STYLES_STORE, []);
+    await qa.seed(qa.ASSETS_DB, qa.ASSETS_STORE, [], {
+      indexes: [{ name: 'type', keyPath: 'type' }, { name: 'tags', keyPath: 'tags', multiEntry: true }, { name: 'source', keyPath: 'source' }]
+    });
+    qa.setSettings([{ id: 'uncategorized', name: '未分类', builtin: true }], { enabled: true }, { version: 1 });
+    window.VisualRegistry = { getPreset() { return null; }, getSnapshot() { return { presets: [] }; } };
+    const protection = await qa.makeArchive('BD-RISK-178-st1-保护点', true);
+    // Create REAL staged databases from the protection archive.
+    const stage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
+      confirm: header => header.categoryBackup?.category === 'style_packs' && header.categoryBackup?.backupId === protection.backupId
+    });
+    window.__stage1Stage = stage;
+    // Keep the real archive bytes in a UI-compatible standard file name so the
+    // same protection point can be selected through the real backup-center UI.
+    const standardName = '20261219-110000-style-packs-' + protection.backupId + '.dycbak';
+    window.__stage1ProtectionFile = new File([await protection.file.arrayBuffer()], standardName, { type: 'application/octet-stream' });
+    const protectionMeta = { ...protection, fileName: standardName };
+    const stagedNames = stage.databases.map(item => item.name);
+    const finalizedBase = {
+      version: 1,
+      category: 'style_packs',
+      operationId: 'bd-risk-178-stage1-' + scenario,
+      phase: 'completed',
+      dataFinalized: true,
+      finalOutcome: 'completed',
+      restoreCompleted: true,
+      rollbackCompleted: false,
+      restoreNotApplied: false,
+      finalizedAt: new Date().toISOString(),
+      targetBackupId: protection.backupId,
+      targetFileName: standardName,
+      protectionBackupId: protection.backupId,
+      protectionFileName: standardName,
+      protectionDescription: protection.description,
+      stageDatabaseNames: stagedNames.slice(),
+      dependencyWrites: [],
+      startedAt: new Date().toISOString()
+    };
+    return { protection: { backupId: protection.backupId, fileName: standardName, description: protection.description }, stagedNames, finalizedBase, protectionMeta };
+  }, scenario);
+}
+
+async function stage1Resume(page, setup, opts = {}) {
+  return page.evaluate(async ({ setup, opts }) => {
+    const qa = window.__qa03;
+    // Write the finalized journal to simulate the persisted terminal state.
+    localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify(setup.finalizedBase));
+    // A user edit AFTER the data phase was finalized: resume cleanup must not
+    // replay the protection snapshot over it.
+    if (opts.userEdit) {
+      await qa.put(qa.PACK_DB, qa.PACK_STORE, { id: 's1-user-edit', name: '用户后续编辑', effects: [], backdrop: null, background: null, createdAt: 99, updatedAt: 99 });
+    }
+    // Optionally make journal removal fail to simulate crash point E.
+    const storage = opts.removeFails ? {
+      getItem: k => localStorage.getItem(k),
+      setItem: (k, v) => localStorage.setItem(k, v),
+      removeItem(k) { if (k === qa.JOURNAL_KEY) throw new Error('synthetic journal removal failure'); localStorage.removeItem(k); }
+    } : localStorage;
+    // Optionally make one staged deletion fail (scenario C).
+    const originalDelete = IDBFactory.prototype.deleteDatabase;
+    let deleteCalls = 0;
+    if (opts.failDeleteAtIndex !== undefined) {
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          if (deleteCalls === opts.failDeleteAtIndex) { deleteCalls++; throw new Error('synthetic staged delete failure'); }
+          deleteCalls++;
+        }
+        return originalDelete.call(this, name);
+      };
+    }
+    let result = null;
+    let message = '';
+    try {
+      result = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
+        storage,
+        expectedBackupId: setup.protection.backupId,
+        expectedDescription: setup.protection.description,
+        expectedFileName: setup.protection.fileName,
+        isJournalRecovery: true
+      });
+    } catch (error) {
+      message = error && error.message || String(error);
+    } finally {
+      IDBFactory.prototype.deleteDatabase = originalDelete;
+    }
+    const snap = await qa.snapshot();
+    const journalRaw = localStorage.getItem(qa.JOURNAL_KEY);
+    return {
+      message,
+      result: result ? {
+        resumedCleanup: result.resumedCleanup, pendingCleanup: result.pendingCleanup,
+        journalWarning: result.journalWarning, cleanupWarnings: result.cleanupWarnings
+      } : null,
+      journal: journalRaw ? JSON.parse(journalRaw) : null,
+      stageDbs: snap.stageDbs,
+      userEditPresent: snap.packs.some(item => item.id === 's1-user-edit'),
+      protectionPackRestored: snap.packs.some(item => item.id === 's1-pack')
+    };
+  }, { setup, opts });
+}
+
+// Drives the same finalized-journal crash points through the production backup
+// center UI: real page mount -> refreshPendingJournal -> protection row click ->
+// real restoreStylePacksFrom entry. This is the integration counterpart of the
+// lower-level stage1Resume helper.
+async function stage1ResumeThroughUi(page, setup, opts = {}) {
+  await page.evaluate(async ({ setup, opts }) => {
+    const qa = window.__qa03;
+    const KEY = qa.JOURNAL_KEY;
+    localStorage.setItem(KEY, JSON.stringify(setup.finalizedBase));
+    if (opts.userEdit) {
+      await qa.put(qa.PACK_DB, qa.PACK_STORE, {
+        id: 's1-user-edit', name: '用户后续编辑', effects: [], backdrop: null,
+        background: null, createdAt: 99, updatedAt: 99
+      });
+    }
+    const bytes = new Uint8Array(await window.__stage1ProtectionFile.arrayBuffer());
+    const sidecar = new TextEncoder().encode(JSON.stringify({
+      version: 1,
+      category: 'style_packs',
+      backupId: setup.protection.backupId,
+      createdAt: new Date().toISOString(),
+      description: setup.protection.description,
+      fileName: setup.protection.fileName,
+      byteLength: bytes.byteLength,
+      recordCount: 1,
+      chunkCount: 1,
+      verified: true,
+      verifiedAt: new Date().toISOString(),
+      isProtection: true
+    }));
+    const files = new Map([
+      [setup.protection.fileName, bytes],
+      [setup.protection.fileName + '.meta.json', sidecar]
+    ]);
+    class FakeFileHandle {
+      constructor(directory, name) { this.kind = 'file'; this.name = name; this.dir = directory; }
+      async getFile() {
+        if (this.name === setup.protection.fileName) return window.__stage1ProtectionFile;
+        const data = this.dir.files.get(this.name);
+        if (!data) throw new DOMException('not found', 'NotFoundError');
+        return new File([data], this.name, { type: 'application/octet-stream' });
+      }
+    }
+    class FakeDirectoryHandle {
+      constructor(filesMap) { this.kind = 'directory'; this.name = 'Synthetic backup folder'; this.files = filesMap; }
+      async requestPermission() { return 'granted'; }
+      async *entries() {
+        for (const name of Array.from(this.files.keys()).sort()) yield [name, new FakeFileHandle(this, name)];
+      }
+      async getFileHandle(name) {
+        if (!this.files.has(name)) throw new DOMException('not found', 'NotFoundError');
+        return new FakeFileHandle(this, name);
+      }
+    }
+    const dir = new FakeDirectoryHandle(files);
+    window.showDirectoryPicker = async () => dir;
+    window.__confirmMessages = [];
+    window.__confirmResult = true;
+    window.confirm = message => {
+      window.__confirmMessages.push(message);
+      return window.__confirmResult;
+    };
+    window.LocalBackupCenterEffectsRestore = {};
+    const realRestore = window.LocalBackupCenterStylePacksRestore.restoreStylePacksFrom;
+    window.__uiDone = false;
+    window.LocalBackupCenterStylePacksRestore = {
+      restoreStylePacksFrom(file, options) {
+        window.__uiOptions = options;
+        return realRestore(file, options).then(result => {
+          window.__uiResult = result;
+          window.__uiDone = true;
+          return result;
+        }, error => {
+          window.__uiError = error && error.message || String(error);
+          window.__uiDone = true;
+          throw error;
+        });
+      }
+    };
+
+    const originals = {};
+    if (opts.failDeleteAtIndex !== undefined) {
+      originals.deleteDatabase = IDBFactory.prototype.deleteDatabase;
+      let deleteCalls = 0;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          if (deleteCalls === opts.failDeleteAtIndex) { deleteCalls++; throw new Error('synthetic staged delete failure'); }
+          deleteCalls++;
+        }
+        return originals.deleteDatabase.call(this, name);
+      };
+    }
+    if (opts.removeFails) {
+      originals.removeItem = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (key) {
+        if (key === KEY) throw new Error('synthetic journal removal failure');
+        return originals.removeItem.call(this, key);
+      };
+    }
+    window.__stage1Originals = originals;
+  }, { setup, opts });
+
+  await page.evaluate(async src => {
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('failed to load production local backup UI'));
+      document.head.append(script);
+    });
+  }, pathToFileURL(UI_PATH).href);
+
+  await page.getByRole('button', { name: '本地备份中心' }).click();
+  const panel = page.getByRole('dialog', { name: '本地备份中心' });
+  await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+  await panel.getByRole('button', { name: '样式包', exact: true }).click();
+  const panelText = await panel.innerText();
+  if (!panelText.includes(setup.protection.description)) {
+    throw new Error('UI history did not expose protection row. Panel text: ' + panelText.slice(0, 2000));
+  }
+  await panel.getByText(setup.protection.description).waitFor();
+  await panel.getByRole('button', { name: '恢复保护点' }).click();
+  await page.waitForFunction(() => window.__uiDone === true, null, { timeout: 60000 });
+
+  return page.evaluate(async KEY => {
+    const qa = window.__qa03;
+    const originals = window.__stage1Originals || {};
+    if (originals.deleteDatabase) IDBFactory.prototype.deleteDatabase = originals.deleteDatabase;
+    if (originals.removeItem) Storage.prototype.removeItem = originals.removeItem;
+    const snap = await qa.snapshot();
+    const journalRaw = localStorage.getItem(KEY);
+    const result = window.__uiResult;
+    return {
+      message: window.__uiError || '',
+      uiOptions: window.__uiOptions || null,
+      confirmMessages: window.__confirmMessages || [],
+      result: result ? {
+        resumedCleanup: result.resumedCleanup,
+        pendingCleanup: result.pendingCleanup,
+        journalWarning: result.journalWarning,
+        cleanupWarnings: result.cleanupWarnings
+      } : null,
+      journal: journalRaw ? JSON.parse(journalRaw) : null,
+      stageDbs: snap.stageDbs,
+      userEditPresent: snap.packs.some(item => item.id === 's1-user-edit'),
+      protectionPackRestored: snap.packs.some(item => item.id === 's1-pack')
+    };
+  }, 'douyin_local_backup_center_pending_restore_v1');
+}
+
+test('BD-RISK-178 stage1 A: real data write before terminal write stays gated after real UI reload (synthetic crash point)', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'A');
+    await page.evaluate(async setup => {
+      const qa = window.__qa03;
+      // Simulated crash point after the real stage apply succeeded but before
+      // writeFinalizedJournal ran. This is a deterministic synthetic crash point,
+      // not a real process kill; the live write itself is the production applyStage.
+      localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify({
+        ...setup.finalizedBase,
+        phase: 'applying',
+        dataFinalized: false,
+        finalOutcome: undefined,
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false,
+        finalizedAt: undefined
+      }));
+      await LocalBackupCenterStylePacksRestore.applyStage(window.__stage1Stage, localStorage, 'replace');
+      await qa.put(qa.PACK_DB, qa.PACK_STORE, {
+        id: 's1-user-edit', name: '用户后续编辑', effects: [], backdrop: null,
+        background: null, createdAt: 99, updatedAt: 99
+      });
+      window.__restoreCallCount = 0;
+      window.LocalBackupCenterEffectsRestore = {};
+      window.LocalBackupCenterStylePacksRestore = {
+        restoreStylePacksFrom() {
+          window.__restoreCallCount++;
+          throw new Error('UI must not automatically replay a protection restore');
+        }
+      };
+    }, setup);
+
+    await page.evaluate(async src => {
+      await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error('failed to load production local backup UI'));
+        document.head.append(script);
+      });
+    }, pathToFileURL(UI_PATH).href);
+
+    const launcher = page.getByRole('button', { name: '本地备份中心' });
+    await launcher.click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    const text = await panel.innerText();
+    const state = await page.evaluate(async () => {
+      const qa = window.__qa03;
+      const snap = await qa.snapshot();
+      return {
+        journal: JSON.parse(localStorage.getItem(qa.JOURNAL_KEY) || 'null'),
+        stageDbs: snap.stageDbs,
+        restoredDataPresent: snap.packs.some(item => item.id === 's1-pack'),
+        userEditPresent: snap.packs.some(item => item.id === 's1-user-edit'),
+        restoreCalls: window.__restoreCallCount
+      };
+    });
+
+    assert.match(text, /检测到上次样式包恢复未正常结束/, 'pre-finalize state must not be reported as completed');
+    assert.equal(state.journal.phase, 'applying', 'original applying journal must remain gated');
+    assert.equal(state.journal.dataFinalized, false, 'no finalized marker may appear before terminal write');
+    assert.equal(state.restoreCalls, 0, 'UI initialization must not replay the protection snapshot');
+    assert.equal(state.restoredDataPresent, true, 'real data write from the interrupted run remains visible');
+    assert.equal(state.userEditPresent, true, 'post-crash user edit is not automatically overwritten');
+    assert.equal(state.stageDbs.length, setup.stagedNames.length, 'no staged DB is deleted before a durable terminal journal');
+  });
+});
+
+test('BD-RISK-178 stage1 B: finalized journal before cleanup resumes and cleans all stages', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'B');
+    const result = await stage1ResumeThroughUi(page, setup, { userEdit: true });
+    assert.equal(result.uiOptions && result.uiOptions.isJournalRecovery, true, 'real UI entry must pass journal-recovery mode');
+    assert.match(result.confirmMessages[0], /不会重复修改数据|不会重新写入样式包数据/);
+    assert.ok(result.result && result.result.resumedCleanup === true, 'must take the resume-cleanup path, not replay protection');
+    assert.equal(result.result.pendingCleanup, false, 'all stages cleaned');
+    assert.equal(result.userEditPresent, true, 'user edit after finalize must NOT be overwritten');
+    assert.deepEqual(result.stageDbs, [], 'no staged DB may remain');
+    assert.equal(result.journal, null, 'journal deleted after successful cleanup');
+  });
+});
+
+test('BD-RISK-178 stage1 C: partial staged deletion failure keeps resumable finalized journal', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'C');
+    assert.ok(setup.stagedNames.length >= 2, 'need at least two staged DBs for partial failure');
+    const result = await stage1ResumeThroughUi(page, setup, { failDeleteAtIndex: 0 });
+    assert.equal(result.result.pendingCleanup, true, 'must remain pending after a staged delete failure');
+    assert.ok(result.journal, 'finalized journal must be retained for resume');
+    assert.equal(result.journal.dataFinalized, true);
+    assert.equal(result.journal.phase, 'completed', 'retained journal keeps terminal phase');
+    assert.ok(result.stageDbs.length >= 1, 'the failed staged DB must remain');
+    assert.equal(result.userEditPresent, false);
+  });
+});
+
+test('BD-RISK-178 stage1 D: all stages cleaned then journal removal succeeds leaves no residue', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'D');
+    const result = await stage1ResumeThroughUi(page, setup, {});
+    assert.equal(result.result.pendingCleanup, false);
+    assert.equal(result.result.journalWarning, null);
+    assert.deepEqual(result.stageDbs, [], 'all staged DBs cleaned');
+    assert.equal(result.journal, null, 'journal removed after full cleanup');
+  });
+});
+
+test('BD-RISK-178 stage1 E: journal removal failure keeps finalized journal without reporting restore failure', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'E');
+    const result = await stage1ResumeThroughUi(page, setup, { removeFails: true, userEdit: true });
+    assert.ok(result.result, 'restore must still resolve, not throw');
+    assert.equal(result.result.pendingCleanup, false, 'cleanup itself completed');
+    assert.match(result.result.journalWarning, /synthetic journal removal failure/);
+    assert.ok(result.journal, 'finalized journal retained as resumable evidence');
+    assert.equal(result.journal.dataFinalized, true);
+    assert.deepEqual(result.stageDbs, [], 'stages cleaned even though journal removal failed');
+    assert.equal(result.userEditPresent, true, 'user edit preserved');
+  });
+});
+
+test('BD-RISK-178 stage1 refresh re-entry: retained finalized journal resumes without replaying protection over later edits', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await stage1Setup(page, 'refresh');
+    // First pass: staged delete fails once, leaving a retained finalized journal.
+    const first = await stage1Resume(page, setup, { failDeleteAtIndex: 0 });
+    assert.equal(first.result.pendingCleanup, true);
+    assert.ok(first.journal && first.journal.dataFinalized === true);
+    // Simulate a real page reload by re-reading the journal from storage and
+    // entering the restore path again with the remaining staged list.
+    const remaining = first.journal.stageDatabaseNames.slice();
+    const replay = await page.evaluate(async ({ setup, remaining }) => {
+      const qa = window.__qa03;
+      await qa.put(qa.PACK_DB, qa.PACK_STORE, { id: 's1-after-reload', name: '刷新后编辑', effects: [], backdrop: null, background: null, createdAt: 100, updatedAt: 100 });
+      const journal = JSON.parse(localStorage.getItem(qa.JOURNAL_KEY));
+      journal.stageDatabaseNames = remaining;
+      localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify(journal));
+      let appliedProtection = false;
+      const origApply = LocalBackupCenterStylePacksRestore.applyStage;
+      // applyStage is exported; detect any replay by counting live pack writes
+      // of the protected pack's original name after resume.
+      let result;
+      try {
+        result = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
+          storage: localStorage,
+          expectedBackupId: setup.protection.backupId,
+          expectedDescription: setup.protection.description,
+          expectedFileName: setup.protection.fileName,
+          isJournalRecovery: true
+        });
+      } catch (error) { return { error: error.message }; }
+      const snap = await qa.snapshot();
+      return {
+        resumedCleanup: result.resumedCleanup,
+        stageDbs: snap.stageDbs,
+        journal: localStorage.getItem(qa.JOURNAL_KEY),
+        afterReloadPresent: snap.packs.some(item => item.id === 's1-after-reload')
+      };
+    }, { setup, remaining });
+    assert.equal(replay.resumedCleanup, true, 'reload must resume cleanup only');
+    assert.deepEqual(replay.stageDbs, [], 'remaining staged DBs cleaned after reload');
+    assert.equal(replay.journal, null, 'journal cleaned after resume completes');
+    assert.equal(replay.afterReloadPresent, true, 'post-finalize edit survives reload+resume');
   });
 });

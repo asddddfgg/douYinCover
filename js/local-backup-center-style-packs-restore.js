@@ -69,9 +69,47 @@
         !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
       fail('本地恢复操作记录格式无效；为保护数据，已停止新的恢复操作。');
     }
+    if (journal.dataFinalized === true) {
+      // BD-RISK-178 terminal journal: data phase done and durably recorded; only
+      // staged cleanup remains. Validate strictly so a corrupt/tampered finalized
+      // marker fails closed, and RETAIN the journal so a refresh can resume cleanup.
+      if (journal.category !== 'style_packs' ||
+          !['completed', 'rolled-back', 'restore-not-applied'].includes(journal.finalOutcome) ||
+          journal.phase !== terminalPhaseOf(journal.finalOutcome) ||
+          typeof journal.finalizedAt !== 'string' || !Number.isFinite(Date.parse(journal.finalizedAt)) ||
+          journal.restoreCompleted !== (journal.finalOutcome === 'completed') ||
+          journal.rollbackCompleted !== (journal.finalOutcome === 'rolled-back') ||
+          journal.restoreNotApplied !== (journal.finalOutcome === 'restore-not-applied')) {
+        fail('完成终态恢复记录格式无效；为保护数据，已停止新的恢复操作。');
+      }
+      if (journal.category === 'style_packs') validateJournalDependencyWrites(journal);
+      return journal;
+    }
     if (journal.phase === 'completed' || journal.phase === 'rolled-back') {
-      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
-      return null;
+      if (journal.stageDatabaseNames.length === 0) {
+        try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+        return null;
+      }
+      // Legacy terminal journal with owned staged databases: promote it to the
+      // same cleanup-only state instead of deleting the only cleanup manifest.
+      if (!journal.stageDatabaseNames.every(name => BackdropPhase0Quarantine.isManagedName(name))) {
+        fail('旧版完成终态恢复记录包含非法暂存库名称；为保护数据，已停止恢复。');
+      }
+      const finalOutcome = journal.phase === 'completed'
+        ? 'completed'
+        : (journal.restoreNotApplied === true ? 'restore-not-applied' : 'rolled-back');
+      return {
+        ...journal,
+        dataFinalized: true,
+        finalOutcome,
+        restoreCompleted: finalOutcome === 'completed',
+        rollbackCompleted: finalOutcome === 'rolled-back',
+        restoreNotApplied: finalOutcome === 'restore-not-applied',
+        finalizedAt: typeof journal.finishedAt === 'string' && Number.isFinite(Date.parse(journal.finishedAt))
+          ? journal.finishedAt
+          : (typeof journal.startedAt === 'string' && Number.isFinite(Date.parse(journal.startedAt))
+            ? journal.startedAt : new Date().toISOString())
+      };
     }
     if (journal.category === 'style_packs') validateJournalDependencyWrites(journal);
     return journal;
@@ -90,6 +128,96 @@
       try { storage.setItem(JOURNAL_KEY, JSON.stringify(completed)); } catch (_) {}
       return error.message;
     }
+  }
+
+  function terminalPhaseOf(outcome) {
+    if (outcome === 'rolled-back' || outcome === 'restore-not-applied') return 'rolled-back';
+    return 'completed';
+  }
+
+  // BD-RISK-178 stage 1: persist a verifiable terminal journal BEFORE any stage
+  // cleanup. The literal terminal phase ('completed'/'rolled-back') is the durable
+  // completion marker; stageDatabaseNames holds the stages still to clean. The
+  // journal is deleted only after all stages are confirmed gone, so a refresh
+  // between terminal-write and full cleanup can resume from the retained journal.
+  function finalizedJournal(journal, outcome) {
+    return {
+      ...journal,
+      phase: terminalPhaseOf(outcome),
+      dataFinalized: true,
+      finalOutcome: outcome,
+      restoreCompleted: outcome === 'completed',
+      rollbackCompleted: outcome === 'rolled-back',
+      restoreNotApplied: outcome === 'restore-not-applied',
+      stageDatabaseNames: Array.isArray(journal.stageDatabaseNames) ? journal.stageDatabaseNames.slice() : [],
+      finalizedAt: new Date().toISOString()
+    };
+  }
+
+  function writeFinalizedJournal(storage, finalized) {
+    // Persist, then read back and compare byte-for-byte (stable key order from
+    // JSON.stringify of the same object shape). Failure is fail-closed: no stage
+    // may be deleted until the terminal journal is proven durable.
+    storage.setItem(JOURNAL_KEY, JSON.stringify(finalized));
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) fail('完成终态恢复记录写入后未能读回，已停止暂存库清理。');
+    let readBack;
+    try { readBack = JSON.parse(raw); }
+    catch (_) { fail('完成终态恢复记录读回后无法解析，已停止暂存库清理。'); }
+    if (stable(readBack) !== stable(finalized)) {
+      fail('完成终态恢复记录读回与预期不一致，已停止暂存库清理。');
+    }
+  }
+
+  // Removes only stages that are truly gone (absent from a successful namespace
+  // enumeration AND independently probed). Enumeration failure keeps the name in
+  // the journal so cleanup can be resumed; it never proves absence.
+  async function presentStageNames(names) {
+    let available;
+    try { available = await BackdropPhase0Quarantine.list(); }
+    catch (error) { return { names: Array.isArray(names) ? names.slice() : [], enumFailed: true }; }
+    const present = [];
+    for (const name of (Array.isArray(names) ? names : [])) {
+      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
+      if (available.includes(name) || await stageNameExists(name)) present.push(name);
+    }
+    return { names: present, enumFailed: false };
+  }
+
+  async function stageNameExists(name) {
+    const names = new Set((await indexedDB.databases()).map(item => item.name));
+    return names.has(name);
+  }
+
+  // One terminal lifecycle used by every success/rollback path:
+  //   1. write + read-back-verify finalized journal (fail-closed)
+  //   2. clean up staged databases (each verified by deleteOne)
+  //   3. persist the remaining staged list; if any remain, keep the finalized
+  //      journal for resumable cleanup after refresh
+  //   4. only when no stages remain, delete the journal
+  async function finalizeTerminal(storage, journal, outcome) {
+    const finalized = finalizedJournal(journal, outcome);
+    writeFinalizedJournal(storage, finalized);
+    return resumeFinalizedCleanup(storage, finalized);
+  }
+
+  async function resumeFinalizedCleanup(storage, finalized) {
+    const cleanupWarnings = await cleanupStageNames(finalized.stageDatabaseNames);
+    const present = await presentStageNames(finalized.stageDatabaseNames);
+    const afterCleanup = { ...finalized, stageDatabaseNames: present.names };
+    // Persist the reduced list (still finalized) so a crash mid-retry resumes
+    // from the accurate remaining set. If enumeration failed we keep all names.
+    writeFinalizedJournal(storage, afterCleanup);
+    if (present.names.length || present.enumFailed) {
+      return { cleanupWarnings, journalWarning: null, pendingCleanup: true,
+        pendingFinalize: false, outcome: finalized.finalOutcome };
+    }
+    // All stages gone. Now (and only now) may the journal be removed. A removal
+    // failure is a journalWarning, not a restore failure: the restore itself
+    // succeeded; the finalized journal remains as resumable evidence.
+    const journalWarning = clearPendingJournal(storage, afterCleanup, terminalPhaseOf(finalized.finalOutcome));
+    return { cleanupWarnings, journalWarning, pendingCleanup: false,
+      pendingFinalize: journalWarning !== null, outcome: finalized.finalOutcome };
   }
 
   async function cleanupStageNames(names) {
@@ -941,6 +1069,21 @@
     if (pendingJournal && !isJournalRecovery) fail('发现上次未完成的样式包恢复，请先恢复对应保护版本。');
 
     if (isJournalRecovery) {
+      // BD-RISK-178 refresh resume: the data phase was already finalized and
+      // verified durable; only staged cleanup remains. Never replay the
+      // protection snapshot over data the user may have edited since.
+      if (pendingJournal.dataFinalized === true) {
+        const resumed = await resumeFinalizedCleanup(storage, pendingJournal);
+        return Object.freeze({
+          restored: true, recovery: true, resumedCleanup: true, category: 'style_packs',
+          backupId: pendingJournal.targetBackupId || headerMeta.backupId,
+          description: pendingJournal.protectionDescription,
+          protection: { fileName: pendingJournal.protectionFileName },
+          cleanupWarnings: resumed.cleanupWarnings, journalWarning: resumed.journalWarning,
+          pendingCleanup: resumed.pendingCleanup, pendingFinalize: resumed.pendingFinalize,
+          uiWarning: null
+        });
+      }
       let recoveryStage = null;
       let recoveryJournal = null;
       let recoveryApplyStarted = false;
@@ -1017,16 +1160,18 @@
           await refreshStylePackUi()
         ].filter(Boolean);
         const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
-        // Persist the terminal marker before quarantine cleanup. A crash during
-        // cleanup must never leave an applying journal that can replay the
-        // protection snapshot over edits made after successful recovery.
-        const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
-        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
+        // BD-RISK-178: finalize the terminal journal (durable + read-back verified)
+        // BEFORE staged cleanup, then resume cleanup; journal is deleted only
+        // after every staged database is confirmed gone.
+        const terminal = await finalizeTerminal(storage, recoveryJournal, 'completed');
         return Object.freeze({
           restored: true, recovery: true, category: 'style_packs',
           backupId: headerMeta.backupId, description: headerMeta.description,
           protection: { fileName: pendingJournal.protectionFileName },
-          ...applied, cleanupWarnings, uiWarning, journalWarning
+          ...applied, cleanupWarnings: terminal.cleanupWarnings, uiWarning,
+          journalWarning: terminal.journalWarning,
+          pendingCleanup: terminal.pendingCleanup, pendingFinalize: terminal.pendingFinalize,
+          operationId: recoveryJournal.operationId
         });
       } catch (error) {
         if (recoveryStage && !recoveryApplyStarted) await cleanupStageNames(recoveryStage.databases.map(item => item.name));
@@ -1138,15 +1283,17 @@
       await StylePackDependencyRestore.verifyAppliedPlan(dependencyPlan);
       const applied = await applyStage(targetStage, storage, 'merge');
       const uiWarning = await refreshStylePackUi();
-      const journalWarning = clearPendingJournal(storage, journal, 'completed');
-      const cleanupWarnings = [
-        ...(await cleanupStageNames(targetStage.databases.map(item => item.name))),
-        ...(await cleanupStageNames(protectionStage.databases.map(item => item.name)))
-      ];
+      // BD-RISK-178: journal.stageDatabaseNames already lists target+protection
+      // staged databases; finalize durably before cleaning and delete only after.
+      const terminal = await finalizeTerminal(storage, journal, 'completed');
       return Object.freeze({
         restored: true, recovery: false, category: 'style_packs',
         backupId: headerMeta.backupId, description: headerMeta.description,
-        protection, ...applied, dependencySummary, cleanupWarnings, uiWarning, journalWarning
+        protection, ...applied, dependencySummary,
+        cleanupWarnings: terminal.cleanupWarnings, uiWarning,
+        journalWarning: terminal.journalWarning,
+        pendingCleanup: terminal.pendingCleanup, pendingFinalize: terminal.pendingFinalize,
+        operationId: journal.operationId
       });
     } catch (error) {
       let rollbackSucceeded = false;
@@ -1167,8 +1314,6 @@
               dependencyRollback.preserved.join('、');
           }
           await refreshStylePackUi();
-          const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
-          if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
         } catch (failure) {
           rollbackError = failure;
           try {
@@ -1182,18 +1327,35 @@
         }
       }
       if (rollbackSucceeded) {
-        const cleanupWarnings = [
-          ...(await cleanupStageNames(targetStage.databases.map(item => item.name))),
-          ...(await cleanupStageNames(protectionStage.databases.map(item => item.name)))
-        ];
+        // BD-RISK-178: a successful rollback is itself a durable, finalized data
+        // phase. Finalize before cleanup; delete journal only after all stages gone.
+        const rollbackJournal = journal && Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+          ? journal
+          : { ...(journal || {}), stageDatabaseNames: [
+              ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+              ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+            ] };
+        const terminal = await finalizeTerminal(storage, rollbackJournal, 'rolled-back');
+        if (terminal.journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + terminal.journalWarning;
         throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。' +
-          (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+          (terminal.cleanupWarnings.length ? '另有隔离暂存库未清理：' + terminal.cleanupWarnings.join('；') : '') +
           '原因：' + error.message);
       }
       if (!liveChanged) {
-        if (journal) clearPendingJournal(storage, journal, 'rolled-back');
-        if (targetStage) await cleanupStageNames(targetStage.databases.map(item => item.name));
-        if (protectionStage) await cleanupStageNames(protectionStage.databases.map(item => item.name));
+        // No live write occurred. Still finalize the journal durably before any
+        // cleanup so a refresh can resume if deletion is interrupted.
+        if (journal) {
+          const noChangeJournal = Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+            ? journal
+            : { ...journal, stageDatabaseNames: [
+                ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+                ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+              ] };
+          await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
+        } else {
+          if (targetStage) await cleanupStageNames(targetStage.databases.map(item => item.name));
+          if (protectionStage) await cleanupStageNames(protectionStage.databases.map(item => item.name));
+        }
       }
       if (rollbackError) {
         const stageNames = [

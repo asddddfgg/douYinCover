@@ -147,9 +147,9 @@ async function seedSidecars(page, category = 'effects') {
     window.__confirmMessages = [];
     window.__confirmResult = false;
     window.confirm = message => { window.__confirmMessages.push(message); return window.__confirmResult; };
-    window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { window.__restoreCalls = (window.__restoreCalls || 0) + 1; } };
-    window.LocalBackupCenterBackdropsRestore = { async restoreBackdropsFrom() {} };
-    window.LocalBackupCenterStylePacksRestore = { async restoreStylePacksFrom() {} };
+    window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom(file, options) { window.__restoreCalls = (window.__restoreCalls || 0) + 1; window.__restoreOptions = options; } };
+    window.LocalBackupCenterBackdropsRestore = { async restoreBackdropsFrom(file, options) { window.__restoreCalls = (window.__restoreCalls || 0) + 1; window.__restoreOptions = options; } };
+    window.LocalBackupCenterStylePacksRestore = { async restoreStylePacksFrom(file, options) { window.__restoreCalls = (window.__restoreCalls || 0) + 1; window.__restoreOptions = options; } };
   }, category);
 }
 
@@ -598,4 +598,113 @@ test('BD-177 UI: legacy FNV and unknown effects fingerprint algorithms are treat
       assert.equal(await page.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     });
   }
+});
+
+test('BD-178 UI: finalized non-effects journal with remaining stages survives real UI mount and enters restore module as cleanup-only', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'style_packs');
+    const stagedName = '__phase0_restore__styles__00000000-0000-4000-8000-00000000000a';
+    await seedJournal(page, {
+      phase: 'completed',
+      dataFinalized: true,
+      finalOutcome: 'completed',
+      restoreCompleted: true,
+      rollbackCompleted: false,
+      restoreNotApplied: false,
+      finalizedAt: '2026-12-19T03:00:00.000Z',
+      stageDatabaseNames: [stagedName]
+    }, 'style_packs');
+    const raw = await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+    const panel = await openPanel(page, 'style_packs');
+    const text = await panel.innerText();
+    assert.match(text, /恢复的数据部分已完成，仅剩临时隔离库清理/);
+    assert.doesNotMatch(text, /检测到上次样式包恢复未正常结束/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw,
+      'UI must not delete a finalized journal with remaining staged databases');
+
+    await page.evaluate(() => { window.__confirmMessages = []; window.__confirmResult = true; });
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    const result = await page.evaluate(() => ({ options: window.__restoreOptions, messages: window.__confirmMessages, calls: window.__restoreCalls || 0 }));
+    assert.equal(result.calls, 1);
+    assert.equal(result.options.isJournalRecovery, true, 'cleanup continuation must enter the restore module in journal-recovery mode');
+    assert.match(result.messages[0], /仅剩临时隔离库清理/);
+    assert.doesNotMatch(result.messages[0], /恢复到操作前的保护版本/);
+  });
+});
+
+test('BD-178 UI: ordinary completed journal is removed but malformed finalized journal is blocked', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'style_packs');
+    await seedJournal(page, { phase: 'completed', stageDatabaseNames: [] }, 'style_packs');
+    await openPanel(page, 'style_packs');
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), null,
+      'ordinary completed journal with no stages stays removable');
+  });
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'style_packs');
+    const stagedName = '__phase0_restore__styles__00000000-0000-4000-8000-00000000000b';
+    await seedJournal(page, {
+      phase: 'completed',
+      dataFinalized: true,
+      finalOutcome: 'completed',
+      restoreCompleted: false,
+      rollbackCompleted: false,
+      restoreNotApplied: false,
+      finalizedAt: '2026-12-19T03:00:00.000Z',
+      stageDatabaseNames: [stagedName]
+    }, 'style_packs');
+    const raw = await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+    const panel = await openPanel(page, 'style_packs');
+    assert.match(await panel.innerText(), /发现格式异常的完成终态恢复记录/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw,
+      'malformed finalized journal must not be deleted or granted cleanup permission');
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+  });
+});
+
+test('BD-178 UI: legacy completed journal with remaining stages is retained as cleanup-only', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'style_packs');
+    const stagedName = '__phase0_restore__styles__00000000-0000-4000-8000-00000000000c';
+    await seedJournal(page, {
+      phase: 'completed',
+      stageDatabaseNames: [stagedName]
+    }, 'style_packs');
+    const raw = await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+    const panel = await openPanel(page, 'style_packs');
+    assert.match(await panel.innerText(), /恢复的数据部分已完成，仅剩临时隔离库清理/);
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw,
+      'legacy completed journal with staged databases must not be deleted before cleanup');
+  });
+});
+
+test('BD-178 UI: finalized journal with no staged databases is finalized on reload without replaying data', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'style_packs');
+    await seedJournal(page, {
+      phase: 'completed',
+      dataFinalized: true,
+      finalOutcome: 'completed',
+      restoreCompleted: true,
+      rollbackCompleted: false,
+      restoreNotApplied: false,
+      finalizedAt: '2026-12-19T03:00:00.000Z',
+      stageDatabaseNames: []
+    }, 'style_packs');
+    await page.evaluate(() => {
+      window.__restoreCalls = 0;
+      window.confirm = () => true;
+    });
+    const panel = await openPanel(page, 'style_packs');
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), null,
+      'empty finalized journal must be safely removed after reload');
+    assert.doesNotMatch(await panel.innerText(), /仅剩临时隔离库清理/);
+    assert.equal(await page.evaluate(() => window.__restoreCalls || 0), 0,
+      'final journal removal must not invoke any restore entry');
+  });
 });

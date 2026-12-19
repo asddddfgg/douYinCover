@@ -771,9 +771,44 @@
         !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
       fail('底衬恢复操作记录格式无效；为保护数据，已停止新的恢复操作。');
     }
+    if (journal.dataFinalized === true) {
+      // BD-RISK-178: retain finalized terminal journal so refresh can resume
+      // cleanup; validate strictly and fail closed on any tamper/corruption.
+      if (journal.category !== 'backdrops' ||
+          !['completed', 'rolled-back', 'restore-not-applied'].includes(journal.finalOutcome) ||
+          journal.phase !== terminalPhaseOf(journal.finalOutcome) ||
+          typeof journal.finalizedAt !== 'string' || !Number.isFinite(Date.parse(journal.finalizedAt)) ||
+          journal.restoreCompleted !== (journal.finalOutcome === 'completed') ||
+          journal.rollbackCompleted !== (journal.finalOutcome === 'rolled-back') ||
+          journal.restoreNotApplied !== (journal.finalOutcome === 'restore-not-applied')) {
+        fail('完成终态恢复记录格式无效；为保护数据，已停止新的恢复操作。');
+      }
+      validateAssetRepair(journal.assetRepair);
+      return journal;
+    }
     if (journal.phase === 'completed' || journal.phase === 'rolled-back') {
-      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
-      return null;
+      if (journal.stageDatabaseNames.length === 0) {
+        try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+        return null;
+      }
+      if (!journal.stageDatabaseNames.every(name => BackdropPhase0Quarantine.isManagedName(name))) {
+        fail('旧版完成终态恢复记录包含非法暂存库名称；为保护数据，已停止恢复。');
+      }
+      const finalOutcome = journal.phase === 'completed'
+        ? 'completed'
+        : (journal.restoreNotApplied === true ? 'restore-not-applied' : 'rolled-back');
+      return {
+        ...journal,
+        dataFinalized: true,
+        finalOutcome,
+        restoreCompleted: finalOutcome === 'completed',
+        rollbackCompleted: finalOutcome === 'rolled-back',
+        restoreNotApplied: finalOutcome === 'restore-not-applied',
+        finalizedAt: typeof journal.finishedAt === 'string' && Number.isFinite(Date.parse(journal.finishedAt))
+          ? journal.finishedAt
+          : (typeof journal.startedAt === 'string' && Number.isFinite(Date.parse(journal.startedAt))
+            ? journal.startedAt : new Date().toISOString())
+      };
     }
     validateAssetRepair(journal.assetRepair);
     return journal;
@@ -781,6 +816,57 @@
 
   function writePendingJournal(storage, journal) {
     storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+  }
+
+  function terminalPhaseOf(outcome) {
+    if (outcome === 'rolled-back' || outcome === 'restore-not-applied') return 'rolled-back';
+    return 'completed';
+  }
+
+  // BD-RISK-178 stage 1: the literal terminal phase is the durable completion
+  // marker; stageDatabaseNames lists stages still to clean. The journal is only
+  // deleted after all stages are gone, so a refresh mid-cleanup can resume.
+  function finalizedJournal(journal, outcome) {
+    return {
+      ...journal,
+      phase: terminalPhaseOf(outcome),
+      dataFinalized: true,
+      finalOutcome: outcome,
+      restoreCompleted: outcome === 'completed',
+      rollbackCompleted: outcome === 'rolled-back',
+      restoreNotApplied: outcome === 'restore-not-applied',
+      stageDatabaseNames: Array.isArray(journal.stageDatabaseNames) ? journal.stageDatabaseNames.slice() : [],
+      finalizedAt: new Date().toISOString()
+    };
+  }
+
+  function writeFinalizedJournal(storage, finalized) {
+    storage.setItem(JOURNAL_KEY, JSON.stringify(finalized));
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) fail('完成终态恢复记录写入后未能读回，已停止暂存库清理。');
+    let readBack;
+    try { readBack = JSON.parse(raw); }
+    catch (_) { fail('完成终态恢复记录读回后无法解析，已停止暂存库清理。'); }
+    if (stable(readBack) !== stable(finalized)) {
+      fail('完成终态恢复记录读回与预期不一致，已停止暂存库清理。');
+    }
+  }
+
+  async function stageNameExists(name) {
+    const names = new Set((await indexedDB.databases()).map(item => item.name));
+    return names.has(name);
+  }
+
+  async function presentStageNames(names) {
+    let available;
+    try { available = await BackdropPhase0Quarantine.list(); }
+    catch (error) { return { names: Array.isArray(names) ? names.slice() : [], enumFailed: true }; }
+    const present = [];
+    for (const name of (Array.isArray(names) ? names : [])) {
+      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
+      if (available.includes(name) || await stageNameExists(name)) present.push(name);
+    }
+    return { names: present, enumFailed: false };
   }
 
   function clearPendingJournal(storage, journal, finalPhase) {
@@ -792,6 +878,26 @@
       try { storage.setItem(JOURNAL_KEY, JSON.stringify(completed)); } catch (_) {}
       return error.message;
     }
+  }
+
+  async function finalizeTerminal(storage, journal, outcome) {
+    const finalized = finalizedJournal(journal, outcome);
+    writeFinalizedJournal(storage, finalized);
+    return resumeFinalizedCleanup(storage, finalized);
+  }
+
+  async function resumeFinalizedCleanup(storage, finalized) {
+    const cleanupWarnings = await cleanupStageNames(finalized.stageDatabaseNames);
+    const present = await presentStageNames(finalized.stageDatabaseNames);
+    const afterCleanup = { ...finalized, stageDatabaseNames: present.names };
+    writeFinalizedJournal(storage, afterCleanup);
+    if (present.names.length || present.enumFailed) {
+      return { cleanupWarnings, journalWarning: null, pendingCleanup: true,
+        pendingFinalize: false, outcome: finalized.finalOutcome };
+    }
+    const journalWarning = clearPendingJournal(storage, afterCleanup, terminalPhaseOf(finalized.finalOutcome));
+    return { cleanupWarnings, journalWarning, pendingCleanup: false,
+      pendingFinalize: journalWarning !== null, outcome: finalized.finalOutcome };
   }
 
   async function cleanupStageNames(names) {
@@ -854,6 +960,20 @@
     }
 
     if (isJournalRecovery) {
+      // BD-RISK-178 refresh resume: data phase already finalized and durable;
+      // only staged cleanup remains. Do not replay the protection snapshot.
+      if (pendingJournal.dataFinalized === true) {
+        const resumed = await resumeFinalizedCleanup(storage, pendingJournal);
+        return Object.freeze({
+          restored: true, recovery: true, resumedCleanup: true, category: 'backdrops',
+          backupId: pendingJournal.targetBackupId || headerMeta.backupId,
+          description: pendingJournal.protectionDescription,
+          protection: { fileName: pendingJournal.protectionFileName },
+          cleanupWarnings: resumed.cleanupWarnings, journalWarning: resumed.journalWarning,
+          pendingCleanup: resumed.pendingCleanup, pendingFinalize: resumed.pendingFinalize,
+          uiWarning: null
+        });
+      }
       let recoveryStage = null;
       let recoveryJournal = null;
       let recoveryApplyStarted = false;
@@ -876,8 +996,9 @@
         await compensateCreatedAssets(recoveryJournal.assetRepair);
         const applied = await applyStage(recoveryStage, storage, { repairAssets: false });
         const uiWarning = await refreshAfterRestore();
-        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
-        const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
+        // BD-RISK-178: finalize durably before cleanup; delete journal only when
+        // all staged databases are confirmed gone.
+        const terminal = await finalizeTerminal(storage, recoveryJournal, 'completed');
         return Object.freeze({
           restored: true,
           recovery: true,
@@ -886,9 +1007,12 @@
           description: headerMeta.description,
           protection: { fileName: pendingJournal.protectionFileName },
           ...applied,
-          cleanupWarnings,
+          cleanupWarnings: terminal.cleanupWarnings,
           uiWarning,
-          journalWarning
+          journalWarning: terminal.journalWarning,
+          pendingCleanup: terminal.pendingCleanup,
+          pendingFinalize: terminal.pendingFinalize,
+          operationId: recoveryJournal.operationId
         });
       } catch (error) {
         if (recoveryStage && !recoveryApplyStarted) await cleanupStage(recoveryStage);
@@ -969,11 +1093,8 @@
         repairPlan: assetRepairPlan
       });
       const uiWarning = await refreshAfterRestore();
-      const journalWarning = clearPendingJournal(storage, journal, 'completed');
-      const cleanupWarnings = [
-        ...(await cleanupStage(targetStage)),
-        ...(await cleanupStage(protectionStage))
-      ];
+      // BD-RISK-178: journal.stageDatabaseNames lists target+protection staged DBs.
+      const terminal = await finalizeTerminal(storage, journal, 'completed');
       return Object.freeze({
         restored: true,
         category: 'backdrops',
@@ -981,9 +1102,12 @@
         description: headerMeta.description,
         protection,
         ...applied,
-        cleanupWarnings,
+        cleanupWarnings: terminal.cleanupWarnings,
         uiWarning,
-        journalWarning
+        journalWarning: terminal.journalWarning,
+        pendingCleanup: terminal.pendingCleanup,
+        pendingFinalize: terminal.pendingFinalize,
+        operationId: journal.operationId
       });
     } catch (error) {
       let rollbackSucceeded = false;
@@ -994,8 +1118,6 @@
           await applyStage(protectionStage, storage, { repairAssets: false });
           rollbackSucceeded = true;
           await refreshAfterRestore();
-          const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
-          if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
         } catch (failure) {
           rollbackError = failure;
           try {
@@ -1009,18 +1131,32 @@
         }
       }
       if (rollbackSucceeded) {
-        const cleanupWarnings = [
-          ...(await cleanupStage(targetStage)),
-          ...(await cleanupStage(protectionStage))
-        ];
+        // BD-RISK-178: successful rollback is a durable finalized data phase.
+        const rollbackJournal = journal && Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+          ? journal
+          : { ...(journal || {}), stageDatabaseNames: [
+              ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+              ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+            ] };
+        const terminal = await finalizeTerminal(storage, rollbackJournal, 'rolled-back');
+        if (terminal.journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + terminal.journalWarning;
         throw new Error('底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留。' +
-          (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+          (terminal.cleanupWarnings.length ? '另有隔离暂存库未清理：' + terminal.cleanupWarnings.join('；') : '') +
           '原因：' + error.message);
       }
       if (!liveChanged) {
-        if (journal) clearPendingJournal(storage, journal, 'rolled-back');
-        await cleanupStage(targetStage);
-        await cleanupStage(protectionStage);
+        if (journal) {
+          const noChangeJournal = Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+            ? journal
+            : { ...journal, stageDatabaseNames: [
+                ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+                ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+              ] };
+          await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
+        } else {
+          await cleanupStage(targetStage);
+          await cleanupStage(protectionStage);
+        }
       }
       if (rollbackError) {
         const stageNames = [
