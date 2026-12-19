@@ -38,7 +38,7 @@
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
             item.backupArchived === true || item.deletedAt) return null;
         return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
-            version: Math.max(1, Number(item.version) || 1), createdAt: Number(item.createdAt) || 0 };
+            revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0 };
     }
     async function ensureWorkshopReady() {
         const workshop = w.CustomBackdropWorkshop;
@@ -75,8 +75,8 @@
         cssVersions.forEach(item => {
             const key = item.name.trim().toLocaleLowerCase();
             const previous = latestCssByName.get(key);
-            if (!previous || item.version > previous.version ||
-                (item.version === previous.version && (item.createdAt > previous.createdAt ||
+            if (!previous || item.revision > previous.revision ||
+                (item.revision === previous.revision && (item.createdAt > previous.createdAt ||
                 (item.createdAt === previous.createdAt && item.sourceId > previous.sourceId)))) {
                 latestCssByName.set(key, item);
             }

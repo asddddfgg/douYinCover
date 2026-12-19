@@ -181,9 +181,9 @@
                 after: item.after ? normalizeDeclarations(item.after, true) : '',
                 createdAt: Number(item.createdAt) || Date.now(),
                 updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
-                version: Math.max(1, Number(item.version) || 1)
+                version: VERSION,
+                revision: Math.max(1, Number(item.revision) || 1)
             };
-            normalized.version = Math.max(1, Number(item.version) || 1);
             if (item.backupArchived === true) normalized.backupArchived = true;
             if (item.deletedAt) normalized.deletedAt = Number(item.deletedAt) || Date.now();
             return normalized;
@@ -219,7 +219,8 @@
         const existing = records.find(x => x.id === item.id);
         if (existing) throw new Error('ID 冲突，未覆盖已有底衬');
         const sameName = records.filter(x => x.name.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase());
-        item.version = sameName.reduce((max, record) => Math.max(max, Number(record.version) || 1), 0) + 1;
+        item.version = VERSION;
+        item.revision = sameName.reduce((max, record) => Math.max(max, Number(record.revision) || 1), 0) + 1;
         // 每次导入都创建新 ID 和新版本；旧记录不更新，历史作品继续引用原版本。
         await CustomBackdropStyleDB.put(item);
         records.push(item);
@@ -284,8 +285,8 @@
             if (item.backupArchived || item.deletedAt) return;
             const key = item.name.trim().toLocaleLowerCase();
             const previous = latestByName.get(key);
-            if (!previous || (Number(item.version) || 1) > (Number(previous.version) || 1) ||
-                ((Number(item.version) || 1) === (Number(previous.version) || 1) &&
+            if (!previous || (Number(item.revision) || 1) > (Number(previous.revision) || 1) ||
+                ((Number(item.revision) || 1) === (Number(previous.revision) || 1) &&
                  (Number(item.createdAt) || 0) > (Number(previous.createdAt) || 0))) latestByName.set(key, item);
         });
         Array.from(latestByName.values()).forEach(item => {

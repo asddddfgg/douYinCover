@@ -14,7 +14,8 @@ const images = [
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
-  { id: 'bcs-87654321', name: 'CSS 底衬', css: 'background:blue', version: 2, createdAt: 20 },
+  { id: 'bcs-87654321', name: 'CSS 底衬', css: 'background:blue', version: 1, revision: 2, createdAt: 20 },
+  { id: 'bcs-deleted02', name: 'CSS 底衬', css: 'background:purple', version: 1, revision: 3, createdAt: 30, deletedAt: 999 },
   { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true },
   { id: 'bcs-deleted01', name: '已删除 CSS', css: 'background:green', deletedAt: 123 }
 ];
@@ -33,7 +34,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(dbSource, /deleteBackdrop\s*\(/, 'custom image backdrops must not expose physical deletion');
   assert.doesNotMatch(dbSource, /delete:\s*deleteItem/, 'CSS backdrop DB must not expose an undefined or destructive delete API');
   assert.doesNotMatch(dbSource, /async function update\(item\)/, 'CSS backdrop records must remain immutable');
-  assert.match(workshopSourceForVersionTest(), /item\.version = sameName\.reduce/, 'CSS imports must append a new immutable version');
+  assert.match(workshopSourceForVersionTest(), /item\.revision = sameName\.reduce/, 'CSS imports must append a new immutable version');
   const api = window.BackdropLibrary;
   const all = await api.getAllBackdropsMaster();
   assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
@@ -46,7 +47,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(await api.getBackdropById('image:404'), null);
   assert.equal(await api.getBackdropById('image:10'), null, 'soft-deleted image cannot be newly selected');
   assert.equal(await api.getBackdropById('css:bcs-deleted01'), null, 'soft-deleted CSS cannot be newly selected');
-  assert.equal(await api.getBackdropById('css:bcs-87654321').then(x => x.version), 2);
+  assert.equal(await api.getBackdropById('css:bcs-87654321').then(x => x.revision), 2);
   assert.equal(await api.getBackdropById('image:07'), null);
   assert.equal(await api.getBackdropById('7'), null);
   assert.equal(await api.getBackdropById('css:bcs-11111111'), null);
