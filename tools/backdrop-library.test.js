@@ -60,5 +60,27 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   window.__backdropWorkshopReady = Promise.resolve(true);
   window.CustomBackdropWorkshop.load = async () => { throw new Error('IndexedDB read failed'); };
   await assert.rejects(api.getAllBackdropsMaster(), /IndexedDB read failed/);
-  console.log('PASS backdrop-library: 24 checks / scenarios');
+
+  const aiSource = fs.readFileSync(__dirname + '/../js/ai-spec-generator.js', 'utf8');
+  const aiWindow = {
+    BG_PRESETS: [],
+    BackdropLibrary: {
+      async getAllBackdropsMaster() {
+        return [
+          { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
+          { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
+        ];
+      }
+    }
+  };
+  vm.runInNewContext(aiSource, { window: aiWindow, console });
+  const aiDoc = await aiWindow.generateAiSpecDoc();
+  assert.deepEqual(JSON.parse(JSON.stringify(aiDoc.backdrops)), [
+    { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
+    { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
+  ]);
+  aiWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue unavailable'); };
+  await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
+  assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
+  console.log('PASS backdrop-library + AI catalogue: 28 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });
