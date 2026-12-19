@@ -345,6 +345,8 @@ async function renderBundle(bundle, scale) {
       await Promise.all(images.map(img => img.decode().catch(() => {
         throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
       })));
+      // Verify the complete visual layer contract before taking the PNG screenshots.
+      const textMarks = [];
       // assetId-backed sticker layers must reach the actual editor DOM as decoded images.
       for (const p of data.pages) {
         for (const layer of (p.layers || [])) {
@@ -427,7 +429,6 @@ async function renderBundle(bundle, scale) {
         throw new Error('品牌数据在渲染期间被覆盖，已停止导出');
       }
       const output = [];
-      const textMarks = [];
       for (const p of data.pages) {
         const wrapper = document.querySelector('.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"]');
         const canvas = wrapper && wrapper.querySelector('.cover-canvas');
