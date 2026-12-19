@@ -264,7 +264,10 @@ const ProjectManager = (function () {
         closeProjectPanel();
         updateProjectTitleUI();
         showProjectToast(`已打开「${proj.name}」`);
-        setTimeout(() => { suspendAutosave = false; }, 500);
+        setTimeout(() => {
+            suspendAutosave = false;
+            if (migratedLegacyTextMarks) scheduleAutosave();
+        }, 500);
     }
 
     async function duplicateProject(id) {
