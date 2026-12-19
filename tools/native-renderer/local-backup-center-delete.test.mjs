@@ -30,13 +30,30 @@ function makeDirectory(initial = {}) {
     files,
     removed,
     setRemoveFailure(name, error) { failRemove = { name, error }; },
-    async getFileHandle(name) {
-      if (!files.has(name)) {
+    async getFileHandle(name, options = {}) {
+      if (!files.has(name) && !options.create) {
         const error = new Error('Not found');
         error.name = 'NotFoundError';
         throw error;
       }
-      return { async getFile() { return { async text() { return files.get(name); } }; } };
+      return {
+        async getFile() {
+          if (!files.has(name)) {
+            const error = new Error('Not found');
+            error.name = 'NotFoundError';
+            throw error;
+          }
+          return { async text() { return files.get(name); } };
+        },
+        async createWritable() {
+          let pending = '';
+          return {
+            async write(value) { pending = String(value); },
+            async close() { files.set(name, pending); },
+            async abort() {}
+          };
+        }
+      };
     },
     async removeEntry(name) {
       if (failRemove && failRemove.name === name) throw failRemove.error;
@@ -90,15 +107,16 @@ test('does not remove the archive when sidecar removal fails', async () => {
   assert.equal(directory.files.has(meta.metaFileName), true);
 });
 
-test('leaves an undeleted archive recoverable when archive removal fails after sidecar removal', async () => {
+test('restores the verified sidecar when archive removal fails after sidecar removal', async () => {
   const directory = makeDirectory({
     [fileName]: 'archive-bytes',
     [meta.metaFileName]: JSON.stringify(sidecar)
   });
   directory.setRemoveFailure(fileName, new Error('disk failure'));
   await assert.rejects(deleteBackupFiles(directory, meta), /disk failure/);
-  assert.equal(directory.files.has(meta.metaFileName), false);
+  assert.equal(directory.files.get(meta.metaFileName), JSON.stringify(sidecar, null, 2));
   assert.equal(directory.files.get(fileName), 'archive-bytes');
+  assert.deepEqual(directory.removed, [meta.metaFileName]);
 });
 
 test('rejects path traversal, category mismatch, and a mismatched sidecar name before touching files', async () => {
