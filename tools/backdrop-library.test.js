@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
 const images = [
-  { id: 7, name: '测试图片', dataUrl: 'data:image/png;base64,AA==', isMask: false },
-  { id: 8, name: '测试蒙版', dataUrl: 'data:image/svg+xml;base64,AA==', isMask: true },
+  { id: 7, name: '测试图片', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmUlEQVR4nO3QQRHAIADAMEANOtCMvyEjjzUKep3fPnf82NIBWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDxuDAp3XUQCuAAAAAElFTkSuQmCC', isMask: false },
+  { id: 8, name: '测试蒙版', dataUrl: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij48cGF0aCBkPSJNMzIgMyBMNjEgNTggSDMgWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=', isMask: true },
   { id: 9, name: '坏记录', dataUrl: 'not-a-data-url', isMask: false }
 ];
 const styles = [
