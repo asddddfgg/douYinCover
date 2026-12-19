@@ -57,7 +57,7 @@ function createHarness(options = {}) {
   rotate.value = '2';
   const page1 = { id: 'page-1', layers: [] };
   const page2 = { id: 'page-2', layers: [] };
-  const layer = { id: 'text-1', type: 'text', content: '原图层', backdrop: { color: '#123456', opacity: 0.4, padding: 9, rotate: 1 } };
+  const layer = { id: 'text-1', type: 'text', content: '原图层', backdrop: options.initialBackdrop || { color: '#123456', opacity: 0.4, padding: 9, rotate: 1 } };
   page1.layers.push(layer);
   const other = { id: 'text-2', type: 'text', content: '另一页图层' };
   page2.layers.push(other);
@@ -164,6 +164,20 @@ async function flush() {
   await pendingRemoved;
   assert.equal(removed.layer.backdrop.customId, undefined);
   assert.equal(removed.state.saveCount, 0);
+
+  // A soft-deleted or otherwise unavailable historical custom reference is reported, never rewritten.
+  const missingHistory = createHarness({ initialBackdrop: { type: 'custom', customId: 404, color: '#ABCDEF' } });
+  await flush();
+  assert.match(missingHistory.status.textContent, /历史引用保持原样/);
+  assert.equal(missingHistory.layer.backdrop.customId, 404);
+  assert.equal(missingHistory.state.saveCount, 0);
+
+  // Legacy built-in references remain untouched until the user explicitly selects a custom item.
+  const legacy = createHarness({ initialBackdrop: { type: 'sticky', color: '#D2B48C' } });
+  await flush();
+  assert.match(legacy.status.textContent, /不会自动转换/);
+  assert.equal(legacy.layer.backdrop.type, 'sticky');
+  assert.equal(legacy.state.saveCount, 0);
 
   // Catalogue failures are visible and never mutate the original layer.
   const failed = createHarness({ catalogError: true });

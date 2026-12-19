@@ -454,7 +454,12 @@
       });
       if (!items.length) options.push('<option value="" disabled>目录中暂无自定义底衬</option>');
       select.innerHTML = options.join('');
-      if (status && !items.length) status.textContent = '目录中暂无自定义底衬。可先在底衬面板上传图片/蒙版或创建 CSS 底衬。';
+      var selectedAvailable = !!selected && items.some(function (item) { return item && item.id === selected; });
+      if (status && selected && !selectedAvailable) {
+        status.textContent = '当前图层引用的素材不在可用目录中；历史引用保持原样，不会自动替换。';
+      } else if (status && !items.length) {
+        status.textContent = '目录中暂无自定义底衬。可先在底衬面板上传图片/蒙版或创建 CSS 底衬。';
+      }
     }).catch(function (error) {
       if (generation !== backdropRenderGeneration || !body.isConnected ||
           !panel || panel.querySelector('#li-body') !== body) return;
