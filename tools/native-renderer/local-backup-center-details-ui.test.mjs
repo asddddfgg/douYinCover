@@ -63,7 +63,7 @@ async function openFixture(page, items, options = {}) {
         continue;
       }
       files.push([meta.fileName + '.meta.json', new File([JSON.stringify(meta)], meta.fileName + '.meta.json', { type: 'application/json' })]);
-      const archiveBytes = new Uint8Array(Math.min(meta.byteLength, 64));
+      const archiveBytes = new Uint8Array(meta.byteLength);
       files.push([meta.fileName, new File([archiveBytes], meta.fileName, { type: 'application/octet-stream' })]);
     }
     class FakeFileHandle {
@@ -116,6 +116,24 @@ async function openFixture(page, items, options = {}) {
     const originalWarn = console.warn;
     console.warn = (...args) => { window.__warnings.push(args); };
     window.__restoreCalls = 0;
+    const metaByFileName = new Map(items.map(item => [item.fileName, { version: 1, ...item }]));
+    window.BackdropPhase0ArchiveRestore = {
+      async verify(file) {
+        const meta = metaByFileName.get(file.name);
+        if (!meta) throw new Error('UI-03 unexpected history verification: ' + file.name);
+        return {
+          valid: true,
+          headerIntegrity: 'sha256',
+          header: { categoryBackup: {
+            version: 1, category: meta.category, backupId: meta.backupId,
+            createdAt: meta.createdAt, description: meta.description,
+            isProtection: Boolean(meta.isProtection)
+          } },
+          recordCount: meta.recordCount || 0,
+          chunkCount: meta.chunkCount || 0
+        };
+      }
+    };
     if (options.pendingJournal) {
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify(options.pendingJournal));
     }
@@ -241,7 +259,8 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.equal(normalText.includes('文件：' + normal.fileName), true, '实际归档文件名必须保留');
     assert.match(normalText, /来源：未记录/);
     assert.match(normalText, /类型：普通备份/);
-    assert.match(normalText, /校验状态：已通过验证，恢复时仍会再次完整校验/);
+    assert.match(normalText, /备份时校验：已通过/);
+    assert.match(normalText, /当前文件：本次扫描完整性验证通过/);
     assert.match(normalText, /记录数量：12条/);
     assert.match(normalText, /文件大小：2\.00 MB/);
     assert.match(normalText, /校验时间：/);
