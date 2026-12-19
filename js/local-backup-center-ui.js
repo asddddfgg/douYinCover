@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null, historyUnavailable: true, historyUnavailableReason: '尚未完成历史记录核验' };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -255,6 +255,13 @@
     } finally { db.close(); }
   }
 
+  function isDirectoryAccessFailure(error) {
+    const name = error && error.name;
+    if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'InvalidStateError'].includes(name)) return true;
+    const message = error && error.message ? error.message : String(error || '');
+    return /permission|access denied|not allowed|not readable|权限|授权|拒绝访问/i.test(message);
+  }
+
   async function requestDirectoryPermission(handle) {
     if (!handle || handle.kind !== 'directory' || typeof handle.requestPermission !== 'function') {
       throw new Error('备份文件夹授权不可用，请重新选择本机文件夹。');
@@ -263,6 +270,23 @@
     const permission = await permissionRequest;
     if (permission !== 'granted') throw new Error('没有获得备份文件夹读写权限。');
     return handle;
+  }
+
+  function markHistoryUnavailable(error) {
+    state.historyUnavailable = true;
+    state.historyUnavailableReason = error && error.message ? error.message : String(error || '历史记录核验失败');
+    setButtons();
+    renderHistory();
+  }
+
+  function markHistoryAvailable() {
+    state.historyUnavailable = false;
+    state.historyUnavailableReason = '';
+    setButtons();
+  }
+
+  function historyUnavailableNotice() {
+    return '历史记录暂不可用。现有记录仅供查看，备份、验证、恢复和删除已暂停。请重新授权并成功刷新历史记录后再操作。';
   }
 
   async function chooseFolder() {
@@ -302,11 +326,12 @@
     // UI-05A F4: the folder is already selected, saved and active. The first history scan is a
     // separate stage: its failure must not be reported as a folder-selection failure, must not clear
     // the saved handle, and must not ask the user to pick the folder again.
+    state.historyUnavailable = true;
+    setButtons();
     try {
       await refreshHistoryWithPermission(handle);
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent += '\n读取历史记录失败：' + reason + '。请点击“刷新历史记录”重试。';
+      status.textContent = historyUnavailableNotice();
     }
   }
 
@@ -743,6 +768,7 @@
 
   async function backupEffects() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -758,7 +784,8 @@
       note.value = '';
       await finishBackup(directory, backupSuccessMessage('特效', created.meta));
     } catch (error) {
-      status.textContent = backupFailureMessage('特效', error);
+      if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
+      status.textContent = state.historyUnavailable ? historyUnavailableNotice() : backupFailureMessage('特效', error);
     } finally {
       state.busy = false;
       setButtons();
@@ -767,6 +794,7 @@
 
   async function backupBackdrops() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -782,7 +810,8 @@
       note.value = '';
       await finishBackup(directory, backupSuccessMessage('底衬', created.meta));
     } catch (error) {
-      status.textContent = backupFailureMessage('底衬', error);
+      if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
+      status.textContent = state.historyUnavailable ? historyUnavailableNotice() : backupFailureMessage('底衬', error);
     } finally {
       state.busy = false;
       setButtons();
@@ -791,6 +820,7 @@
 
   async function backupStylePacks() {
     if (state.busy) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
     if (!state.directory) {
       status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
@@ -806,7 +836,8 @@
       note.value = '';
       await finishBackup(directory, backupSuccessMessage('样式包', created.meta));
     } catch (error) {
-      status.textContent = backupFailureMessage('样式包', error);
+      if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
+      status.textContent = state.historyUnavailable ? historyUnavailableNotice() : backupFailureMessage('样式包', error);
     } finally {
       state.busy = false;
       setButtons();
@@ -829,9 +860,10 @@
       ? '恢复中…'
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
-    verifyButton.disabled = !meta.exists || busy;
-    restoreButton.disabled = !meta.exists || !canRestore || busy;
-    deleteButton.disabled = Boolean(state.pendingJournal) || busy;
+    const unavailable = Boolean(state.historyUnavailable);
+    verifyButton.disabled = unavailable || !meta.exists || busy;
+    restoreButton.disabled = unavailable || !meta.exists || !canRestore || busy;
+    deleteButton.disabled = unavailable || Boolean(state.pendingJournal) || busy;
   }
 
   function updateHistoryRowButtons() {
@@ -852,7 +884,7 @@
     chooseFolderButton.disabled = state.busy;
     refreshButton.disabled = state.busy;
     note.disabled = state.busy;
-    backupButton.disabled = state.busy || !state.directory || Boolean(state.pendingJournal);
+    backupButton.disabled = state.busy || !state.directory || state.historyUnavailable || Boolean(state.pendingJournal);
     updateHistoryRowButtons();
   }
 
@@ -867,11 +899,22 @@
       const directory = await permissionRequest;
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
-      status.textContent = '读取历史记录失败：' + error.message;
+      markHistoryUnavailable(error);
+      status.textContent = historyUnavailableNotice();
     }
   }
 
   async function refreshHistoryWithPermission(directory, alreadyAuthorized = false) {
+    try {
+      await scanHistoryWithPermission(directory, alreadyAuthorized);
+      markHistoryAvailable();
+    } catch (error) {
+      markHistoryUnavailable(error);
+      throw error;
+    }
+  }
+
+  async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
     const sidecarNames = new Set();
@@ -910,10 +953,13 @@
             const archiveFile = await archiveHandle.getFile();
             exists = archiveFile.size > 0;
             size = archiveFile.size;
-          } catch (_) {}
+          } catch (error) {
+            if (!error || error.name !== 'NotFoundError') throw error;
+          }
           indexedArchives.add(meta.fileName);
           items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
-        } catch (_) {
+        } catch (error) {
+          if (isDirectoryAccessFailure(error)) throw error;
           unreadableSidecars++;
         }
       }
@@ -966,7 +1012,8 @@
         indexedArchives.add(name);
         recoveredOrphans++;
         items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
-      } catch (_) {
+      } catch (error) {
+        if (isDirectoryAccessFailure(error)) throw error;
         if (file && file.size === 0) incompleteArchives++;
         else invalidArchives++;
       }
@@ -1086,6 +1133,7 @@
 
   async function verifyHistoryItem(meta) {
     if (state.busy || !state.directory) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     state.activeOperation = { type: 'verify', fileName: meta.fileName };
@@ -1108,7 +1156,8 @@
         await writeJsonFile(directory, meta.metaFileName, next);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
-        status.textContent = userFacingOperationFailure('verify', journalCategoryLabel(meta.category), error);
+        if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
+        status.textContent = state.historyUnavailable ? historyUnavailableNotice() : userFacingOperationFailure('verify', journalCategoryLabel(meta.category), error);
         return;
       }
       // UI-05A F1: verification already succeeded and its result is saved. A later history refresh
@@ -1132,6 +1181,7 @@
 
   async function restoreHistoryItem(meta) {
     if (state.busy || !state.directory || !meta.exists) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     const isJournalRecovery = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
@@ -1299,6 +1349,7 @@
         ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel)
         : '');
     } catch (error) {
+      if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
       refreshPendingJournal();
       let historyRefreshError = null;
       if (directory) {
@@ -1320,6 +1371,7 @@
   }
   async function deleteHistoryItem(meta) {
     if (state.busy || !state.directory) return;
+    if (state.historyUnavailable) { status.textContent = historyUnavailableNotice(); return; }
     if (state.pendingJournal) {
       status.textContent = '存在未完成的恢复操作，暂时禁止删除历史备份。';
       return;
@@ -1351,6 +1403,7 @@
         }
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
+        if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
         let refreshError = null;
         try { await refreshHistoryWithPermission(state.directory, true); }
         catch (error) { refreshError = error; }
@@ -1377,6 +1430,21 @@
       setButtons();
     }
   }
+
+  async function recheckDirectoryPermission() {
+    if (!state.directory || state.busy || typeof state.directory.queryPermission !== 'function') return;
+    try {
+      const permission = await state.directory.queryPermission({ mode: 'readwrite' });
+      if (permission !== 'granted') markHistoryUnavailable(new Error('备份文件夹读写权限已失效。'));
+    } catch (error) {
+      markHistoryUnavailable(error);
+    }
+  }
+
+  window.addEventListener('focus', recheckDirectoryPermission);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') recheckDirectoryPermission();
+  });
 
   window.addEventListener('storage', event => {
     if (event.key === 'douyin_local_backup_center_pending_restore_v1') refreshPendingJournal();
