@@ -2810,7 +2810,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ffffff',
         subColor: '#ffeb3b',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'highlight', color: '#ffffff', opacity: 0.55, padding: 10, rotate: -1 }
+        backlineBackdrop: null
     },
     {
         id: 'knowledge-blue',
