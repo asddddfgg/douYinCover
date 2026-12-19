@@ -113,7 +113,7 @@ window.__qa = {
     localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
       version: 1,
       category: 'backdrops',
-      operationId: 'synthetic-interrupted-operation',
+      operationId: '55555555-5555-4555-8555-555555555555',
       phase,
       targetBackupId: 'synthetic-target-backup',
       targetFileName: 'target.dycbak',
@@ -121,6 +121,7 @@ window.__qa = {
       protectionFileName: protection.fileName,
       protectionDescription: protection.description,
       stageDatabaseNames: [],
+      stageOwnership: [],
       assetRepair: { version: 1, creates },
       startedAt: new Date().toISOString()
     }));

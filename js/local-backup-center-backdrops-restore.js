@@ -718,14 +718,7 @@
     };
   }
 
-  async function cleanupStage(stage) {
-    const failures = [];
-    for (const database of stage && stage.databases ? stage.databases : []) {
-      try { await BackdropPhase0Quarantine.deleteOne(database.name, database.name); }
-      catch (error) { failures.push(database.name + '：' + error.message); }
-    }
-    return failures;
-  }
+  // cleanupStage is ownership-gated; missing legacy proofs preserve the entire stage set.
 
   async function refreshBackdropUi() {
     try {
@@ -759,6 +752,126 @@
     return [assetWarning, uiWarning].filter(Boolean).join('；') || null;
   }
 
+  function assertManagedStageDatabaseNames(names) {
+    if (!Array.isArray(names) || !names.every(name => BackdropPhase0Quarantine.isManagedName(name))) {
+      fail('完成终态恢复记录包含非法暂存库名称；为保护数据，已停止清理并保留原记录。');
+    }
+    return names;
+  }
+  const STAGE_OPERATION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const STAGE_OWNER_TOKEN_RE = STAGE_OPERATION_ID_RE;
+  const STAGE_SCHEMA_HASH_RE = /^[0-9a-f]{64}$/;
+
+  function validateStageOwnership(names, ownership, operationId) {
+    assertManagedStageDatabaseNames(names);
+    if (typeof operationId !== 'string' || !STAGE_OPERATION_ID_RE.test(operationId) ||
+        !Array.isArray(ownership) || ownership.length !== names.length) {
+      fail('恢复操作记录缺少完整隔离库所有权凭证；为保护现场，已停止清理和恢复。');
+    }
+    const seen = new Set();
+    for (let index = 0; index < names.length; index++) {
+      const item = ownership[index];
+      if (!item || typeof item !== 'object' || Array.isArray(item) ||
+          Object.keys(item).sort().join(',') !== 'name,operationId,ownerToken,schemaSha256' ||
+          item.name !== names[index] || seen.has(item.name) ||
+          item.operationId !== operationId ||
+          typeof item.ownerToken !== 'string' || !STAGE_OWNER_TOKEN_RE.test(item.ownerToken) ||
+          typeof item.schemaSha256 !== 'string' || !STAGE_SCHEMA_HASH_RE.test(item.schemaSha256)) {
+        fail('恢复操作记录中的隔离库所有权凭证无效或与名称不匹配；已停止清理。');
+      }
+      seen.add(item.name);
+    }
+    return ownership;
+  }
+
+  function stageOwnershipOf(stage, operationId) {
+    if (!stage || !Array.isArray(stage.databases)) fail('隔离恢复结果缺少数据库清单；拒绝自动清理。');
+    const names = stage.databases.map(item => item && item.name);
+    const ownership = stage.databases.map(item => item && item.ownership);
+    validateStageOwnership(names, ownership, operationId || stage.operationId);
+    return ownership.map(item => ({ name: item.name, operationId: item.operationId,
+      ownerToken: item.ownerToken, schemaSha256: item.schemaSha256 }));
+  }
+
+  function mergeStageEntries(names, ownership, stage, operationId) {
+    validateStageOwnership(names, ownership, operationId);
+    const added = stageOwnershipOf(stage, operationId);
+    const mergedNames = names.slice(), mergedOwnership = ownership.map(item => ({ ...item }));
+    for (const item of added) {
+      if (mergedNames.includes(item.name)) fail('恢复操作包含重复隔离库名称；已停止清理。');
+      mergedNames.push(item.name);
+      mergedOwnership.push(item);
+    }
+    validateStageOwnership(mergedNames, mergedOwnership, operationId);
+    return { names: mergedNames, ownership: mergedOwnership };
+  }
+
+  async function cleanupStage(stage, operationId) {
+    const ownership = stageOwnershipOf(stage, operationId);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
+    return [];
+  }
+
+  async function cleanupStageEntries(names, ownership, operationId) {
+    validateStageOwnership(names, ownership, operationId);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
+    return [];
+  }
+  async function cleanupStagesAndRestoreError(stages, error, operationId) {
+    const names = [], ownership = [];
+    for (const stage of stages || []) {
+      if (!stage) continue;
+      const proofs = stageOwnershipOf(stage, operationId);
+      for (const proof of proofs) {
+        if (names.includes(proof.name)) fail('失败恢复清理清单包含重复隔离库；已停止删除。');
+        names.push(proof.name);
+        ownership.push(proof);
+      }
+    }
+    const failed = error && Array.isArray(error.restoreDatabases) ? error.restoreDatabases : [];
+    for (const item of failed) {
+      if (!item || typeof item.name !== 'string' ||
+          item.ownership === null || item.ownership === undefined) {
+        fail('失败恢复现场存在未登记或缺失凭证的隔离库；为保留完整证据，整批停止自动清理。');
+      }
+      const proof = item.ownership;
+      validateStageOwnership([item.name], [proof], operationId);
+      if (names.includes(item.name)) fail('失败恢复清理清单包含重复隔离库；已停止删除。');
+      names.push(item.name);
+      ownership.push(proof);
+    }
+    validateStageOwnership(names, ownership, operationId);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
+    return [];
+  }
+
+
+  async function presentStageEntries(names, ownership, operationId) {
+    validateStageOwnership(names, ownership, operationId);
+    let available;
+    try { available = await BackdropPhase0Quarantine.list(); }
+    catch (_) { return { names: names.slice(), ownership: ownership.map(item => ({ ...item })), enumFailed: true }; }
+    const remainingNames = [], remainingOwnership = [];
+    for (let index = 0; index < names.length; index++) {
+      const name = names[index], proof = ownership[index];
+      let record, exactExists;
+      try {
+        record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+        // The namespace listing can be incomplete. Probe the exact database
+        // independently before dropping its Journal evidence.
+        exactExists = await BackdropPhase0Quarantine.existsExact(name);
+      } catch (_) {
+        return { names: names.slice(), ownership: ownership.map(item => ({ ...item })), enumFailed: true };
+      }
+      if (available.includes(name) || exactExists || record !== null) {
+        remainingNames.push(name);
+        remainingOwnership.push({ ...proof });
+      }
+    }
+    return { names: remainingNames, ownership: remainingOwnership, enumFailed: false };
+  }
+
+
   function readPendingJournal(storage) {
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) return null;
@@ -768,12 +881,50 @@
     if (!journal || journal.version !== 1 || !['backdrops', 'style_packs'].includes(journal.category) ||
         typeof journal.protectionBackupId !== 'string' || typeof journal.protectionFileName !== 'string' ||
         !Array.isArray(journal.stageDatabaseNames) ||
+        typeof journal.operationId !== 'string' || !STAGE_OPERATION_ID_RE.test(journal.operationId) ||
         !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
       fail('底衬恢复操作记录格式无效；为保护数据，已停止新的恢复操作。');
     }
+    validateStageOwnership(journal.stageDatabaseNames, journal.stageOwnership, journal.operationId);
+    if (journal.dataFinalized === true) {
+      // BD-RISK-178: retain finalized terminal journal so refresh can resume
+      // cleanup; validate strictly and fail closed on any tamper/corruption.
+      if (journal.category !== 'backdrops' ||
+          !['completed', 'rolled-back', 'restore-not-applied'].includes(journal.finalOutcome) ||
+          journal.phase !== terminalPhaseOf(journal.finalOutcome) ||
+          typeof journal.finalizedAt !== 'string' || !Number.isFinite(Date.parse(journal.finalizedAt)) ||
+          journal.restoreCompleted !== (journal.finalOutcome === 'completed') ||
+          journal.rollbackCompleted !== (journal.finalOutcome === 'rolled-back') ||
+          journal.restoreNotApplied !== (journal.finalOutcome === 'restore-not-applied')) {
+        fail('完成终态恢复记录格式无效；为保护数据，已停止新的恢复操作。');
+      }
+      assertManagedStageDatabaseNames(journal.stageDatabaseNames);
+      validateAssetRepair(journal.assetRepair);
+      return journal;
+    }
     if (journal.phase === 'completed' || journal.phase === 'rolled-back') {
-      try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
-      return null;
+      if (journal.stageDatabaseNames.length === 0) {
+        try { storage.removeItem(JOURNAL_KEY); } catch (_) {}
+        return null;
+      }
+      if (!journal.stageDatabaseNames.every(name => BackdropPhase0Quarantine.isManagedName(name))) {
+        fail('旧版完成终态恢复记录包含非法暂存库名称；为保护数据，已停止恢复。');
+      }
+      const finalOutcome = journal.phase === 'completed'
+        ? 'completed'
+        : (journal.restoreNotApplied === true ? 'restore-not-applied' : 'rolled-back');
+      return {
+        ...journal,
+        dataFinalized: true,
+        finalOutcome,
+        restoreCompleted: finalOutcome === 'completed',
+        rollbackCompleted: finalOutcome === 'rolled-back',
+        restoreNotApplied: finalOutcome === 'restore-not-applied',
+        finalizedAt: typeof journal.finishedAt === 'string' && Number.isFinite(Date.parse(journal.finishedAt))
+          ? journal.finishedAt
+          : (typeof journal.startedAt === 'string' && Number.isFinite(Date.parse(journal.startedAt))
+            ? journal.startedAt : new Date().toISOString())
+      };
     }
     validateAssetRepair(journal.assetRepair);
     return journal;
@@ -781,6 +932,59 @@
 
   function writePendingJournal(storage, journal) {
     storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+  }
+
+  function terminalPhaseOf(outcome) {
+    if (outcome === 'rolled-back' || outcome === 'restore-not-applied') return 'rolled-back';
+    return 'completed';
+  }
+
+  // BD-RISK-178 stage 1: the literal terminal phase is the durable completion
+  // marker; stageDatabaseNames lists stages still to clean. The journal is only
+  // deleted after all stages are gone, so a refresh mid-cleanup can resume.
+  function finalizedJournal(journal, outcome) {
+    assertManagedStageDatabaseNames(journal.stageDatabaseNames);
+    return {
+      ...journal,
+      phase: terminalPhaseOf(outcome),
+      dataFinalized: true,
+      finalOutcome: outcome,
+      restoreCompleted: outcome === 'completed',
+      rollbackCompleted: outcome === 'rolled-back',
+      restoreNotApplied: outcome === 'restore-not-applied',
+      stageDatabaseNames: journal.stageDatabaseNames.slice(),
+      stageOwnership: journal.stageOwnership.map(item => ({ ...item })),
+      finalizedAt: new Date().toISOString()
+    };
+  }
+
+  function writeFinalizedJournal(storage, finalized) {
+    storage.setItem(JOURNAL_KEY, JSON.stringify(finalized));
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) fail('完成终态恢复记录写入后未能读回，已停止暂存库清理。');
+    let readBack;
+    try { readBack = JSON.parse(raw); }
+    catch (_) { fail('完成终态恢复记录读回后无法解析，已停止暂存库清理。'); }
+    if (stable(readBack) !== stable(finalized)) {
+      fail('完成终态恢复记录读回与预期不一致，已停止暂存库清理。');
+    }
+  }
+
+  async function stageNameExists(name) {
+    return BackdropPhase0Quarantine.existsExact(name);
+  }
+
+  async function presentStageNames(names) {
+    assertManagedStageDatabaseNames(names);
+    let available;
+    try { available = await BackdropPhase0Quarantine.list(); }
+    catch (error) { return { names: Array.isArray(names) ? names.slice() : [], enumFailed: true }; }
+    const present = [];
+    for (const name of (Array.isArray(names) ? names : [])) {
+      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
+      if (available.includes(name) || await stageNameExists(name)) present.push(name);
+    }
+    return { names: present, enumFailed: false };
   }
 
   function clearPendingJournal(storage, journal, finalPhase) {
@@ -794,14 +998,30 @@
     }
   }
 
-  async function cleanupStageNames(names) {
-    const failures = [];
-    for (const name of Array.isArray(names) ? names : []) {
-      if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
-      try { await BackdropPhase0Quarantine.deleteOne(name, name); }
-      catch (error) { failures.push(name + '：' + error.message); }
+  async function finalizeTerminal(storage, journal, outcome) {
+    const finalized = finalizedJournal(journal, outcome);
+    writeFinalizedJournal(storage, finalized);
+    return resumeFinalizedCleanup(storage, finalized);
+  }
+
+  async function resumeFinalizedCleanup(storage, finalized) {
+    const cleanupWarnings = await cleanupStageEntries(finalized.stageDatabaseNames, finalized.stageOwnership, finalized.operationId)
+      .then(() => []).catch(error => [error.message]);
+    const present = await presentStageEntries(finalized.stageDatabaseNames, finalized.stageOwnership, finalized.operationId);
+    const afterCleanup = { ...finalized, stageDatabaseNames: present.names, stageOwnership: present.ownership };
+    writeFinalizedJournal(storage, afterCleanup);
+    if (present.names.length || present.enumFailed) {
+      return { cleanupWarnings, journalWarning: null, pendingCleanup: true,
+        pendingFinalize: false, outcome: finalized.finalOutcome };
     }
-    return failures;
+    const journalWarning = clearPendingJournal(storage, afterCleanup, terminalPhaseOf(finalized.finalOutcome));
+    return { cleanupWarnings, journalWarning, pendingCleanup: false,
+      pendingFinalize: journalWarning !== null, outcome: finalized.finalOutcome };
+  }
+
+  async function cleanupStageNames(names, ownership, operationId) {
+    try { await cleanupStageEntries(names, ownership, operationId); return []; }
+    catch (error) { return [error.message]; }
   }
 
   const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
@@ -854,21 +1074,37 @@
     }
 
     if (isJournalRecovery) {
+      // BD-RISK-178 refresh resume: data phase already finalized and durable;
+      // only staged cleanup remains. Do not replay the protection snapshot.
+      if (pendingJournal.dataFinalized === true) {
+        const resumed = await resumeFinalizedCleanup(storage, pendingJournal);
+        return Object.freeze({
+          restored: true, recovery: true, resumedCleanup: true, category: 'backdrops',
+          backupId: pendingJournal.targetBackupId || headerMeta.backupId,
+          description: pendingJournal.protectionDescription,
+          protection: { fileName: pendingJournal.protectionFileName },
+          cleanupWarnings: resumed.cleanupWarnings, journalWarning: resumed.journalWarning,
+          pendingCleanup: resumed.pendingCleanup, pendingFinalize: resumed.pendingFinalize,
+          uiWarning: null
+        });
+      }
       let recoveryStage = null;
       let recoveryJournal = null;
       let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
+          operationId: pendingJournal.operationId,
           confirm: header => header.categoryBackup?.category === 'backdrops' &&
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
+        const mergedStages = mergeStageEntries(
+          pendingJournal.stageDatabaseNames, pendingJournal.stageOwnership, recoveryStage, pendingJournal.operationId
+        );
         recoveryJournal = {
           ...pendingJournal,
-          stageDatabaseNames: Array.from(new Set([
-            ...pendingJournal.stageDatabaseNames,
-            ...recoveryStage.databases.map(item => item.name)
-          ])),
+          stageDatabaseNames: mergedStages.names,
+          stageOwnership: mergedStages.ownership,
           recoveryAttemptedAt: new Date().toISOString()
         };
         writePendingJournal(storage, recoveryJournal);
@@ -876,8 +1112,9 @@
         await compensateCreatedAssets(recoveryJournal.assetRepair);
         const applied = await applyStage(recoveryStage, storage, { repairAssets: false });
         const uiWarning = await refreshAfterRestore();
-        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
-        const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
+        // BD-RISK-178: finalize durably before cleanup; delete journal only when
+        // all staged databases are confirmed gone.
+        const terminal = await finalizeTerminal(storage, recoveryJournal, 'completed');
         return Object.freeze({
           restored: true,
           recovery: true,
@@ -886,12 +1123,18 @@
           description: headerMeta.description,
           protection: { fileName: pendingJournal.protectionFileName },
           ...applied,
-          cleanupWarnings,
+          cleanupWarnings: terminal.cleanupWarnings,
           uiWarning,
-          journalWarning
+          journalWarning: terminal.journalWarning,
+          pendingCleanup: terminal.pendingCleanup,
+          pendingFinalize: terminal.pendingFinalize,
+          operationId: recoveryJournal.operationId
         });
       } catch (error) {
-        if (recoveryStage && !recoveryApplyStarted) await cleanupStage(recoveryStage);
+        if (!recoveryApplyStarted) {
+          try { await cleanupStagesAndRestoreError([recoveryStage], error, pendingJournal.operationId); }
+          catch (_) { /* preserve every uncertain stage as recovery evidence */ }
+        }
         if (recoveryJournal && recoveryApplyStarted) {
           try {
             writePendingJournal(storage, {
@@ -923,13 +1166,16 @@
     let targetStage = null;
     let liveChanged = false;
     let journal = null;
+    const operationId = crypto.randomUUID();
     try {
       protectionStage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
+        operationId,
         confirm: header => header.categoryBackup?.category === 'backdrops' &&
           header.categoryBackup?.backupId === protection.backupId &&
           header.categoryBackup?.description === protection.description
       });
       targetStage = await BackdropPhase0ArchiveRestore.restore(file, {
+        operationId,
         confirm: header => header.categoryBackup?.category === 'backdrops' &&
           header.categoryBackup?.backupId === headerMeta.backupId &&
           header.categoryBackup?.description === headerMeta.description
@@ -939,7 +1185,7 @@
       journal = {
         version: 1,
         category: 'backdrops',
-        operationId: crypto.randomUUID(),
+        operationId,
         phase: 'applying',
         targetBackupId: headerMeta.backupId,
         targetFileName: options.expectedFileName || '',
@@ -949,6 +1195,10 @@
         stageDatabaseNames: [
           ...targetStage.databases.map(item => item.name),
           ...protectionStage.databases.map(item => item.name)
+        ],
+        stageOwnership: [
+          ...stageOwnershipOf(targetStage, operationId),
+          ...stageOwnershipOf(protectionStage, operationId)
         ],
         assetRepair: {
           version: ASSET_REPAIR_VERSION,
@@ -969,11 +1219,8 @@
         repairPlan: assetRepairPlan
       });
       const uiWarning = await refreshAfterRestore();
-      const journalWarning = clearPendingJournal(storage, journal, 'completed');
-      const cleanupWarnings = [
-        ...(await cleanupStage(targetStage)),
-        ...(await cleanupStage(protectionStage))
-      ];
+      // BD-RISK-178: journal.stageDatabaseNames lists target+protection staged DBs.
+      const terminal = await finalizeTerminal(storage, journal, 'completed');
       return Object.freeze({
         restored: true,
         category: 'backdrops',
@@ -981,9 +1228,12 @@
         description: headerMeta.description,
         protection,
         ...applied,
-        cleanupWarnings,
+        cleanupWarnings: terminal.cleanupWarnings,
         uiWarning,
-        journalWarning
+        journalWarning: terminal.journalWarning,
+        pendingCleanup: terminal.pendingCleanup,
+        pendingFinalize: terminal.pendingFinalize,
+        operationId: journal.operationId
       });
     } catch (error) {
       let rollbackSucceeded = false;
@@ -994,8 +1244,6 @@
           await applyStage(protectionStage, storage, { repairAssets: false });
           rollbackSucceeded = true;
           await refreshAfterRestore();
-          const journalWarning = clearPendingJournal(storage, journal, 'rolled-back');
-          if (journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + journalWarning;
         } catch (failure) {
           rollbackError = failure;
           try {
@@ -1009,18 +1257,38 @@
         }
       }
       if (rollbackSucceeded) {
-        const cleanupWarnings = [
-          ...(await cleanupStage(targetStage)),
-          ...(await cleanupStage(protectionStage))
-        ];
+        // BD-RISK-178: successful rollback is a durable finalized data phase.
+        const rollbackJournal = journal && Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+          ? journal
+          : { ...(journal || {}), stageDatabaseNames: [
+              ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+              ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+            ], stageOwnership: [
+              ...(targetStage ? stageOwnershipOf(targetStage, operationId) : []),
+              ...(protectionStage ? stageOwnershipOf(protectionStage, operationId) : [])
+            ], operationId };
+        const terminal = await finalizeTerminal(storage, rollbackJournal, 'rolled-back');
+        if (terminal.journalWarning) error.message += '；恢复已回滚，但操作记录清理提示：' + terminal.journalWarning;
         throw new Error('底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留。' +
-          (cleanupWarnings.length ? '另有隔离暂存库未清理：' + cleanupWarnings.join('；') : '') +
+          (terminal.cleanupWarnings.length ? '另有隔离暂存库未清理：' + terminal.cleanupWarnings.join('；') : '') +
           '原因：' + error.message);
       }
       if (!liveChanged) {
-        if (journal) clearPendingJournal(storage, journal, 'rolled-back');
-        await cleanupStage(targetStage);
-        await cleanupStage(protectionStage);
+        if (journal) {
+          const noChangeJournal = Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
+            ? journal
+            : { ...journal, stageDatabaseNames: [
+                ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
+                ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
+              ], stageOwnership: [
+                ...(targetStage ? stageOwnershipOf(targetStage, operationId) : []),
+                ...(protectionStage ? stageOwnershipOf(protectionStage, operationId) : [])
+              ], operationId };
+          await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
+        } else {
+          try { await cleanupStagesAndRestoreError([targetStage, protectionStage], error, operationId); }
+          catch (_) { /* preserve every uncertain stage as recovery evidence */ }
+        }
       }
       if (rollbackError) {
         const stageNames = [

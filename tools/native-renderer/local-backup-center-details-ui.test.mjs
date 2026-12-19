@@ -457,12 +457,13 @@ test('UI-03: interrupted-recovery confirmation keeps dependency warning and hide
       pendingJournal: {
         version: 1,
         category: 'style_packs',
-        operationId: 'ui03-pending-operation',
+        operationId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         phase: 'applying',
         protectionBackupId: 'ui03-style-protection',
         protectionFileName: items[1].fileName,
         protectionDescription: items[1].description,
-        stageDatabaseNames: []
+        stageDatabaseNames: [],
+        stageOwnership: []
       }
     });
     const panel = await openPanel(page);

@@ -114,6 +114,21 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
       localStorage.setItem('douyin_autosave_project_id', 'LOCALSTORAGE_UNTOUCHED');
 
       let protection;
+      let ownershipJournalAtCleanup = null;
+      const originalDeleteDatabase = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name) && ownershipJournalAtCleanup === null) {
+          const raw = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+          const journal = raw ? JSON.parse(raw) : null;
+          ownershipJournalAtCleanup = journal ? {
+            phase: journal.phase,
+            operationId: journal.operationId,
+            names: journal.stageDatabaseNames,
+            ownership: journal.stageOwnership
+          } : null;
+        }
+        return originalDeleteDatabase.call(this, name);
+      };
       const restored = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
         storage: localStorage,
         expectedBackupId: target.backupId,
@@ -157,6 +172,7 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
         unrelatedProject: (await read('douyin_cover_projects_db', 'projects', 'project-sentinel')).title,
         unrelatedSetting: localStorage.getItem('douyin_autosave_project_id'),
         stageNames,
+        ownershipJournalAtCleanup,
         cleanupWarnings: restored.cleanupWarnings,
         pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
       };
@@ -195,6 +211,15 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
     assert.equal(result.unrelatedSetting, 'LOCALSTORAGE_UNTOUCHED');
     assert.deepEqual(result.stageNames, []);
     assert.deepEqual(result.cleanupWarnings, []);
+    assert.ok(result.ownershipJournalAtCleanup, 'ownership Journal must be durable before the first stage deletion');
+    assert.ok(['completed', 'rolled-back'].includes(result.ownershipJournalAtCleanup.phase));
+    assert.ok(result.ownershipJournalAtCleanup.names.length > 0);
+    assert.equal(result.ownershipJournalAtCleanup.names.length, result.ownershipJournalAtCleanup.ownership.length);
+    assert.ok(result.ownershipJournalAtCleanup.ownership.every((proof, index) =>
+      proof.name === result.ownershipJournalAtCleanup.names[index] &&
+      proof.operationId === result.ownershipJournalAtCleanup.operationId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proof.ownerToken) &&
+      /^[0-9a-f]{64}$/.test(proof.schemaSha256)));
     assert.equal(result.pendingJournal, null);
   });
 });
@@ -401,7 +426,7 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'backdrops',
-        operationId: 'synthetic-interrupted-operation',
+        operationId: '66666666-6666-4666-8666-666666666666',
         phase: 'applying',
         targetBackupId: 'synthetic-target-backup',
         targetFileName: 'target.dycbak',
@@ -409,6 +434,7 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
         protectionFileName: protection.fileName,
         protectionDescription: protection.description,
         stageDatabaseNames: [],
+        stageOwnership: [],
         startedAt: new Date().toISOString()
       }));
       let imageWriteBlocked = false;

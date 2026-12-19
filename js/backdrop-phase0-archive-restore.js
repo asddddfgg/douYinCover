@@ -297,6 +297,8 @@
   async function restore(file, options = {}) {
     const reader = streamReader(file), previousKeys = new Map(), processor = createChunkProcessor(previousKeys);
     const created = [], dbHandles = new Map(), existing = new Set();
+    const operationId = options.operationId === undefined ? crypto.randomUUID() : options.operationId;
+    if (typeof operationId !== 'string' || !operationId || operationId.length > 128) fail('隔离恢复操作ID无效。');
     let records = 0, confirmed = false;
     try {
       const result = await readArchive(reader, async chunk => {
@@ -320,9 +322,23 @@
         for (const source of header.databases) {
           const name = uniqueName(source.name, existing);
           const db = await createIsolatedDatabase(name, source);
-          created.push({ name, sourceName: source.name, source, complete: false });
+          const createdEntry = { name, sourceName: source.name, source, complete: false, ownership: null };
+          created.push(createdEntry);
           dbHandles.set(source.name, db);
           await assertSchema(db, source);
+          // Register only after the real IndexedDB schema has passed the same
+          // strict archive-schema assertion; never mutate the staged DB schema.
+          createdEntry.ownership = await BackdropPhase0Quarantine.registerOwnership(name, {
+            operationId,
+            sourceName: source.name,
+            schema: {
+              version: source.version,
+              stores: source.stores.map(store => ({
+                name: store.name, keyPath: store.keyPath,
+                autoIncrement: store.autoIncrement, indexes: store.indexes
+              }))
+            }
+          });
         }
       });
       processor.assertComplete();
@@ -342,13 +358,13 @@
         item.complete = true;
       }
       for (const db of dbHandles.values()) db.close();
-      return Object.freeze({ valid: true, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete })), header: result.header, nonPortableValuePolicy: result.header.nonPortableValuePolicy || null });
+      return Object.freeze({ valid: true, operationId, recordCount: records, chunkCount: result.chunkCount, headerIntegrity: result.headerIntegrity, databases: created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: x.complete, ownership: x.ownership })), header: result.header, nonPortableValuePolicy: result.header.nonPortableValuePolicy || null });
     } catch (error) {
       for (const db of dbHandles.values()) try { db.close(); } catch (_) {}
       const failure = new Error(error && error.message ? error.message : String(error));
       failure.name = error && error.name ? error.name : 'Error';
       failure.cause = error;
-      failure.restoreDatabases = created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: false }));
+      failure.restoreDatabases = created.map(x => ({ name: x.name, sourceName: x.sourceName, complete: false, ownership: x.ownership }));
       throw failure;
     }
   }

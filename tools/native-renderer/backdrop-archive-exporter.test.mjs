@@ -440,6 +440,7 @@ test('filesystem directory handles are diagnosed and restored as explicit resele
       'backdrop-phase0-archive-frames.js',
       'backdrop-phase0-cursor-reader.js',
       'backdrop-phase0-archive-exporter.js',
+      'backdrop-phase0-quarantine.js',
       'backdrop-phase0-archive-restore.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 

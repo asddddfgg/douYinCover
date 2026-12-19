@@ -2502,8 +2502,8 @@ test('F2: ownership setup failure keeps the recovery journal valid and retains u
       const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
       const originalPut = IDBObjectStore.prototype.put;
       IDBObjectStore.prototype.put = function (...args) {
-        if (this.name === '__local_backup_center_stage_ownership_v1__') {
-          throw new Error('synthetic ownership marker write failure');
+        if (this.name === 'owners') {
+          throw new Error('synthetic ownership registry fingerprint write failure');
         }
         return originalPut.apply(this, args);
       };
@@ -2834,32 +2834,12 @@ test('R2: replacing both journal stage name and ownership with another operation
       const digest = await crypto.subtle.digest('SHA-256', bytes);
       const contentFingerprint = 'sha256:' + Array.from(new Uint8Array(digest),
         value => value.toString(16).padStart(2, '0')).join('');
-      const version = await new Promise((resolve, reject) => {
-        const request = indexedDB.open(foreignDb.name);
-        request.onsuccess = () => { const db = request.result; const v = db.version; db.close(); resolve(v); };
-        request.onerror = () => reject(request.error);
+      await BackdropPhase0Quarantine.setStageFingerprint(foreignDb.name, foreignDb.ownership, {
+        operationId: foreignOperationId,
+        sourceName: h.EFFECTS_DB,
+        storeName: 'effects',
+        fingerprint: contentFingerprint
       });
-      const markedDb = await new Promise((resolve, reject) => {
-        const request = indexedDB.open(foreignDb.name, version + 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('__local_backup_center_stage_ownership_v1__', { keyPath: 'key' });
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      await new Promise((resolve, reject) => {
-        const tx = markedDb.transaction('__local_backup_center_stage_ownership_v1__', 'readwrite');
-        tx.objectStore('__local_backup_center_stage_ownership_v1__').put({
-          key: 'ownership',
-          format: 'local-backup-center-stage-ownership:v1',
-          databaseName: foreignDb.name,
-          sourceName: h.EFFECTS_DB,
-          storeName: 'effects',
-          operationId: foreignOperationId,
-          contentFingerprint
-        });
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-      });
-      markedDb.close();
 
       const tampered = {
         ...originalJournal,
@@ -2894,7 +2874,69 @@ test('R2: replacing both journal stage name and ownership with another operation
 });
 
 
-test('R2: missing or tampered internal ownership markers retain staged databases', { timeout: 180000 }, async () => {
+test('R2: effects ownership fingerprints never mutate archived staging database schemas', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup interruption');
+        return originalDelete.call(this, name);
+      };
+      let restored;
+      try {
+        restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      const stages = [];
+      for (const entry of journal.stageOwnership) {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(entry.name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const registry = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+        stages.push({
+          name: entry.name,
+          sourceName: entry.sourceName,
+          storeName: entry.storeName,
+          version: db.version,
+          stores: Array.from(db.objectStoreNames),
+          registrySourceName: registry && registry.sourceName,
+          stageFingerprint: registry && registry.stageFingerprint
+        });
+        db.close();
+      }
+      return { restored, journal, stages };
+    });
+    assert.equal(result.restored.pendingCleanup, true);
+    assert.equal(result.stages.length, 4);
+    for (const stage of result.stages) {
+      assert.equal(stage.version, 1, stage.name + ': archive database version must remain unchanged');
+      assert.deepEqual(stage.stores, [stage.storeName], stage.name + ': only archive-defined stores may remain');
+      assert.equal(stage.registrySourceName, stage.sourceName);
+      assert.ok(stage.stageFingerprint);
+      assert.match(stage.stageFingerprint.sha256, /^sha256:[0-9a-f]{64}$/);
+      assert.deepEqual(stage.stageFingerprint, {
+        version: 1,
+        databaseName: stage.name,
+        sourceName: stage.sourceName,
+        storeName: stage.storeName,
+        operationId: result.journal.operationId,
+        sha256: stage.stageFingerprint.sha256
+      });
+    }
+  });
+});
+
+
+test('R2: missing or tampered ownership-registry fingerprints retain staged databases', { timeout: 180000 }, async () => {
   const mutations = [
     'missing-marker',
     'databaseName',
@@ -2929,8 +2971,6 @@ test('R2: missing or tampered internal ownership markers retain staged databases
         if (!entry) throw new Error('test fixture did not create an effects stage');
         const beforeRows = await h.readAll(h.EFFECTS_DB, 'effects');
         const beforeSettings = h.readSettings(localStorage);
-        const markerStore = '__local_backup_center_stage_ownership_v1__';
-
         if (mutationName === 'stage-content') {
           const db = await new Promise((resolve, reject) => {
             const request = indexedDB.open(entry.name);
@@ -2957,38 +2997,29 @@ test('R2: missing or tampered internal ownership markers retain staged databases
           });
           db.close();
         } else {
-          const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open(entry.name);
+          const record = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+          if (!record || !record.stageFingerprint) throw new Error('test fixture registry fingerprint is missing');
+          if (mutationName === 'missing-marker') delete record.stageFingerprint;
+          else {
+            if (mutationName === 'databaseName') record.stageFingerprint.databaseName += '-tampered';
+            else if (mutationName === 'sourceName') record.stageFingerprint.sourceName = h.SETTINGS_DB;
+            else if (mutationName === 'storeName') record.stageFingerprint.storeName = 'settings';
+            else if (mutationName === 'operationId') record.stageFingerprint.operationId = crypto.randomUUID();
+            else if (mutationName === 'contentFingerprint') record.stageFingerprint.sha256 = 'sha256:' + '0'.repeat(64);
+          }
+          const registryDb = await new Promise((resolve, reject) => {
+            const request = indexedDB.open('__phase0_restore_ownership_registry_v1');
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
           });
           await new Promise((resolve, reject) => {
-            const tx = db.transaction(markerStore, 'readwrite');
-            const store = tx.objectStore(markerStore);
-            const request = store.get('ownership');
-            request.onsuccess = () => {
-              if (mutationName === 'missing-marker') {
-                store.delete('ownership');
-                return;
-              }
-              const marker = request.result;
-              if (!marker) {
-                reject(new Error('test fixture ownership marker is missing'));
-                try { tx.abort(); } catch (_) {}
-                return;
-              }
-              if (mutationName === 'databaseName') marker.databaseName += '-tampered';
-              else if (mutationName === 'sourceName') marker.sourceName = h.SETTINGS_DB;
-              else if (mutationName === 'storeName') marker.storeName = 'settings';
-              else if (mutationName === 'operationId') marker.operationId = crypto.randomUUID();
-              else if (mutationName === 'contentFingerprint') marker.contentFingerprint = 'sha256:' + '0'.repeat(64);
-              store.put(marker);
-            };
+            const tx = registryDb.transaction('owners', 'readwrite');
+            tx.objectStore('owners').put(record);
             tx.oncomplete = resolve;
             tx.onerror = () => reject(tx.error);
-            tx.onabort = () => reject(tx.error || new Error('marker mutation aborted'));
+            tx.onabort = () => reject(tx.error || new Error('registry fingerprint mutation aborted'));
           });
-          db.close();
+          registryDb.close();
         }
 
         const stageBefore = await h.databaseNames();
@@ -3023,7 +3054,7 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 
       assert.equal(result.first.pendingCleanup, true, mutation + ': fixture must leave cleanup pending');
       assert.equal(result.finished && result.finished.pendingCleanup, true, mutation + ': failed ownership verification must remain pending');
-      assert.match(result.message, /内部归属标记|内容与本次操作登记|内容与 journal 归属指纹/, mutation);
+      assert.match(result.message, /独立登记中的内容指纹|内容与本次操作登记|内容与 journal 归属指纹/, mutation);
       assert.ok(result.journalAfter, mutation + ': journal must remain');
       assert.equal(result.stageBeforePresent, true, mutation + ': staged database must exist before cleanup');
       assert.equal(result.stagePresent, true, mutation + ': tampered staged database must not be deleted');

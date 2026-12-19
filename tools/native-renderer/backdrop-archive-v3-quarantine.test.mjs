@@ -20,6 +20,7 @@ test('late segment and footer corruption retain explicitly incomplete isolated d
       'backdrop-phase0-chunk-builder.js',
       'backdrop-phase0-archive-frames.js',
       'backdrop-phase0-archive-exporter.js',
+      'backdrop-phase0-quarantine.js',
       'backdrop-phase0-archive-restore.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 

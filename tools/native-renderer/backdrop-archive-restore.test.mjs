@@ -19,6 +19,7 @@ test('streaming archive verifier and isolated restore validate every record and 
       'backdrop-phase0-record-codec.js',
       'backdrop-phase0-chunk-builder.js',
       'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-quarantine.js',
       'backdrop-phase0-archive-restore.js'
     ]) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
 
@@ -136,8 +137,8 @@ test('streaming archive verifier and isolated restore validate every record and 
         : false;
       return {
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, stores: verified.storeCount },
-        restored: { records: restored.recordCount, dbCount: restored.databases.length, check },
-        failure: { present: !!failure, incomplete: failure?.incomplete?.length || 0, incompleteExists, message: failure?.message || '' },
+        restored: { records: restored.recordCount, dbCount: restored.databases.length, check, ownership: restored.databases[0]?.ownership },
+        failure: { present: !!failure, incomplete: failure?.incomplete?.length || 0, incompleteExists, incompleteHasOwnership: !!failure?.incomplete?.[0]?.ownership?.ownerToken, message: failure?.message || '' },
         collision: { rejected: /名称已存在|拒绝覆盖/.test(collisionFailure), message: collisionFailure, dataPreserved: collisionCheck === 'must-survive' },
         created: [...dbNames, collisionName, ...(failure?.incomplete || []).map(x => x.name)]
       };
@@ -147,10 +148,14 @@ test('streaming archive verifier and isolated restore validate every record and 
     assert.equal(result.verified.stores, 2);
     assert.equal(result.restored.records, 72);
     assert.equal(result.restored.dbCount, 1);
+    assert.equal(typeof result.restored.ownership?.ownerToken, 'string');
+    assert.equal(typeof result.restored.ownership?.schemaSha256, 'string');
+    assert.equal(result.restored.ownership?.operationId.length > 0, true);
     assert.deepEqual(result.restored.check, { records: 70, external: 2 });
     assert.equal(result.failure.present, true);
     assert.equal(result.failure.incomplete, 1);
     assert.equal(result.failure.incompleteExists, true);
+    assert.equal(result.failure.incompleteHasOwnership, true);
     assert.match(result.failure.message, /归档格式错误|Footer|截断/);
     assert.equal(result.collision.rejected, true);
     assert.equal(result.collision.dataPreserved, true);

@@ -176,9 +176,6 @@
     return normalizeStageValues(entry, rows.map(item => item.value));
   }
 
-  const OWNERSHIP_STORE = '__local_backup_center_stage_ownership_v1__';
-  const OWNERSHIP_KEY = 'ownership';
-
   function openExistingStageDatabase(name, version, onUpgrade) {
     return new Promise((resolve, reject) => {
       const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
@@ -230,68 +227,10 @@
     }
   }
 
-  function readStageOwnershipMarker(name) {
-    return new Promise((resolve, reject) => {
-      openExistingStageDatabase(name).then(db => {
-        if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
-          db.close();
-          resolve(null);
-          return;
-        }
-        const tx = db.transaction(OWNERSHIP_STORE, 'readonly');
-        const get = tx.objectStore(OWNERSHIP_STORE).get(OWNERSHIP_KEY);
-        get.onsuccess = () => resolve(get.result || null);
-        get.onerror = () => reject(get.error || new Error('读取隔离库内部归属标记失败：' + name));
-        tx.oncomplete = () => db.close();
-        tx.onerror = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务失败：' + name)); };
-        tx.onabort = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务中止：' + name)); };
-      }).catch(reject);
-    });
-  }
-
-  async function writeStageOwnershipMarker(entry, marker) {
-    const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
-    const db = await openExistingStageDatabase(entry.name, schema.databaseVersion + 1, opened => {
-      if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
-        opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
-      }
-    });
-    try {
-      if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
-        fail('隔离库内部归属标记仓库未创建：' + entry.name);
-      }
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(OWNERSHIP_STORE, 'readwrite');
-        tx.objectStore(OWNERSHIP_STORE).put({ key: OWNERSHIP_KEY, ...marker });
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error || new Error('写入隔离库内部归属标记失败：' + entry.name));
-        tx.onabort = () => reject(tx.error || new Error('写入隔离库内部归属标记事务中止：' + entry.name));
-      });
-    } finally {
-      db.close();
-    }
-    const actual = await readStageOwnershipMarker(entry.name);
-    if (!actual || stable(actual) !== stable({ key: OWNERSHIP_KEY, ...marker })) {
-      fail('隔离库内部归属标记写入后回读不一致：' + entry.name);
-    }
-  }
-
-  function assertStageOwnershipMarker(marker, entry, operationId, contentFingerprint) {
-    if (!marker || marker.key !== OWNERSHIP_KEY ||
-        marker.format !== 'local-backup-center-stage-ownership:v1' ||
-        marker.databaseName !== entry.name ||
-        marker.sourceName !== entry.sourceName ||
-        marker.storeName !== entry.storeName ||
-        marker.operationId !== operationId ||
-        marker.contentFingerprint !== contentFingerprint) {
-      fail('隔离库内部归属标记与当前恢复操作不一致，拒绝删除：' + entry.name);
-    }
-  }
-
-  // The journal is not the sole source of attribution: each staged database carries
-  // a separately stored ownership marker written before live data changes. This detects
-  // journal-only name/ownership substitution. It is not a defense against arbitrary
-  // same-origin script, which can rewrite both the journal and IndexedDB marker.
+  // The journal is not the sole source of attribution: the separate ownership
+  // registry stores the staged-content fingerprint without mutating the archive DB
+  // schema. This detects journal-only substitution, but not arbitrary same-origin
+  // script that can rewrite both the journal and the registry.
   async function assignOwnershipFingerprints(entries, operationId) {
     if (typeof operationId !== 'string' || !UUID_RE.test(operationId)) {
       fail('隔离库归属登记缺少有效 operationId，已停止。');
@@ -310,20 +249,20 @@
       if (entry.fingerprint && entry.fingerprint !== contentFingerprint) {
         fail('隔离库内容与 journal 归属指纹不一致，拒绝登记：' + entry.name);
       }
-      const marker = {
-        format: 'local-backup-center-stage-ownership:v1',
-        databaseName: entry.name,
+      const registry = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+      if (!registry || registry.sourceName !== entry.sourceName) {
+        fail('隔离库缺少匹配的独立所有权登记，拒绝写入内容指纹：' + entry.name);
+      }
+      await BackdropPhase0Quarantine.setStageFingerprint(entry.name, {
+        operationId: registry.operationId,
+        ownerToken: registry.ownerToken,
+        schemaSha256: registry.schemaSha256
+      }, {
+        operationId,
         sourceName: entry.sourceName,
         storeName: entry.storeName,
-        operationId,
-        contentFingerprint
-      };
-      const existingMarker = await readStageOwnershipMarker(entry.name);
-      if (existingMarker) {
-        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
-      } else {
-        await writeStageOwnershipMarker(entry, marker);
-      }
+        fingerprint: contentFingerprint
+      });
       entry.fingerprint = contentFingerprint;
     }
     return entries;
@@ -336,8 +275,13 @@
         typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
       fail('隔离库归属信息无效，已停止清理：' + String(entry && entry.name));
     }
-    const marker = await readStageOwnershipMarker(entry.name);
-    assertStageOwnershipMarker(marker, entry, operationId, entry.fingerprint);
+    const record = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+    const marker = record && record.stageFingerprint;
+    if (!marker || marker.version !== 1 || marker.databaseName !== entry.name ||
+        marker.sourceName !== entry.sourceName || marker.storeName !== entry.storeName ||
+        marker.operationId !== operationId || marker.sha256 !== entry.fingerprint) {
+      fail('隔离库独立登记中的内容指纹与当前恢复操作不一致，拒绝删除：' + entry.name);
+    }
     const rows = await readOwnedStageRows(entry);
     const actual = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
     if (actual !== entry.fingerprint) {
@@ -630,10 +574,9 @@
   async function cleanupStageNames(entries, operationId) {
     const deleted = [];
     const failures = [];
-    const seen = new Set();
     const items = Array.isArray(entries) ? entries : [];
+    const seen = new Set();
     let available;
-    let enumFailed = false;
     try {
       available = await BackdropPhase0Quarantine.list();
     } catch (error) {
@@ -644,58 +587,149 @@
         enumFailed: true
       };
     }
+
+    // Phase 1: verify the complete set before deleting anything. Effects journals
+    // carry their own content fingerprint, while the quarantine registry carries
+    // the database/schema deletion proof. Both must agree for every existing stage.
+    const candidates = [];
     for (const entry of items) {
       const name = entry && entry.name;
-      if (!name || seen.has(name)) continue;
+      if (typeof name !== 'string' || !name || seen.has(name)) {
+        failures.push({ name, message: '隔离库清理清单包含空名称或重复名称，整批停止。' });
+        continue;
+      }
       seen.add(name);
       if (!BackdropPhase0Quarantine.isManagedName(name) ||
-          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName)) {
-        failures.push({ name, message: '隔离库归属信息无效，未删除。' });
+          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
+          entry.storeName !== storeNameForSource(entry.sourceName) ||
+          typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
+        failures.push({ name, message: '隔离库归属信息无效，整批停止。' });
         continue;
       }
-      let exists = available.includes(name);
-      if (!exists) {
-        // Do not trust a possibly incomplete enumeration as proof of absence.
-        exists = await stageDatabaseExists(name);
-      }
-      if (!exists) {
-        deleted.push(name);
-        continue;
-      }
+
+      const listed = available.includes(name);
+      let exists = listed;
       try {
-        await verifyOwnedStage(entry, operationId);
-        await BackdropPhase0Quarantine.deleteOne(name, name);
-        // Re-enumerate and independently probe after every deletion.
-        let remaining;
-        try { remaining = await BackdropPhase0Quarantine.list(); }
-        catch (error) { throw new Error('删除后重新枚举失败：' + messageOf(error)); }
-        if (remaining.includes(name) || await stageDatabaseExists(name)) {
-          throw new Error('删除后仍能发现该隔离库。');
+        if (!listed) {
+          exists = await stageDatabaseExists(name);
+          if (exists) {
+            failures.push({ name, message: '隔离库枚举结果不完整，无法安全确认整批清理；已保留现场。' });
+            continue;
+          }
         }
+      } catch (error) {
+        failures.push({ name, message: '无法确认隔离库是否存在：' + messageOf(error) });
+        continue;
+      }
+
+      let record;
+      try {
+        record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+      } catch (error) {
+        failures.push({ name, message: '无法读取隔离库所有权登记：' + messageOf(error) });
+        continue;
+      }
+
+      // A database and its registry entry both absent is an idempotently completed
+      // deletion. A registry-only residue is still cleaned using its exact proof.
+      if (!exists && !record) {
         deleted.push(name);
+        continue;
+      }
+      if (!record || record.name !== name || record.sourceName !== entry.sourceName ||
+          typeof record.operationId !== 'string' || !record.operationId ||
+          typeof record.ownerToken !== 'string' ||
+          typeof record.schemaSha256 !== 'string') {
+        failures.push({ name, message: '隔离库缺少匹配的所有权登记，整批停止。' });
+        continue;
+      }
+
+      try {
+        if (exists) await verifyOwnedStage(entry, operationId);
       } catch (error) {
         failures.push({ name, message: messageOf(error) });
+        continue;
+      }
+      candidates.push({
+        name,
+        proof: {
+          operationId: record.operationId,
+          ownerToken: record.ownerToken,
+          schemaSha256: record.schemaSha256
+        }
+      });
+    }
+
+    // Any failed preflight blocks every destructive action in this batch.
+    if (failures.length) {
+      for (const item of candidates) {
+        failures.push({ name: item.name, message: '同批其他隔离库预检失败，整批未开始删除。' });
+      }
+      return { deleted, failures, enumFailed: false };
+    }
+
+    if (candidates.length) {
+      try {
+        // The caller already owns the shared restore lock. Use the proof-based
+        // batch API directly; deleteOne is the separately locked manual UI path.
+        await BackdropPhase0Quarantine.deleteOwnedBatch(candidates);
+      } catch (error) {
+        // The batch API continues after an individual deletion fault. Reconcile
+        // both stores so the journal retains only databases or registry records
+        // that still exist; if reconciliation itself fails, retain every candidate.
+        let currentNames;
+        try {
+          currentNames = await BackdropPhase0Quarantine.list();
+        } catch (recheckError) {
+          for (const item of candidates) {
+            failures.push({ name: item.name, message: '批量清理后重新枚举失败，保留原凭证：' + messageOf(recheckError) });
+          }
+          return { deleted, failures, enumFailed: true };
+        }
+        for (const item of candidates) {
+          try {
+            const exists = currentNames.includes(item.name) || await stageDatabaseExists(item.name);
+            const record = await BackdropPhase0Quarantine.readOwnershipRecord(item.name);
+            if (exists || record) {
+              failures.push({ name: item.name, message: '隔离库整批所有权清理未完成：' + messageOf(error) });
+            } else {
+              deleted.push(item.name);
+            }
+          } catch (recheckError) {
+            failures.push({ name: item.name, message: '批量清理后无法确认隔离库状态：' + messageOf(recheckError) });
+          }
+        }
+        return { deleted, failures, enumFailed: false };
       }
     }
+
+    // Phase 2: independently confirm both database and registry are gone.
+    let remaining;
     try {
-      const remaining = await BackdropPhase0Quarantine.list();
-      for (const entry of items) {
-        const name = entry && entry.name;
-        if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
-        if (remaining.includes(name) || await stageDatabaseExists(name)) {
-          failures.push({ name, message: '最终检查仍能发现该隔离库。' });
-        }
-      }
+      remaining = await BackdropPhase0Quarantine.list();
     } catch (error) {
-      enumFailed = true;
-      for (const entry of items) {
-        const name = entry && entry.name;
-        if (name && !failures.some(item => item.name === name)) {
-          failures.push({ name, message: '最终枚举失败：' + messageOf(error) });
+      return {
+        deleted,
+        failures: items.map(item => ({ name: item && item.name, message: '清理后重新枚举失败：' + messageOf(error) })),
+        enumFailed: true
+      };
+    }
+    for (const entry of items) {
+      const name = entry && entry.name;
+      if (deleted.includes(name)) continue;
+      try {
+        const exists = remaining.includes(name) || await stageDatabaseExists(name);
+        const record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+        if (exists || record) {
+          failures.push({ name, message: '清理后隔离数据库或所有权登记仍然存在。' });
+        } else {
+          deleted.push(name);
         }
+      } catch (error) {
+        failures.push({ name, message: '清理后无法确认数据库与所有权登记状态：' + messageOf(error) });
       }
     }
-    return { deleted, failures, enumFailed };
+    return { deleted, failures, enumFailed: false };
   }
 
   function cleanupWarningText(failures) {
