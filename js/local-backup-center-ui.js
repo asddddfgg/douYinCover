@@ -848,7 +848,7 @@
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || state.historyStale || busy;
     restoreButton.disabled = !meta.exists || meta.currentVerified !== true || !canRestore || state.historyStale || busy;
-    deleteButton.disabled = Boolean(state.pendingJournal) || state.historyStale || busy;
+    deleteButton.disabled = Boolean(state.pendingJournal) || meta.identityMismatch === true || state.historyStale || busy;
   }
 
   function updateHistoryRowButtons() {
@@ -903,11 +903,10 @@
     }
   }
 
-  function isIndexedArchiveVerificationMatch(file, meta, result) {
-    if (!file || !meta || !result || result.valid !== true || result.headerIntegrity !== 'sha256') return false;
-    const archiveMeta = result.header && result.header.categoryBackup;
+  function isIndexedArchiveIdentityMatch(meta, result) {
+    if (!meta || !result || !result.header || !result.header.categoryBackup) return false;
+    const archiveMeta = result.header.categoryBackup;
     return Boolean(
-      archiveMeta &&
       archiveMeta.version === 1 &&
       archiveMeta.category === meta.category &&
       archiveMeta.backupId === meta.backupId &&
@@ -915,14 +914,19 @@
       archiveMeta.description === meta.description &&
       typeof archiveMeta.isProtection === 'boolean' &&
       typeof meta.isProtection === 'boolean' &&
-      archiveMeta.isProtection === meta.isProtection &&
-      Number.isFinite(meta.byteLength) &&
+      archiveMeta.isProtection === meta.isProtection
+    );
+  }
+
+  function isIndexedArchiveVerificationMatch(file, meta, result) {
+    if (!file || !meta || !result || result.valid !== true || result.headerIntegrity !== 'sha256' ||
+        !isIndexedArchiveIdentityMatch(meta, result)) return false;
+    return Number.isFinite(meta.byteLength) &&
       meta.byteLength === file.size &&
       Number.isFinite(meta.recordCount) &&
       meta.recordCount === result.recordCount &&
       Number.isFinite(meta.chunkCount) &&
-      meta.chunkCount === result.chunkCount
-    );
+      meta.chunkCount === result.chunkCount;
   }
 
   async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
@@ -972,6 +976,11 @@
               if (typeof verifier === 'function') {
                 try {
                   const verified = await verifier.call(archiveRestore, archiveFile, { purpose: 'history-scan' });
+                  if (verified && verified.header && verified.header.categoryBackup &&
+                      !isIndexedArchiveIdentityMatch(meta, verified)) {
+                    unrecognizedArchives.add(meta.fileName);
+                    continue;
+                  }
                   currentVerified = isIndexedArchiveVerificationMatch(archiveFile, meta, verified);
                 } catch (_) {
                   currentVerified = false;
@@ -1148,9 +1157,11 @@
         el('div', {}, '备份时校验：' + (meta.verified === true ? '已通过' : '未记录')),
         el('div', {}, '当前文件：' + (!meta.exists
           ? '备份文件缺失或为空，已禁用恢复'
-          : (meta.currentVerified === true
-            ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
-            : '当前文件未通过或无法确认完整性，已禁用恢复；原文件未被修改'))),
+          : (meta.identityMismatch === true
+            ? '归档与历史索引身份不一致，已禁用恢复和删除；原文件未被修改'
+            : (meta.currentVerified === true
+              ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
+              : '当前文件未通过或无法确认完整性，已禁用恢复；原文件未被修改')))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
@@ -1170,11 +1181,13 @@
     try {
       let directory;
       let successMessage;
+      let verificationResult = null;
       try {
         directory = await permissionRequest;
         const fileHandle = await directory.getFileHandle(meta.fileName);
         const file = await fileHandle.getFile();
         const result = await BackdropPhase0ArchiveRestore.verify(file);
+        verificationResult = result;
         if (!isIndexedArchiveVerificationMatch(file, meta, result)) {
           throw new Error('归档内容与历史索引不一致或完整性验证失败。');
         }
@@ -1185,6 +1198,10 @@
         const current = state.history.find(item => item.fileName === meta.fileName);
         if (current) {
           current.currentVerified = false;
+          if (verificationResult && verificationResult.header && verificationResult.header.categoryBackup &&
+              !isIndexedArchiveIdentityMatch(meta, verificationResult)) {
+            current.identityMismatch = true;
+          }
           renderHistory();
           setButtons();
         }

@@ -876,9 +876,10 @@ test('BD-RISK-181 archive and sidecar identity mismatch disables restore without
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
     const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
-    assert.equal(await row.count(), 1, 'identity mismatch remains visible for inspection');
-    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
-    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+    assert.equal(await row.count(), 0, 'a sidecar that identifies a different archive must not appear as an actionable history item');
+    const anomaly = await panel.locator('[data-scan-anomalies]').innerText();
+    assert.match(anomaly, /无法识别的备份文件/);
+    assert.ok(anomaly.includes(before.fileName), 'the mismatched file remains listed for manual inspection');
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
       sidecar: Array.from(window.__dir._files.get(sidecarName))
