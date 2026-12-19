@@ -1541,7 +1541,7 @@ const AiImportUI = (function () {
         if (btn) btn.disabled = true;
         setApiStatus('正在调用 DeepSeek API…（最长等待 300 秒）', '');
         showResult('⏳ 正在调用 DeepSeek API…', 'warn');
-        const p = buildDeepSeekPrompt(raw, undefined, {});
+        const p = await buildDeepSeekPrompt(raw, undefined, {});
         let result;
         try {
             result = await AiSources.callApi({
