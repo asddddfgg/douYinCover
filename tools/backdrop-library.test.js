@@ -92,12 +92,32 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(editedLayer.backdrop.color, '#ABCDEF');
   assert.equal(editedLayer.backdrop.customId, undefined);
 
+  // Two overlapping requests for the same live layer must obey latest-request-wins.
+  let resolveFirstAttached;
+  const concurrentLayer = { type: 'text', content: 'attached concurrent' };
+  const concurrentPage = { layers: [concurrentLayer] };
+  window.state.pages = [concurrentPage];
+  window.BackdropDB.getBackdropById = id => id === 7
+    ? new Promise(resolve => { resolveFirstAttached = resolve; })
+    : Promise.resolve(images.find(x => x.id === id) || null);
+  const firstAttached = api.applyBackdropToAttachedLayer(concurrentLayer, 'image:7');
+  const secondAttached = await api.applyBackdropToAttachedLayer(concurrentLayer, 'css:bcs-12345678');
+  resolveFirstAttached(images[0]);
+  assert.equal(secondAttached, true);
+  assert.equal(await firstAttached, false, 'older attached-layer request must not overwrite the newer selection');
+  assert.equal(concurrentLayer.backdrop.type, 'custom-css');
+  assert.equal(concurrentLayer.backdrop.customStyleId, 'bcs-12345678');
+
   const safePanelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const inspectorSource = fs.readFileSync(__dirname + '/../js/layer-inspector.js', 'utf8');
   const safeWorkshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
   assert.match(safeWorkshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
   assert.doesNotMatch(safePanelSource, /applyBackdropToLayer\(layer, 'image:'/);
   assert.doesNotMatch(safeWorkshopSource, /applyBackdropToLayer\(layer, 'css:'/);
+  assert.match(inspectorSource, /applyBackdropToAttachedLayer\(layer, id\)/);
+  assert.match(inspectorSource, /applyBackdropToAttachedLayer\(layer, 'none'\)/);
+  assert.doesNotMatch(inspectorSource, /applyBackdropToLayer\(draft, id\)/);
 
   let resolveSlow;
   window.BackdropDB.getBackdropById = id => id === 7
