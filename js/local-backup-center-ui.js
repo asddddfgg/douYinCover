@@ -260,7 +260,7 @@
 
   function isDirectoryAccessFailure(error) {
     const name = error && error.name;
-    if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'InvalidStateError', 'UnknownError', 'AbortError', 'QuotaExceededError', 'OperationError', 'NotFoundError'].includes(name)) return true;
+    if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'InvalidStateError', 'UnknownError', 'AbortError', 'QuotaExceededError', 'OperationError'].includes(name)) return true;
     const message = error && error.message ? error.message : String(error || '');
     return /permission|access denied|not allowed|not readable|权限|授权|拒绝访问/i.test(message);
   }
@@ -958,12 +958,13 @@
             exists = archiveFile.size > 0;
             size = archiveFile.size;
           } catch (error) {
-            if (!error || error.name !== 'NotFoundError') throw error;
+            const missing = error && (error.name === 'NotFoundError' || /file not found|not found/i.test(error.message || ''));
+            if (!missing) throw error;
           }
           indexedArchives.add(meta.fileName);
           items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
         } catch (error) {
-          if (isDirectoryAccessFailure(error)) throw error;
+          if ((error && error.name === 'NotFoundError') || isDirectoryAccessFailure(error)) throw error;
           unreadableSidecars++;
         }
       }
@@ -1017,7 +1018,7 @@
         recoveredOrphans++;
         items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
       } catch (error) {
-        if (isDirectoryAccessFailure(error)) throw error;
+        if ((error && error.name === 'NotFoundError') || isDirectoryAccessFailure(error)) throw error;
         if (file && file.size === 0) incompleteArchives++;
         else invalidArchives++;
       }
