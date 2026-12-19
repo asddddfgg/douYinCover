@@ -2456,6 +2456,104 @@ test('F2 follow-up: exact target snapshot after failed compensation must restore
     assert.deepEqual(recovered.stageNames, []);
   });
 });
+test('F2: ownership setup failure keeps the recovery journal valid and retains unowned stages', { timeout: 120000 }, async () => {
+  await withPage(async (page, { reload }) => {
+    const setup = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          throw new Error('synthetic initial cleanup interruption');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      h.setJournal({
+        ...journal,
+        phase: 'rollback-required',
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false
+      });
+      return {
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        journal: h.journal()
+      };
+    });
+    assert.equal(setup.journal.phase, 'rollback-required');
+
+    const failed = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const originalPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === '__local_backup_center_stage_ownership_v1__') {
+          throw new Error('synthetic ownership marker write failure');
+        }
+        return originalPut.apply(this, args);
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage, isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      finally { IDBObjectStore.prototype.put = originalPut; }
+      const journal = h.journal();
+      const stages = await h.stageNames();
+      const owned = new Set(journal.stageDatabaseNames);
+      return {
+        message, journal, stages,
+        orphanStages: stages.filter(name => !owned.has(name)),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage)
+      };
+    }, setup);
+    assert.match(failed.message, /特效保护版本恢复尚未完成/);
+    assert.ok(failed.orphanStages.length > 0, 'unowned staging evidence must remain visible');
+    assert.deepEqual(failed.journal.stageDatabaseNames, failed.journal.stageOwnership.map(item => item.name));
+    assert.ok(failed.journal.stageOwnership.every(item => /^sha256:[0-9a-f]{64}$/.test(item.fingerprint)));
+    assert.deepEqual(failed.rows, setup.rows, 'ownership failure must not modify live IndexedDB data');
+    assert.deepEqual(failed.settings, setup.settings, 'ownership failure must not modify live settings');
+
+    await reload();
+    const retried = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+        storage: localStorage, isJournalRecovery: true,
+        expectedBackupId: input.protectionBackupId,
+        expectedDescription: input.protectionDescription,
+        expectedFileName: input.protectionFileName
+      });
+      return {
+        result, journal: h.journal(), stages: await h.stageNames()
+      };
+    }, setup);
+    assert.equal(retried.result.restored, true, 'a structurally valid journal must permit a safe retry');
+    assert.equal(retried.journal, null);
+    assert.deepEqual(retried.stages, failed.orphanStages, 'retry must not delete the unowned staging evidence');
+  });
+});
+
 test('F2: legacy rollback-required journals without fingerprints reject automatic recovery', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const phase1 = await page.evaluate(async () => {
