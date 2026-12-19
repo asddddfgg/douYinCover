@@ -269,23 +269,25 @@
             alert('底衬已删除。已清除 ' + (savedCount + currentCount) + ' 个已保存/当前图层引用，相关文字已恢复为无底衬。');
         }
     }
-    function apply(id) {
+    async function apply(id) {
         const layer = w.state && state.getSelectedLayer ? state.getSelectedLayer() : null;
         if (!layer || layer.type !== 'text') {
             alert('请先选中一个文字图层');
             return;
         }
         if (!records.some(x => x.id === id && !x.backupArchived)) return;
-        layer.backdrop = Object.assign({}, layer.backdrop || {}, {
-            type: 'custom-css', customStyleId: id,
-            opacity: layer.backdrop && layer.backdrop.opacity != null ? layer.backdrop.opacity : 1,
-            padding: layer.backdrop && layer.backdrop.padding != null ? layer.backdrop.padding : 12,
-            rotate: layer.backdrop && layer.backdrop.rotate != null ? layer.backdrop.rotate : 0
-        });
-        state.saveState();
-        renderCanvas();
-        if (typeof syncBackdropPanelToLayer === 'function') syncBackdropPanelToLayer(layer);
-        if (w.ProjectManager && typeof ProjectManager.markDirty === 'function') ProjectManager.markDirty();
+        try {
+            if (!w.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
+                throw new Error('统一底衬接口尚未就绪');
+            }
+            await BackdropLibrary.applyBackdropToLayer(layer, 'css:' + id);
+            state.saveState();
+            renderCanvas();
+            if (typeof syncBackdropPanelToLayer === 'function') syncBackdropPanelToLayer(layer);
+            if (w.ProjectManager && typeof ProjectManager.markDirty === 'function') ProjectManager.markDirty();
+        } catch (error) {
+            alert('应用底衬失败：' + error.message);
+        }
     }
     function renderCards() {
         const grid = document.getElementById('backdrop-grid');
@@ -329,7 +331,7 @@
             card.append(preview, name, del);
             const layer = state.getSelectedLayer && state.getSelectedLayer();
             if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' && layer.backdrop.customStyleId === item.id) card.classList.add('active');
-            card.addEventListener('click', () => apply(item.id));
+            card.addEventListener('click', () => { apply(item.id); });
             grid.appendChild(card);
         });
     }
