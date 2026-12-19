@@ -555,7 +555,7 @@ const Features = (function () {
         console.log('[Features] 初始化完成：标记 / 主题 / 排版 / 安全区');
     }
 
-    return { init, applyMark, applyInlineMark, toggleSafeArea, renderSafeAreaDOM };
+    return { init, applyMark, applyInlineMark, clearMark, toggleSafeArea, renderSafeAreaDOM };
 })();
 
 
