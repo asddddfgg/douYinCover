@@ -2874,7 +2874,67 @@ test('R2: replacing both journal stage name and ownership with another operation
 });
 
 
-test('R2: missing or tampered internal ownership markers retain staged databases', { timeout: 180000 }, async () => {
+test('R2: effects ownership fingerprints never mutate archived staging database schemas', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic cleanup interruption');
+        return originalDelete.call(this, name);
+      };
+      let restored;
+      try {
+        restored = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      const stages = [];
+      for (const entry of journal.stageOwnership) {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(entry.name);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const registry = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+        stages.push({
+          name: entry.name,
+          sourceName: entry.sourceName,
+          storeName: entry.storeName,
+          version: db.version,
+          stores: Array.from(db.objectStoreNames),
+          registrySourceName: registry && registry.sourceName,
+          stageFingerprint: registry && registry.stageFingerprint
+        });
+        db.close();
+      }
+      return { restored, journal, stages };
+    });
+    assert.equal(result.restored.pendingCleanup, true);
+    assert.equal(result.stages.length, 4);
+    for (const stage of result.stages) {
+      assert.equal(stage.version, 1, stage.name + ': archive database version must remain unchanged');
+      assert.deepEqual(stage.stores, [stage.storeName], stage.name + ': only archive-defined stores may remain');
+      assert.equal(stage.registrySourceName, stage.sourceName);
+      assert.deepEqual(stage.stageFingerprint, {
+        version: 1,
+        databaseName: stage.name,
+        sourceName: stage.sourceName,
+        storeName: stage.storeName,
+        operationId: result.journal.operationId,
+        sha256: assert.match(stage.stageFingerprint.sha256, /^sha256:[0-9a-f]{64}$/) && stage.stageFingerprint.sha256
+      });
+    }
+  });
+});
+
+
+test('R2: missing or tampered ownership-registry fingerprints retain staged databases', { timeout: 180000 }, async () => {
   const mutations = [
     'missing-marker',
     'databaseName',
