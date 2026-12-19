@@ -210,9 +210,17 @@ test('quarantine ownership: explicit manual deletion remains available for legac
   await withPage(async page => {
     const name = '__phase0_restore__legacy__00000000-0000-4000-8000-000000000006';
     await seedStage(page, name);
+    const rawJournal = JSON.stringify({
+      version: 1, category: 'backdrops', operationId: 'legacy-unregistered-stage',
+      phase: 'completed', stageDatabaseNames: [name]
+      // Deliberately no stageOwnership: legacy stages require typed-name confirmation.
+    });
+    await page.evaluate(raw => localStorage.setItem('douyin_local_backup_center_pending_restore_v1', raw), rawJournal);
     const result = await page.evaluate(name => BackdropPhase0Quarantine.deleteOne(name, name), name);
     assert.equal(result.deleted, true);
     assert.equal(await exists(page, name), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), rawJournal,
+      'manual legacy deletion must not rewrite or erase the legacy journal');
   });
 });
 
@@ -305,7 +313,7 @@ test('quarantine ownership: manual legacy delete cannot bypass an existing owner
       }));
     }, { name, proof });
     await assert.rejects(page.evaluate(name =>
-      BackdropPhase0Quarantine.deleteOne(name, name), name), /待处理的恢复操作记录/);
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /仍被恢复操作记录引用/);
     assert.equal(await exists(page, name), true);
     const record = await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name);
     assert.equal(record.ownerToken, proof.ownerToken);
