@@ -193,6 +193,18 @@
     });
   }
 
+  // Exact-name existence probe independent of indexedDB.databases(). A
+  // partial namespace enumeration must never make a live stage look absent.
+  async function existsExact(name) {
+    if (typeof name !== 'string' || !NAME_PATTERN.test(name)) {
+      fail('数据库名称不属于受控隔离库命名空间，无法核对存在性。');
+    }
+    const db = await openExistingDatabase(name);
+    if (!db) return false;
+    db.close();
+    return true;
+  }
+
   async function actualSchema(name) {
     const db = await openExistingDatabase(name);
     if (!db) return null;
@@ -545,6 +557,7 @@
 
   globalThis.BackdropPhase0Quarantine = Object.freeze({
     list, deleteOne, registerOwnership, readOwnershipRecord, setStageFingerprint, deleteOwned, deleteOwnedBatch,
+    existsExact,
     isManagedName: name => typeof name === 'string' && NAME_PATTERN.test(name)
   });
 
