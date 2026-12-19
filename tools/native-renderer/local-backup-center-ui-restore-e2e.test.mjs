@@ -691,9 +691,15 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     assert.equal(deniedRestore.metas.filter(item => item.isProtection).length, 0);
     assert.equal(deniedRestore.fileNames.length, 2);
     assert.deepEqual(deniedRestore.removeCalls, []);
-    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).isDisabled(), true);
 
     await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复成功');
     const retried = await collectState(page);
@@ -708,6 +714,29 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     assert.deepEqual(retried.stageDbs, []);
     assert.equal(retried.metas.filter(item => item.isProtection).length, 1);
     assert.equal(retried.protectionVerify.valid, true);
+  });
+});
+
+test('failed history refresh keeps previous rows visible but disables all operations until a successful refresh', { timeout: 60000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.waitForFunction(() => /读取历史记录失败/.test(
+      document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent
+    ));
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).isDisabled(), true);
+    assert.equal(await panel.locator('[data-file-name]').count(), 2, '旧记录保留展示，但不可操作');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).isDisabled(), false);
   });
 });
 

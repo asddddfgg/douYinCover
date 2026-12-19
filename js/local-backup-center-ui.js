@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], historyStale: true, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -255,13 +255,28 @@
     } finally { db.close(); }
   }
 
+  function markHistoryStale(handle) {
+    if (state.directory !== handle) return;
+    state.historyStale = true;
+    folderLine.textContent = '备份位置：' + handle.name + '（需要重新授权或刷新历史记录；当前记录暂不可操作）';
+    setButtons();
+  }
+
   async function requestDirectoryPermission(handle) {
     if (!handle || handle.kind !== 'directory' || typeof handle.requestPermission !== 'function') {
       throw new Error('备份文件夹授权不可用，请重新选择本机文件夹。');
     }
-    const permissionRequest = handle.requestPermission({ mode: 'readwrite' });
-    const permission = await permissionRequest;
-    if (permission !== 'granted') throw new Error('没有获得备份文件夹读写权限。');
+    let permission;
+    try {
+      permission = await handle.requestPermission({ mode: 'readwrite' });
+    } catch (error) {
+      markHistoryStale(handle);
+      throw error;
+    }
+    if (permission !== 'granted') {
+      markHistoryStale(handle);
+      throw new Error('没有获得备份文件夹读写权限。');
+    }
     return handle;
   }
 
@@ -829,9 +844,9 @@
       ? '恢复中…'
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
-    verifyButton.disabled = !meta.exists || busy;
-    restoreButton.disabled = !meta.exists || !canRestore || busy;
-    deleteButton.disabled = Boolean(state.pendingJournal) || busy;
+    verifyButton.disabled = !meta.exists || state.historyStale || busy;
+    restoreButton.disabled = !meta.exists || !canRestore || state.historyStale || busy;
+    deleteButton.disabled = Boolean(state.pendingJournal) || state.historyStale || busy;
   }
 
   function updateHistoryRowButtons() {
@@ -852,7 +867,7 @@
     chooseFolderButton.disabled = state.busy;
     refreshButton.disabled = state.busy;
     note.disabled = state.busy;
-    backupButton.disabled = state.busy || !state.directory || Boolean(state.pendingJournal);
+    backupButton.disabled = state.busy || !state.directory || state.historyStale || Boolean(state.pendingJournal);
     updateHistoryRowButtons();
   }
 
@@ -868,10 +883,16 @@
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
       status.textContent = '读取历史记录失败：' + error.message;
+      setButtons();
     }
   }
 
   async function refreshHistoryWithPermission(directory, alreadyAuthorized = false) {
+    state.historyStale = true;
+    if (state.directory === directory) {
+      folderLine.textContent = '备份位置：' + directory.name + '（正在核对历史记录，暂不可操作）';
+      setButtons();
+    }
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
     const sidecarNames = new Set();
@@ -987,6 +1008,8 @@
     }
     status.textContent = '历史记录已刷新。恢复前会再次核对备份文件。' +
       (scanWarnings.length ? ' ' + scanWarnings.join(' ') : '');
+    state.historyStale = false;
+    setButtons();
   }
   function visibleHistoryItems() {
     const query = state.historyQuery.trim().toLowerCase();
@@ -1352,8 +1375,13 @@
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
         let refreshError = null;
-        try { await refreshHistoryWithPermission(state.directory, true); }
-        catch (error) { refreshError = error; }
+        const permissionDenied = /NotAllowedError|SecurityError|没有获得.*权限|权限被拒绝|permission denied/i.test(
+          error && error.message ? error.message : String(error)
+        );
+        if (!permissionDenied) {
+          try { await refreshHistoryWithPermission(state.directory, true); }
+          catch (refreshFailure) { refreshError = refreshFailure; }
+        }
         status.textContent = userFacingOperationFailure('delete', categoryLabel, error) +
           '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。' +
           (refreshError ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel) : '');
