@@ -43,8 +43,8 @@
         if (w.__backdropWorkshopReady) {
             const ready = await w.__backdropWorkshopReady;
             if (ready !== true) fail('CSS 底衬库初始化失败');
-            return;
         }
+        // init() 会记录并吞掉首次 load 错误；这里必须再次读取，确保失败向调用方传播。
         if (typeof workshop.load !== 'function') fail('CSS 底衬库尚未完成初始化');
         await workshop.load();
     }
