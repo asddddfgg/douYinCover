@@ -365,10 +365,20 @@
       }
       return 'ambiguous';
     }
-    // A protection-recovery attempt first persists its attempt marker, then
-    // replaces all fingerprints in a second journal write. If a crash occurs
-    // between those writes, the old digest set cannot classify this attempt.
+    // A protection-recovery attempt writes its attempt marker before preparing
+    // replacement fingerprints. No live data write is allowed until the second
+    // journal write (recoveryFingerprintsPrepared=true) is durable. Therefore,
+    // after a crash in this narrow window, the ORIGINAL rollback-required
+    // fingerprints remain authoritative and can safely classify the unchanged
+    // live snapshot; treating it as ambiguous would permanently strand recovery.
     if (journal.recoveryAttemptedAt !== undefined && journal.recoveryFingerprintsPrepared !== true) {
+      if (typeof journal.preRestoreDataFingerprint === 'string' &&
+          Array.isArray(journal.intermediateDataFingerprints)) {
+        if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+        if (actual === journal.dataFingerprint || journal.intermediateDataFingerprints.includes(actual)) {
+          return 'partially-applied';
+        }
+      }
       return 'ambiguous';
     }
     if (actual === journal.dataFingerprint) return 'restored';
