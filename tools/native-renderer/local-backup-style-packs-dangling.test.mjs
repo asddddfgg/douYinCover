@@ -1401,7 +1401,7 @@ test('BD-RISK-176 protection backup aborts when a live-resolved dependency is de
   });
 });
 
- 
+
 test('BD-RISK-178 journal recovery restores missing dependencies from the verified protection archive', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
