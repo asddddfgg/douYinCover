@@ -74,7 +74,7 @@ function createHarness(options = {}) {
     head: new FakeNode(),
     body: new FakeNode(),
     getElementById() { return null; },
-    createElement() { return new FakeNode(); },
+    createElement(tag) { return tag === 'div' ? overlay : new FakeNode(); },
     addEventListener() {}
   };
   document.body.appendChild = node => { node.isConnected = true; };
