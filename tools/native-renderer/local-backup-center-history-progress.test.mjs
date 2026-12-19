@@ -104,9 +104,10 @@ async function preparePage(page, spec) {
         if (window.__verifyMode === 'invalid') {
           return { valid: false, headerIntegrity: 'sha256', header: { categoryBackup: meta }, recordCount: 0, chunkCount: 0 };
         }
+        const headerIntegrity = window.__verifyMode === 'legacy' ? 'legacy-unanchored' : 'sha256';
         return {
           valid: true,
-          headerIntegrity: 'sha256',
+          headerIntegrity,
           header: { categoryBackup: { category: meta.category, backupId: meta.backupId, description: meta.description } },
           recordCount: meta.recordCount,
           chunkCount: meta.chunkCount
@@ -799,5 +800,20 @@ test('UI-06: protection row restores 撤销恢复 label and enabled state after 
     assert.deepEqual(buttonOf(restoredRow, 'verify'), { action: 'verify', text: '验证', disabled: false });
     assert.deepEqual(buttonOf(restoredRow, 'delete'), { action: 'delete', text: '删除备份', disabled: false });
     assertTopControls(ui, false);
+  });
+});
+
+test('UI-06: legacy version-1 archive remains readable with an explicit unanchored-header warning', { timeout: 30000 }, async () => {
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '旧格式特效备份')]);
+  await withPage(spec, async ({ page, panel }) => {
+    await chooseFolder(page, panel);
+    await page.evaluate(() => { window.__verifyMode = 'legacy'; });
+    await clickRowAction(panel, EFFECTS_A, 'verify');
+    const status = await waitStatus(page, '旧格式结构校验通过：');
+    assert.match(status, /未对头部使用SHA-256锚定/);
+    const ui = await readUi(page);
+    assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
+    assert.match(ui.status, /恢复前仍会再次完整校验/);
+    assertIdleButtons(ui, EFFECTS_A);
   });
 });

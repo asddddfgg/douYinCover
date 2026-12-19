@@ -207,7 +207,7 @@ test('UI-03: history main view only shows time, category, description and action
 
       // 2) Technical information must not be visible in the collapsed main view.
       assert.equal(main.innerText.includes(item.fileName), false, '主视图不得直接显示归档文件名');
-      for (const hidden of ['文件：', '来源：', '备份时校验：', '当前文件：', '记录数量：', '文件大小：', '类型：', '技术详情']) {
+      for (const hidden of ['文件：', '来源：', '记录中保存的上次校验：', '当前文件：', '记录数量：', '文件大小：', '类型：', '技术详情']) {
         assert.equal(main.innerText.includes(hidden), false, '主视图不得直接显示技术字段：' + hidden);
       }
       assert.doesNotMatch(main.title, /自动找回|旧版来源未记录|恢复保护点|已通过验证/);
@@ -259,11 +259,11 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.equal(normalText.includes('文件：' + normal.fileName), true, '实际归档文件名必须保留');
     assert.match(normalText, /来源：未记录/);
     assert.match(normalText, /类型：普通备份/);
-    assert.match(normalText, /备份时校验：已通过/);
+    assert.match(normalText, /记录中保存的上次校验：已通过/);
     assert.match(normalText, /当前文件：尚未在本次历史刷新中重新验证/);
     assert.match(normalText, /记录数量：12条/);
     assert.match(normalText, /文件大小：2\.00 MB/);
-    assert.match(normalText, /校验时间：/);
+    assert.match(normalText, /记录中的校验时间：/);
 
     const protectionText = await detailsText(items[1].fileName);
     assert.match(protectionText, /类型：恢复前保护点/);

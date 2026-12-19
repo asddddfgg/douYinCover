@@ -292,7 +292,8 @@
       // Must be invoked synchronously from this button click.
       picker = window.showDirectoryPicker({ mode: 'readwrite' });
     } catch (error) {
-      status.textContent = '无法打开文件夹选择器：' + error.message;
+      logOperationFailure('folder-picker', '备份文件夹', error);
+      status.textContent = '无法打开文件夹选择器，请检查浏览器权限后重试。';
       return;
     }
     let handle;
@@ -311,8 +312,11 @@
       if (error && error.name === 'AbortError') {
         status.textContent = '已取消选择文件夹，没有写入任何文件。';
       } else {
-        status.textContent = '选择文件夹失败：' + error.message +
-          (/权限|授权/.test(error.message || '') ? '请重新点击“选择备份文件夹”并允许访问该文件夹。' : '');
+        logOperationFailure('folder-selection', '备份文件夹', error);
+        const denied = Boolean(error && (error.name === 'NotAllowedError' || error.name === 'SecurityError' || /权限|授权/.test(error.message || '')));
+        status.textContent = denied
+          ? '选择文件夹失败：没有获得文件夹读写权限。请重新点击“选择备份文件夹”并允许访问该文件夹。'
+          : '选择文件夹失败：无法确认备份文件夹访问权限，请重试。';
       }
       return;
     }
@@ -322,8 +326,7 @@
     try {
       await refreshHistoryWithPermission(handle);
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent += '\n读取历史记录失败：' + reason + '。请点击“刷新历史记录”重试。';
+      status.textContent += '\n' + historyRefreshFailureNotice(error, '备份历史');';
     }
   }
 
@@ -723,10 +726,11 @@
       return '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。';
     }
     if (operation === 'restore') {
-      if (permissionDenied) return label + '恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复。请重新授权后重试。';
+      // Rollback/uncertain-journal state takes precedence over permission text.
       if (/回滚.*未完成|rollback-required|隔离暂存库|__phase0_restore__|保护版本恢复尚未完成/i.test(detail)) {
         return label + '恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。';
       }
+      if (permissionDenied) return label + '恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复。请重新授权后重试。';
       if (/已恢复.*保护版本|已自动回滚|已回滚到恢复前|当前数据已回滚/.test(detail)) {
         return label + '恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
       }
@@ -753,8 +757,7 @@
       await refreshHistoryWithPermission(directory, true);
       status.textContent = successMessage;
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent = successMessage + '\n备份已保存，但历史列表刷新失败：' + reason + '。请点击“刷新历史记录”查看。';
+      status.textContent = successMessage + '\n' + historyRefreshFailureNotice(error, '备份历史');';
     }
   }
 
@@ -884,7 +887,7 @@
       const directory = await permissionRequest;
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
-      status.textContent = '读取历史记录失败：' + error.message;
+      status.textContent = historyRefreshFailureNotice(error, '备份历史');
       setButtons();
     }
   }
@@ -918,8 +921,10 @@
   }
 
   function isIndexedArchiveVerificationMatch(file, meta, result) {
+    // Version 1 remains readable, but its Header is not SHA-256 anchored.
+    const supportedIntegrity = result && (result.headerIntegrity === 'sha256' || result.headerIntegrity === 'legacy-unanchored');
     return Boolean(file && meta && result && result.valid === true &&
-      result.headerIntegrity === 'sha256' && isIndexedArchiveIdentityMatch(meta, result));
+      supportedIntegrity && isIndexedArchiveIdentityMatch(meta, result));
   }
 
   async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
@@ -962,11 +967,11 @@
             exists = archiveFile.size > 0;
             size = archiveFile.size;
           } catch (_) {}
-          // Listing history is intentionally lightweight. The sidecar's verified flag describes
-          // verification at backup time only; the current file is not claimed to be re-verified
-          // until the user explicitly verifies it or starts a restore (which verifies before writes).
+          // Listing history is intentionally lightweight. The sidecar's verified flag/time is
+          // historical metadata only; never treat it as proof that the current file bytes are valid.
+          // Current verification is tracked separately in memory and reset on every history scan.
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, currentVerified: state.verificationFailures.has(meta.fileName) ? false : null, identityMismatch: state.identityMismatches.has(meta.fileName), actualByteLength: size, metaFileName: name });
+          items.push({ ...meta, exists, currentVerified: state.verificationFailures.has(meta.fileName) ? false : null, currentIntegrity: null, identityMismatch: state.identityMismatches.has(meta.fileName), actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1127,20 +1132,22 @@
       }
       detailBody.append(
         el('div', {}, '类型：' + (meta.isProtection ? '恢复前保护点' : '普通备份')),
-        el('div', {}, '备份时校验：' + (meta.verified === true ? '已通过' : '未记录')),
+        el('div', {}, '记录中保存的上次校验：' + (meta.verified === true ? '已通过' : '未记录')),
         el('div', {}, '当前文件：' + (!meta.exists
           ? '备份文件缺失或为空，已禁用恢复'
           : (meta.identityMismatch === true
             ? '归档与历史索引身份不一致，已禁用恢复和删除；原文件未被修改'
             : (meta.currentVerified === true
-              ? '本次完整性验证通过；恢复时仍会再次校验'
+              ? (meta.currentIntegrity === 'legacy-unanchored'
+                  ? '旧格式结构校验通过（头部未包含SHA-256锚定）；恢复时仍会再次校验'
+                  : '本次完整性验证通过；恢复时仍会再次校验')
               : (meta.currentVerified === false
                 ? '本次验证未通过，已禁用恢复；原文件未被修改'
                 : '尚未在本次历史刷新中重新验证；恢复前会再次完整校验'))))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
-      if (meta.verifiedAt) detailBody.append(el('div', {}, '校验时间：' + formatHistoryTime(meta.verifiedAt)));
+      if (meta.verifiedAt) detailBody.append(el('div', {}, '记录中的校验时间：' + formatHistoryTime(meta.verifiedAt)));
       details.append(detailBody);
       row.append(title, description, rowActions, details);
       history.appendChild(row);
@@ -1175,6 +1182,7 @@
         const current = state.history.find(item => item.fileName === meta.fileName);
         if (current) {
           current.currentVerified = true;
+          current.currentIntegrity = result.headerIntegrity;
           current.identityMismatch = false;
           current.verified = true;
           current.verifiedAt = verifiedAt;
@@ -1184,12 +1192,15 @@
           renderHistory();
           setButtons();
         }
-        successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
+        successMessage = result.headerIntegrity === 'legacy-unanchored'
+          ? '旧格式结构校验通过：' + meta.fileName + '，共' + result.recordCount + '条记录。该格式未对头部使用SHA-256锚定；恢复前仍会再次完整校验。'
+          : '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
         state.verificationFailures.add(meta.fileName);
         const current = state.history.find(item => item.fileName === meta.fileName);
         if (current) {
           current.currentVerified = false;
+          current.currentIntegrity = verificationResult && verificationResult.headerIntegrity || null;
           if (verificationResult && verificationResult.header && verificationResult.header.categoryBackup &&
               !isIndexedArchiveIdentityMatch(meta, verificationResult)) {
             current.identityMismatch = true;
@@ -1212,6 +1223,7 @@
           state.verificationFailures.delete(meta.fileName);
           state.identityMismatches.delete(meta.fileName);
           refreshed.currentVerified = true;
+          refreshed.currentIntegrity = verificationResult.headerIntegrity;
           refreshed.identityMismatch = false;
           renderHistory();
           setButtons();
@@ -1538,7 +1550,8 @@
         folderLine.textContent = '原备份文件夹授权需要重新选择；历史备份文件不会因此被删除。';
       }
     } catch (error) {
-      folderLine.textContent = '尚未读取备份文件夹设置：' + error.message;
+      logOperationFailure('folder-settings', '备份文件夹', error);
+      folderLine.textContent = '无法读取备份文件夹设置，请重新选择备份文件夹。';
     }
     refreshPendingJournal();
     setButtons();

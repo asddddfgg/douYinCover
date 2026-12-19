@@ -760,7 +760,7 @@ test('failed history refresh keeps previous rows visible but disables all operat
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
     await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await page.waitForFunction(() => /读取历史记录失败/.test(
+    await page.waitForFunction(() => /历史列表刷新失败/.test(
       document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent
     ));
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
@@ -802,7 +802,7 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
     assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual verification');
     await row.locator('summary').click();
     const details = await row.locator('details').innerText();
-    assert.match(details, /备份时校验：已通过/);
+    assert.match(details, /记录中保存的上次校验：已通过/);
     assert.match(details, /当前文件：尚未在本次历史刷新中重新验证；恢复前会再次完整校验/);
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false,
       'history listing does not claim current integrity; restore performs full verification before writes');
@@ -828,7 +828,7 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
   });
 });
 
-test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archives', { timeout: 90000 }, async () => {
+test('BD-RISK-181 missing or unsupported verifier fails closed for indexed archives', { timeout: 90000 }, async () => {
   await withRestorePage(async page => {
     await seedSyntheticState(page);
     await loadModules(page, { includeUi: true });
