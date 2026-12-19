@@ -199,10 +199,10 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
       }
       window.showDirectoryPicker = async () => new FakeDirectoryHandle();
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
-        version: 1, category: 'style_packs', operationId: 'synthetic-pending-operation',
+        version: 1, category: 'style_packs', operationId: '99999999-9999-4999-8999-999999999999',
         phase: 'applying', protectionBackupId: protection.backupId,
         protectionFileName: protection.fileName, protectionDescription: protection.description,
-        stageDatabaseNames: []
+        stageDatabaseNames: [], stageOwnership: []
       }));
       window.__confirmMessage = '';
       window.confirm = message => { window.__confirmMessage = message; return false; };
@@ -285,12 +285,13 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'style_packs',
-        operationId: 'synthetic-interrupted-operation',
+        operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         phase: 'applying',
         protectionBackupId: meta.backupId,
         protectionFileName: meta.fileName,
         protectionDescription: meta.description,
-        stageDatabaseNames: []
+        stageDatabaseNames: [],
+        stageOwnership: []
       }));
       window.__confirmMessage = '';
       window.confirm = message => { window.__confirmMessage = message; return false; };
