@@ -141,8 +141,17 @@ async function renderCustomBackdropGrid(grid) {
     grid.appendChild(uploadCard);
 
     try {
-        const items = await BackdropDB.getAllBackdrops();
-        for (const item of items) {
+        if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function' ||
+            typeof BackdropLibrary.getBackdropById !== 'function') {
+            throw new Error('统一底衬目录尚未就绪');
+        }
+        const catalogue = await BackdropLibrary.getAllBackdropsMaster();
+        // 图片目录只展示统一目录选出的最新可用版本；旧版本仍可按 ID 为历史作品解析。
+        const imageEntries = catalogue.filter(entry => entry &&
+            (entry.kind === 'image' || entry.kind === 'mask'));
+        for (const entry of imageEntries) {
+            const item = await BackdropLibrary.getBackdropById(entry.id);
+            if (!item) continue;
             backdropCache[item.id] = item.dataUrl;
             const card = document.createElement('div');
             card.className = 'backdrop-card';
