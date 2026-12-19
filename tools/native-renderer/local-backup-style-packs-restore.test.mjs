@@ -1686,8 +1686,9 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
         return originalDatabases.apply(this, args).then(items => items.filter(item => item.name !== failedName));
       };
       let probeError = '';
+      let probeResult = null;
       try {
-        await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+        probeResult = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
           storage: localStorage, expectedBackupId: meta.backupId,
           expectedDescription: meta.description, expectedFileName: fileName,
           isJournalRecovery: true
@@ -1744,7 +1745,8 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
       });
       current.close();
       return {
-        probeError, probeJournalRetained, probeStageExists,
+        probeError, probePending: probeResult && probeResult.pendingCleanup,
+        probeJournalRetained, probeStageExists,
         failedName,
         firstPending: first.pendingCleanup,
         firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
@@ -1756,7 +1758,8 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
         userEdit
       };
     });
-    assert.match(result.probeError, /synthetic exact stage probe failure/, 'exact-probe failure must abort cleanup');
+    assert.equal(result.probeError, '', 'probe failure is handled as a retained-cleanup state, not a false absence');
+    assert.equal(result.probePending, true, 'exact-probe failure must keep cleanup pending');
     assert.equal(result.probeJournalRetained, true, 'probe failure must preserve the exact finalized journal');
     assert.equal(result.probeStageExists, true, 'probe failure must not delete the live staged database');
     assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
