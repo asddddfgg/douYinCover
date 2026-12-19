@@ -6,6 +6,9 @@ on:
     paths:
       - 'js/backdrop-library.js'
       - 'tools/backdrop-library.test.js'
+      - 'js/ai-spec-generator.js'
+      - 'js/ai-import-ui.js'
+      - 'js/ai-spec.js'
       - '.github/workflows/backdrop-library.yml'
   pull_request:
     paths:
