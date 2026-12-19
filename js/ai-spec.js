@@ -66,6 +66,7 @@ function collectBrandPalette(spec) {
 function sanitizeSpecBrand(spec, options) {
     options = options || {};
     const out = { palette: [], warnings: [], errors: [] };
+    if (window.TextMarkModel) TextMarkModel.migrateSpec(spec);
     if (!spec || !Array.isArray(spec.pages) || !window.EffectBrandGuard) return out;
     const pal = (options.palette && options.palette.length ? options.palette : collectBrandPalette(spec))
         .map(c => String(c || '').toUpperCase())
@@ -81,9 +82,10 @@ function sanitizeSpecBrand(spec, options) {
             const lw = where + ' 图层 ' + (li + 1);
             try {
                 // 图层文字色 / 色块底色 / 底衬色：大面积颜色必须精确品牌色或中性色
-                ['color', 'bgColor', 'backdrop.color'].forEach(key => {
+                ['color', 'bgColor', 'backdrop.color', 'textMark.color'].forEach(key => {
                     let val;
                     if (key === 'backdrop.color') val = layer.backdrop && layer.backdrop.color;
+                    else if (key === 'textMark.color') val = layer.textMark && layer.textMark.color;
                     else val = layer[key];
                     if (!val || String(val).toLowerCase() === 'transparent') return;
                     const parsed = EffectBrandGuard.parseColor(val);
@@ -93,11 +95,12 @@ function sanitizeSpecBrand(spec, options) {
                     if (!near) return;
                     const msg = lw + '：' + key + ' ' + val + ' 不在品牌色板（最近 ' + near.hex + '）';
                     // 文字色保留严格模式语义（自测里有反例）；色块/底衬属于大面积装饰，直接规整
-                    if (key === 'color' && strict) {
+                    if ((key === 'color' || key === 'textMark.color') && strict) {
                         out.errors.push(msg);
                         return;
                     }
                     if (key === 'backdrop.color') layer.backdrop.color = near.hex;
+                    else if (key === 'textMark.color') layer.textMark.color = near.hex;
                     else layer[key] = near.hex;
                     out.warnings.push(msg + '；已替换为品牌色');
                 });
@@ -133,8 +136,7 @@ function sanitizeSpecBrand(spec, options) {
                         out.warnings.push(msg + '；已替换为最近品牌色');
                     }
                 }
-                // 底衬颜色（含 mark 的 markColor）统一按品牌语义解析：
-                // 缺省 / 非品牌 HEX → 精确品牌色（大面积装饰直接规整，不报错）
+                // 自定义底衬颜色由 BackdropBrand 解析；整层文字标记颜色在 textMark.color 独立处理。
                 if (window.BackdropBrand && layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
                     const bd = BackdropBrand.resolve(layer, out.palette);
                     if (bd.changes.length) {
@@ -191,6 +193,7 @@ function validateSpec(spec) {
     const errors = [];
     const warnings = [];
 
+    if (window.TextMarkModel) TextMarkModel.migrateSpec(spec);
     if (!spec || typeof spec !== 'object') {
         errors.push('spec 不是合法对象');
         return { ok: false, errors, warnings };
@@ -396,6 +399,23 @@ function validateSpec(spec) {
                 if (bd.color && !HEX_RE.test(String(bd.color))) {
                     warnings.push(lw + '：backdrop.color 不是合法 HEX，已删除');
                     delete bd.color;
+                }
+            }
+
+            // 2f-1. 六种整层标记独立校验，不占用 backdrop 字段。
+            if (layer.textMark != null) {
+                const mark = layer.textMark;
+                const kinds = window.TextMarkModel ? TextMarkModel.KINDS : new Set(['circle', 'box', 'underline', 'highlight', 'block', 'marker']);
+                if (!mark || typeof mark !== 'object' || Array.isArray(mark)) {
+                    errors.push(lw + '：textMark 必须是对象');
+                } else {
+                    if (!kinds.has(mark.kind)) errors.push(lw + '：textMark.kind 不受支持');
+                    if (!HEX_RE.test(String(mark.color || ''))) errors.push(lw + '：textMark.color 必须是 #rrggbb');
+                    [['width', 1, 20], ['padding', 0, 80], ['opacity', 0, 1], ['rotate', -15, 15]].forEach(([key, min, max]) => {
+                        if (mark[key] !== undefined && (!Number.isFinite(Number(mark[key])) || Number(mark[key]) < min || Number(mark[key]) > max)) {
+                            errors.push(lw + '：textMark.' + key + ' 超出允许范围');
+                        }
+                    });
                 }
             }
 
@@ -1032,11 +1052,12 @@ window.buildTextLayer = buildTextLayer;
    4. 应用器
    ============================================================ */
 function normalizeSpecLayer(src, idx) {
+    let layer;
     if (typeof _normalizeTemplateLayer === 'function') {
-        return _normalizeTemplateLayer(src, idx);
-    }
+        layer = _normalizeTemplateLayer(src, idx);
+    } else {
     // 兜底（cover-templates.js 未加载时）
-    const layer = Object.assign({
+    layer = Object.assign({
         id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
         type: 'text',
         content: '',
@@ -1054,6 +1075,8 @@ function normalizeSpecLayer(src, idx) {
         locked: false,
         groupId: null
     }, JSON.parse(JSON.stringify(src || {})));
+    }
+    if (window.TextMarkModel) TextMarkModel.migrateLegacyLayer(layer);
     return layer;
 }
 // 保留页级 notes 到页对象上
