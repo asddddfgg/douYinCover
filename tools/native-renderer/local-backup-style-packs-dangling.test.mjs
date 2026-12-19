@@ -1469,7 +1469,7 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
       localStorage.setItem(qa.JOURNAL_KEY, JSON.stringify({
         version: 1,
         category: 'style_packs',
-        operationId: 'synthetic-bd-risk-178-journal',
+        operationId: '33333333-3333-4333-8333-333333333333',
         phase: 'applying',
         targetBackupId: target.backupId,
         targetFileName: target.fileName,
@@ -1477,16 +1477,24 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         protectionFileName: protection.fileName,
         protectionDescription: protection.description,
         stageDatabaseNames: [],
+        stageOwnership: [],
         dependencyWrites: [],
         startedAt: new Date().toISOString()
       }));
 
       let journalPhaseAtCleanup = null;
+      let journalOwnershipAtCleanup = null;
       const originalDeleteDatabase = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name) && journalPhaseAtCleanup === null) {
           const raw = localStorage.getItem(qa.JOURNAL_KEY);
-          journalPhaseAtCleanup = raw ? JSON.parse(raw).phase : null;
+          const journal = raw ? JSON.parse(raw) : null;
+          journalPhaseAtCleanup = journal ? journal.phase : null;
+          journalOwnershipAtCleanup = journal ? {
+            operationId: journal.operationId,
+            names: journal.stageDatabaseNames,
+            ownership: journal.stageOwnership
+          } : null;
         }
         return originalDeleteDatabase.call(this, name);
       };
@@ -1534,6 +1542,7 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
           cssPack && cssPack.backdrop.customStyleId !== css.id),
         journalPhase: terminalJournal && terminalJournal.phase,
         journalPhaseAtCleanup,
+        journalOwnershipAtCleanup,
         journalWarning: recovered.journalWarning,
         stageDbs: after.stageDbs
       };
@@ -1552,6 +1561,14 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
     assert.equal(result.packReferencesRestored, true);
     assert.equal(result.journalPhase, 'completed', 'terminal marker must remain if journal removal fails');
     assert.equal(result.journalPhaseAtCleanup, 'completed', 'terminal marker must be durable before stage cleanup begins');
+    assert.ok(result.journalOwnershipAtCleanup, 'ownership proofs must be persisted before the first stage deletion');
+    assert.ok(result.journalOwnershipAtCleanup.names.length > 0);
+    assert.equal(result.journalOwnershipAtCleanup.names.length, result.journalOwnershipAtCleanup.ownership.length);
+    assert.ok(result.journalOwnershipAtCleanup.ownership.every((proof, index) =>
+      proof.name === result.journalOwnershipAtCleanup.names[index] &&
+      proof.operationId === result.journalOwnershipAtCleanup.operationId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proof.ownerToken) &&
+      /^[0-9a-f]{64}$/.test(proof.schemaSha256)));
     assert.match(result.journalWarning, /synthetic terminal journal removal failure/);
     assert.deepEqual(result.stageDbs, []);
   });
