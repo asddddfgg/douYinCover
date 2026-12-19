@@ -829,12 +829,10 @@
       }
     }
     const failed = error && Array.isArray(error.restoreDatabases) ? error.restoreDatabases : [];
-    const unregisteredNames = [];
     for (const item of failed) {
-      if (!item || typeof item.name !== 'string') continue;
-      if (item.ownership === null || item.ownership === undefined) {
-        unregisteredNames.push(item.name);
-        continue;
+      if (!item || typeof item.name !== 'string' ||
+          item.ownership === null || item.ownership === undefined) {
+        fail('失败恢复现场存在未登记或缺失凭证的隔离库；为保留完整证据，整批停止自动清理。');
       }
       const proof = item.ownership;
       validateStageOwnership([item.name], [proof], operationId);
@@ -844,7 +842,7 @@
     }
     validateStageOwnership(names, ownership, operationId);
     await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
-    return unregisteredNames;
+    return [];
   }
 
 
