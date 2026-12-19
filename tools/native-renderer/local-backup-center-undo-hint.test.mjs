@@ -33,7 +33,6 @@ function baseItems() {
     item({ category: 'style_packs', backupId: 'prot-1', fileName: PROT_OLD_1, createdAt: '2026-12-16T08:00:00.000Z', description: '恢复前保护点 · 样式包', isProtection: true }),
     item({ category: 'style_packs', backupId: 'prot-2', fileName: PROT_OLD_2, createdAt: '2026-12-17T08:00:00.000Z', description: '恢复前保护点 · 样式包', isProtection: true }),
     item({ category: 'effects', backupId: 'normal-c', fileName: NORMAL_C, createdAt: '2026-12-17T07:00:00.000Z', description: '特效备份C' }),
-    item({ category: 'backdrops', backupId: 'normal-d', fileName: NORMAL_D, createdAt: '2026-12-17T11:00:00.000Z', description: '底衬备份D' })
   ];
 }
 
@@ -407,7 +406,13 @@ test('UI: restore-not-applied and rollback status use the selected category labe
       { file: NORMAL_D, label: '底衬', flag: 'rolledBack' },
       { file: NORMAL_B, label: '样式包', flag: 'rolledBack' }
     ];
-    await openFixture(page, baseItems(), {
+    const items = baseItems().concat({
+      version: 1, byteLength: 8, recordCount: 1, verified: true,
+      verifiedAt: '2026-12-17T00:00:00.000Z', isProtection: false,
+      category: 'backdrops', backupId: 'normal-d', fileName: NORMAL_D,
+      createdAt: '2026-12-17T11:00:00.000Z', description: '底衬备份D'
+    });
+    await openFixture(page, items, {
       queue: cases.map(item => ({ resultExtra: { [item.flag]: true } }))
     });
     const panel = await openPanel(page);
