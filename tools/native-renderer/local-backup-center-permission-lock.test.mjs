@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+test('BD-RISK-180: revoked permission and incomplete scans retain history but lock every operation until a full refresh', { timeout: 40000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'backup-permission-lock-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>permission lock</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(pathToFileURL(html).href);
+    await page.evaluate(() => {
+      const meta = {
+        version: 1,
+        category: 'effects',
+        backupId: 'synthetic-permission-lock-backup',
+        createdAt: '2026-12-19T00:00:00.000Z',
+        description: '权限锁定合成记录',
+        fileName: '20261219-000001-effects-11111111-1111-4111-8111-111111111111.dycbak',
+        byteLength: 9,
+        recordCount: 1,
+        chunkCount: 1,
+        verified: true,
+        isProtection: false
+      };
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
+      const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
+      class FakeFileHandle {
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; this.failAccess = false; }
+        async getFile() {
+          if (this.failAccess) throw new DOMException('permission revoked during file read', 'NotAllowedError');
+          return this.file;
+        }
+      }
+      class FakeDirectoryHandle {
+        constructor() {
+          this.kind = 'directory';
+          this.name = 'Synthetic permission folder';
+          this.permission = 'granted';
+          this.failEntries = false;
+          this.entriesCalls = 0;
+          this.sidecarHandle = new FakeFileHandle(sidecarFile);
+          this.archiveHandle = new FakeFileHandle(archiveFile);
+        }
+        async requestPermission() { return this.permission; }
+        async queryPermission() { return this.permission; }
+        async *entries() {
+          this.entriesCalls++;
+          if (this.failEntries) throw new DOMException('directory scan became unreadable', 'NotReadableError');
+          yield [sidecarName, this.sidecarHandle];
+          yield [meta.fileName, this.archiveHandle];
+        }
+        async getFileHandle(name) {
+          if (name === meta.fileName) return this.archiveHandle;
+          if (name === sidecarName) return this.sidecarHandle;
+          throw new DOMException('file not found', 'NotFoundError');
+        }
+      }
+      window.__permissionMeta = meta;
+      window.__permissionDirectory = new FakeDirectoryHandle();
+      window.__verifyCalls = 0;
+      window.BackdropPhase0ArchiveRestore = {
+        async verify() { window.__verifyCalls++; return { valid: true, headerIntegrity: 'sha256', recordCount: 1, chunkCount: 1, header: { categoryBackup: { category: 'effects', backupId: meta.backupId, description: meta.description } } }; }
+      };
+      window.showDirectoryPicker = async () => window.__permissionDirectory;
+    });
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录已刷新' }).waitFor();
+    const row = panel.locator('div[data-file-name]');
+    assert.equal(await row.count(), 1);
+    const verify = row.getByRole('button', { name: '验证' });
+    assert.equal(await verify.isDisabled(), false);
+
+    // A permission revocation is detected when the tab regains focus. The stale row remains
+    // readable, but all row operations and the new-backup action are locked.
+    await page.evaluate(() => {
+      window.__permissionDirectory.permission = 'denied';
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const row = panel?.querySelector('div[data-file-name]');
+      return row?.querySelector('[data-action="verify"]')?.disabled === true;
+    });
+    assert.equal(await row.count(), 1, 'permission loss must not erase the last complete history snapshot');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '恢复' }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true);
+
+    // Even if a stale handler is invoked directly after removing the disabled attribute,
+    // the in-handler guard must stop it before opening or verifying the archive.
+    await verify.evaluate(button => { button.disabled = false; });
+    await verify.click();
+    assert.equal(await page.evaluate(() => window.__verifyCalls), 0);
+    const entriesBeforeDeniedRefresh = await page.evaluate(() => window.__permissionDirectory.entriesCalls);
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await page.evaluate(() => window.__permissionDirectory.entriesCalls), entriesBeforeDeniedRefresh,
+      'permission denial must happen before directory enumeration');
+
+    // Reauthorization alone is insufficient: only a complete scan unlocks the UI.
+    await page.evaluate(() => { window.__permissionDirectory.permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录已刷新' }).waitFor();
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), false);
+
+    // A mid-scan access failure must not be swallowed as a corrupt sidecar or replace the old list.
+    await page.evaluate(() => {
+      window.__permissionDirectory.sidecarHandle.failAccess = true;
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await row.count(), 1, 'failed scan must preserve the previous complete snapshot');
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+    assert.equal(await page.evaluate(() => window.__verifyCalls), 0);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
