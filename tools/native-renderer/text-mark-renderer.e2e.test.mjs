@@ -149,7 +149,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
     const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
     await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
     await page.waitForFunction(() => typeof BrandManager !== 'undefined' && window.validateSpec && window.TextMarkModel, null, {timeout:30000});
-    const result = await page.evaluate(() => {
+    const result = await page.evaluate(async () => {
       const palette = BrandManager.getActivePalette();
       const originalColors = palette.colors;
       const originalStrict = BrandManager.data.strictColors;
