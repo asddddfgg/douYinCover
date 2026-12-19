@@ -10,6 +10,7 @@ const images = [
   { id: 9, name: '坏记录', dataUrl: 'not-a-data-url', isMask: false },
   { id: 10, name: '已删除图片', dataUrl: 'data:image/png;base64,AA==', deletedAt: 123, isMask: false }
 ];
+images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
   { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true },
@@ -32,7 +33,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(dbSource, /async function update\(item\)/, 'CSS backdrop records must remain immutable');
   const api = window.BackdropLibrary;
   const all = await api.getAllBackdropsMaster();
-  assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'css:bcs-12345678']);
+  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-12345678']);
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-12345678').kind, 'css');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
@@ -88,7 +89,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
   ]);
   const aiMarkdown = await aiWindow.generateAiSpecMarkdown();
-  assert.equal(aiMarkdown.includes('image:7'), true);
+  assert.equal(aiMarkdown.includes('image:11'), true);
   assert.equal(aiMarkdown.includes('css:bcs-12345678'), true);
   assert.equal(aiMarkdown.includes('backdrop: null'), true);
   assert.equal(aiMarkdown.includes('paper / grid / sticky'), false);

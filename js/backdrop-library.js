@@ -28,7 +28,9 @@
         return {
             id: 'image:' + String(item.id), sourceId: item.id,
             kind: item.isMask ? 'mask' : 'image', name: item.name,
-            isMask: !!item.isMask
+            isMask: !!item.isMask,
+            version: Number(item.version) || 1,
+            createdAt: Number(item.createdAt) || 0
         };
     }
     function publicCss(item) {
@@ -55,7 +57,18 @@
             w.BackdropDB.getAllBackdrops(),
             Promise.resolve(w.CustomBackdropWorkshop.getAll())
         ]);
-        const images = (Array.isArray(results[0]) ? results[0] : []).map(publicImage).filter(Boolean);
+        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(publicImage).filter(Boolean);
+        // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
+        const latestByName = new Map();
+        imageVersions.forEach(item => {
+            const key = item.name.trim().toLocaleLowerCase();
+            const previous = latestByName.get(key);
+            const newer = !previous || item.version > previous.version ||
+                (item.version === previous.version && (item.createdAt > previous.createdAt ||
+                (item.createdAt === previous.createdAt && item.sourceId > previous.sourceId)));
+            if (newer) latestByName.set(key, item);
+        });
+        const images = Array.from(latestByName.values());
         const css = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
         const seen = new Set();
         return images.concat(css).filter(item => {
