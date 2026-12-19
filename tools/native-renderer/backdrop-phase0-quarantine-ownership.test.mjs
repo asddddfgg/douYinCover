@@ -215,3 +215,42 @@ test('quarantine ownership: explicit manual deletion remains available for legac
     assert.equal(await exists(page, name), false);
   });
 });
+
+
+test('quarantine ownership: resumes cleanup when database deletion succeeded but registry removal was interrupted', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__resume__00000000-0000-4000-8000-000000000010';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(async name => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = resolve; request.onerror = () => reject(request.error);
+      });
+    }, name);
+    assert.equal(await exists(page, name), false);
+    assert.ok(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name));
+    const result = await page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwnedBatch([{ name, proof }]), { name, proof });
+    assert.equal(result[0].alreadyAbsent, true);
+    assert.equal(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name), null);
+  });
+});
+
+test('quarantine ownership: absent database and absent registry entry are idempotently complete', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__absent__00000000-0000-4000-8000-000000000011';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(async () => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase('__phase0_restore_ownership_registry_v1');
+        request.onsuccess = resolve; request.onerror = () => reject(request.error);
+      });
+    });
+    const result = await page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwnedBatch([{ name, proof }]), { name, proof });
+    assert.equal(result[0].alreadyAbsent, true);
+    assert.equal(await exists(page, name), false);
+  });
+});
