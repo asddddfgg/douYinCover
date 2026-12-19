@@ -1588,10 +1588,19 @@
       });
     } catch (error) {
       const names = stageNamesOf(null, tracked);
+      // A staging/ownership failure can happen before recoveryJournal is built.
+      // Only journal entries whose ownership fingerprint was actually established;
+      // keep any unowned staging databases as visible orphan evidence, never delete
+      // them or write a structurally invalid journal that blocks future recovery.
+      const ownedEntries = ownership.filter(entry => entry &&
+        names.includes(entry.name) && typeof entry.fingerprint === 'string' &&
+        FINGERPRINT_RE.test(entry.fingerprint)).map(entry => ({ ...entry }));
+      const ownedNames = ownedEntries.map(entry => entry.name);
       const failureJournal = {
         ...(recoveryJournal || pendingJournal),
         phase: 'rollback-required',
-        stageDatabaseNames: names,
+        stageDatabaseNames: ownedNames,
+        stageOwnership: ownedEntries,
         lastError: messageOf(error),
         failedAt: new Date().toISOString()
       };
