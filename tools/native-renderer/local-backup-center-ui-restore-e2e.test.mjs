@@ -1300,7 +1300,7 @@ test('history refresh failure after restore failure preserves original error, jo
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。\n历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
+    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。\n历史列表刷新失败。历史记录中的操作已暂停，请点击“刷新历史记录”重新授权并核对最新状态。');
     assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__|rollback-required/.test(failed.status), false);
     assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
     const diagnosticText = await page.evaluate(() => (window.__qaOperationWarnings || []).join('\n'));
