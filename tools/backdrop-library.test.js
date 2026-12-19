@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
 const dbSource = fs.readFileSync(__dirname + '/../js/db.js', 'utf8');
+const workshopSourceForVersionTest = () => fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
 const images = [
   { id: 7, name: '测试图片', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmUlEQVR4nO3QQRHAIADAMEANOtCMvyEjjzUKep3fPnf82NIBWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDxuDAp3XUQCuAAAAAElFTkSuQmCC', isMask: false },
   { id: 8, name: '测试蒙版', dataUrl: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij48cGF0aCBkPSJNMzIgMyBMNjEgNTggSDMgWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=', isMask: true },
@@ -48,7 +49,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(await api.getBackdropById('css:bcs-87654321').then(x => x.version), 2);
   assert.equal(await api.getBackdropById('image:07'), null);
   assert.equal(await api.getBackdropById('7'), null);
-  assert.equal(await api.getBackdropById('css:bcs-87654321'), null);
+  assert.equal(await api.getBackdropById('css:bcs-11111111'), null);
   const layer = { type: 'text', content: '保留文字', x: 11, backdrop: { color: '#123456', opacity: 0.4, padding: 22, rotate: 3, customStyleId: 'stale' } };
   assert.equal(await api.applyBackdropToLayer(layer, 'image:7'), true);
   assert.deepEqual(JSON.parse(JSON.stringify(layer)), { type: 'text', content: '保留文字', x: 11, backdrop: { color: '#123456', opacity: 0.4, padding: 22, rotate: 3, type: 'custom', customId: 7, sizeMode: 'cover', isMask: false } });
@@ -101,7 +102,6 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
   assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
 
-  const workshopSourceForVersionTest = () => fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
