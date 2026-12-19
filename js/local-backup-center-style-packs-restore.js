@@ -122,6 +122,36 @@
     await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
     return [];
   }
+  async function cleanupStagesAndRestoreError(stages, error, operationId) {
+    const names = [], ownership = [];
+    for (const stage of stages || []) {
+      if (!stage) continue;
+      const proofs = stageOwnershipOf(stage, operationId);
+      for (const proof of proofs) {
+        if (names.includes(proof.name)) fail('失败恢复清理清单包含重复隔离库；已停止删除。');
+        names.push(proof.name);
+        ownership.push(proof);
+      }
+    }
+    const failed = error && Array.isArray(error.restoreDatabases) ? error.restoreDatabases : [];
+    const unregisteredNames = [];
+    for (const item of failed) {
+      if (!item || typeof item.name !== 'string') continue;
+      if (item.ownership === null || item.ownership === undefined) {
+        unregisteredNames.push(item.name);
+        continue;
+      }
+      const proof = item.ownership;
+      validateStageOwnership([item.name], [proof], operationId);
+      if (names.includes(item.name)) fail('失败恢复清理清单包含重复隔离库；已停止删除。');
+      names.push(item.name);
+      ownership.push(proof);
+    }
+    validateStageOwnership(names, ownership, operationId);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
+    return unregisteredNames;
+  }
+
 
   async function presentStageEntries(names, ownership, operationId) {
     validateStageOwnership(names, ownership, operationId);
@@ -1263,7 +1293,10 @@
           operationId: recoveryJournal.operationId
         });
       } catch (error) {
-        if (recoveryStage && !recoveryApplyStarted) await cleanupStage(recoveryStage, pendingJournal.operationId);
+        if (!recoveryApplyStarted) {
+          try { await cleanupStagesAndRestoreError([recoveryStage], error, pendingJournal.operationId); }
+          catch (_) { /* preserve every uncertain stage as recovery evidence */ }
+        }
         const names = recoveryStage && recoveryStage.databases
           ? recoveryStage.databases.map(item => item.name) : (error.restoreDatabases || []).map(item => item.name);
         throw new Error('样式包保护版本恢复尚未完成。请不要修改样式包，可再次选择同一保护版本重试。' +
@@ -1456,8 +1489,8 @@
               ], operationId };
           await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
         } else {
-          if (targetStage) await cleanupStage(targetStage, operationId);
-          if (protectionStage) await cleanupStage(protectionStage, operationId);
+          try { await cleanupStagesAndRestoreError([targetStage, protectionStage], error, operationId); }
+          catch (_) { /* preserve every uncertain stage as recovery evidence */ }
         }
       }
       if (rollbackError) {
