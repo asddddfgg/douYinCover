@@ -352,12 +352,13 @@ test('UI-03 fix: interrupted recovery success never shows a normal restore succe
       pendingJournal: {
         version: 1,
         category: 'style_packs',
-        operationId: 'undo-hint-pending-op',
+        operationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
         phase: 'applying',
         protectionBackupId: 'prot-1',
         protectionFileName: PROT_OLD_1,
         protectionDescription: '恢复前保护点 · 样式包',
-        stageDatabaseNames: []
+        stageDatabaseNames: [],
+        stageOwnership: []
       },
       queue: [{ recovery: true, recoveryProtection: { fileName: PROT_OLD_1 } }]
     });
