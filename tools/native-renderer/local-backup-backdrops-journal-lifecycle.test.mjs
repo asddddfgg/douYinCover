@@ -78,7 +78,7 @@ const SETUP = `
   window.__st1File = protection.file;
   const stagedNames = stage.databases.map(item => item.name);
   const finalizedBase = {
-    version: 1, category: 'backdrops', operationId: 'bd-risk-178-st1',
+    version: 1, category: 'backdrops', operationId: stage.operationId,
     phase: 'completed', dataFinalized: true, finalOutcome: 'completed',
     restoreCompleted: true, rollbackCompleted: false, restoreNotApplied: false,
     finalizedAt: new Date().toISOString(),
@@ -86,6 +86,7 @@ const SETUP = `
     protectionBackupId: protection.backupId, protectionFileName: protection.file.name,
     protectionDescription: protection.description,
     stageDatabaseNames: stagedNames.slice(),
+    stageOwnership: stage.databases.map(item => item.ownership),
     assetRepair: { version: 1, creates: [] },
     startedAt: new Date().toISOString()
   };
