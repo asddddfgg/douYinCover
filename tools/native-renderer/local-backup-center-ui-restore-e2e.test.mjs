@@ -827,11 +827,14 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
     await seedSyntheticState(page);
     await loadModules(page, { includeUi: true });
     const originalVerify = await page.evaluate(() => {
-      const verifier = window.BackdropPhase0ArchiveRestore.verify;
-      window.BackdropPhase0ArchiveRestore.verify = async (...args) => {
-        const result = await verifier(...args);
-        return { ...result, headerIntegrity: 'fnv-64' };
-      };
+      const original = window.BackdropPhase0ArchiveRestore;
+      window.BackdropPhase0ArchiveRestore = Object.freeze({
+        ...original,
+        verify: async (...args) => {
+          const result = await original.verify(...args);
+          return { ...result, headerIntegrity: 'fnv-64' };
+        }
+      });
       return true;
     });
     assert.equal(originalVerify, true);
@@ -839,7 +842,10 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
     const row = panel.locator('div[data-file-name]').first();
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
       'a non-SHA256 integrity result must never enable restore');
-    await page.evaluate(() => { window.BackdropPhase0ArchiveRestore.verify = undefined; });
+    await page.evaluate(() => {
+      const original = window.BackdropPhase0ArchiveRestore;
+      window.BackdropPhase0ArchiveRestore = Object.freeze({ restore: original.restore });
+    });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
