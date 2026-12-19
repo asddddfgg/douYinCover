@@ -248,9 +248,14 @@ async function generateAiSpecMarkdown() {
         lines.push(`- \`${b.id}\` (${b.name}) [${b.cat}] ${b.type}`);
     });
     lines.push('');
-    lines.push('## 5. 可用底衬类型（layer.backdrop.type 只能从这里选，或 null / \"none\" / \"custom\"）');
+    lines.push('## 5. 可用自定义底衬（只能从本地目录选择，或明确不使用）');
+    lines.push('- 不使用底衬：backdrop: null（合法结果，不得强制每个文字图层都使用底衬）');
+    lines.push('- 只能使用下列目录中真实存在的 ID；禁止编造 ID、文件路径、URL、CSS 或其他资源引用。');
+    lines.push('- image / mask 使用：{"type":"custom","customId":真实数字 sourceId}；CSS 使用：{"type":"custom-css","customStyleId":真实 sourceId}。');
+    lines.push('- 下列统一 ID 仅用于识别：image:数字 对应图片/形状/蒙版；css:bcs-... 对应 CSS。写入 JSON 时按上述格式拆出 sourceId。');
+    if (!doc.backdrops.length) lines.push('- 当前本地没有可用自定义底衬，请全部使用 backdrop: null。');
     doc.backdrops.forEach(b => {
-        lines.push(`- \`${b.type}\` (${b.name}) [${b.cat}]`);
+        lines.push('- `' + b.id + '` (' + b.name + ') [' + b.kind + ']，真实素材 ID，不得改写');
     });
     lines.push('');
     if (doc.brand.strictMode) {
@@ -344,7 +349,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- 特效覆盖率：40% ~ 70%');
     lines.push('- 每页最多 2 种特效，从第 3 节列表里自由选择');
     lines.push('- 主标题和副标题要形成视觉对比（颜色 / 字号 / 特效至少 1 项不同）');
-    lines.push('- 副标题可配底衬 backdrop: { type: "sticky" } 或 washi');
+    lines.push('- 副标题可选择本地目录中的真实自定义底衬，也可以不使用底衬。');
     lines.push('');
     lines.push('### 档位 C · 炸裂档（爆款 / 逆袭 / 娱乐 / 副业 / 警示 / 搞笑）');
     lines.push('- 特效覆盖率：60% ~ 90%');
@@ -400,11 +405,13 @@ async function generateAiSpecMarkdown() {
     lines.push('- 贴纸必须用系统提供的贴纸库（type: "sticker"），不得凭空想象不存在的贴纸');
     lines.push('- 贴纸不能遮挡正文，必须放在安全区内，且不覆盖主标题');
     lines.push('');
-    lines.push('### 强制 G：自定义上传素材');
-    lines.push('- 如果用户上传过自定义底衬 / 贴纸 / 背景图，**优先使用它们**，不得只用系统预设');
-    lines.push('- 自定义底衬用 `{ "type": "custom", "customId": <id> }` 引用');
-    lines.push('- 自定义贴纸用 `{ "type": "sticker", "assetId": "<id>" }` 引用');
-    lines.push('- 自定义背景用 `{ "presetId": null, "customImageId": "<id>" }` 引用');
+    lines.push('### 强制 G：本地自定义素材引用');
+    lines.push('- 底衬候选只包含本地目录实际读取到的自定义素材；没有候选时必须输出 backdrop: null。');
+    lines.push('- 禁止输出旧内置底衬类型或虚构素材 ID。');
+    lines.push('- 图片/形状/蒙版引用格式：{ "type": "custom", "customId": <真实数字 sourceId> }。');
+    lines.push('- CSS 引用格式：{ "type": "custom-css", "customStyleId": <真实 bcs-... sourceId> }。');
+    lines.push('- 自定义贴纸用 { "type": "sticker", "assetId": "<id>" } 引用');
+    lines.push('- 自定义背景用 { "presetId": null, "customImageId": "<id>" } 引用');
     lines.push('');
     lines.push('### 强制 H：整体丰富度自检（输出前必须执行）');
     lines.push('输出 JSON 前，在心里逐条数一遍：');
