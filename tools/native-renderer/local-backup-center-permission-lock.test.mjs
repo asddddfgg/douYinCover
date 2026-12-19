@@ -23,6 +23,36 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
       finally { try { await reader.cancel(); } catch (_) {} }
     });
     assert.equal(streamErrorName, 'ArchiveStreamReadError', 'source stream failures must be distinguishable from malformed archive bytes');
+    const tailStreamErrorName = await page.evaluate(async () => {
+      const chunks = [];
+      const writer = BackdropPhase0ArchiveFrames.createWriter({
+        async write(bytes) { chunks.push(bytes.slice()); },
+        async close() {}
+      }, {
+        format: 'douyin-backdrop-archive',
+        formatVersion: 2,
+        encodingVersion: 1,
+        exporterVersion: 'synthetic-test',
+        createdAt: '2026-12-19T00:00:00.000Z',
+        databases: [],
+        limits: { chunkTargetBytes: 1048576, maxRecordBytes: 16777216, oversizeSingleRecord: true },
+        consistency: 'operational-freeze-non-atomic-cross-database'
+      });
+      await writer.start();
+      await writer.finish({ complete: true, chunkCount: 0, totalRecords: 0, finalChain: '0'.repeat(64), endCounts: [] });
+      const bytes = new Uint8Array(chunks.reduce((n, part) => n + part.length, 0));
+      let offset = 0;
+      for (const part of chunks) { bytes.set(part, offset); offset += part.length; }
+      const stream = new ReadableStream({
+        start(controller) { controller.enqueue(bytes); },
+        pull() { throw new Error('synthetic failure while checking bytes after EOF'); }
+      });
+      const reader = BackdropPhase0ArchiveFrames.createReader(stream);
+      try { await reader.read(); return 'NO_ERROR'; }
+      catch (error) { return error.name; }
+      finally { try { await reader.cancel(); } catch (_) {} }
+    });
+    assert.equal(tailStreamErrorName, 'ArchiveStreamReadError', 'the final read after EOF must classify stream I/O failures separately from malformed trailing bytes');
     await page.evaluate(() => {
       const meta = {
         version: 1,

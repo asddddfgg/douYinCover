@@ -992,7 +992,7 @@
       try {
         verified = await BackdropPhase0ArchiveRestore.verify(file);
       } catch (error) {
-        if ((error && (error.name === 'NotFoundError' || error.name === 'ArchiveStreamReadError')) || isDirectoryAccessFailure(error)) throw error;
+        if ((error && error.name === 'NotFoundError') || isDirectoryAccessFailure(error)) throw error;
         invalidArchives++;
         continue;
       }
