@@ -210,3 +210,43 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
     assert.equal(result.applied.dom,true,'AI apply must render the whole-layer mark in the editor DOM');
   } finally { await browser.close(); }
 });
+
+
+test('copy-style preserves an independent textMark snapshot and clears a stale target mark', { timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
+    await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => window.state && document.getElementById('ctx-copy-style') && document.getElementById('ctx-paste'), null, { timeout: 30000 });
+    const result = await page.evaluate(() => {
+      window.alert = () => {};
+      const current = state.getCurrentPage();
+      current.layers = [
+        { id: 'style-source-plain', type: 'text', content: 'plain source', x: 10, y: 10, width: 100, height: 40, backdrop: null },
+        { id: 'style-target-marked', type: 'text', content: 'marked target', x: 20, y: 20, width: 100, height: 40,
+          textMark: { kind: 'circle', color: '#112233', width: 4, padding: 8, opacity: 1, rotate: 0 } },
+        { id: 'style-source-marked', type: 'text', content: 'marked source', x: 30, y: 30, width: 100, height: 40,
+          textMark: { kind: 'underline', color: '#445566', width: 5, padding: 9, opacity: 0.8, rotate: 2 } },
+        { id: 'style-target-plain', type: 'text', content: 'plain target', x: 40, y: 40, width: 100, height: 40 }
+      ];
+      state.selectedLayerId = 'style-source-plain';
+      document.getElementById('ctx-copy-style').click();
+      state.selectedLayerId = 'style-target-marked';
+      document.getElementById('ctx-paste').click();
+      const cleared = Object.prototype.hasOwnProperty.call(current.layers[1], 'textMark');
+
+      state.selectedLayerId = 'style-source-marked';
+      document.getElementById('ctx-copy-style').click();
+      current.layers[2].textMark.color = '#FFFFFF';
+      state.selectedLayerId = 'style-target-plain';
+      document.getElementById('ctx-paste').click();
+      const copied = current.layers[3].textMark;
+      return { cleared, copied, sourceColor: current.layers[2].textMark.color };
+    });
+    assert.equal(result.cleared, false, 'pasting a style without a whole-layer mark must clear the target mark');
+    assert.equal(result.copied.kind, 'underline');
+    assert.equal(result.copied.color, '#445566', 'copied mark must be an independent snapshot, not a shared mutable reference');
+    assert.equal(result.sourceColor, '#FFFFFF');
+  } finally { await browser.close(); }
+});

@@ -26,7 +26,7 @@
     'x', 'y', 'width', 'height', 'fontSize', 'fontFamily', 'color', 'opacity',
     'letterSpacing', 'lineHeight', 'align', 'bold', 'italic', 'underline',
     'strike', 'vertical', 'heightMode', 'rotation', 'flipH', 'flipV',
-    'effectClass', 'effectParams', 'backdrop'
+    'effectClass', 'effectParams', 'backdrop', 'textMark'
   ];
 
   var _idSeq = 0;
@@ -140,6 +140,7 @@
       locked: false,
       groupId: null,
       backdrop: clone(_styleValue(style, 'backdrop', null)),
+      textMark: clone(_styleValue(style, 'textMark', null)),
       _role: 'footer',
       _isPageNumber: true
     };
