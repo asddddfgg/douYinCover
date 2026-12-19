@@ -282,6 +282,6 @@ test('keeps sidecar-first deletion order and surfaces failures for auto-recovere
   });
   archiveFailDir.setRemoveFailure(orphanFileName, new Error('archive disk failure'));
   await assert.rejects(deleteBackupFiles(archiveFailDir, recoveredMeta), /archive disk failure/);
-  assert.equal(archiveFailDir.files.has(orphanFileName + '.meta.json'), false);
+  assert.equal(archiveFailDir.files.get(orphanFileName + '.meta.json'), JSON.stringify(recoveredSidecar, null, 2));
   assert.equal(archiveFailDir.files.get(orphanFileName), 'orphan-archive-bytes');
 });
