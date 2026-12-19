@@ -153,8 +153,9 @@
         }
         const applied = await applyBackdropToLayer(draft, id);
         if (applied !== true) return false;
-        if (!Array.isArray(currentState.pages) || currentState.pages.indexOf(page) < 0 ||
-            !Array.isArray(page.layers) || page.layers.indexOf(layer) < 0) return false;
+        if (w.state !== currentState || !Array.isArray(currentState.pages) ||
+            currentState.pages.indexOf(page) < 0 || !Array.isArray(page.layers) ||
+            page.layers.indexOf(layer) < 0) return false;
         const current = layer.backdrop && typeof layer.backdrop === 'object'
             ? JSON.stringify(layer.backdrop) : null;
         if (current !== before) return false;
