@@ -19,9 +19,11 @@
   }
 
   function canonicalKeyPath(value, allowNull) {
+    // IndexedDB accepts an empty DOMString key path and an empty sequence.
+    // Mirror the platform's keyPath domain instead of narrowing valid archive schemas.
     if (allowNull && value === null) return null;
-    if (typeof value === 'string' && value.length > 0) return value;
-    if (Array.isArray(value) && value.length > 0 && value.every(item => typeof item === 'string' && item.length > 0)) return value.slice();
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value.slice();
     fail('隔离库Schema中的键路径无效。');
   }
 
@@ -92,18 +94,27 @@
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(REGISTRY_DB, 1);
       let invalidUpgrade = false;
+      let missingDuringOpen = false;
       request.onupgradeneeded = event => {
         if (event.oldVersion === 0 && create) {
           request.result.createObjectStore(REGISTRY_STORE, { keyPath: 'name' });
         } else {
+          missingDuringOpen = event.oldVersion === 0;
           invalidUpgrade = true;
           try { request.transaction.abort(); } catch (_) {}
         }
       };
       request.onsuccess = () => {
         const db = request.result;
-        if (invalidUpgrade || db.version !== 1 ||
-            db.objectStoreNames.length !== 1 || !db.objectStoreNames.contains(REGISTRY_STORE)) {
+        let valid = !invalidUpgrade && db.version === 1 &&
+          db.objectStoreNames.length === 1 && db.objectStoreNames.contains(REGISTRY_STORE);
+        if (valid) {
+          const tx = db.transaction(REGISTRY_STORE, 'readonly');
+          const store = tx.objectStore(REGISTRY_STORE);
+          valid = store.keyPath === 'name' && store.autoIncrement === false &&
+            store.indexNames.length === 0;
+        }
+        if (!valid) {
           db.close();
           reject(new Error('隔离库所有权登记库结构异常；已停止自动清理。'));
           return;
@@ -112,7 +123,7 @@
         resolve(db);
       };
       request.onerror = () => {
-        if (!create && !invalidUpgrade && !databaseExists(REGISTRY_DB)) resolve(null);
+        if (!create && missingDuringOpen) resolve(null);
         else reject(request.error || new Error('无法打开隔离库所有权登记库。'));
       };
       request.onblocked = () => reject(new Error('隔离库所有权登记库被其他页面阻塞。'));
