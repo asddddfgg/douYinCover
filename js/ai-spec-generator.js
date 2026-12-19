@@ -258,6 +258,16 @@ async function generateAiSpecMarkdown() {
         lines.push('- `' + b.id + '` (' + b.name + ') [' + b.kind + ']，真实素材 ID，不得改写');
     });
     lines.push('');
+    lines.push('## 5a. 六种整层文字标记（textMark，可选）');
+    lines.push('- 整层标记只写在图层的 textMark 字段；它与 backdrop 是两套独立属性，可以同时存在。');
+    lines.push('- 只允许以下 kind：circle、box、underline、highlight、block、marker。只在确实有助于表达时使用，不得强制每层添加。');
+    lines.push('- 格式示例："textMark": { "kind": "circle", "color": "#263B32", "width": 4, "padding": 12, "opacity": 1, "rotate": 0 }。');
+    lines.push('- color 必须是 #rrggbb；width 范围 1–20；padding 范围 0–80；opacity 范围 0–1；rotate 范围 -15–15。');
+    lines.push('- textMark 与自定义底衬可共存；backdrop 只能是本节上方列出的 custom / custom-css 引用，或 null。严禁输出 backdrop.type="mark"、markKind 或 markColor。');
+    lines.push('- textMark 是整层视觉标注；行内关键词仍使用 content 内的 span；wavy / strike / stroke 等文字样式继续使用原有文字样式字段，不得混写。');
+    lines.push('- AI V2 的 style.emphasis 是行内区间强调，不是整层标记；本 AI V1 JSON 不输出 style.emphasis，也不得用它替代 textMark。');
+    lines.push('- 严格色彩模式开启时，textMark.color 必须从当前品牌色板中选择；严格模式只约束颜色，不限制上述六种 kind。');
+    lines.push('');
     if (doc.brand.strictMode) {
         lines.push('## 5b. 画布安全区（重要）');
     lines.push('- 抖音封面安全区：左右各留 20px，顶部留 30px，底部留 40px');
