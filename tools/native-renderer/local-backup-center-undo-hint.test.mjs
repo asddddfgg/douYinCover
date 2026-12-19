@@ -413,7 +413,8 @@ test('UI: restore-not-applied and rollback status use the selected category labe
     const panel = await openPanel(page);
     for (const item of cases) {
       await rowByFileName(panel, item.file).getByRole('button', { name: '恢复', exact: true }).click();
-      const status = await waitForStatus(page, panel, item.label + '恢复');
+      const expectedOutcome = item.flag === 'restoreNotApplied' ? '在写入实时数据前已安全停止' : '已回滚到恢复前保护点';
+      const status = await waitForStatus(page, panel, expectedOutcome);
       assert.match(status, new RegExp('^' + item.label + '恢复'));
       assert.equal(status.includes('特效恢复') && item.label !== '特效', false, '不得把其他类别误报为特效');
       assert.equal(status.includes('底衬恢复') && item.label !== '底衬', false, '不得把其他类别误报为底衬');
