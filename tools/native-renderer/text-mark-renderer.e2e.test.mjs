@@ -2,60 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-
-test('Chromium editor renders text emphasis marks separately from custom backdrops', { timeout: 60000 }, async () => {
+test('Chromium applies six independent whole-layer marks without replacing custom backdrops', { timeout: 60000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
     await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
-    await page.waitForFunction(() =>
-      window.state && Array.isArray(window.state.pages) &&
-      window.state.pages.length > 0 && typeof window.renderCanvas === 'function',
-      null, { timeout: 30000 });
-
-    const rendered = await page.evaluate(() => {
+    await page.waitForFunction(() => window.state && window.Features && typeof window.renderCanvas === 'function', null, { timeout: 30000 });
+    const result = await page.evaluate(() => {
       const layer = window.state.pages[0].layers.find(item => item && item.type === 'text');
       if (!layer) throw new Error('fixture page has no text layer');
-      const selector = '.canvas-layer[data-id="' + CSS.escape(layer.id) + '"] .layer-backdrop';
-      const result = {};
-      for (const kind of ['circle', 'box', 'underline', 'highlight', 'block', 'marker']) {
-        layer.backdrop = {
-          type: 'mark', markKind: kind, markColor: '#123456',
-          markWidth: 5, padding: 12, opacity: 1, rotate: 0
-        };
+      window.state.selectedLayerId = layer.id; window.state.selectedLayerIds = [layer.id];
+      const custom = {type:'custom',customId:987654}; layer.backdrop = JSON.parse(JSON.stringify(custom));
+      const seen = {};
+      for (const kind of ['circle','box','underline','highlight','block','marker']) {
+        window.Features.applyMark(kind);
+        if (!layer.textMark || layer.textMark.kind !== kind) throw new Error('missing textMark: '+kind);
+        if (JSON.stringify(layer.backdrop) !== JSON.stringify(custom)) throw new Error('custom backdrop overwritten');
         window.renderCanvas();
-        const element = document.querySelector(selector);
-        if (!element) throw new Error('missing rendered mark element: ' + kind);
-        const style = window.getComputedStyle(element);
-        result[kind] = {
-          borderTopWidth: style.borderTopWidth,
-          borderTopStyle: style.borderTopStyle,
-          borderBottomWidth: style.borderBottomWidth,
-          backgroundColor: style.backgroundColor,
-          backgroundImage: style.backgroundImage,
-          borderRadius: style.borderRadius
-        };
+        const el = document.querySelector('.canvas-layer[data-id="'+CSS.escape(layer.id)+'"] .layer-text-mark');
+        if (!el) throw new Error('missing mark DOM: '+kind);
+        const s = getComputedStyle(el);
+        seen[kind] = {kind:el.dataset.markKind,top:s.borderTopWidth,bottom:s.borderBottomWidth,bg:s.backgroundColor,image:s.backgroundImage,radius:s.borderRadius};
       }
-      layer.backdrop = { type: 'sticky', color: '#abcdef' };
-      window.renderCanvas();
-      result.legacyBuiltinRendered = !!document.querySelector(selector);
-      return result;
+      window.Features.clearMark();
+      return {seen, cleared:!layer.textMark && JSON.stringify(layer.backdrop)===JSON.stringify(custom) &&
+        !document.querySelector('.canvas-layer[data-id="'+CSS.escape(layer.id)+'"] .layer-text-mark')};
     });
-
-    assert.equal(rendered.circle.borderTopWidth, '5px');
-    assert.equal(rendered.circle.borderTopStyle, 'solid');
-    assert.equal(rendered.circle.borderRadius, '999px');
-    assert.equal(rendered.box.borderTopWidth, '5px');
-    assert.equal(rendered.box.borderRadius, '6px');
-    assert.equal(rendered.underline.borderBottomWidth, '5px');
-    assert.equal(rendered.highlight.backgroundColor, 'rgba(18, 52, 86, 0.35)');
-    assert.equal(rendered.block.backgroundColor, 'rgb(18, 52, 86)');
-    assert.match(rendered.marker.backgroundImage, /^linear-gradient\(100deg,/);
-    assert.equal(rendered.legacyBuiltinRendered, false, 'removed built-in backdrop types must remain unrendered');
+    assert.equal(result.seen.circle.kind,'circle'); assert.equal(result.seen.circle.top,'4px'); assert.equal(result.seen.circle.radius,'999px');
+    assert.equal(result.seen.box.radius,'6px'); assert.equal(result.seen.underline.bottom,'4px');
+    assert.equal(result.seen.highlight.bg,'rgba(255, 36, 66, 0.35)'); assert.equal(result.seen.block.bg,'rgb(255, 36, 66)');
+    assert.match(result.seen.marker.image,/^linear-gradient\(100deg,/); assert.equal(result.cleared,true);
     await context.close();
-  } finally {
-    await browser.close();
-  }
+  } finally { await browser.close(); }
 });
