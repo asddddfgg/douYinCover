@@ -1060,6 +1060,7 @@
       let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
+          operationId: pendingJournal.operationId,
           confirm: header => header.categoryBackup?.category === 'backdrops' &&
             header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
