@@ -131,6 +131,21 @@ test('style pack restore merges current-only packs/categories and leaves effects
       await seed('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED' }]);
 
       let protection;
+      let ownershipJournalAtCleanup = null;
+      const originalDeleteDatabase = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name) && ownershipJournalAtCleanup === null) {
+          const raw = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+          const journal = raw ? JSON.parse(raw) : null;
+          ownershipJournalAtCleanup = journal ? {
+            phase: journal.phase,
+            operationId: journal.operationId,
+            names: journal.stageDatabaseNames,
+            ownership: journal.stageOwnership
+          } : null;
+        }
+        return originalDeleteDatabase.call(this, name);
+      };
       const restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(target.file, {
         storage: localStorage,
         expectedBackupId: target.backupId,
@@ -169,6 +184,7 @@ test('style pack restore merges current-only packs/categories and leaves effects
         unrelatedBackdrop: (await read('douyin_backdrops_db', 'backdrops', 9)).name,
         unrelatedProject: (await read('douyin_cover_projects_db', 'projects', 'project-sentinel')).title,
         stageNames: (await indexedDB.databases()).map(db => db.name).filter(name => name.startsWith('__phase0_restore__')),
+        ownershipJournalAtCleanup,
         pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
         cleanupWarnings: restored.cleanupWarnings
       };
@@ -201,6 +217,15 @@ test('style pack restore merges current-only packs/categories and leaves effects
     assert.equal(result.unrelatedBackdrop, 'BACKDROP_UNTOUCHED');
     assert.equal(result.unrelatedProject, 'PROJECT_UNTOUCHED');
     assert.deepEqual(result.stageNames, []);
+    assert.ok(result.ownershipJournalAtCleanup, 'ownership Journal must be durable before the first stage deletion');
+    assert.ok(['completed', 'rolled-back'].includes(result.ownershipJournalAtCleanup.phase));
+    assert.ok(result.ownershipJournalAtCleanup.names.length > 0);
+    assert.equal(result.ownershipJournalAtCleanup.names.length, result.ownershipJournalAtCleanup.ownership.length);
+    assert.ok(result.ownershipJournalAtCleanup.ownership.every((proof, index) =>
+      proof.name === result.ownershipJournalAtCleanup.names[index] &&
+      proof.operationId === result.ownershipJournalAtCleanup.operationId &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proof.ownerToken) &&
+      /^[0-9a-f]{64}$/.test(proof.schemaSha256)));
     assert.equal(result.pendingJournal, null);
     assert.deepEqual(result.cleanupWarnings, []);
   });
