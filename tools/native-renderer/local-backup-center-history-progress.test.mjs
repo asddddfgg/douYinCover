@@ -411,7 +411,11 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
     assert.match(status, /验证通过：20261217-100000-effects-11111111-1111-4111-8111-111111111111\.dycbak，共7条记录。/);
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
-    assertIdleButtons(ui, EFFECTS_A);
+    const failedRow = rowOf(ui, EFFECTS_A);
+    assert.deepEqual(buttonOf(failedRow, 'verify'), { action: 'verify', text: '验证', disabled: false });
+    assert.deepEqual(buttonOf(failedRow, 'restore'), { action: 'restore', text: '恢复', disabled: true },
+      'a failed current-file verification must lock restore until a later verification succeeds');
+    assert.deepEqual(buttonOf(failedRow, 'delete'), { action: 'delete', text: '删除备份', disabled: false });
     assertIdleButtons(ui, STYLE_B);
     assertTopControls(ui, false);
   });

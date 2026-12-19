@@ -207,7 +207,7 @@ test('UI-03: history main view only shows time, category, description and action
 
       // 2) Technical information must not be visible in the collapsed main view.
       assert.equal(main.innerText.includes(item.fileName), false, '主视图不得直接显示归档文件名');
-      for (const hidden of ['文件：', '来源：', '校验状态：', '记录数量：', '文件大小：', '类型：', '技术详情']) {
+      for (const hidden of ['文件：', '来源：', '备份时校验：', '当前文件：', '记录数量：', '文件大小：', '类型：', '技术详情']) {
         assert.equal(main.innerText.includes(hidden), false, '主视图不得直接显示技术字段：' + hidden);
       }
       assert.doesNotMatch(main.title, /自动找回|旧版来源未记录|恢复保护点|已通过验证/);
@@ -284,7 +284,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.match(unverifiedText, /来源：未记录/);
     assert.equal(/自动找回|疑似/.test(unverifiedText), false, '不得根据文件名推测来源');
     assert.match(unverifiedText, /类型：普通备份/);
-    assert.match(unverifiedText, /校验状态：备份文件缺失或为空/);
+    assert.match(unverifiedText, /当前文件：备份文件缺失或为空，已禁用恢复/);
     assert.match(unverifiedText, /记录数量：0条/);
 
     // 8) Collapse again: information stays in the DOM and no writes happened while toggling.

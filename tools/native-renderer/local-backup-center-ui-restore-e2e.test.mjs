@@ -813,6 +813,10 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
     await waitForRestoreStatus(page, '备份验证未通过');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a known failed verification must remain locked across history refresh');
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
       sidecar: Array.from(window.__dir._files.get(sidecarName)),
@@ -886,6 +890,11 @@ test('BD-RISK-181 archive and sidecar identity mismatch disables restore without
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true,
       'once the archive identity mismatch is proven, both restore and delete are locked');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true,
+      'a known identity mismatch must remain locked across history refresh');
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
       sidecar: Array.from(window.__dir._files.get(sidecarName))
