@@ -5,7 +5,9 @@ on:
     branches: [feat/custom-backdrops-only]
     paths:
       - 'js/backdrop-library.js'
+      - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
+      - 'tools/backdrop-history-export.test.js'
       - 'js/ai-spec-generator.js'
       - 'js/ai-import-ui.js'
       - 'js/ai-spec.js'
@@ -20,7 +22,9 @@ on:
   pull_request:
     paths:
       - 'js/backdrop-library.js'
+      - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
+      - 'tools/backdrop-history-export.test.js'
       - '.github/workflows/backdrop-library.yml'
 
 permissions:
@@ -37,6 +41,8 @@ jobs:
       - name: Syntax check
         run: |
           node --check js/backdrop-library.js
+          node --check js/native-export-bundle.js
+          node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
           node --check js/ai-spec-generator.js
           node --check js/ai-import-ui.js
@@ -47,4 +53,6 @@ jobs:
           node --check js/app.js
           node --check js/backdrop-brand.js
       - name: Isolated custom backdrop tests
-        run: node tools/backdrop-library.test.js
+        run: |
+          node tools/backdrop-library.test.js
+          node tools/backdrop-history-export.test.js
