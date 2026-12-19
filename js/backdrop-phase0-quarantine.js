@@ -77,10 +77,6 @@
     return (await indexedDB.databases()).map(item => item && item.name).filter(name => typeof name === 'string');
   }
 
-  async function databaseExists(name) {
-    return (await databaseNames()).includes(name);
-  }
-
   function txDone(tx, label) {
     return new Promise((resolve, reject) => {
       tx.oncomplete = resolve;
@@ -90,7 +86,6 @@
   }
 
   async function openRegistry(create) {
-    if (!create && !(await databaseExists(REGISTRY_DB))) return null;
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(REGISTRY_DB, 1);
       let invalidUpgrade = false;
@@ -175,7 +170,6 @@
   }
 
   async function openExistingDatabase(name) {
-    if (!(await databaseExists(name))) return null;
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(name);
       let missing = false;
@@ -342,7 +336,14 @@
   async function deleteOwned(name, confirmation, proof) {
     validateProof(name, confirmation, proof);
     const record = await readOwnershipRecord(name);
-    const exists = await databaseExists(name);
+    const enumeratedNames = await databaseNames();
+    // Enumeration is an additional consistency signal, never the sole proof of
+    // absence: opening by exact name detects databases omitted by a partial listing.
+    const actual = await actualSchema(name);
+    const exists = !!actual;
+    if (exists && !enumeratedNames.includes(name)) {
+      fail('隔离数据库枚举结果与实际打开结果不一致；为保护现场，拒绝删除。');
+    }
     if (!record) {
       if (!exists) return Object.freeze({ deleted: false, alreadyAbsent: true, name });
       fail('隔离数据库缺少所有权登记记录；为保护现场，拒绝自动删除。');
@@ -356,18 +357,19 @@
     }
     const schema = canonicalSchema(record.schema);
     if (await sha256(schema) !== record.schemaSha256) fail('隔离数据库登记Schema摘要损坏；拒绝自动删除。');
+    if (exists && stable(actual) !== stable(schema)) {
+      fail('隔离数据库实际Schema与所有权登记不一致；拒绝自动删除。');
+    }
     if (exists) {
-      const actual = await actualSchema(name);
-      if (!actual || stable(actual) !== stable(schema)) {
-        fail('隔离数据库实际Schema与所有权登记不一致；拒绝自动删除。');
-      }
       await new Promise((resolve, reject) => {
         const request = indexedDB.deleteDatabase(name);
         request.onblocked = () => reject(new Error('隔离数据库删除被其他页面阻塞；所有权记录保留。'));
         request.onsuccess = resolve;
         request.onerror = () => reject(request.error || new Error('删除已登记隔离数据库失败。'));
       });
-      if (await databaseExists(name)) fail('隔离数据库删除后仍可枚举到；所有权记录保留。');
+      const after = await actualSchema(name);
+      const afterNames = await databaseNames();
+      if (after || afterNames.includes(name)) fail('隔离数据库删除后仍能发现；所有权记录保留。');
     }
     await removeOwnershipRecord(name, proof.ownerToken);
     return Object.freeze({ deleted: exists, alreadyAbsent: !exists, name });
@@ -376,7 +378,10 @@
   async function deleteOwnedBatch(items) {
     if (!Array.isArray(items)) fail('隔离库批量所有权清理清单无效；未删除任何数据库。');
     const seen = new Set();
+    const enumeratedNames = await databaseNames();
     // Complete preflight for the entire set before the first destructive call.
+    // If exact-name opening finds a database omitted by enumeration, stop: a
+    // partial listing must never be interpreted as proof of absence.
     for (const item of items) {
       if (!item || typeof item.name !== 'string' || seen.has(item.name)) {
         fail('隔离库批量所有权清理清单包含无效或重复名称；未删除任何数据库。');
@@ -384,7 +389,11 @@
       seen.add(item.name);
       validateProof(item.name, item.name, item.proof);
       const record = await readOwnershipRecord(item.name);
-      const exists = await databaseExists(item.name);
+      const actual = await actualSchema(item.name);
+      const exists = !!actual;
+      if (exists && !enumeratedNames.includes(item.name)) {
+        fail('隔离数据库枚举结果与实际打开结果不一致；整批清理已停止。');
+      }
       if (!record) {
         if (exists) fail('隔离数据库缺少所有权登记记录；为保护现场，整批清理已停止。');
         continue;
@@ -400,11 +409,8 @@
       if (await sha256(schema) !== record.schemaSha256) {
         fail('隔离数据库登记Schema摘要损坏；整批清理已停止。');
       }
-      if (exists) {
-        const actual = await actualSchema(item.name);
-        if (!actual || stable(actual) !== stable(schema)) {
-          fail('隔离数据库实际Schema与所有权登记不一致；整批清理已停止。');
-        }
+      if (exists && stable(actual) !== stable(schema)) {
+        fail('隔离数据库实际Schema与所有权登记不一致；整批清理已停止。');
       }
     }
     const results = [];
