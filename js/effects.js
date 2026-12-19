@@ -976,6 +976,7 @@ function initEffectsManagerPanel() {
     panelDiv.className = 'effects-control-panel';
     panelDiv.innerHTML = `
         <div style="display: flex; gap: 4px;">
+            <button id="btn-export-custom-effects" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-file-export"></i> 导出特效 JSON</button>
             <button id="btn-show-format" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-circle-info"></i> 查看特效格式</button>
             <button id="btn-show-hidden-bin" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-eye-slash"></i> 已隐藏特效</button>
         </div>
@@ -984,6 +985,23 @@ function initEffectsManagerPanel() {
         <div id="hidden-bin-container" style="display:none;" class="sub-panel-box"></div>
     `;
     sidebar.appendChild(panelDiv);
+
+    document.getElementById('btn-export-custom-effects').addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
+        const old = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 校验并导出…';
+        try {
+            const result = await exportCustomEffectsJson();
+            if (typeof showBgToast === 'function') showBgToast('已导出 ' + result.count + ' 款自定义特效 JSON');
+            else alert('已导出 ' + result.count + ' 款自定义特效 JSON 文件。');
+        } catch (error) {
+            alert('导出失败：' + (error && error.message ? error.message : String(error)));
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = old;
+        }
+    });
 
     document.getElementById('btn-show-format').addEventListener('click', () => { showCopyableFormatModal(); });
 
@@ -1002,8 +1020,9 @@ function initEffectsManagerPanel() {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 保存中…';
         try {
-            const newItems = JSON.parse(rawText);
-            if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组 [...] 格式');
+            const importData = await parseCustomEffectsImport(rawText);
+            const newItems = importData.effects;
+            if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组或有效的特效备份文件。');
             if (!window.EffectsDB || typeof EffectsDB.putEffectsBatch !== 'function') {
                 throw new Error('当前版本不支持安全的批量保存，请刷新页面后重试。');
             }
@@ -1068,7 +1087,7 @@ function initEffectsManagerPanel() {
             renderEffectsGrid();
             const bin = document.getElementById('hidden-bin-container');
             if (bin && bin.style.display === 'block') renderHiddenBinList();
-            alert(`批量导入完成：新增 ${countAdded} 款` +
+            alert((importData.legacy ? '旧版数组导入完成：' : '完整备份校验通过并导入完成：') + `新增 ${countAdded} 款` +
                 (countRenamed ? `，冲突版本另存 ${countRenamed} 款` : '') +
                 (countSkipped ? `，跳过无效或重复项 ${countSkipped} 款` : '') +
                 '。全部新增记录已在同一数据库事务中保存。');
@@ -1080,6 +1099,72 @@ function initEffectsManagerPanel() {
             btn.innerHTML = oldText;
         }
     });;
+}
+
+// 版本化自定义特效备份：规范化 JSON 后计算 SHA-256，禁止弱哈希降级。
+function canonicalizeEffectsBackupValue(value) {
+    if (Array.isArray(value)) return '[' + value.map(canonicalizeEffectsBackupValue).join(',') + ']';
+    if (value && typeof value === 'object') {
+        return '{' + Object.keys(value).sort().map(key =>
+            JSON.stringify(key) + ':' + canonicalizeEffectsBackupValue(value[key])
+        ).join(',') + '}';
+    }
+    return JSON.stringify(value);
+}
+
+async function digestEffectsBackup(effects) {
+    if (!window.crypto || !window.crypto.subtle || typeof window.crypto.subtle.digest !== 'function') {
+        throw new Error('当前环境不支持 SHA-256 完整性校验，已停止导出/导入；不会使用弱哈希替代。');
+    }
+    const bytes = new TextEncoder().encode(canonicalizeEffectsBackupValue(effects));
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function exportCustomEffectsJson() {
+    if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
+    const records = await EffectsDB.getAllEffects();
+    // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
+    const effects = JSON.parse(JSON.stringify(records));
+    const envelope = {
+        format: 'douyin-custom-effects-backup',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        count: effects.length,
+        effects,
+        sha256: await digestEffectsBackup(effects)
+    };
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'douyin-custom-effects-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+    return { count: effects.length, fileName: 'douyin-custom-effects.json' };
+}
+
+async function parseCustomEffectsImport(text) {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+        // 兼容旧版 AI 批量导入数组；它不是备份文件，不宣称具备完整性校验。
+        return { effects: parsed, legacy: true };
+    }
+    if (!parsed || typeof parsed !== 'object' ||
+        parsed.format !== 'douyin-custom-effects-backup' || parsed.version !== 1 ||
+        !Array.isArray(parsed.effects) || !Number.isInteger(parsed.count) ||
+        parsed.count !== parsed.effects.length || typeof parsed.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(parsed.sha256)) {
+        throw new Error('文件格式或版本不受支持，未写入任何特效。');
+    }
+    const actual = await digestEffectsBackup(parsed.effects);
+    if (actual !== parsed.sha256) throw new Error('SHA-256 校验失败，文件可能已损坏或被修改；未写入任何特效。');
+    return { effects: parsed.effects, legacy: false };
 }
 
 function showCopyableFormatModal() {
