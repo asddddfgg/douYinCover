@@ -5,6 +5,7 @@ on:
     branches:
       - "fix/backdrop-ai-json-contract-clean"
       - "feat/local-backup-center"
+      - "fix/bd-risk-180-permission-lock"
     paths:
       - "js/backdrop-phase0-audit.js"
       - "js/local-backup-center.js"
@@ -25,6 +26,7 @@ on:
       - "tools/native-renderer/local-backup-style-packs.test.mjs"
       - "tools/native-renderer/local-backup-backdrops-restore.test.mjs"
       - "tools/native-renderer/local-backup-center-ui.test.mjs"
+      - "tools/native-renderer/local-backup-center-permission-lock.test.mjs"
       - "tools/native-renderer/local-backup-center-opfs.test.mjs"
       - "tools/native-renderer/local-backup-backdrops.test.mjs"
       - "本地备份中心开发总纲.md"
