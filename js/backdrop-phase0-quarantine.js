@@ -376,7 +376,9 @@
               !pendingJournal.stageDatabaseNames.every(stageName =>
                 typeof stageName === 'string' && stageName.length > 0) ||
               new Set(pendingJournal.stageDatabaseNames).size !== pendingJournal.stageDatabaseNames.length ||
+              pendingJournal.version !== 1 ||
               !['effects', 'backdrops', 'style_packs'].includes(pendingJournal.category) ||
+              typeof pendingJournal.operationId !== 'string' || !pendingJournal.operationId ||
               !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(pendingJournal.phase)) {
             fail('恢复操作记录格式异常，无法确认隔离库是否仍被引用；已停止人工删除。');
           }
@@ -410,7 +412,10 @@
         } else if (pendingJournal.category === 'effects') {
           if (!Array.isArray(proofs) || proofs.length !== names.length ||
               proofs.some((proof, index) => !proof || typeof proof !== 'object' ||
-                proof.name !== names[index] || typeof proof.fingerprint !== 'string' ||
+                proof.name !== names[index] ||
+                !['douyin_effects_db', '__local_backup_center_settings__'].includes(proof.sourceName) ||
+                proof.storeName !== (proof.sourceName === 'douyin_effects_db' ? 'effects' : 'settings') ||
+                typeof proof.fingerprint !== 'string' ||
                 !/^sha256:[0-9a-f]{64}$/.test(proof.fingerprint))) {
             fail('特效恢复操作记录的隔离库清单异常；已停止人工删除。');
           }
