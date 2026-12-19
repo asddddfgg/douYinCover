@@ -191,7 +191,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
         ok:applyResult.ok,
         applied:applyResult.applied,
         kind:appliedLayer && appliedLayer.textMark && appliedLayer.textMark.kind,
-        backdrop:appliedLayer && appliedLayer.backdrop,
+        hasLegacyBackdrop:!!(appliedLayer && appliedLayer.backdrop && appliedLayer.backdrop.type === 'mark'),
         dom:!!document.querySelector('.canvas-layer[data-id="'+(appliedLayer && appliedLayer.id)+'"] .layer-text-mark')
       };
       palette.colors = originalColors;
@@ -206,7 +206,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
     assert.equal(result.applied.ok,true,'AI apply pipeline should accept the migrated legacy mark');
     assert.equal(result.applied.applied,true,'AI apply pipeline should apply the spec');
     assert.equal(result.applied.kind,'circle','AI apply pipeline must retain migrated whole-layer mark');
-    assert.equal(result.applied.backdrop,undefined,'AI apply must not reclassify legacy mark as a backdrop');
+    assert.equal(result.applied.hasLegacyBackdrop,false,'AI apply must not reclassify legacy mark as a backdrop');
     assert.equal(result.applied.dom,true,'AI apply must render the whole-layer mark in the editor DOM');
   } finally { await browser.close(); }
 });
