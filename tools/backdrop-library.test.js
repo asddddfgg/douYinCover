@@ -73,7 +73,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
       }
     }
   };
-  vm.runInNewContext(aiSource, { window: aiWindow, console });
+  vm.runInNewContext(aiSource, { window: aiWindow, BackdropLibrary: aiWindow.BackdropLibrary, console });
   const aiDoc = await aiWindow.generateAiSpecDoc();
   assert.deepEqual(JSON.parse(JSON.stringify(aiDoc.backdrops)), [
     { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
