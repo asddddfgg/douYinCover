@@ -16,9 +16,17 @@ const EFFECT_CATEGORY_OVERRIDES_KEY = 'douyin_effects_category_overrides';
 
 // All user-visible effect settings mutations share the restore lock.
 function withEffectsSettingsWrite(task) {
-    if (typeof withEffectsWriteLock === 'function') return withEffectsWriteLock(task);
-    if (typeof assertEffectsRestoreUnlocked === 'function') assertEffectsRestoreUnlocked();
-    return Promise.resolve().then(task);
+    const run = typeof withEffectsWriteLock === 'function'
+        ? withEffectsWriteLock(task)
+        : Promise.resolve().then(() => {
+            if (typeof assertEffectsRestoreUnlocked === 'function') assertEffectsRestoreUnlocked();
+            return task();
+        });
+    return Promise.resolve(run).catch(error => {
+        if (typeof showBgToast === 'function') showBgToast('特效设置未保存：' + (error && error.message ? error.message : '请稍后重试'));
+        else console.error('特效设置未保存', error);
+        return false;
+    });
 }
 function getEffectCategory(eff) {
     if (!eff) return 'text';
@@ -1335,20 +1343,24 @@ async function deleteEffect(id, isCustom) {
                 }
             } catch (error) { console.warn('旧版特效缓存清理未完成', error); }
         } else {
-            let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
-            if (!userOverrides[id]) userOverrides[id] = {};
-            userOverrides[id].deleted = true;
-            userOverrides[id].pinned = false;
-            localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
-            let pinnedIds = [];
-            try { pinnedIds = JSON.parse(localStorage.getItem('douyin_effects_pinned_order') || '[]'); } catch(e) {}
-            pinnedIds = pinnedIds.filter(pid => pid !== id);
-            localStorage.setItem('douyin_effects_pinned_order', JSON.stringify(pinnedIds));
+            await withEffectsSettingsWrite(async () => {
+                let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
+                if (!userOverrides[id]) userOverrides[id] = {};
+                userOverrides[id].deleted = true;
+                userOverrides[id].pinned = false;
+                localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
+                let pinnedIds = [];
+                try { pinnedIds = JSON.parse(localStorage.getItem('douyin_effects_pinned_order') || '[]'); } catch(e) {}
+                pinnedIds = pinnedIds.filter(pid => pid !== id);
+                localStorage.setItem('douyin_effects_pinned_order', JSON.stringify(pinnedIds));
+            });
         }
-        ['text', 'whole'].forEach(c => {
-            ['pinned', 'normal'].forEach(area => {
-                const ids = getEffectOrder(c, area).filter(x => x !== id);
-                saveEffectOrder(c, area, ids);
+        await withEffectsSettingsWrite(async () => {
+            ['text', 'whole'].forEach(c => {
+                ['pinned', 'normal'].forEach(area => {
+                    const ids = getEffectOrder(c, area).filter(x => x !== id);
+                    saveEffectOrder(c, area, ids);
+                });
             });
         });
         renderEffectsGrid();
