@@ -572,6 +572,14 @@ test('backup deletion failure status uses a real newline and leaves files and li
           throw new Error('synthetic delete failure');
         }
       }
+      window.__qaOperationWarnings = [];
+      console.warn = (...args) => window.__qaOperationWarnings.push(args.map(value =>
+        typeof value === 'string' ? value : JSON.stringify(value)).join(' '));
+      window.BackdropPhase0ArchiveRestore = {
+        async verify() {
+          throw new Error('Header/Footer mismatch: manifest Chunk integrity failure __phase0_restore__synthetic');
+        }
+      };
       window.__deleteDirectory = new FakeDirectoryHandle();
       window.showDirectoryPicker = async () => window.__deleteDirectory;
       window.confirm = () => true;
@@ -583,6 +591,17 @@ test('backup deletion failure status uses a real newline and leaves files and li
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
     await panel.getByText('删除失败测试', { exact: true }).waitFor();
+    const row = panel.getByText('删除失败测试', { exact: true }).locator('..');
+    await row.getByRole('button', { name: '验证' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.startsWith('备份验证未通过：'));
+    const verifyFailure = await page.evaluate(() => ({
+      status: document.querySelector('[role="status"]').textContent,
+      diagnostics: (window.__qaOperationWarnings || []).join('\\n')
+    }));
+    assert.equal(verifyFailure.status,
+      '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
+    assert.equal(/Header|Footer|manifest|Chunk|__phase0_restore__/.test(verifyFailure.status), false);
+    assert.match(verifyFailure.diagnostics, /Header\/Footer mismatch/);
     const before = await page.evaluate(async () => ({
       files: Array.from(window.__deleteDirectory.handles.keys()).sort(),
       sentinel: localStorage.getItem('qa04_live_sentinel'),
@@ -604,8 +623,10 @@ test('backup deletion failure status uses a real newline and leaves files and li
       };
     });
     assert.equal(after.text,
-      '删除备份未完成：synthetic delete failure\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    const deleteDiagnostics = await page.evaluate(() => (window.__qaOperationWarnings || []).join('\\n'));
+    assert.match(deleteDiagnostics, /synthetic delete failure/);
     assert.ok(after.text.includes('\n'), '删除失败提示必须包含真实换行');
     assert.ok(!after.text.includes('\\n'), '删除失败提示不得包含字面量反斜杠n');
     assert.equal(after.whiteSpace, 'pre-wrap');

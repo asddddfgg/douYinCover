@@ -564,8 +564,8 @@ test('style-pack restore failure rolls back to pre-restore data, clears journal 
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const failed = await collectState(page);
 
-    assert.match(failed.status, /样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
-    assert.match(failed.status, /原因：synthetic policy baseline quota failure/);
+    assert.equal(failed.status, '样式包恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/样式包恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.deepEqual(failed.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)));
@@ -674,7 +674,7 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复未完成');
     const deniedRestore = await collectState(page);
-    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹读写权限/);
+    assert.match(deniedRestore.status, /样式包恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复/);
     assert.equal(/历史列表自动刷新失败/.test(deniedRestore.status), false, '权限拒绝时不得追加历史刷新失败提示');
     assert.equal(await page.evaluate(() => window.__dir._entriesCalls), entriesBeforeDeniedRestore, '权限拒绝时不得触发自动历史刷新');
     assert.equal(deniedRestore.confirmMessages.length, 1);
@@ -1110,8 +1110,8 @@ test('effects restore failure rolls back data and auto-refreshes history to show
     await waitForRestoreStatus(page, '特效恢复未完成');
     const failed = await collectEffectsState(page);
 
-    assert.match(failed.status, /特效恢复未完成：特效恢复失败，当前数据已回滚；恢复前保护备份仍保留/);
-    assert.match(failed.status, /原因：synthetic effects settings failure/);
+    assert.equal(failed.status, '特效恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/特效恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
@@ -1159,8 +1159,8 @@ test('backdrop restore failure auto-rolls back, compensates created assets and a
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留/);
-    assert.match(failed.status, /原因：synthetic backdrop map failure/);
+    assert.equal(failed.status, '底衬恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__/.test(failed.status), false);
     assert.equal(/底衬恢复成功/.test(failed.status), false);
     assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
@@ -1212,9 +1212,9 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__|rollback-required/.test(failed.status), false);
+    assert.ok(failed.journal, 'rollback-required journal must be kept');
     assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
     assert.ok(failed.journal, 'rollback-required journal must be kept');
     assert.equal(failed.journal.phase, 'rollback-required');
@@ -1290,6 +1290,9 @@ test('history refresh failure after restore failure preserves original error, jo
     const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
     await installBackdropMapFailureHook(page);
     await page.evaluate(() => {
+      window.__qaOperationWarnings = [];
+      console.warn = (...args) => window.__qaOperationWarnings.push(args.map(value =>
+        typeof value === 'string' ? value : JSON.stringify(value)).join(' '));
       window.__failBackdropMap = true;
       window.__dir._failEntriesOnce = true;
     });
@@ -1297,10 +1300,12 @@ test('history refresh failure after restore failure preserves original error, jo
     await waitForRestoreStatus(page, '底衬恢复未完成');
     const failed = await collectBackdropsState(page);
 
-    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
-    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
-    assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
+    assert.equal(failed.status, '底衬恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。\n历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
+    assert.equal(/synthetic|manifest|Header|Footer|Chunk|隔离暂存库|__phase0_restore__|rollback-required/.test(failed.status), false);
+    assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
+    const diagnosticText = await page.evaluate(() => (window.__qaOperationWarnings || []).join('\n'));
+    assert.match(diagnosticText, /synthetic backdrop map failure/);
+    assert.match(diagnosticText, /synthetic history scan failure/);
     assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
     assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
     const protections = failed.metas.filter(item => item.isProtection);
@@ -1847,7 +1852,7 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
 
     // Unverified non-standard record is rejected before any deletion, and automatic refresh stays consistent.
     await qa06RowByFileName(panel, q.unverifiedName).getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：备份文件名与类别不匹配，拒绝删除。');
+    await qa06WaitStatusText(page, '删除备份已停止：所选记录与当前文件不一致。请刷新历史记录后重新选择。');
     const afterRejected = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -1865,7 +1870,7 @@ test('QA-06 legacy no-origin records show a suspected label, allow verified comp
       };
     });
     assert.equal(afterRejected.status,
-      '删除备份未完成：备份文件名与类别不匹配，拒绝删除。\n' +
+      '删除备份已停止：所选记录与当前文件不一致。请刷新历史记录后重新选择。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.deepEqual(afterRejected.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
     assert.equal(afterRejected.unverifiedExists, true);
@@ -1932,7 +1937,7 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
     await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
     await pageA.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
     });
     const afterA = await qa06ReadPanelState(pageA);
     if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
@@ -1941,13 +1946,13 @@ test('QA-06 concurrent refresh of the same orphan recovers one record, rejects s
       await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
       await pageB.waitForFunction(() => {
         const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
       });
       const afterB = await qa06ReadPanelState(pageB);
-      assert.match(afterB.status, /^删除备份未完成：/);
+      assert.match(afterB.status, /^删除备份已停止：所选记录与当前文件不一致。/);
       assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
     } else {
-      assert.match(afterA.status, /^删除备份未完成：备份索引与当前选中记录不一致/);
+      assert.match(afterA.status, /^删除备份已停止：所选记录与当前文件不一致。/);
       assert.deepEqual(disk.removed.slice(), []);
       assert.equal(disk.files.has(orphanName), true);
       await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
@@ -2025,10 +2030,10 @@ test('QA-06 refreshing while another tab is still writing the sidecar keeps one 
     await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
     await pageB.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
     });
     const afterB = await qa06ReadPanelState(pageB);
-    assert.match(afterB.status, /^删除备份未完成：/);
+    assert.match(afterB.status, /^删除备份已停止：所选记录与当前文件不一致。/);
     assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
     assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
     assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
@@ -2138,7 +2143,7 @@ test('QA-06 simultaneous deletion of the same orphan by two tabs removes it once
     for (const page of [pageA, pageB]) {
       await page.waitForFunction(() => {
         const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
       });
     }
     const stateA = await qa06ReadPanelState(pageA);
@@ -2216,7 +2221,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    await qa06WaitStatusText(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
     const sidecarFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2234,7 +2239,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
       };
     });
     assert.equal(sidecarFailure.status,
-      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n' +
       '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
     assert.ok(sidecarFailure.status.includes('\n'));
     assert.ok(!sidecarFailure.status.includes('\\n'));
@@ -2250,9 +2255,22 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     await page.evaluate(() => {
       window.__qa06FailRemoveName = window.__qa06.orphanName;
       window.__qa06FailRemoveMessage = 'synthetic archive delete failure';
+      window.__qa06ClosedWritesBeforeArchiveFail = window.__dir._closedWrites.length;
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
-    await qa06WaitStatusText(page, '删除备份未完成：synthetic archive delete failure');
+    // The previous sidecar-failure status has the same prefix. Wait for this attempt's
+    // archive-removal call and sidecar restoration before reading the final UI state.
+    await page.waitForFunction(() => {
+      const q = window.__qa06;
+      const dir = window.__dir;
+      return dir._removeCalls.includes(q.orphanName) &&
+        dir._closedWrites.length > window.__qa06ClosedWritesBeforeArchiveFail;
+    });
+    await page.waitForFunction(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length === 2;
+    });
+    await qa06WaitStatusText(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
     const archiveFailure = await page.evaluate(() => {
       const H = window.__lb;
       const dir = window.__dir;
@@ -2271,11 +2289,14 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
         originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
         keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
         deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        buttonTexts: Array.from(panelNode.querySelectorAll('button')).map(button => button.textContent),
+        rows: Array.from(panelNode.querySelectorAll('div[data-file-name]')).map(row => ({ fileName: row.getAttribute('data-file-name'), category: row.getAttribute('data-category') })),
+        orphanSidecarText: dir._files.has(q.orphanName + '.meta.json') ? H.dec.decode(dir._files.get(q.orphanName + '.meta.json')) : null,
         fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
         removeCalls: dir._removeCalls.slice()
       };
     });
-    assert.match(archiveFailure.status, /^删除备份未完成：synthetic archive delete failure\n/);
+    assert.match(archiveFailure.status, /^删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。\n/);
     assert.ok(!archiveFailure.status.includes('\\n'));
     assert.equal(archiveFailure.orphanExists, true, '归档删除失败后归档仍在');
     assert.equal(archiveFailure.orphanSidecarExists, true, '自动刷新应重新找回并重建索引');
@@ -2285,7 +2306,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.equal(archiveFailure.originalSame, true);
     assert.equal(archiveFailure.originalSidecarSame, true);
     assert.equal(archiveFailure.keepSame, true);
-    assert.equal(archiveFailure.deleteButtons, 2);
+    assert.equal(archiveFailure.deleteButtons, 2, JSON.stringify({ status: archiveFailure.status, deleteButtons: archiveFailure.deleteButtons, buttonTexts: archiveFailure.buttonTexts, rows: archiveFailure.rows, fileLines: archiveFailure.fileLines, orphanSidecarText: archiveFailure.orphanSidecarText, removeCalls: archiveFailure.removeCalls }));
     assert.equal(archiveFailure.fileLines.filter(name => name === q.orphanName).length, 1);
     assert.equal(archiveFailure.fileLines.filter(name => name === q.originalName).length, 1);
     assert.deepEqual(archiveFailure.removeCalls, [q.orphanName + '.meta.json', q.orphanName + '.meta.json', q.orphanName]);

@@ -322,15 +322,15 @@ test('UI-03 fix: missing protection identity falls back safely and failures/reco
 
     // 9) Protection verification failure: restore fails, no success text and no undo guidance.
     await rowByFileName(panel, NORMAL_B).getByRole('button', { name: '恢复', exact: true }).click();
-    const verifyFailedStatus = await waitForStatus(page, panel, '样式包恢复未完成');
-    assert.equal(verifyFailedStatus.startsWith('样式包恢复未完成：恢复前样式包保护备份未通过验证，已取消恢复。'), true);
+    const verifyFailedStatus = await waitForStatus(page, panel, '样式包备份未通过完整性验证');
+    assert.equal(verifyFailedStatus === '样式包备份未通过完整性验证，本次恢复未执行。请保留原文件并选择其他有效备份。', true);
     assert.equal(/样式包恢复成功|撤销恢复|保护点已保存/.test(verifyFailedStatus), false);
     assert.equal(/“文件：[^”]+”/.test(verifyFailedStatus), false);
 
     // 10) Protection creation failure: same fail-closed presentation.
     await rowByFileName(panel, NORMAL_B).getByRole('button', { name: '恢复', exact: true }).click();
     const createFailedStatus = await waitForStatus(page, panel, '样式包恢复未完成');
-    assert.equal(createFailedStatus.startsWith('样式包恢复未完成：合成保护点写入失败，已取消恢复。'), true);
+    assert.equal(createFailedStatus === '样式包恢复未完成：系统已停止本次操作。请保留备份和保护点，核对后再重试。', true);
     assert.equal(/样式包恢复成功|撤销恢复|保护点已保存/.test(createFailedStatus), false);
     assert.equal(/“文件：[^”]+”/.test(createFailedStatus), false);
   } finally {
