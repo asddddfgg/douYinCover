@@ -92,12 +92,12 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(editedLayer.backdrop.color, '#ABCDEF');
   assert.equal(editedLayer.backdrop.customId, undefined);
 
-  const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
-  const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
-  assert.match(panelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
-  assert.match(workshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
-  assert.doesNotMatch(panelSource, /applyBackdropToLayer\(layer, 'image:'/);
-  assert.doesNotMatch(workshopSource, /applyBackdropToLayer\(layer, 'css:'/);
+  const safePanelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const safeWorkshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
+  assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
+  assert.match(safeWorkshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
+  assert.doesNotMatch(safePanelSource, /applyBackdropToLayer\(layer, 'image:'/);
+  assert.doesNotMatch(safeWorkshopSource, /applyBackdropToLayer\(layer, 'css:'/);
 
   let resolveSlow;
   window.BackdropDB.getBackdropById = id => id === 7
