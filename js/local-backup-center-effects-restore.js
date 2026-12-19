@@ -1525,9 +1525,15 @@
       };
       writeOwnedJournal(storage, recoveryJournal);
       const liveBefore = await readCurrentEffects(storage);
+      // F2 has already proved that the live snapshot is exactly the failed
+      // restore's pre-write/target/legal intermediate state. Rows introduced by
+      // that failed target restore are not user-created "current-only" effects.
+      // Protection recovery must therefore restore the protection archive exactly,
+      // rather than applying the ordinary restore policy that preserves current-only
+      // rows as hidden effects.
       const plan = makeRestorePlan(
         { effects: recoveryData.effects, settings: recoveryData.settings },
-        { rows: liveBefore.rows, settings: liveBefore.settings }
+        { rows: recoveryData.effects, settings: recoveryData.settings }
       );
       // Protection recovery is a new write attempt. Replace the previous
       // operation's F2 fingerprints with this attempt's exact pre-write snapshot
