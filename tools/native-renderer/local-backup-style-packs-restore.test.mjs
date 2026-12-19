@@ -1745,6 +1745,7 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
       current.close();
       return {
         probeError, probeJournalRetained, probeStageExists,
+        failedName,
         firstPending: first.pendingCleanup,
         firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
         firstJournalFinalized: firstJournal && firstJournal.dataFinalized === true,
@@ -1760,7 +1761,7 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
     assert.equal(result.probeStageExists, true, 'probe failure must not delete the live staged database');
     assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
     assert.equal(result.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
-    assert.deepEqual(result.firstJournalNames, [result.firstJournalNames[0]], 'journal must retain only the stage whose deletion failed');
+    assert.deepEqual(result.firstJournalNames, [result.failedName], 'journal must retain only the stage whose deletion failed');
     assert.equal(result.firstStageExists, true, 'failed stage must remain on disk');
     assert.equal(result.secondPending, false, 'retry must finish cleanup');
     assert.equal(result.secondJournal, null, 'journal may be removed only after all stages are gone');
