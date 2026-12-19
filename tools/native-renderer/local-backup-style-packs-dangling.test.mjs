@@ -1595,7 +1595,7 @@ async function stage1Setup(page, scenario) {
     const finalizedBase = {
       version: 1,
       category: 'style_packs',
-      operationId: 'bd-risk-178-stage1-' + scenario,
+      operationId: stage.operationId,
       phase: 'completed',
       dataFinalized: true,
       finalOutcome: 'completed',
@@ -1609,6 +1609,7 @@ async function stage1Setup(page, scenario) {
       protectionFileName: standardName,
       protectionDescription: protection.description,
       stageDatabaseNames: stagedNames.slice(),
+      stageOwnership: stage.databases.map(item => item.ownership),
       dependencyWrites: [],
       startedAt: new Date().toISOString()
     };
