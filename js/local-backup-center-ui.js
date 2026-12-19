@@ -967,11 +967,11 @@
             exists = archiveFile.size > 0;
             size = archiveFile.size;
             if (exists) {
-              const verifier = globalThis.BackdropPhase0ArchiveRestore &&
-                BackdropPhase0ArchiveRestore.verify;
+              const archiveRestore = globalThis.BackdropPhase0ArchiveRestore;
+              const verifier = archiveRestore && archiveRestore.verify;
               if (typeof verifier === 'function') {
                 try {
-                  const verified = await verifier.call(BackdropPhase0ArchiveRestore, archiveFile, { purpose: 'history-scan' });
+                  const verified = await verifier.call(archiveRestore, archiveFile, { purpose: 'history-scan' });
                   currentVerified = isIndexedArchiveVerificationMatch(archiveFile, meta, verified);
                 } catch (_) {
                   currentVerified = false;
