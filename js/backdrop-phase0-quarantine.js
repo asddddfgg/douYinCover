@@ -462,7 +462,7 @@
           if (!pendingJournal || typeof pendingJournal !== 'object' ||
               !Array.isArray(pendingJournal.stageDatabaseNames) ||
               !pendingJournal.stageDatabaseNames.every(stageName =>
-                typeof stageName === 'string' && stageName.length > 0) ||
+                typeof stageName === 'string' && NAME_PATTERN.test(stageName)) ||
               new Set(pendingJournal.stageDatabaseNames).size !== pendingJournal.stageDatabaseNames.length ||
               pendingJournal.version !== 1 ||
               !['effects', 'backdrops', 'style_packs'].includes(pendingJournal.category) ||
