@@ -13,6 +13,13 @@ const EFFECT_NORMAL_TEXT_KEY = 'douyin_effects_normal_order_text';
 const EFFECT_NORMAL_WHOLE_KEY = 'douyin_effects_normal_order_whole';
 const EFFECT_CATEGORY_OVERRIDES_KEY = 'douyin_effects_category_overrides';
 
+
+// All user-visible effect settings mutations share the restore lock.
+function withEffectsSettingsWrite(task) {
+    if (typeof withEffectsWriteLock === 'function') return withEffectsWriteLock(task);
+    if (typeof assertEffectsRestoreUnlocked === 'function') assertEffectsRestoreUnlocked();
+    return Promise.resolve().then(task);
+}
 function getEffectCategory(eff) {
     if (!eff) return 'text';
     let overrides = {};
@@ -49,7 +56,7 @@ function saveEffectOrder(cat, area, ids) {
     try { localStorage.setItem(key, JSON.stringify(ids)); } catch (e) {}
 }
 
-function moveEffectToCategory(id, targetCat) {
+async function moveEffectToCategory(id, targetCat) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
     try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
     overrides[id] = targetCat;
@@ -74,9 +81,9 @@ function moveEffectToCategory(id, targetCat) {
     }
     if (typeof renderEffectsGrid === 'function') renderEffectsGrid();
     if (typeof showBgToast === 'function') showBgToast(`已移到${targetCat === 'text' ? '文字特效' : '整层特效'}栏`);
-}
+}); }
 
-function restoreEffectCategory(id) {
+async function restoreEffectCategory(id) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
     try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
     if (!overrides[id]) return;
@@ -89,9 +96,9 @@ function restoreEffectCategory(id) {
         });
     });
     if (typeof renderEffectsGrid === 'function') renderEffectsGrid();
-}
+}); }
 
-function migrateEffectOrdersIfNeeded() {
+async function migrateEffectOrdersIfNeeded() { return withEffectsSettingsWrite(async () => {
     const hasText = localStorage.getItem(EFFECT_PINNED_TEXT_KEY) !== null;
     const hasWhole = localStorage.getItem(EFFECT_PINNED_WHOLE_KEY) !== null;
     if (hasText || hasWhole) return;
@@ -117,7 +124,7 @@ function migrateEffectOrdersIfNeeded() {
     saveEffectOrder('text', 'pinned', textPinned);
     saveEffectOrder('whole', 'pinned', wholePinned);
     try { localStorage.removeItem('douyin_effects_pinned_order'); } catch (e) {}
-}
+}); }
 
 /* ============================================================
    统一格式核心：template + params → CSS
@@ -593,10 +600,12 @@ function augmentEffectWithCss(eff) {
    特效库读取 + 自动迁移你上传的几十种
    ============================================================ */
 function initEffectsLibrary() {
-    migrateEffectOrdersIfNeeded();
     initEffectsManagerPanel();
-    // 暴露启动读取 Promise，供隔离渲染器等待真实特效库初始化完成。
-    window.__effectsLibraryReady = loadEffectsFromDB();
+    // Migrate settings under the same cross-tab lock before loading/rendering the library.
+    window.__effectsLibraryReady = (async () => {
+        await migrateEffectOrdersIfNeeded();
+        return loadEffectsFromDB();
+    })();
     return window.__effectsLibraryReady;
 }
 
@@ -764,7 +773,6 @@ function getPinnedEffectsList() {
 }
 
 function renderEffectsGrid() {
-    migrateEffectOrdersIfNeeded();
     const grid = document.getElementById('effects-grid');
     if (!grid) return;
     grid.innerHTML = '';
@@ -1239,7 +1247,7 @@ function renderHiddenBinList() {
     });
 }
 
-function toggleEffectHidden(id) {
+async function toggleEffectHidden(id) { return withEffectsSettingsWrite(async () => {
     try {
         let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
         if (!userOverrides[id]) userOverrides[id] = {};
@@ -1247,9 +1255,9 @@ function toggleEffectHidden(id) {
         localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
         renderEffectsGrid();
     } catch(e) { console.error(e); }
-}
+}); }
 
-function toggleEffectPinned(id) {
+async function toggleEffectPinned(id) { return withEffectsSettingsWrite(async () => {
     try {
         let userOverrides = JSON.parse(localStorage.getItem(EFFECT_STATE_KEY) || '{}');
         if (!userOverrides[id]) userOverrides[id] = {};
@@ -1275,9 +1283,9 @@ function toggleEffectPinned(id) {
         }
         renderEffectsGrid();
     } catch (e) { console.error(e); }
-}
+}); }
 
-function movePinnedOrder(id, direction) {
+async function movePinnedOrder(id, direction) { return withEffectsSettingsWrite(async () => {
     try {
         const all = getAllEffectsMaster();
         const eff = all.find(e => e.id === id);
@@ -1298,7 +1306,7 @@ function movePinnedOrder(id, direction) {
         saveEffectOrder(cat, area, ids);
         renderEffectsGrid();
     } catch (e) { console.error(e); }
-}
+}); }
 
 function sortByOrder(list, cat, area) {
     const orderIds = getEffectOrder(cat, area);
