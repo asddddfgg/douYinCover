@@ -91,3 +91,103 @@ test('startup autosave migrates legacy whole-layer marks and persists the migrat
     await context.close();
   } finally { await browser.close(); }
 });
+
+
+test('manual project open migrates legacy whole-layer marks and persists them', { timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.on('dialog', dialog => dialog.accept());
+    const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
+    await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => window.state && window.ProjectManager, null, {timeout:30000});
+    const projectId = await page.evaluate(async () => {
+      const id = 'text-mark-legacy-manual-open-test';
+      await ProjectDB.put({
+        id, name:'manual legacy mark migration test', thumbnail:'', createdAt:1, updatedAt:1,
+        data:{
+          background:window.state.background,
+          pages:[{id:'manual-legacy-page',title:'legacy',layers:[{
+            id:'manual-legacy-mark-layer',type:'text',content:'manual legacy mark',
+            x:30,y:100,width:260,height:80,
+            backdrop:{type:'mark',markKind:'underline',markColor:'#123456',markWidth:5,padding:15,opacity:1,rotate:0}
+          }]}],
+          currentPageId:'manual-legacy-page',guides:[],snapEnabled:true
+        }
+      });
+      return id;
+    });
+    await page.click('#btn-projects');
+    const card = page.locator('.project-card').filter({hasText:'manual legacy mark migration test'});
+    await card.waitFor({state:'visible',timeout:10000});
+    await card.click();
+    await page.waitForFunction(() => {
+      const layer = window.state && window.state.findLayerById('manual-legacy-mark-layer');
+      return layer && layer.textMark && layer.textMark.kind === 'underline' && !layer.backdrop;
+    }, null, {timeout:15000});
+    await page.waitForTimeout(6500);
+    const persisted = await page.evaluate(async id => {
+      const project = await ProjectDB.get(id);
+      const layer = project && project.data.pages[0].layers[0];
+      return !!(layer && layer.textMark && layer.textMark.kind === 'underline' && !layer.backdrop);
+    }, projectId);
+    assert.equal(persisted,true,'manual open migration was not persisted');
+    await context.close();
+  } finally { await browser.close(); }
+});
+
+test('AI V1 migrates legacy marks before strict color validation and only strict mode rejects off-palette mark colors', { timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
+    await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => window.BrandManager && window.validateSpec && window.TextMarkModel, null, {timeout:30000});
+    const result = await page.evaluate(() => {
+      const palette = window.BrandManager.getActivePalette();
+      const originalColors = palette.colors;
+      const originalStrict = window.BrandManager.data.strictColors;
+      palette.colors = ['#112233'];
+      window.BrandManager.data.strictColors = true;
+      const makeSpec = () => ({
+        format:'douyin-cover-spec',version:1,
+        pages:[{
+          bg:{presetId:'brand-warm-cream'},
+          layers:[{
+            type:'text',content:'legacy AI mark',x:30,y:100,width:260,height:80,
+            color:'#112233',fontSize:'28px',
+            backdrop:{type:'mark',markKind:'circle',markColor:'#AABBCC',markWidth:4,padding:12,opacity:1,rotate:0}
+          }]
+        }]
+      });
+      const strictSpec = makeSpec();
+      const strictResult = window.validateSpec(strictSpec);
+      const strictLayer = strictSpec.pages[0].layers[0];
+      const strict = {
+        ok:strictResult.ok,
+        errors:strictResult.errors,
+        markColor:strictLayer.textMark && strictLayer.textMark.color,
+        backdrop:strictLayer.backdrop
+      };
+      window.BrandManager.data.strictColors = false;
+      const relaxedSpec = makeSpec();
+      const relaxedResult = window.validateSpec(relaxedSpec);
+      const relaxedLayer = relaxedSpec.pages[0].layers[0];
+      const relaxed = {
+        ok:relaxedResult.ok,
+        errors:relaxedResult.errors,
+        markColor:relaxedLayer.textMark && relaxedLayer.textMark.color,
+        backdrop:relaxedLayer.backdrop
+      };
+      palette.colors = originalColors;
+      window.BrandManager.data.strictColors = originalStrict;
+      return {strict,relaxed};
+    });
+    assert.equal(result.strict.markColor,'#AABBCC','strict mode must not silently rewrite the submitted mark color');
+    assert.equal(result.strict.backdrop,undefined,'legacy mark must migrate out of backdrop before backdrop validation');
+    assert.ok(result.strict.errors.some(error => error.includes('文字标记颜色')),'strict mode must report the non-brand mark color');
+    assert.equal(result.relaxed.backdrop,undefined,'relaxed mode must still migrate legacy mark');
+    assert.equal(result.relaxed.markColor,'#112233','relaxed mode should normalize mark color to the nearest brand color');
+  } finally { await browser.close(); }
+});
