@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
+const dbSource = fs.readFileSync(__dirname + '/../js/db.js', 'utf8');
 const images = [
   { id: 7, name: '测试图片', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmUlEQVR4nO3QQRHAIADAMEANOtCMvyEjjzUKep3fPnf82NIBWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDxuDAp3XUQCuAAAAAElFTkSuQmCC', isMask: false },
   { id: 8, name: '测试蒙版', dataUrl: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij48cGF0aCBkPSJNMzIgMyBMNjEgNTggSDMgWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=', isMask: true },
@@ -26,6 +27,9 @@ const window = {
 };
 vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error });
 (async () => {
+  assert.doesNotMatch(dbSource, /deleteBackdrop\s*\(/, 'custom image backdrops must not expose physical deletion');
+  assert.doesNotMatch(dbSource, /delete:\s*deleteItem/, 'CSS backdrop DB must not expose an undefined or destructive delete API');
+  assert.doesNotMatch(dbSource, /async function update\(item\)/, 'CSS backdrop records must remain immutable');
   const api = window.BackdropLibrary;
   const all = await api.getAllBackdropsMaster();
   assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'css:bcs-12345678']);

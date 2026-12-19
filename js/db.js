@@ -82,18 +82,6 @@ const BackdropDB = (function () {
         });
     }
 
-    async function deleteBackdrop(id) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('backdrops', 'readwrite');
-            const req = tx.objectStore('backdrops').delete(id);
-            req.onsuccess = () => resolve();
-            req.onerror = (e) => reject(e);
-        });
-    }
-
-
     async function upsertBackdropByName(name, dataUrl, isMask = true) {
         // 兼容旧调用名：现在只追加新版本，绝不原地覆盖任何已被项目引用的记录。
         assertBackdropRestoreUnlocked();
@@ -139,7 +127,7 @@ const BackdropDB = (function () {
     }
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropById, deleteBackdrop, markBackdropDeleted, upsertBackdropByName };
+        return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName };
 })();
 
 
@@ -251,17 +239,6 @@ const CustomBackdropStyleDB = (function () {
             tx.onabort = () => reject(tx.error || new Error('底衬保存已取消'));
         });
     }
-    async function update(item) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            tx.objectStore(STORE).put(item);
-            tx.oncomplete = () => resolve(item.id);
-            tx.onerror = () => reject(tx.error || new Error('底衬更新失败'));
-            tx.onabort = () => reject(tx.error || new Error('底衬更新已取消'));
-        });
-    }
     async function markDeleted(id) {
         assertBackdropRestoreUnlocked();
         const db = await openDB();
@@ -282,6 +259,6 @@ const CustomBackdropStyleDB = (function () {
             tx.onabort = () => reject(tx.error || new Error('底衬删除操作已取消'));
         });
     }
-    return { getAll, put, update, delete: deleteItem, markDeleted };
+    return { getAll, put, markDeleted };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;
