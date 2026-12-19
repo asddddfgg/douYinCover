@@ -212,7 +212,10 @@
     backupActions, status, historyHeader, historyControls, history, scanAnomalyNotice);
   panel.append(card);
 
-  const launcher = button('本地备份中心', () => { panel.style.display = 'block'; });
+  const launcher = button('本地备份中心', () => {
+    panel.style.display = 'block';
+    recheckDirectoryPermission();
+  });
   launcher.id = 'local-backup-center-launcher';
   launcher.style.cssText += 'position:fixed;right:16px;bottom:16px;z-index:2147483000;box-shadow:0 3px 12px #0003;';
 
@@ -748,7 +751,7 @@
 
   function historyRefreshFailureNotice(error, label) {
     logOperationFailure('history-refresh', label || '备份历史', error);
-    return '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。';
+    return '历史列表刷新失败。历史记录中的操作已暂停，请点击“刷新历史记录”重新授权并核对最新状态。';
   }
 
   function backupSuccessMessage(label, meta) {
@@ -1405,8 +1408,12 @@
       } catch (error) {
         if (isDirectoryAccessFailure(error)) markHistoryUnavailable(error);
         let refreshError = null;
-        try { await refreshHistoryWithPermission(state.directory, true); }
-        catch (error) { refreshError = error; }
+        if (directory) {
+          try { await refreshHistoryWithPermission(directory, true); }
+          catch (error) { refreshError = error; }
+        } else {
+          refreshError = error;
+        }
         status.textContent = userFacingOperationFailure('delete', categoryLabel, error) +
           '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。' +
           (refreshError ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel) : '');
