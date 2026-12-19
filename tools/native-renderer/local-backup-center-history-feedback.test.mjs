@@ -572,7 +572,7 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
 test('UI-05A: folder saved + first history scan failure reports folder selected and scan failure separately, keeping the saved handle', { timeout: 40000 }, async () => {
   await withPage({ failFirstScan: true }, async ({ page, panel, items }) => {
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    const status = await waitForStatus(page, panel, '读取历史记录失败');
+    const status = await waitForStatus(page, panel, '历史列表刷新失败');
     assert.equal(status,
       '已选择保存文件夹。历史版本会保存在这个本机文件夹中。\n' +
       '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');

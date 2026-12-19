@@ -760,7 +760,7 @@ test('failed history refresh keeps previous rows visible but disables all operat
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
     await page.evaluate(() => { window.__dir._failEntriesOnce = true; });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await page.waitForFunction(() => /读取历史记录失败/.test(
+    await page.waitForFunction(() => /历史列表刷新失败/.test(
       document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent
     ));
     assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
