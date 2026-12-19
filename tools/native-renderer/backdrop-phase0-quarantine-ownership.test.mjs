@@ -291,3 +291,17 @@ test('quarantine ownership: batch preflight stops before deleting any stage when
     assert.equal(await exists(page, names[1]), true, 'stage without registry proof must remain');
   });
 });
+
+
+test('quarantine ownership: manual legacy delete cannot bypass an existing ownership registration', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__manualowned__00000000-0000-4000-8000-000000000014';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await assert.rejects(page.evaluate(name =>
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /已有恢复操作所有权登记/);
+    assert.equal(await exists(page, name), true);
+    const record = await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name);
+    assert.equal(record.ownerToken, proof.ownerToken);
+  });
+});
