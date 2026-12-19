@@ -500,35 +500,22 @@
         toast('原图层已不存在，未修改数据');
         return;
       }
-      var originalBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
-        ? JSON.stringify(layer.backdrop) : null;
-      var draft = Object.assign({}, layer);
-      if (layer.backdrop && typeof layer.backdrop === 'object') {
-        draft.backdrop = Object.assign({}, layer.backdrop);
-      } else {
-        delete draft.backdrop;
-      }
       var opacity = Number((body.querySelector('#li-bd-opacity') || {}).value);
       var padding = Number((body.querySelector('#li-bd-padding') || {}).value);
       var rotate = Number((body.querySelector('#li-bd-rotate') || {}).value);
       try {
-        var applied = await w.BackdropLibrary.applyBackdropToLayer(draft, id);
+        // Use the attached-layer API so concurrent selections share one generation counter.
+        var applied = await w.BackdropLibrary.applyBackdropToAttachedLayer(layer, id);
         if (applied !== true) { toast('底衬应用已取消，原图层未修改'); return; }
-        if (!backdropLayerIsAttached(page, layer)) {
-          toast('应用期间原图层已移除，未写入项目');
+        if (!layer.backdrop || typeof layer.backdrop !== 'object') {
+          toast('自定义底衬应用结果无效');
           return;
         }
-        var currentBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
-          ? JSON.stringify(layer.backdrop) : null;
-        if (currentBackdrop !== originalBackdrop) {
-          toast('应用期间图层底衬已发生变化，本次操作已取消');
-          return;
-        }
-        if (!draft.backdrop) { toast('自定义底衬应用结果无效'); return; }
-        if (Number.isFinite(opacity)) draft.backdrop.opacity = Math.max(0, Math.min(1, opacity / 100));
-        if (Number.isFinite(padding)) draft.backdrop.padding = Math.max(0, Math.min(40, padding));
-        if (Number.isFinite(rotate)) draft.backdrop.rotate = Math.max(-15, Math.min(15, rotate));
-        layer.backdrop = draft.backdrop;
+        var nextBackdrop = Object.assign({}, layer.backdrop);
+        if (Number.isFinite(opacity)) nextBackdrop.opacity = Math.max(0, Math.min(1, opacity / 100));
+        if (Number.isFinite(padding)) nextBackdrop.padding = Math.max(0, Math.min(40, padding));
+        if (Number.isFinite(rotate)) nextBackdrop.rotate = Math.max(-15, Math.min(15, rotate));
+        layer.backdrop = nextBackdrop;
         saveCapturedBackdrop(page, layer);
         toast('已应用自定义底衬');
       } catch (error) {
@@ -547,26 +534,9 @@
         toast('原图层已不存在，未修改数据');
         return;
       }
-      var originalBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
-        ? JSON.stringify(layer.backdrop) : null;
-      var draft = Object.assign({}, layer);
-      if (layer.backdrop && typeof layer.backdrop === 'object') {
-        draft.backdrop = Object.assign({}, layer.backdrop);
-      }
       try {
-        var cleared = await w.BackdropLibrary.applyBackdropToLayer(draft, 'none');
+        var cleared = await w.BackdropLibrary.applyBackdropToAttachedLayer(layer, 'none');
         if (cleared !== true) { toast('清除操作已取消，原图层未修改'); return; }
-        if (!backdropLayerIsAttached(page, layer)) {
-          toast('清除期间原图层已移除，未写入项目');
-          return;
-        }
-        var currentBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
-          ? JSON.stringify(layer.backdrop) : null;
-        if (currentBackdrop !== originalBackdrop) {
-          toast('清除期间图层底衬已发生变化，本次操作已取消');
-          return;
-        }
-        delete layer.backdrop;
         saveCapturedBackdrop(page, layer);
         toast('已清除当前图层底衬');
       } catch (error) {
