@@ -72,6 +72,30 @@ async function exists(page, name) {
     (await indexedDB.databases()).some(item => item.name === name), name);
 }
 
+test('quarantine ownership: exact existence probe detects a stage omitted by namespace enumeration', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__enumhidden__00000000-0000-4000-8000-000000000021';
+    await seedStage(page, name);
+    const outcome = await page.evaluate(async name => {
+      const original = indexedDB.databases.bind(indexedDB);
+      Object.defineProperty(indexedDB, 'databases', {
+        configurable: true,
+        value: async () => (await original()).filter(item => item.name !== name)
+      });
+      try {
+        return {
+          listed: (await BackdropPhase0Quarantine.list()).includes(name),
+          exact: await BackdropPhase0Quarantine.existsExact(name)
+        };
+      } finally {
+        Object.defineProperty(indexedDB, 'databases', { configurable: true, value: original });
+      }
+    }, name);
+    assert.equal(outcome.listed, false, 'fixture hides the database from enumeration');
+    assert.equal(outcome.exact, true, 'exact open must still detect the existing database');
+  });
+});
+
 test('quarantine ownership: valid proof deletes only its matching staged database and registry record', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000001';
