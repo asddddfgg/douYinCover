@@ -775,6 +775,141 @@ test('failed history refresh keeps previous rows visible but disables all operat
   });
 });
 
+test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked damaged and cannot be restored', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
+      const archive = window.__dir._files.get(meta.fileName);
+      if (!archive || archive.byteLength < 64) throw new Error('synthetic archive unexpectedly too small');
+      const corrupted = archive.slice();
+      corrupted[corrupted.length - 1] ^= 0x01;
+      window.__dir._files.set(meta.fileName, corrupted);
+      return {
+        fileName: meta.fileName,
+        sidecarName: meta.fileName + '.meta.json',
+        archive: Array.from(corrupted),
+        sidecar: Array.from(window.__dir._files.get(meta.fileName + '.meta.json')),
+        size: corrupted.byteLength
+      };
+    });
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
+    assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual verification');
+    await row.locator('summary').click();
+    const details = await row.locator('details').innerText();
+    assert.match(details, /记录中保存的上次校验：已通过/);
+    assert.match(details, /当前文件：尚未在本次历史刷新中重新验证；恢复前会再次完整校验/);
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false,
+      'history listing does not claim current integrity; restore performs full verification before writes');
+    assert.equal(await row.getByRole('button', { name: '验证', exact: true }).isDisabled(), false);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a known failed verification must remain locked across history refresh');
+    const after = await page.evaluate(({ fileName, sidecarName }) => ({
+      archive: Array.from(window.__dir._files.get(fileName)),
+      sidecar: Array.from(window.__dir._files.get(sidecarName)),
+      archiveSize: window.__dir._files.get(fileName)?.byteLength
+    }), { fileName: before.fileName, sidecarName: before.sidecarName });
+    assert.equal(after.archiveSize, before.size);
+    assert.deepEqual(after.archive, before.archive, 'scan and failed verify must not rewrite damaged archive bytes');
+    assert.deepEqual(after.sidecar, before.sidecar, 'scan and failed verify must not rewrite sidecar bytes');
+  });
+});
+
+test('BD-RISK-181 missing or unsupported verifier fails closed for indexed archives', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const originalVerify = await page.evaluate(() => {
+      const original = window.BackdropPhase0ArchiveRestore;
+      window.BackdropPhase0ArchiveRestore = Object.freeze({
+        ...original,
+        verify: async (...args) => {
+          const result = await original.verify.call(original, ...args);
+          return { ...result, headerIntegrity: 'fnv-64' };
+        }
+      });
+      return true;
+    });
+    assert.equal(originalVerify, true);
+    const panel = await openPanelAndChooseFolder(page);
+    const row = panel.locator('div[data-file-name]').first();
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false,
+      'history listing is lightweight and restore will verify before writing');
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a non-SHA256 integrity result must fail closed');
+    await page.evaluate(() => { window.BackdropPhase0ArchiveRestore = null; });
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a missing verifier must never mark the current file as verified');
+  });
+});
+
+test('BD-RISK-181 archive and sidecar identity mismatch disables restore without rewriting either file', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
+      const archive = window.__dir._files.get(meta.fileName);
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecar = JSON.parse(new TextDecoder().decode(window.__dir._files.get(sidecarName)));
+      sidecar.backupId = 'synthetic-mismatched-backup-id';
+      const changedSidecar = new TextEncoder().encode(JSON.stringify(sidecar, null, 2));
+      window.__dir._files.set(sidecarName, changedSidecar);
+      return {
+        fileName: meta.fileName,
+        sidecarName,
+        archive: Array.from(archive),
+        sidecar: Array.from(changedSidecar)
+      };
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
+    assert.equal(await row.count(), 1, 'the indexed row remains visible until an explicit integrity check');
+    await page.waitForFunction(fileName => {
+      const row = Array.from(document.querySelectorAll('div[data-file-name]'))
+        .find(item => item.getAttribute('data-file-name') === fileName);
+      const restore = row && row.querySelector('button[data-action="restore"]');
+      return Boolean(restore && !restore.disabled);
+    }, before.fileName, { timeout: 20000 });
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true,
+      'once the archive identity mismatch is proven, both restore and delete are locked');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true,
+      'a known identity mismatch must remain locked across history refresh');
+    const after = await page.evaluate(({ fileName, sidecarName }) => ({
+      archive: Array.from(window.__dir._files.get(fileName)),
+      sidecar: Array.from(window.__dir._files.get(sidecarName))
+    }), { fileName: before.fileName, sidecarName: before.sidecarName });
+    assert.deepEqual(after.archive, before.archive, 'history verification must not rewrite the archive');
+    assert.deepEqual(after.sidecar, before.sidecar, 'history verification must not repair or rewrite a mismatched sidecar');
+  });
+});
+
 test('restore in progress locks conflicting controls and ignores repeated restore and delete clicks', { timeout: 60000 }, async () => {
   await withRestorePage(async page => {
     await seedSyntheticState(page);

@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], historyStale: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], historyStale: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], verificationFailures: new Set(), identityMismatches: new Set(), activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -726,8 +726,7 @@
       return '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。';
     }
     if (operation === 'restore') {
-      // A rollback/uncertain-journal diagnostic takes precedence over a permission
-      // substring: permission can fail after recovery has already started.
+      // Rollback/uncertain-journal state takes precedence over permission text.
       if (/回滚.*未完成|rollback-required|隔离暂存库|__phase0_restore__|保护版本恢复尚未完成/i.test(detail)) {
         return label + '恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。';
       }
@@ -851,8 +850,8 @@
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || state.historyStale || busy;
-    restoreButton.disabled = !meta.exists || !canRestore || state.historyStale || busy;
-    deleteButton.disabled = Boolean(state.pendingJournal) || state.historyStale || busy;
+    restoreButton.disabled = !meta.exists || meta.currentVerified === false || meta.identityMismatch === true || !canRestore || state.historyStale || busy;
+    deleteButton.disabled = Boolean(state.pendingJournal) || meta.identityMismatch === true || state.historyStale || busy;
   }
 
   function updateHistoryRowButtons() {
@@ -907,6 +906,27 @@
     }
   }
 
+  function isIndexedArchiveIdentityMatch(meta, result) {
+    if (!meta || !result || !result.header || !result.header.categoryBackup) return false;
+    const archiveMeta = result.header.categoryBackup;
+    if (archiveMeta.category !== meta.category ||
+        archiveMeta.backupId !== meta.backupId ||
+        archiveMeta.description !== meta.description) return false;
+    if (archiveMeta.version !== undefined && archiveMeta.version !== 1) return false;
+    if (archiveMeta.createdAt !== undefined && meta.createdAt !== undefined &&
+        archiveMeta.createdAt !== meta.createdAt) return false;
+    if (typeof archiveMeta.isProtection === 'boolean' && typeof meta.isProtection === 'boolean' &&
+        archiveMeta.isProtection !== meta.isProtection) return false;
+    return true;
+  }
+
+  function isIndexedArchiveVerificationMatch(file, meta, result) {
+    // Version 1 remains readable, but its Header is not SHA-256 anchored.
+    const supportedIntegrity = result && (result.headerIntegrity === 'sha256' || result.headerIntegrity === 'legacy-unanchored');
+    return Boolean(file && meta && result && result.valid === true &&
+      supportedIntegrity && isIndexedArchiveIdentityMatch(meta, result));
+  }
+
   async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
@@ -947,8 +967,11 @@
             exists = archiveFile.size > 0;
             size = archiveFile.size;
           } catch (_) {}
+          // Listing history is intentionally lightweight. The sidecar's verified flag/time is
+          // historical metadata only; never treat it as proof that the current file bytes are valid.
+          // Current verification is tracked separately in memory and reset on every history scan.
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+          items.push({ ...meta, exists, currentVerified: state.verificationFailures.has(meta.fileName) ? false : null, currentIntegrity: null, identityMismatch: state.identityMismatches.has(meta.fileName), actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1001,7 +1024,7 @@
         await writeJsonFile(directory, metaFileName, meta);
         indexedArchives.add(name);
         recoveredOrphans++;
-        items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
+        items.push({ ...meta, exists: true, currentVerified: true, actualByteLength: file.size, metaFileName });
       } catch (_) {
         if (file && file.size === 0) incompleteArchives++;
         else invalidArchives++;
@@ -1109,13 +1132,22 @@
       }
       detailBody.append(
         el('div', {}, '类型：' + (meta.isProtection ? '恢复前保护点' : '普通备份')),
-        el('div', {}, '校验状态：' + (meta.exists
-          ? (meta.verified === true ? '已通过验证，恢复时仍会再次完整校验' : '备份文件存在，恢复时会完整校验')
-          : '备份文件缺失或为空')),
+        el('div', {}, '记录中保存的上次校验：' + (meta.verified === true ? '已通过' : '未记录')),
+        el('div', {}, '当前文件：' + (!meta.exists
+          ? '备份文件缺失或为空，已禁用恢复'
+          : (meta.identityMismatch === true
+            ? '归档与历史索引身份不一致，已禁用恢复和删除；原文件未被修改'
+            : (meta.currentVerified === true
+              ? (meta.currentIntegrity === 'legacy-unanchored'
+                  ? '旧格式结构校验通过（头部未包含SHA-256锚定）；恢复时仍会再次校验'
+                  : '本次完整性验证通过；恢复时仍会再次校验')
+              : (meta.currentVerified === false
+                ? '本次验证未通过，已禁用恢复；原文件未被修改'
+                : '尚未在本次历史刷新中重新验证；恢复前会再次完整校验'))))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
-      if (meta.verifiedAt) detailBody.append(el('div', {}, '校验时间：' + formatHistoryTime(meta.verifiedAt)));
+      if (meta.verifiedAt) detailBody.append(el('div', {}, '记录中的校验时间：' + formatHistoryTime(meta.verifiedAt)));
       details.append(detailBody);
       row.append(title, description, rowActions, details);
       history.appendChild(row);
@@ -1131,21 +1163,52 @@
     try {
       let directory;
       let successMessage;
+      let verificationResult = null;
       try {
         directory = await permissionRequest;
         const fileHandle = await directory.getFileHandle(meta.fileName);
         const file = await fileHandle.getFile();
         const result = await BackdropPhase0ArchiveRestore.verify(file);
-        if (!result.valid || result.headerIntegrity !== 'sha256' ||
-            result.header.categoryBackup?.category !== meta.category ||
-            result.header.categoryBackup?.backupId !== meta.backupId ||
-            result.header.categoryBackup?.description !== meta.description) {
+        verificationResult = result;
+        if (!isIndexedArchiveVerificationMatch(file, meta, result)) {
           throw new Error('归档内容与历史索引不一致或完整性验证失败。');
         }
-        const next = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
+        const { exists, currentVerified, actualByteLength, metaFileName, identityMismatch, ...sidecarMeta } = meta;
+        const verifiedAt = new Date().toISOString();
+        const next = { ...sidecarMeta, byteLength: file.size, verified: true, verifiedAt, recordCount: result.recordCount, chunkCount: result.chunkCount };
         await writeJsonFile(directory, meta.metaFileName, next);
-        successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
+        state.verificationFailures.delete(meta.fileName);
+        state.identityMismatches.delete(meta.fileName);
+        const current = state.history.find(item => item.fileName === meta.fileName);
+        if (current) {
+          current.currentVerified = true;
+          current.currentIntegrity = result.headerIntegrity;
+          current.identityMismatch = false;
+          current.verified = true;
+          current.verifiedAt = verifiedAt;
+          current.byteLength = file.size;
+          current.recordCount = result.recordCount;
+          current.chunkCount = result.chunkCount;
+          renderHistory();
+          setButtons();
+        }
+        successMessage = result.headerIntegrity === 'legacy-unanchored'
+          ? '旧格式结构校验通过：' + meta.fileName + '，共' + result.recordCount + '条记录。该格式未对头部使用SHA-256锚定；恢复前仍会再次完整校验。'
+          : '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
+        state.verificationFailures.add(meta.fileName);
+        const current = state.history.find(item => item.fileName === meta.fileName);
+        if (current) {
+          current.currentVerified = false;
+          current.currentIntegrity = verificationResult && verificationResult.headerIntegrity || null;
+          if (verificationResult && verificationResult.header && verificationResult.header.categoryBackup &&
+              !isIndexedArchiveIdentityMatch(meta, verificationResult)) {
+            current.identityMismatch = true;
+            state.identityMismatches.add(meta.fileName);
+          }
+          renderHistory();
+          setButtons();
+        }
         status.textContent = userFacingOperationFailure('verify', journalCategoryLabel(meta.category), error);
         return;
       }
@@ -1155,6 +1218,16 @@
       let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
+        const refreshed = state.history.find(item => item.fileName === meta.fileName);
+        if (refreshed) {
+          state.verificationFailures.delete(meta.fileName);
+          state.identityMismatches.delete(meta.fileName);
+          refreshed.currentVerified = true;
+          refreshed.currentIntegrity = verificationResult.headerIntegrity;
+          refreshed.identityMismatch = false;
+          renderHistory();
+          setButtons();
+        }
       } catch (error) {
         refreshError = error;
       }
@@ -1330,6 +1403,12 @@
       let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
+        const refreshed = state.history.find(item => item.fileName === meta.fileName);
+        if (refreshed) {
+          refreshed.currentVerified = true;
+          renderHistory();
+          setButtons();
+        }
       } catch (error) {
         refreshError = error;
       }
@@ -1345,6 +1424,18 @@
         } catch (refreshError) {
           historyRefreshError = refreshError;
         }
+      }
+      const current = state.history.find(item => item.fileName === meta.fileName);
+      const restoreErrorText = error && error.message ? error.message : String(error);
+      if (current && /完整性|归档|SHA-256|Header|Chunk|历史记录.*不一致|完整有效/.test(restoreErrorText)) {
+        current.currentVerified = false;
+        state.verificationFailures.add(meta.fileName);
+        if (/历史记录.*不一致/.test(restoreErrorText)) {
+          current.identityMismatch = true;
+          state.identityMismatches.add(meta.fileName);
+        }
+        renderHistory();
+        setButtons();
       }
       status.textContent = userFacingOperationFailure('restore', categoryLabel, error) +
         (historyRefreshError
@@ -1402,6 +1493,8 @@
           (refreshError ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel) : '');
         return;
       }
+      state.verificationFailures.delete(meta.fileName);
+      state.identityMismatches.delete(meta.fileName);
       // UI-05A F2: deleteBackupFiles already succeeded. A later history refresh failure only adds a
       // refresh notice: it must never say the deletion is incomplete, contradict the deletion, or
       // delete anything again.
@@ -1457,7 +1550,8 @@
         folderLine.textContent = '原备份文件夹授权需要重新选择；历史备份文件不会因此被删除。';
       }
     } catch (error) {
-      folderLine.textContent = '尚未读取备份文件夹设置：' + error.message;
+      logOperationFailure('folder-settings', '备份文件夹', error);
+      folderLine.textContent = '无法读取备份文件夹设置，请重新选择备份文件夹。';
     }
     refreshPendingJournal();
     setButtons();
