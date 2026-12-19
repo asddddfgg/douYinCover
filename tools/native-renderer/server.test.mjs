@@ -174,7 +174,10 @@ test('renderer fails closed when font or effect libraries fail startup initializ
 test('renderer waits for the application effect library before restoring custom effects', () => {
   assert.ok(source.includes('window.__effectsLibraryReady'));
   assert.ok(source.includes('await window.__effectsLibraryReady'));
-  assert.ok(effects.includes('window.__effectsLibraryReady = loadEffectsFromDB()'));
+  assert.ok(effects.includes('window.__effectsLibraryReady = (async () => {'));
+  assert.ok(effects.includes('await migrateEffectOrdersIfNeeded();'));
+  assert.ok(effects.includes('return loadEffectsFromDB();'));
+  assert.ok(effects.includes('return window.__effectsLibraryReady;'));
 });
 
 test('native bundle preserves the requested page order', () => {
