@@ -378,6 +378,13 @@ async function renderBundle(bundle, scale) {
               }
             }
           }
+          if (layer.textMark) {
+            const markEl = layerEl && layerEl.querySelector('.layer-text-mark');
+            if (!markEl || markEl.dataset.markKind !== layer.textMark.kind) {
+              throw new Error('整层文字标记未进入正式导出画布：' + layer.id + ' / ' + layer.textMark.kind);
+            }
+            textMarks.push({ layerId: layer.id, kind: markEl.dataset.markKind });
+          }
         }
       }
       if (data.background && data.background.type === 'image') {
@@ -420,6 +427,7 @@ async function renderBundle(bundle, scale) {
         throw new Error('品牌数据在渲染期间被覆盖，已停止导出');
       }
       const output = [];
+      const textMarks = [];
       for (const p of data.pages) {
         const wrapper = document.querySelector('.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"]');
         const canvas = wrapper && wrapper.querySelector('.cover-canvas');
@@ -451,7 +459,7 @@ async function renderBundle(bundle, scale) {
         }
         output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
-      return { pages: output, width: 360, height: 640, hydratedAssetCount };
+      return { pages: output, width: 360, height: 640, hydratedAssetCount, textMarks };
     }, bundle);
     if (blockedExternalRequests.length) {
       throw new Error('为保护本地项目隐私，渲染过程禁止访问外网；检测到外部资源请求：' + [...new Set(blockedExternalRequests)].join(', '));
