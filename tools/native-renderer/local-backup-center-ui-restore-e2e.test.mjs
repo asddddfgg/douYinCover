@@ -797,20 +797,22 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
     });
 
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    await qa06WaitStatusText(page, '历史记录已刷新');
     const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
-    assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual deletion');
+    assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual verification');
     await row.locator('summary').click();
     const details = await row.locator('details').innerText();
     assert.match(details, /备份时校验：已通过/);
-    assert.match(details, /当前文件：当前文件未通过或无法确认完整性，已禁用恢复/);
-    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.match(details, /当前文件：尚未在本次历史刷新中重新验证；恢复前会再次完整校验/);
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false,
+      'history listing does not claim current integrity; restore performs full verification before writes');
     assert.equal(await row.getByRole('button', { name: '验证', exact: true }).isDisabled(), false);
     assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
 
     await row.getByRole('button', { name: '验证', exact: true }).click();
     await waitForRestoreStatus(page, '备份验证未通过');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
       sidecar: Array.from(window.__dir._files.get(sidecarName)),
@@ -840,13 +842,17 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
     assert.equal(originalVerify, true);
     const panel = await openPanelAndChooseFolder(page);
     const row = panel.locator('div[data-file-name]').first();
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false,
+      'history listing is lightweight and restore will verify before writing');
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
-      'a non-SHA256 integrity result must never enable restore');
+      'a non-SHA256 integrity result must fail closed');
     await page.evaluate(() => { window.BackdropPhase0ArchiveRestore = null; });
-    await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
-      'a missing verifier must not leave a previously verified row usable');
+      'a missing verifier must never mark the current file as verified');
   });
 });
 
@@ -871,12 +877,15 @@ test('BD-RISK-181 archive and sidecar identity mismatch disables restore without
       };
     });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
-    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    await qa06WaitStatusText(page, '历史记录已刷新');
     const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
-    assert.equal(await row.count(), 0, 'a sidecar that identifies a different archive must not appear as an actionable history item');
-    const anomaly = await panel.locator('[data-scan-anomalies]').innerText();
-    assert.match(anomaly, /无法识别的备份文件/);
-    assert.ok(anomaly.includes(before.fileName), 'the mismatched file remains listed for manual inspection');
+    assert.equal(await row.count(), 1, 'the indexed row remains visible until an explicit integrity check');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证未通过');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), true,
+      'once the archive identity mismatch is proven, both restore and delete are locked');
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
       sidecar: Array.from(window.__dir._files.get(sidecarName))

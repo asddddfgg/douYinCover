@@ -260,7 +260,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.match(normalText, /来源：未记录/);
     assert.match(normalText, /类型：普通备份/);
     assert.match(normalText, /备份时校验：已通过/);
-    assert.match(normalText, /当前文件：本次扫描完整性验证通过/);
+    assert.match(normalText, /当前文件：尚未在本次历史刷新中重新验证/);
     assert.match(normalText, /记录数量：12条/);
     assert.match(normalText, /文件大小：2\.00 MB/);
     assert.match(normalText, /校验时间：/);
