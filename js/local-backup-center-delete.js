@@ -93,7 +93,29 @@
     try {
       await directory.removeEntry(meta.fileName);
     } catch (error) {
-      if (!error || error.name !== 'NotFoundError') throw error;
+      if (error && error.name === 'NotFoundError') {
+        // The archive is already absent; the selected backup is fully deleted.
+      } else {
+        // The sidecar was removed first. If archive deletion fails, restore the exact
+        // previously verified index so the still-present archive remains visible immediately.
+        try {
+          const restoredHandle = await directory.getFileHandle(sidecarName, { create: true });
+          const writable = await restoredHandle.createWritable();
+          try {
+            await writable.write(JSON.stringify(sidecar, null, 2));
+            await writable.close();
+          } catch (writeError) {
+            try { await writable.abort(writeError); } catch (_) {}
+            throw writeError;
+          }
+        } catch (restoreError) {
+          const failure = new Error('归档文件删除失败，且历史索引恢复未能确认；归档文件可能仍保留，请刷新历史记录核对。');
+          failure.cause = error;
+          failure.restoreError = restoreError;
+          throw failure;
+        }
+        throw error;
+      }
     }
     return Object.freeze({
       deleted: true,
