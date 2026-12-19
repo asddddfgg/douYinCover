@@ -2067,14 +2067,20 @@ test('BD-RISK-178 style packs: missing or mismatched ownership proof blocks all 
         localStorage.setItem(key, JSON.stringify(malformed));
         const before = localStorage.getItem(key);
         let error = '';
+        let result = null;
         try {
-          await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
+          result = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
             storage: localStorage, expectedBackupId: setup.protection.backupId,
             expectedDescription: setup.protection.description, expectedFileName: setup.protection.fileName,
             isJournalRecovery: true
           });
         } catch (e) { error = e.message || String(e); }
-        return { error, before, after: localStorage.getItem(key),
+        return { error, result: result ? {
+            pendingCleanup: result.pendingCleanup,
+            cleanupWarnings: result.cleanupWarnings,
+            journalWarning: result.journalWarning
+          } : null,
+          before, after: localStorage.getItem(key),
           names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
       }, { malformed, setup });
       if (label === 'wrong-token') {
