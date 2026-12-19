@@ -732,6 +732,10 @@ function enterTextEditMode(layerId) {
 
 function createBackdropElement(layer) {
     if (!layer || !layer.backdrop || !layer.backdrop.type || layer.backdrop.type === 'none') return null;
+    // 文字标记是独立的文字强调功能，不属于底衬素材库，也不属于旧内置底衬。
+    if (layer.backdrop.type === 'mark') {
+        return window.TextMarkRenderer ? TextMarkRenderer.createElement(layer) : null;
+    }
     // 新方案只渲染用户自定义图片/形状/蒙版与 CSS；旧内置引用不再回退成色块。
     if (layer.backdrop.type !== 'custom' && layer.backdrop.type !== 'custom-css') return null;
 
