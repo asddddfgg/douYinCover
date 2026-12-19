@@ -10,13 +10,13 @@
 
 ## 一键启动（推荐）
 
-双击项目根目录中的 `打开设计器.vbs`。它会在可见的 PowerShell 窗口中完成依赖检查、必要时安装 Playwright/Chromium、启动本机服务，并自动打开当前文件夹中的 `index.html`。随机端口和 Token 由启动器自动传递；网页会立即把 Token 移入当前标签页的 sessionStorage 并从地址栏移除。
+双击项目根目录中的 `打开设计器.vbs`。它会在隐藏的 PowerShell 窗口中完成依赖检查、仅在缺少当前 Playwright 版本对应的 Chromium 时安装浏览器、启动本机服务，并自动打开当前文件夹中的 `index.html`。随机端口和 Token 由启动器自动传递；网页会立即把 Token 移入当前标签页的 sessionStorage 并从地址栏移除。
 
-网页每 30 秒发送一次本机心跳；关闭页面后，服务在 3 分钟无心跳时自动退出。无需手动运行 `start.cmd`、复制 Token 或拼接网址。若需查看启动错误，可直接运行 `tools/native-renderer/open-designer.ps1`，此时会显示诊断信息。
+网页每 30 秒发送一次本机心跳；关闭页面后，服务在 3 分钟无心跳时自动退出。无需手动运行 `start.cmd`、复制 Token 或拼接网址。若需查看启动错误，可在 PowerShell 中直接运行 `tools/native-renderer/open-designer.ps1`，此时会显示诊断信息。
 
 注意：Windows 浏览器安全模型不允许普通 `file://` 页面自行启动本机进程，因此不能让双击 `index.html` 本身启动服务；`打开设计器.vbs` 是无需安装浏览器扩展、且保留原有本地存储的最小权限启动入口。
 
-- 项目依赖写入 `tools/native-renderer/node_modules`。
+- 项目依赖写入 `tools/native-renderer/node_modules`。启动器会检查该版本 Playwright 对应的 Chromium 可执行文件；缓存存在时直接复用，不重复执行浏览器安装。
 - npm 缓存、Chromium 浏览器和临时文件固定写入 `D:\\douyinCover-cache`。
 - 需要 Node.js 20+、D 盘和网络连接；Chromium 下载可能占用数百 MB。
 - 脚本不会清理或删除任何文件，也不会修改系统级 PowerShell 执行策略。

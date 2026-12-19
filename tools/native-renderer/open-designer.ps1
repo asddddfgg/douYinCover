@@ -43,14 +43,30 @@ try {
                 throw ('Playwright 依赖安装失败（npm exit code: ' + $installExitCode + '）。日志：' + $installLog + [Environment]::NewLine + '最后输出：' + [Environment]::NewLine + $details)
             }
         }
-        Write-Host '正在检查 Chromium…'
-        $chromiumLog = Join-Path $cacheRoot ('logs\chromium-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-        $chromiumOutput = @(& $npmCommand.Source exec -- playwright install chromium 2>&1 | ForEach-Object { $_.ToString() })
-        $chromiumExitCode = $LASTEXITCODE
-        $chromiumOutput | Set-Content -Path $chromiumLog -Encoding UTF8
-        if ($chromiumExitCode -ne 0) {
-            $details = ($chromiumOutput | Select-Object -Last 12) -join [Environment]::NewLine
-            throw ('Chromium 检查/安装失败（npm exit code: ' + $chromiumExitCode + '）。日志：' + $chromiumLog + [Environment]::NewLine + '最后输出：' + [Environment]::NewLine + $details)
+        # Ask the pinned local Playwright package for its exact browser path.
+        # Reuse the D-drive cache when present; download Chromium only when that executable is missing.
+        $chromiumExecutable = (& node -p "require('playwright').chromium.executablePath()" 2>$null | Out-String).Trim()
+        $chromiumProbeExitCode = $LASTEXITCODE
+        if ($chromiumProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf)) {
+            Write-Host '未找到当前 Playwright 版本对应的 Chromium，正在首次安装…'
+            $chromiumLog = Join-Path $cacheRoot ('logs\chromium-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+            $chromiumOutput = @(& $npmCommand.Source exec -- playwright install chromium 2>&1 | ForEach-Object { $_.ToString() })
+            $chromiumExitCode = $LASTEXITCODE
+            $chromiumOutput | Set-Content -Path $chromiumLog -Encoding UTF8
+            if ($chromiumExitCode -ne 0) {
+                $details = ($chromiumOutput | Select-Object -Last 12) -join [Environment]::NewLine
+                throw ('Chromium 安装失败（npm exit code: ' + $chromiumExitCode + '）。日志：' + $chromiumLog + [Environment]::NewLine + '最后输出：' + [Environment]::NewLine + $details)
+            }
+
+            # Verify that installation produced the executable expected by this pinned Playwright version.
+            $chromiumExecutable = (& node -p "require('playwright').chromium.executablePath()" 2>$null | Out-String).Trim()
+            $chromiumProbeExitCode = $LASTEXITCODE
+            if ($chromiumProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf)) {
+                throw ('Chromium 安装命令已结束，但未找到可用浏览器文件。请检查日志：' + $chromiumLog)
+            }
+        }
+        else {
+            Write-Host '已找到当前 Playwright 版本对应的 Chromium，跳过安装。'
         }
 
         $psi = New-Object System.Diagnostics.ProcessStartInfo
