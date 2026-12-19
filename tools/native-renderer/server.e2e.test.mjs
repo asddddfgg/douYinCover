@@ -105,13 +105,35 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
               backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
+              textMark: { kind: 'circle', color: '#123456', width: 4, padding: 12, opacity: 1, rotate: 0 },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
               id: 'e2e-css-backdrop-layer', type: 'text', content: 'CSS backdrop renderer test',
               fontSize: '26px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               backdrop: { type: 'custom-css', customStyleId: 'bcs-e2e-fixture-01', opacity: 1, padding: 10, rotate: 0 },
+              textMark: { kind: 'box', color: '#123456', width: 4, padding: 12, opacity: 1, rotate: 0 },
               x: 30, y: 260, width: 320, height: 72, opacity: 1
+            }, {
+              id: 'e2e-mark-underline', type: 'text', content: 'Underline mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'underline', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 360, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-highlight', type: 'text', content: 'Highlight mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'highlight', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 405, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-block', type: 'text', content: 'Block mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'block', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 450, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-marker', type: 'text', content: 'Marker mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'marker', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 495, width: 300, height: 36, opacity: 1
             }, {
               id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
               assetId: 'e2e-image-asset', stickerType: 'uploaded',
@@ -145,6 +167,14 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(response.status, 200, JSON.stringify(result));
     assert.equal(result.pages.length, 2);
     assert.equal(result.hydratedAssetCount, 1, 'assetId-backed layer should hydrate from AssetRegistry before renderCanvas');
+    assert.deepEqual(result.textMarks.map(item => item.kind).sort(),
+      ['block','box','circle','highlight','marker','underline'].sort(),
+      'all six independent whole-layer marks must reach the actual Chromium export DOM');
+    assert.ok(result.textMarks.some(item => item.layerId === 'e2e-text-1' && item.kind === 'circle'),
+      'custom image backdrop and whole-layer mark must coexist in export');
+    assert.ok(result.textMarks.some(item => item.layerId === 'e2e-css-backdrop-layer' && item.kind === 'box'),
+      'custom CSS backdrop and whole-layer mark must coexist in export');
+
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
     assert.equal(result.pages[1].pageId, 'e2e-page-2');
     // The renderer must use a desktop-sized viewport so fixed editor sidebars cannot
