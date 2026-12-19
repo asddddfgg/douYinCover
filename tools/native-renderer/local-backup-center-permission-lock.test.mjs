@@ -15,6 +15,14 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);
     await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/backdrop-phase0-archive-frames.js') });
+    const streamErrorName = await page.evaluate(async () => {
+      const reader = BackdropPhase0ArchiveFrames.createReader(new ReadableStream({ pull() { throw new Error('synthetic source stream interruption'); } }));
+      try { await reader.read(); return 'NO_ERROR'; }
+      catch (error) { return error.name; }
+      finally { try { await reader.cancel(); } catch (_) {} }
+    });
+    assert.equal(streamErrorName, 'ArchiveStreamReadError', 'source stream failures must be distinguishable from malformed archive bytes');
     await page.evaluate(() => {
       const meta = {
         version: 1,
@@ -46,9 +54,12 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
           this.name = 'Synthetic permission folder';
           this.permission = 'granted';
           this.failEntries = false;
+          this.includeOrphan = false;
           this.entriesCalls = 0;
           this.sidecarHandle = new FakeFileHandle(sidecarFile);
           this.archiveHandle = new FakeFileHandle(archiveFile);
+          this.orphanFile = new File(['orphan'], '20261219-000002-effects-22222222-2222-4222-8222-222222222222.dycbak', { type: 'application/octet-stream' });
+          this.orphanHandle = new FakeFileHandle(this.orphanFile);
         }
         async requestPermission() { return this.permission; }
         async queryPermission() { return this.permission; }
@@ -57,6 +68,7 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
           if (this.failEntries) throw new DOMException('directory scan became unreadable', 'NotReadableError');
           yield [sidecarName, this.sidecarHandle];
           yield [meta.fileName, this.archiveHandle];
+          if (this.includeOrphan) yield [this.orphanFile.name, this.orphanHandle];
         }
         async getFileHandle(name) {
           if (name === meta.fileName) return this.archiveHandle;
@@ -74,7 +86,14 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
       window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { window.__restoreCalls++; } };
       window.LocalBackupCenterDelete = { async deleteBackupFiles() { window.__deleteCalls++; } };
       window.BackdropPhase0ArchiveRestore = {
-        async verify() { window.__verifyCalls++; return { valid: true, headerIntegrity: 'sha256', recordCount: 1, chunkCount: 1, header: { categoryBackup: { category: 'effects', backupId: meta.backupId, description: meta.description } } }; }
+        async verify(file) {
+          window.__verifyCalls++;
+          if (file.name === window.__permissionDirectory.orphanFile.name && window.__orphanVerifyFailure === 'stream') {
+            const error = new Error('synthetic orphan archive stream interrupted'); error.name = 'ArchiveStreamReadError'; throw error;
+          }
+          if (file.name === window.__permissionDirectory.orphanFile.name && window.__orphanVerifyFailure === 'format') throw new Error('归档格式错误：synthetic malformed archive');
+          return { valid: true, headerIntegrity: 'sha256', recordCount: 1, chunkCount: 1, header: { categoryBackup: { category: 'effects', backupId: meta.backupId, description: meta.description } } };
+        }
       };
       window.showDirectoryPicker = async () => window.__permissionDirectory;
     });
@@ -173,6 +192,27 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     assert.equal(await row.count(), 1, 'file.text I/O failure must preserve the previous snapshot');
     assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+
+    // A source-stream interruption while validating an orphan archive is an incomplete scan,
+    // not proof that the archive is merely corrupt. Keep the old snapshot and lock operations.
+    await page.evaluate(() => {
+      window.__permissionDirectory.sidecarHandle.failText = false;
+      window.__permissionDirectory.includeOrphan = true;
+      window.__orphanVerifyFailure = 'stream';
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await row.count(), 1, 'orphan stream I/O failure must preserve the last complete history snapshot');
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+
+    // A genuine malformed archive is still classified as invalid data and does not lock an
+    // otherwise complete directory scan.
+    await page.evaluate(() => { window.__orphanVerifyFailure = 'format'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录已刷新' }).waitFor();
+    assert.equal(await row.count(), 1);
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), false);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
