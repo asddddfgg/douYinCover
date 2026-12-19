@@ -37,7 +37,8 @@
         if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
             item.backupArchived === true || item.deletedAt) return null;
-        return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name };
+        return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
+            version: Math.max(1, Number(item.version) || 1), createdAt: Number(item.createdAt) || 0 };
     }
     async function ensureWorkshopReady() {
         const workshop = w.CustomBackdropWorkshop;
@@ -69,7 +70,18 @@
             if (newer) latestByName.set(key, item);
         });
         const images = Array.from(latestByName.values());
-        const css = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
+        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
+        const latestCssByName = new Map();
+        cssVersions.forEach(item => {
+            const key = item.name.trim().toLocaleLowerCase();
+            const previous = latestCssByName.get(key);
+            if (!previous || item.version > previous.version ||
+                (item.version === previous.version && (item.createdAt > previous.createdAt ||
+                (item.createdAt === previous.createdAt && item.sourceId > previous.sourceId)))) {
+                latestCssByName.set(key, item);
+            }
+        });
+        const css = Array.from(latestCssByName.values());
         const seen = new Set();
         return images.concat(css).filter(item => {
             if (seen.has(item.id)) return false;
