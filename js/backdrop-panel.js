@@ -212,10 +212,11 @@ async function renderCustomBackdropGrid(grid) {
 
             grid.appendChild(card);
         }
-        if (window.CustomBackdropWorkshop) CustomBackdropWorkshop.renderCards();
     } catch (e) {
-        console.error('读取自定义底衬失败:', e);
+        console.error('读取自定义图片底衬失败:', e);
     }
+    // 图片库读取失败不应隐藏另一套独立存储中的 CSS 自定义底衬。
+    if (window.CustomBackdropWorkshop) CustomBackdropWorkshop.renderCards();
 }
 
 console.log('[BackdropPanel] 第1批已接管：setupBackdropPanel / renderBackdropGrid / createBackdropCard / renderCustomBackdropGrid');
