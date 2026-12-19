@@ -1077,11 +1077,12 @@ window.normalizeSpecLayer = normalizeSpecLayer;
 
 async async function validateCustomBackdropRefs(spec) {
     const errors = [];
+    if (!spec || !Array.isArray(spec.pages)) return [];
     if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
         return ['统一自定义底衬目录尚未就绪，无法验证底衬引用'];
     }
     const refs = [];
-    (spec.pages || []).forEach((page, pageIndex) => (page.layers || []).forEach((layer, layerIndex) => {
+    spec.pages.forEach((page, pageIndex) => (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
         if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
         const bd = layer.backdrop;
         if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) {
