@@ -61,14 +61,15 @@ function saveEffectOrder(cat, area, ids) {
     const key = area === 'pinned'
         ? (cat === 'text' ? EFFECT_PINNED_TEXT_KEY : EFFECT_PINNED_WHOLE_KEY)
         : (cat === 'text' ? EFFECT_NORMAL_TEXT_KEY : EFFECT_NORMAL_WHOLE_KEY);
-    try { localStorage.setItem(key, JSON.stringify(ids)); } catch (e) {}
+    localStorage.setItem(key, JSON.stringify(ids));
 }
 
 async function moveEffectToCategory(id, targetCat) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
-    try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
+    overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}');
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('特效分类设置格式异常，已停止修改。');
     overrides[id] = targetCat;
-    try { localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides)); } catch (e) {}
+    localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides));
 
     let states = {};
     try { states = JSON.parse(localStorage.getItem(EFFECT_STATE_KEY) || '{}'); } catch (e) {}
@@ -93,10 +94,11 @@ async function moveEffectToCategory(id, targetCat) { return withEffectsSettingsW
 
 async function restoreEffectCategory(id) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
-    try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
+    overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}');
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('特效分类设置格式异常，已停止修改。');
     if (!overrides[id]) return;
     delete overrides[id];
-    try { localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides)); } catch (e) {}
+    localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides));
     ['text', 'whole'].forEach(cat => {
         ['pinned', 'normal'].forEach(area => {
             const ids = getEffectOrder(cat, area).filter(x => x !== id);
@@ -1262,7 +1264,10 @@ async function toggleEffectHidden(id) { return withEffectsSettingsWrite(async ()
         userOverrides[id].hidden = !userOverrides[id].hidden;
         localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
         renderEffectsGrid();
-    } catch(e) { console.error(e); }
+    } catch(e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效显示状态保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
 }); }
 
 async function toggleEffectPinned(id) { return withEffectsSettingsWrite(async () => {
@@ -1290,7 +1295,10 @@ async function toggleEffectPinned(id) { return withEffectsSettingsWrite(async ()
             saveEffectOrder(cat, 'normal', arr);
         }
         renderEffectsGrid();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效置顶状态保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
 }); }
 
 async function movePinnedOrder(id, direction) { return withEffectsSettingsWrite(async () => {
@@ -1313,7 +1321,10 @@ async function movePinnedOrder(id, direction) { return withEffectsSettingsWrite(
         const temp = ids[idx]; ids[idx] = ids[targetIdx]; ids[targetIdx] = temp;
         saveEffectOrder(cat, area, ids);
         renderEffectsGrid();
-    } catch (e) { console.error(e); }
+    } catch (e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效排序保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
 }); }
 
 function sortByOrder(list, cat, area) {
