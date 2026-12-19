@@ -467,7 +467,8 @@
               pendingJournal.version !== 1 ||
               !['effects', 'backdrops', 'style_packs'].includes(pendingJournal.category) ||
               typeof pendingJournal.operationId !== 'string' || !pendingJournal.operationId ||
-              !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(pendingJournal.phase)) {
+              !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(pendingJournal.phase) ||
+              (pendingJournal.stageOwnership !== undefined && !Array.isArray(pendingJournal.stageOwnership))) {
             fail('恢复操作记录格式异常，无法确认隔离库是否仍被引用；已停止人工删除。');
           }
         }
