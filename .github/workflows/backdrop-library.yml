@@ -1,0 +1,35 @@
+name: Custom Backdrop Library
+
+on:
+  push:
+    branches: [feat/custom-backdrops-only]
+    paths:
+      - 'js/backdrop-library.js'
+      - 'tools/backdrop-library.test.js'
+      - '.github/workflows/backdrop-library.yml'
+  pull_request:
+    paths:
+      - 'js/backdrop-library.js'
+      - 'tools/backdrop-library.test.js'
+      - '.github/workflows/backdrop-library.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  backdrop-library:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax check
+        run: |
+          node --check js/backdrop-library.js
+          node --check tools/backdrop-library.test.js
+          node --check js/ai-spec-generator.js
+          node --check js/ai-import-ui.js
+          node --check js/ai-spec.js
+      - name: Isolated custom backdrop tests
+        run: node tools/backdrop-library.test.js
