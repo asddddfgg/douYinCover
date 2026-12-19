@@ -2383,7 +2383,7 @@ function exportSpecAsFewShot(spec) {
     const pick = ['type', 'content', 'fontSize', 'fontFamily', 'color', 'bgColor',
         'bold', 'italic', 'underline', 'strike', 'align', 'vertical',
         'letterSpacing', 'lineHeight', 'opacity', 'effectClass', 'effectParams',
-        'heightMode', 'backdrop'];
+        'heightMode', 'backdrop', 'textMark'];
     return {
         format: 'douyin-cover-fewshot',
         version: 1,
@@ -2393,7 +2393,14 @@ function exportSpecAsFewShot(spec) {
             bg: p.bg || null,
             layers: ((p && p.layers) || []).map(l => {
                 const out = {};
-                pick.forEach(k => { if (l[k] !== undefined) out[k] = l[k]; });
+                pick.forEach(k => {
+                    if (l[k] !== undefined) {
+                        const value = l[k];
+                        out[k] = value && typeof value === 'object'
+                            ? JSON.parse(JSON.stringify(value))
+                            : value;
+                    }
+                });
                 return out;
             })
         }))

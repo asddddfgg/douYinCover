@@ -250,3 +250,34 @@ test('copy-style preserves an independent textMark snapshot and clears a stale t
     assert.equal(result.sourceColor, '#FFFFFF');
   } finally { await browser.close(); }
 });
+
+
+test('AI few-shot export preserves textMark as an independent style snapshot while omitting coordinates', { timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
+    await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => typeof window.exportSpecAsFewShot === 'function', null, { timeout: 30000 });
+    const result = await page.evaluate(() => {
+      const sourceLayer = {
+        type: 'text', content: 'few-shot marked text', x: 123, y: 456, width: 280, height: 90,
+        textMark: { kind: 'marker', color: '#123456', width: 5, padding: 11, opacity: 0.75, rotate: 3 }
+      };
+      const spec = { format: 'douyin-cover-spec', version: 1, pages: [{ title: 'sample', layers: [sourceLayer] }] };
+      const sample = window.exportSpecAsFewShot(spec);
+      sourceLayer.textMark.color = '#FFFFFF';
+      return {
+        layer: sample.pages[0].layers[0],
+        sourceColor: sourceLayer.textMark.color,
+        hasX: Object.prototype.hasOwnProperty.call(sample.pages[0].layers[0], 'x'),
+        hasY: Object.prototype.hasOwnProperty.call(sample.pages[0].layers[0], 'y')
+      };
+    });
+    assert.equal(result.layer.textMark.kind, 'marker');
+    assert.equal(result.layer.textMark.color, '#123456', 'few-shot mark must be a deep snapshot');
+    assert.equal(result.sourceColor, '#FFFFFF');
+    assert.equal(result.hasX, false, 'few-shot export must omit x coordinate');
+    assert.equal(result.hasY, false, 'few-shot export must omit y coordinate');
+  } finally { await browser.close(); }
+});
