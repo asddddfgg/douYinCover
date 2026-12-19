@@ -1280,7 +1280,9 @@
       const undoHint = buildUndoHint(protectionFileName, Boolean(meta.isProtection));
       const flowPending = restored.pendingCleanup === true || restored.pendingFinalize === true;
       let cleanupResult = null;
-      if (flowPending && typeof LocalBackupCenterEffectsRestore.finishPendingCleanup === 'function') {
+      // Only the effects module owns this follow-up API. Backdrops and style
+      // packs already run their own finalized cleanup before returning.
+      if (isEffects && flowPending && typeof LocalBackupCenterEffectsRestore.finishPendingCleanup === 'function') {
         try {
           cleanupResult = await LocalBackupCenterEffectsRestore.finishPendingCleanup({
             storage: localStorage,
@@ -1314,9 +1316,13 @@
           ? '特效数据已恢复，但恢复流程尚未完全结束。\n恢复版本：' + formatHistoryVersion(meta) + undoHint
           : '特效恢复成功。\n恢复版本：' + formatHistoryVersion(meta) + undoHint;
       } else if (isBackdrops) {
-        successMessage = '底衬恢复成功。\n恢复版本：' + formatHistoryVersion(meta) + undoHint;
+        successMessage = stillPending
+          ? '底衬数据已恢复，但临时隔离库尚未清理完成；保护记录已保留，可再次选择同一保护点继续清理。\n恢复版本：' + formatHistoryVersion(meta)
+          : '底衬恢复成功。\n恢复版本：' + formatHistoryVersion(meta) + undoHint;
       } else {
-        successMessage = '样式包恢复成功。\n恢复版本：' + formatHistoryVersion(meta) + undoHint;
+        successMessage = stillPending
+          ? '样式包数据已恢复，但临时隔离库尚未清理完成；保护记录已保留，可再次选择同一保护点继续清理。\n恢复版本：' + formatHistoryVersion(meta)
+          : '样式包恢复成功。\n恢复版本：' + formatHistoryVersion(meta) + undoHint;
       }
       // UI-03: keep low-level diagnostics (cleanup / UI refresh / pending-record cleanup) for logs,
       // and only surface plain-language notices to ordinary users.
