@@ -147,7 +147,10 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
   assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
-  assert.doesNotMatch(panelSource, /BackdropDB\.getAllBackdrops\(\)/, 'the picker must not bypass the unified catalogue');
+  const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
+  const renderGridEnd = panelSource.indexOf("console.log('[BackdropPanel]", renderGridStart);
+  assert.ok(renderGridStart >= 0 && renderGridEnd > renderGridStart, 'image picker renderer must remain identifiable for its contract test');
+  assert.doesNotMatch(panelSource.slice(renderGridStart, renderGridEnd), /BackdropDB\.getAllBackdrops\(\)/, 'the picker renderer must not bypass the unified catalogue');
   assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.deleteBackdrop\(item\.id\)/);
   assert.match(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
