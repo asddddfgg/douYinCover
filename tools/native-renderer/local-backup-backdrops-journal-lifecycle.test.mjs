@@ -120,6 +120,7 @@ async function resume(page, setup, opts = {}) {
     } : localStorage;
     const originalDelete = IDBFactory.prototype.deleteDatabase;
     const originalDatabases = IDBFactory.prototype.databases;
+    let hiddenEnumerationCalls = 0;
     let deleteCalls = 0;
     if (opts.hideStageEnumerationAndRemoveRegistry) {
       const registry = await new Promise((resolve, reject) => {
@@ -136,6 +137,7 @@ async function resume(page, setup, opts = {}) {
       });
       registry.close();
       IDBFactory.prototype.databases = async function () {
+        hiddenEnumerationCalls++;
         return (await originalDatabases.call(this)).filter(item => !setup.stagedNames.includes(item.name));
       };
     }
@@ -177,6 +179,7 @@ async function resume(page, setup, opts = {}) {
       result: result ? { resumedCleanup: result.resumedCleanup, pendingCleanup: result.pendingCleanup, journalWarning: result.journalWarning, cleanupWarnings: result.cleanupWarnings } : null,
       journal: journalRaw ? JSON.parse(journalRaw) : null,
       stageDbs,
+      hiddenEnumerationCalls,
       exactStageExists: await Promise.all(setup.stagedNames.map(name => BackdropPhase0Quarantine.existsExact(name))),
       userEditPresent: rows.some(item => item.id === 99)
     };
@@ -372,7 +375,8 @@ test('BD-RISK-178 backdrops: omitted enumeration plus missing registry keeps liv
     assert.ok(result.journal && result.journal.dataFinalized === true, 'finalized journal must be retained');
     assert.deepEqual(result.journal.stageDatabaseNames, setup.stagedNames, 'all uncertain names remain in the journal');
     assert.deepEqual(result.exactStageExists, setup.stagedNames.map(() => true), 'exact open sees the databases hidden from enumeration');
-    assert.deepEqual(result.stageDbs, [], 'fixture intentionally hides the stages from namespace enumeration');
+    assert.ok(result.hiddenEnumerationCalls > 0, 'cleanup ran while namespace enumeration was hiding the stages');
+    assert.deepEqual(result.stageDbs, setup.stagedNames.slice().sort(), 'the real databases remain after the probe and become visible again when the fixture is restored');
   });
 });
 
