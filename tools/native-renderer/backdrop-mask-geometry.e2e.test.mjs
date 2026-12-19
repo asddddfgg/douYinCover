@@ -10,13 +10,13 @@ test('shape-mask backdrop geometry follows live resize and text auto-height chan
     const page = await context.newPage();
     const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
     await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
-    await page.waitForFunction(() => window.state && window.BackdropDB && typeof window.renderCanvas === 'function', null, { timeout: 30000 });
+    await page.waitForFunction(() => window.state && typeof BackdropDB !== 'undefined' && typeof window.renderCanvas === 'function', null, { timeout: 30000 });
 
     const layerId = await page.evaluate(async () => {
       const layer = window.state.pages.flatMap(p => p.layers || []).find(item => item && item.type === 'text');
       if (!layer) throw new Error('fixture project has no text layer');
       const dataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKioAAAAASUVORK5CYII=';
-      const id = await window.BackdropDB.addBackdrop('synthetic-mask-geometry-test', dataUrl, true);
+      const id = await BackdropDB.addBackdrop('synthetic-mask-geometry-test', dataUrl, true);
       layer.width = 120;
       layer.height = 60;
       layer.heightMode = 'fixed';
