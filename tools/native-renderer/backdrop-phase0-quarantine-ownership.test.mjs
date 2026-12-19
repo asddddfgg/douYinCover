@@ -224,6 +224,20 @@ test('quarantine ownership: explicit manual deletion remains available for unref
   });
 });
 
+test('quarantine ownership: malformed ownership list blocks manual deletion of legacy stages', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__legacymalformed__00000000-0000-4000-8000-000000000008';
+    await seedStage(page, name);
+    await page.evaluate(() => localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+      version: 1, category: 'backdrops', operationId: 'legacy-malformed-stage',
+      phase: 'completed', stageDatabaseNames: [], stageOwnership: { malformed: true }
+    })));
+    await assert.rejects(page.evaluate(name => BackdropPhase0Quarantine.deleteOne(name, name), name), /恢复操作记录格式异常/);
+    assert.equal(await exists(page, name), true);
+  });
+});
+
+
 test('quarantine ownership: manual deletion cannot remove an unregistered legacy stage referenced by a pending journal', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const name = '__phase0_restore__legacyreferenced__00000000-0000-4000-8000-000000000007';
