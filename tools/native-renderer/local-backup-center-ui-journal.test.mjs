@@ -388,6 +388,44 @@ test('BD-177 UI: pending cleanup is not displayed as a fully completed restore',
   });
 });
 
+test('BD-178 UI: non-effects pending cleanup stays with its category module and is not reported as complete', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    await page.addScriptTag({ content: HARNESS });
+    await seedSidecars(page, 'backdrops');
+    await seedJournal(page, {}, 'backdrops');
+    await page.evaluate(() => {
+      window.__confirmResult = true;
+      window.__effectsCleanupCalls = 0;
+      window.LocalBackupCenterEffectsRestore = {
+        async finishPendingCleanup() {
+          window.__effectsCleanupCalls++;
+          throw new Error('effects cleanup must not handle backdrops');
+        }
+      };
+      window.LocalBackupCenterBackdropsRestore = {
+        async restoreBackdropsFrom() {
+          return {
+            restored: true, recovery: true, category: 'backdrops',
+            pendingCleanup: true, operationId: 'bd178-backdrops-cleanup',
+            protection: { fileName: window.__bd177.protectionName }
+          };
+        }
+      };
+    });
+    const panel = await openPanel(page, 'backdrops');
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    await page.waitForFunction(() =>
+      document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent.includes('底衬数据已恢复，但临时隔离库尚未清理完成'));
+    const state = await page.evaluate(() => ({
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      effectsCleanupCalls: window.__effectsCleanupCalls
+    }));
+    assert.match(state.status, /保护记录已保留/);
+    assert.doesNotMatch(state.status, /底衬恢复成功/);
+    assert.equal(state.effectsCleanupCalls, 0, 'effects follow-up must never be called for backdrops');
+  });
+});
+
 test('BD-177 UI: pendingFinalize is not displayed as a fully completed restore', { timeout: 90000 }, async () => {
   await withPage(async page => {
     await page.addScriptTag({ content: HARNESS });
