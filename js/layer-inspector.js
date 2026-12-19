@@ -492,7 +492,7 @@
       var select = body.querySelector('#li-bd-type');
       var id = select && select.value;
       if (!id) { toast('请先从自定义底衬目录选择素材'); return; }
-      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToLayer !== 'function') {
+      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToAttachedLayer !== 'function') {
         toast('自定义底衬应用接口尚未就绪');
         return;
       }
@@ -526,7 +526,7 @@
 
     var bdClear = body.querySelector('[data-li-bd-clear]');
     if (bdClear) bdClear.addEventListener('click', async function () {
-      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToLayer !== 'function') {
+      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToAttachedLayer !== 'function') {
         toast('自定义底衬应用接口尚未就绪');
         return;
       }
