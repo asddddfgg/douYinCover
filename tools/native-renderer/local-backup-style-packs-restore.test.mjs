@@ -1125,6 +1125,7 @@ test('interrupted dependency insertion is preserved during protection recovery',
         protectionFileName: 'crash-protection.dycbak',
         protectionDescription: backup.description,
         stageDatabaseNames: [],
+        stageOwnership: [],
         dependencyWrites: [{
           type: 'effect',
           id: effect.id,
@@ -1532,7 +1533,7 @@ test('malformed persisted dependency rollback entries fail closed before protect
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'style_packs',
-        operationId: 'synthetic-malformed-journal',
+        operationId: '44444444-4444-4444-8444-444444444444',
         phase: 'applying',
         protectionBackupId: 'protection-id',
         protectionFileName: 'protection.dycbak',
