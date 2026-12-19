@@ -47,8 +47,11 @@ try {
         # Reuse the D-drive cache when present; download Chromium only when that executable is missing.
         $chromiumExecutable = (& node -p "require('playwright').chromium.executablePath()" 2>$null | Out-String).Trim()
         $chromiumProbeExitCode = $LASTEXITCODE
-        $chromiumHeadlessShell = if ($chromiumExecutable) { Join-Path (Split-Path -Parent $chromiumExecutable) 'headless_shell.exe' } else { '' }
-        if ($chromiumProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf) -or -not (Test-Path -LiteralPath $chromiumHeadlessShell -PathType Leaf)) {
+        # Playwright stores the headless shell in its own chromium-headless-shell-<revision> directory.
+        # Resolve it from Playwright's pinned registry instead of guessing a sibling path.
+        $chromiumHeadlessShell = (& node -p "require('playwright-core/lib/server/registry/index').registry.findExecutable('chromium-headless-shell').executablePath()" 2>$null | Out-String).Trim()
+        $headlessShellProbeExitCode = $LASTEXITCODE
+        if ($chromiumProbeExitCode -ne 0 -or $headlessShellProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not $chromiumHeadlessShell -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf) -or -not (Test-Path -LiteralPath $chromiumHeadlessShell -PathType Leaf)) {
             Write-Host '未找到当前 Playwright 版本对应的 Chromium，正在首次安装…'
             $chromiumLog = Join-Path $cacheRoot ('logs\chromium-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
             $chromiumOutput = @(& $npmCommand.Source exec -- playwright install chromium 2>&1 | ForEach-Object { $_.ToString() })
@@ -62,8 +65,9 @@ try {
             # Verify that installation produced the executable expected by this pinned Playwright version.
             $chromiumExecutable = (& node -p "require('playwright').chromium.executablePath()" 2>$null | Out-String).Trim()
             $chromiumProbeExitCode = $LASTEXITCODE
-            $chromiumHeadlessShell = if ($chromiumExecutable) { Join-Path (Split-Path -Parent $chromiumExecutable) 'headless_shell.exe' } else { '' }
-            if ($chromiumProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf) -or -not (Test-Path -LiteralPath $chromiumHeadlessShell -PathType Leaf)) {
+            $chromiumHeadlessShell = (& node -p "require('playwright-core/lib/server/registry/index').registry.findExecutable('chromium-headless-shell').executablePath()" 2>$null | Out-String).Trim()
+            $headlessShellProbeExitCode = $LASTEXITCODE
+            if ($chromiumProbeExitCode -ne 0 -or $headlessShellProbeExitCode -ne 0 -or -not $chromiumExecutable -or -not $chromiumHeadlessShell -or -not (Test-Path -LiteralPath $chromiumExecutable -PathType Leaf) -or -not (Test-Path -LiteralPath $chromiumHeadlessShell -PathType Leaf)) {
                 throw ('Chromium 安装命令已结束，但未找到可用浏览器文件。请检查日志：' + $chromiumLog)
             }
         }
