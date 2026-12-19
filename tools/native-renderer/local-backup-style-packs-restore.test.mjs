@@ -1633,14 +1633,17 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
       for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
       const fileName = '20261219-120000-style-packs-' + meta.backupId + '.dycbak';
       const file = new File([bytes], fileName, { type: 'application/octet-stream' });
-      const stage = await BackdropPhase0ArchiveRestore.restore(file, {
-        confirm: header => header.categoryBackup?.category === 'style_packs' &&
-          header.categoryBackup?.backupId === meta.backupId &&
-          header.categoryBackup?.description === meta.description
+      const confirm = header => header.categoryBackup?.category === 'style_packs' &&
+        header.categoryBackup?.backupId === meta.backupId &&
+        header.categoryBackup?.description === meta.description;
+      const stage = await BackdropPhase0ArchiveRestore.restore(file, { confirm });
+      const secondStage = await BackdropPhase0ArchiveRestore.restore(file, {
+        operationId: stage.operationId, confirm
       });
-      const names = stage.databases.map(item => item.name);
-      const ownership = stage.databases.map(item => item.ownership);
-      if (!names.length) throw new Error('synthetic protection archive did not create a staged database');
+      const stageDatabases = [...stage.databases, ...secondStage.databases];
+      const names = stageDatabases.map(item => item.name);
+      const ownership = stageDatabases.map(item => item.ownership);
+      if (names.length < 2) throw new Error('synthetic protection archive must create two independently owned staged databases');
 
       const journal = {
         version: 1, category: 'style_packs', operationId: stage.operationId,
@@ -1757,7 +1760,7 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
     assert.equal(result.probeStageExists, true, 'probe failure must not delete the live staged database');
     assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
     assert.equal(result.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
-    assert.ok(result.firstJournalNames.length > 0, 'failed stage name must remain in the journal');
+    assert.deepEqual(result.firstJournalNames, [result.firstJournalNames[0]], 'journal must retain only the stage whose deletion failed');
     assert.equal(result.firstStageExists, true, 'failed stage must remain on disk');
     assert.equal(result.secondPending, false, 'retry must finish cleanup');
     assert.equal(result.secondJournal, null, 'journal may be removed only after all stages are gone');
