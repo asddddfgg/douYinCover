@@ -323,7 +323,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     assert.equal(sidecar.verified, true, '刷新失败前验证结果已写回');
     assert.equal(sidecar.recordCount, 7);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false, '结束后必须解除忙状态');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史刷新失败必须锁定写操作，避免基于过期历史继续操作');
 
     // Manual refresh afterwards recovers the list without repeating verification.
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
@@ -331,6 +331,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     assert.match(refreshStatus, /^历史记录已刷新。/);
     assert.equal(await panel.locator('div[data-file-name]').count(), 3);
     assert.equal((await snapshot(page)).verifyCalls, 1);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '完整刷新成功后才解除操作锁定');
   });
 });
 
@@ -514,6 +515,12 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
     const confirmCount = await page.evaluate(() => window.__confirmMessages.length);
     assert.equal(confirmCount, 1);
+    assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false, '允许用户重新刷新历史');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史刷新失败必须锁定写操作');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, panel, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '完整刷新成功后才解除操作锁定');
+    assert.equal((await snapshot(page)).restoreCalls, 1, '解除锁定不得重复执行恢复');
   });
 });
 
