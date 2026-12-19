@@ -118,6 +118,7 @@ test('manual project open migrates legacy whole-layer marks and persists them', 
       });
       return id;
     });
+    await page.locator('.menu-trigger[data-menu="file"]').click();
     await page.click('#btn-projects');
     const card = page.locator('.project-card').filter({hasText:'manual legacy mark migration test'});
     await card.waitFor({state:'visible',timeout:10000});
@@ -143,13 +144,13 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
     const page = await browser.newPage();
     const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
     await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
-    await page.waitForFunction(() => window.BrandManager && window.validateSpec && window.TextMarkModel, null, {timeout:30000});
+    await page.waitForFunction(() => typeof BrandManager !== 'undefined' && window.validateSpec && window.TextMarkModel, null, {timeout:30000});
     const result = await page.evaluate(() => {
-      const palette = window.BrandManager.getActivePalette();
+      const palette = BrandManager.getActivePalette();
       const originalColors = palette.colors;
-      const originalStrict = window.BrandManager.data.strictColors;
+      const originalStrict = BrandManager.data.strictColors;
       palette.colors = ['#112233'];
-      window.BrandManager.data.strictColors = true;
+      BrandManager.data.strictColors = true;
       const makeSpec = () => ({
         format:'douyin-cover-spec',version:1,
         pages:[{
@@ -170,7 +171,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
         markColor:strictLayer.textMark && strictLayer.textMark.color,
         backdrop:strictLayer.backdrop
       };
-      window.BrandManager.data.strictColors = false;
+      BrandManager.data.strictColors = false;
       const relaxedSpec = makeSpec();
       const relaxedResult = window.validateSpec(relaxedSpec);
       const relaxedLayer = relaxedSpec.pages[0].layers[0];
@@ -181,7 +182,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
         backdrop:relaxedLayer.backdrop
       };
       palette.colors = originalColors;
-      window.BrandManager.data.strictColors = originalStrict;
+      BrandManager.data.strictColors = originalStrict;
       return {strict,relaxed};
     });
     assert.equal(result.strict.markColor,'#AABBCC','strict mode must not silently rewrite the submitted mark color');
