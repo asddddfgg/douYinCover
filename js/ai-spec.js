@@ -829,12 +829,12 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
     if (ultraCompact && typeof buildMinimalPrompt === 'function') {
         return {
             system: '',
-            user: buildMinimalPrompt(rawText),
+            user: await buildMinimalPrompt(rawText),
             payload: buildChunkPayload(rawText, separators)
         };
     }
     const contract = compact
-        ? ((typeof buildCompactSystemPrompt === 'function') ? buildCompactSystemPrompt() : '# 简洁契约缺失')
+        ? ((typeof buildCompactSystemPrompt === 'function') ? await buildCompactSystemPrompt() : '# 简洁契约缺失')
         : ((typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '# 契约缺失，请先生成');
     const payload = buildChunkPayload(rawText, separators);
 
@@ -2958,7 +2958,7 @@ window.renderSpecThumbnail = renderSpecThumbnail;
 /* ============================================================
    25. AI 简洁提示词（system 短版）：输出稳定、token 少
    ============================================================ */
-function buildCompactSystemPrompt() {
+async function buildCompactSystemPrompt() {
     const lines = [];
     lines.push('你是抖音封面设计助手。只输出 JSON，不输出任何解释、代码块包裹除外。');
     lines.push('');
@@ -2982,6 +2982,18 @@ function buildCompactSystemPrompt() {
     lines.push('可选背景 presetId：');
     const bg = (window.BG_PRESETS || []).slice(0, 30);
     bg.forEach(p => lines.push('- ' + p.id + ' (' + p.name + ')'));
+    lines.push('');
+    lines.push('');
+    lines.push('可用自定义底衬（只能选真实 ID，或不使用）：');
+    lines.push('- 不使用底衬：backdrop: null 合法，不得强制添加。');
+    lines.push('- 图片/形状/蒙版：{"type":"custom","customId":真实数字 sourceId}；CSS：{"type":"custom-css","customStyleId":真实 sourceId}。');
+    if (window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function') {
+        const backdrops = await BackdropLibrary.getAllBackdropsMaster();
+        if (!backdrops.length) lines.push('- 当前没有可用自定义底衬，请输出 backdrop: null。');
+        backdrops.forEach(b => lines.push('- ' + b.id + ' (' + b.name + ') [' + b.kind + ']'));
+    } else {
+        throw new Error('统一自定义底衬目录尚未就绪');
+    }
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {
@@ -5136,8 +5148,8 @@ const AI_PROMPT_PRESETS = [
         id: 'cold-start',
         name: '冷启动模板',
         description: '不知道写什么时，让 AI 帮你产 3 套候选',
-        build: (raw) => {
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+        build: async (raw) => {
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n请对下面内容产出 3 套完全不同风格的 douyin-cover-spec 候选方案，每套用 {} 包起来，中间不加任何解释：\n\n' + raw;
         }
     }
@@ -5926,9 +5938,9 @@ window.extractAllJsonSnippets = extractAllJsonSnippets;
    84. 极简提示词：不塞整套契约，给 AI 一段紧凑说明 + few-shot
    适用于 DeepSeek 长对话/上下文紧张场景
    ============================================================ */
-function buildMinimalPrompt(rawText) {
+async function buildMinimalPrompt(rawText) {
     if (!rawText) return '';
-    const compact = (typeof buildCompactSystemPrompt === 'function') ? buildCompactSystemPrompt() : '';
+    const compact = (typeof buildCompactSystemPrompt === 'function') ? await buildCompactSystemPrompt() : '';
     const trimmed = String(rawText).length > 4000 ? (String(rawText).slice(0, 4000) + '\n…') : rawText;
     return [
         compact,
@@ -8936,7 +8948,7 @@ window.recommendPromptMode = recommendPromptMode;
 /* ============================================================
    155. 批量生成提示词：同一份原文 × 多种提示词模式
    ============================================================ */
-function buildAllPromptModes(rawText) {
+async function buildAllPromptModes(rawText) {
     if (!rawText) return { ok: false, reason: '无原文', items: [] };
     if (typeof buildDeepSeekPrompt !== 'function') return { ok: false, reason: 'buildDeepSeekPrompt 不可用', items: [] };
     const items = [];
@@ -8945,9 +8957,9 @@ function buildAllPromptModes(rawText) {
         { key: 'compact', label: '简洁契约', opts: { compact: true, ultraCompact: false } },
         { key: 'ultraCompact', label: '极简模式', opts: { compact: false, ultraCompact: true } }
     ];
-    modes.forEach(m => {
+    for (const m of modes) {
         try {
-            const p = buildDeepSeekPrompt(rawText, undefined, m.opts);
+            const p = await buildDeepSeekPrompt(rawText, undefined, m.opts);
             const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system + '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
             const q = (typeof scorePromptQuality === 'function') ? scorePromptQuality(full) : { score: 0, dims: {} };
             items.push({
@@ -8959,7 +8971,7 @@ function buildAllPromptModes(rawText) {
                 dims: q.dims
             });
         } catch (e) {}
-    });
+    }
     return { ok: true, items };
 }
 window.buildAllPromptModes = buildAllPromptModes;
