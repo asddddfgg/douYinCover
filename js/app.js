@@ -731,42 +731,37 @@ function enterTextEditMode(layerId) {
 }
 
 function createBackdropElement(layer) {
-    if (!layer.backdrop || !layer.backdrop.type || layer.backdrop.type === 'none') return null;
-    // 底衬颜色属于品牌约束：缺省/非品牌色 → 解析为精确品牌色（只读解析，不改 layer 本体）
+    if (!layer || !layer.backdrop || !layer.backdrop.type || layer.backdrop.type === 'none') return null;
+    // 新方案只渲染用户自定义图片/形状/蒙版与 CSS；旧内置引用不再回退成色块。
+    if (layer.backdrop.type !== 'custom' && layer.backdrop.type !== 'custom-css') return null;
+
     let bd = layer.backdrop;
-    let brandFill = null, brandMark = null;
+    let brandFill = null;
     if (window.BackdropBrand) {
         try {
             const resolved = BackdropBrand.resolve(layer);
             if (resolved && resolved.backdrop) bd = resolved.backdrop;
             brandFill = BackdropBrand.defaultColor(bd.type, layer);
-            const bi = BackdropBrand.info();
-            brandMark = (bi && bi.roles && bi.roles.accent) || brandFill;
         } catch (e) { }
     }
-
 
     const el = document.createElement('div');
     el.className = 'layer-backdrop';
     el.style.zIndex = '0';
-        const pad = (bd.padding !== undefined ? bd.padding : 12);
+    const pad = (bd.padding !== undefined ? bd.padding : 12);
+
     if (bd.isMask) {
-        // ✅ 形状蒙版：盒子跟随文字宽高比（编辑时不上下过肥），
-        //    同时保证盒子足够大以完整容纳 SVG（contain），不裁掉图形
         const w = layer.width || 0;
         const h = layer.height || 0;
         const sizeScale = (bd.sizeScale != null && isFinite(bd.sizeScale))
             ? Math.max(0.3, Math.min(12, bd.sizeScale))
             : 4;
-
-        // 以较长边为基准等比放大盒子的两条边，保持文字宽高比
         const baseSide = Math.max(w, h) || 1;
         const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
         const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
-
         el.style.width = maskW + 'px';
         el.style.height = maskH + 'px';
-       el.style.left = ((w - maskW) / 2 + 15) + 'px';
+        el.style.left = ((w - maskW) / 2 + 15) + 'px';
         el.style.top = ((h - maskH) / 2) + 'px';
         el.style.right = 'auto';
         el.style.bottom = 'auto';
@@ -778,11 +773,10 @@ function createBackdropElement(layer) {
     }
 
     el.style.opacity = (bd.opacity !== undefined ? bd.opacity : 1);
-    el.style.transform = `rotate(${bd.rotate || 0}deg)`;
+    el.style.transform = 'rotate(' + (bd.rotate || 0) + 'deg)';
     el.style.backgroundSize = 'cover';
     el.style.backgroundPosition = 'center';
     el.style.backgroundRepeat = 'no-repeat';
-
 
     if (bd.type === 'custom-css') {
         const styleId = String(bd.customStyleId || '');
@@ -794,93 +788,57 @@ function createBackdropElement(layer) {
         el.classList.add('backdrop-custom-css');
         return el;
     }
-    if (bd.type === 'mark') {
-        el.classList.add('backdrop-mark');
-        el.dataset.markKind = bd.markKind || 'box';
-        el.style.setProperty('--mark-c', bd.markColor || brandMark || 'currentColor');
-        el.style.setProperty('--mark-w', (bd.markWidth || 4) + 'px');
-        const pad = bd.padding !== undefined ? bd.padding : 12;
-        el.style.left = (-pad) + 'px';
-        el.style.top = (-pad) + 'px';
-        el.style.right = (-pad) + 'px';
-        el.style.bottom = (-pad) + 'px';
-        el.style.opacity = bd.opacity !== undefined ? bd.opacity : 1;
-        return el;
-    }
-       if (bd.type === 'custom') {
-        const cid = bd.customId;
-        if (cid !== undefined && cid !== null) {
-            const isMask = !!bd.isMask;
-            const maskColor = bd.color || brandFill || 'transparent';
-            let dataUrl = (typeof backdropCache !== 'undefined' && backdropCache[cid]) || null;
 
-            const applyTinted = (url) => {
-                if (!url) return;
-                if (isMask) {
-                    // 先尝试同步着色（缓存命中时可用）
-                    const sync = tintMaskToColor(url, maskColor);
-                    if (sync) {
-                        el.style.backgroundImage = `url(${sync})`;
-                        applyCustomBackdropStyle(el, sync, bd);
-                        return;
-                    }
-                    // 缓存未命中 → 异步着色
-                    tintMaskToColorAsync(url, maskColor).then(tinted => {
-                        if (!tinted) return;
-                        el.style.backgroundImage = `url(${tinted})`;
-                        applyCustomBackdropStyle(el, tinted, bd);
-                    });
-                } else {
-                    el.style.backgroundImage = `url(${url})`;
-                    applyCustomBackdropStyle(el, url, bd);
-                }
-            };
+    const cid = bd.customId;
+    if (!Number.isSafeInteger(cid) || cid < 0) return null;
+    const isMask = !!bd.isMask;
+    const maskColor = bd.color || brandFill || '#FFFFFF';
+    el.dataset.backdropSourceId = String(cid);
+    let dataUrl = (typeof backdropCache !== 'undefined' && backdropCache[cid]) || null;
 
-            if (dataUrl) {
-                applyTinted(dataUrl);
-            } else {
-                el.style.background = isMask ? maskColor : (bd.color || brandFill || 'transparent');
-                BackdropDB.getBackdropById(cid).then(item => {
-                    if (!item) return;
-                    if (typeof backdropCache !== 'undefined') backdropCache[cid] = item.dataUrl;
-                    const target = document.querySelector(`.canvas-layer[data-id="${layer.id}"] .layer-backdrop`);
-                    if (target) {
-                        if (isMask) {
-                            tintMaskToColorAsync(item.dataUrl, maskColor).then(tinted => {
-                                if (!tinted) return;
-                                target.style.backgroundImage = `url(${tinted})`;
-                                applyCustomBackdropStyle(target, tinted, bd);
-                            });
-                        } else {
-                            target.style.backgroundImage = `url(${item.dataUrl})`;
-                            applyCustomBackdropStyle(target, item.dataUrl, bd);
-                        }
-                    }
-                }).catch((e) => {
-                    if (window.Utils && Utils.log) Utils.log.warn('[App] 读取自定义底衬失败', cid, e);
-                });
+    const applyTinted = (url) => {
+        if (typeof url !== 'string' || !/^data:image\//i.test(url)) return;
+        if (isMask) {
+            const sync = tintMaskToColor(url, maskColor);
+            if (sync) {
+                el.style.backgroundImage = 'url(' + sync + ')';
+                applyCustomBackdropStyle(el, sync, bd);
+                return;
             }
-        }
-    } else if (window.BackdropTextures && BackdropTextures.isCanvasTexture(bd.type)) {
-        const dataUrl = BackdropTextures.get(bd.type, bd.color);
-        if (dataUrl) {
-            el.style.background = 'transparent';
-            el.style.backgroundImage = `url(${dataUrl})`;
-            el.style.backgroundSize = 'cover';
-            el.style.backgroundPosition = 'center';
-            el.style.backgroundRepeat = 'no-repeat';
+            tintMaskToColorAsync(url, maskColor).then(tinted => {
+                if (!tinted || !el.isConnected) return;
+                el.style.backgroundImage = 'url(' + tinted + ')';
+                applyCustomBackdropStyle(el, tinted, bd);
+            });
         } else {
-            el.style.backgroundColor = bd.color || brandFill || 'transparent';
+            el.style.backgroundImage = 'url(' + url + ')';
+            applyCustomBackdropStyle(el, url, bd);
         }
-        el.classList.add(`backdrop-${bd.type}`);
-    } else {
-        el.style.background = '';
-        el.style.backgroundImage = '';
-        el.classList.add(`backdrop-${bd.type}`);
-        // 所有非自定义底衬统一吃品牌色填充；缺省也不回落到 #fff740/#fff8dc 等写死色
-        el.style.backgroundColor = bd.color || brandFill || 'transparent';
-    }
+    };
 
+    if (dataUrl) {
+        applyTinted(dataUrl);
+    } else {
+        el.style.background = isMask ? maskColor : (bd.color || brandFill || 'transparent');
+        BackdropDB.getBackdropById(cid).then(item => {
+            if (!item || typeof item.dataUrl !== 'string' || !/^data:image\//i.test(item.dataUrl)) return;
+            if (typeof backdropCache !== 'undefined') backdropCache[cid] = item.dataUrl;
+            const target = document.querySelector('.canvas-layer[data-id="' + layer.id + '"] .layer-backdrop');
+            if (!target || target.dataset.backdropSourceId !== String(cid)) return;
+            if (isMask) {
+                tintMaskToColorAsync(item.dataUrl, maskColor).then(tinted => {
+                    if (!tinted || !target.isConnected || target.dataset.backdropSourceId !== String(cid)) return;
+                    target.style.backgroundImage = 'url(' + tinted + ')';
+                    applyCustomBackdropStyle(target, tinted, bd);
+                });
+            } else {
+                target.style.backgroundImage = 'url(' + item.dataUrl + ')';
+                applyCustomBackdropStyle(target, item.dataUrl, bd);
+            }
+        }).catch(e => {
+            if (window.Utils && Utils.log) Utils.log.warn('[App] 读取自定义底衬失败', cid, e);
+        });
+    }
     return el;
 }
 
