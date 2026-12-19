@@ -397,3 +397,37 @@ test('BD-RISK-178 finalized backdrop journal rejects invalid stage lists before 
     });
   }
 });
+
+test('BD-RISK-178 backdrops: any missing or mismatched ownership proof blocks the entire cleanup', { timeout: 120000 }, async () => {
+  const mutations = [
+    ['missing-proof', journal => ({ ...journal, stageOwnership: [] })],
+    ['wrong-operation', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })) })],
+    ['wrong-token', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, ownerToken: '00000000-0000-4000-8000-000000000000' })) })],
+    ['wrong-hash', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, schemaSha256: 'bad' })) })],
+    ['wrong-name', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, name: item.name + '-other' })) })]
+  ];
+  for (const [label, mutate] of mutations) {
+    await withPage(async page => {
+      const setup = await page.evaluate(SETUP);
+      const malformed = mutate(setup.finalizedBase);
+      const outcome = await page.evaluate(async ({ malformed, setup }) => {
+        const key = 'douyin_local_backup_center_pending_restore_v1';
+        localStorage.setItem(key, JSON.stringify(malformed));
+        const before = localStorage.getItem(key);
+        let error = '';
+        try {
+          await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(window.__st1File, {
+            storage: localStorage, expectedBackupId: setup.protection.backupId,
+            expectedDescription: setup.protection.description, expectedFileName: setup.protection.fileName,
+            isJournalRecovery: true
+          });
+        } catch (e) { error = e.message || String(e); }
+        return { error, before, after: localStorage.getItem(key),
+          names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
+      }, { malformed, setup });
+      assert.match(outcome.error, /所有权凭证|operationId/, label);
+      assert.equal(outcome.after, outcome.before, label);
+      assert.deepEqual(outcome.names, setup.stagedNames.slice().sort(), label);
+    });
+  }
+});
