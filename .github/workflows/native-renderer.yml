@@ -24,6 +24,13 @@ on:
       - fix/bd-risk-177-r7-atomic-compare-write
       - fix/bd-risk-177-f2-rollback-required-fingerprint
       - fix/bd-risk-178-style-pack-journal-fallback
+
+# Keep only the newest validation for this branch; every run still tests both
+# Linux and Windows jobs, while superseded queued runs cannot starve the latest.
+concurrency:
+  group: native-renderer-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   renderer:
     runs-on: ubuntu-24.04
