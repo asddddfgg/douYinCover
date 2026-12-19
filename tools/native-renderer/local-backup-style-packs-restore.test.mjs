@@ -1585,9 +1585,9 @@ test('malformed persisted dependency rollback entries fail closed before protect
 });
 
 
-test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failure and resumes without replaying protection data', { timeout: 120000 }, async () => {
+test('BD-RISK-178 style packs: partial finalized cleanup survives page reload and resumes without replaying protection data', { timeout: 120000 }, async () => {
   await withPage(async page => {
-    const result = await page.evaluate(async () => {
+    const first = await page.evaluate(async () => {
       const KEY = 'douyin_local_backup_center_pending_restore_v1';
       const seed = async (name, storeName, rows, withIndex = false) => {
         const db = await new Promise((resolve, reject) => {
@@ -1710,9 +1710,9 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
         }
         return originalDelete.call(this, name);
       };
-      let first;
+      let firstRestore;
       try {
-        first = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+        firstRestore = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
           storage: localStorage, expectedBackupId: meta.backupId,
           expectedDescription: meta.description, expectedFileName: fileName,
           isJournalRecovery: true
@@ -1721,55 +1721,87 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
         IDBFactory.prototype.deleteDatabase = originalDelete;
       }
       const firstJournal = JSON.parse(localStorage.getItem(KEY));
-      const firstExists = await BackdropPhase0Quarantine.existsExact(failedName);
+      const firstStageExists = await BackdropPhase0Quarantine.existsExact(failedName);
+      return {
+        archiveBytes: Array.from(bytes), fileName, backupId: meta.backupId, description: meta.description,
+        failedName, probeError, probePending: probeResult && probeResult.pendingCleanup,
+        probeJournalRetained, probeStageExists,
+        firstPending: firstRestore.pendingCleanup,
+        firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
+        firstJournalFinalized: firstJournal && firstJournal.dataFinalized === true,
+        firstStageExists
+      };
+    });
 
-      // Re-enter the real restore entry point as a later page-session retry.
-      const second = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
-        storage: localStorage, expectedBackupId: meta.backupId,
-        expectedDescription: meta.description, expectedFileName: fileName,
+    assert.equal(first.probeError, '', 'probe failure is handled as a retained-cleanup state, not a false absence');
+    assert.equal(first.probePending, true, 'exact-probe failure must keep cleanup pending');
+    assert.equal(first.probeJournalRetained, true, 'probe failure must preserve the exact finalized journal');
+    assert.equal(first.probeStageExists, true, 'probe failure must not delete the live staged database');
+    assert.equal(first.firstPending, true, 'failed staged deletion must remain resumable');
+    assert.equal(first.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
+    assert.deepEqual(first.firstJournalNames, [first.failedName], 'journal must retain only the stage whose deletion failed');
+    assert.equal(first.firstStageExists, true, 'failed stage must remain on disk');
+
+    // Reload the actual file page: only IndexedDB + localStorage survive, not JS globals.
+    await page.reload();
+    for (const file of [
+      'backdrop-phase0-record-codec.js',
+      'backdrop-phase0-chunk-builder.js',
+      'backdrop-phase0-archive-frames.js',
+      'backdrop-phase0-cursor-reader.js',
+      'backdrop-phase0-archive-restore.js',
+      'backdrop-phase0-quarantine.js',
+      'style-pack-store.js',
+      'style-pack-evolve.js',
+      'style-pack-policy.js',
+      'style-pack-image-data.js',
+      'style-pack-streaming-hash.js',
+      'style-pack-dependency-closure.js',
+      'style-pack-local-dependency-resolver.js',
+      'style-pack-dependency-restore.js',
+      'local-backup-center.js',
+      'local-backup-center-style-packs-restore.js'
+    ]) {
+      await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
+    const second = await page.evaluate(async data => {
+      const KEY = 'douyin_local_backup_center_pending_restore_v1';
+      const pendingBeforeRetry = localStorage.getItem(KEY);
+      const file = new File([new Uint8Array(data.archiveBytes)], data.fileName, {
+        type: 'application/octet-stream'
+      });
+      const restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+        storage: localStorage, expectedBackupId: data.backupId,
+        expectedDescription: data.description, expectedFileName: data.fileName,
         isJournalRecovery: true
       });
-      const secondJournal = localStorage.getItem(KEY);
-      const remaining = (await indexedDB.databases()).map(item => item.name)
+      const remainingStages = (await indexedDB.databases()).map(item => item.name)
         .filter(name => name.startsWith('__phase0_restore__'));
-      const current = await new Promise((resolve, reject) => {
+      const db = await new Promise((resolve, reject) => {
         const request = indexedDB.open('douyin_style_packs_db');
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
       const userEdit = await new Promise((resolve, reject) => {
-        const request = current.transaction('packs', 'readonly')
+        const request = db.transaction('packs', 'readonly')
           .objectStore('packs').get('user-edit-after-finalize');
         request.onsuccess = () => resolve(request.result || null);
         request.onerror = () => reject(request.error);
       });
-      current.close();
+      db.close();
       return {
-        probeError, probePending: probeResult && probeResult.pendingCleanup,
-        probeJournalRetained, probeStageExists,
-        failedName,
-        firstPending: first.pendingCleanup,
-        firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
-        firstJournalFinalized: firstJournal && firstJournal.dataFinalized === true,
-        firstStageExists: firstExists,
-        secondPending: second.pendingCleanup,
-        secondJournal: secondJournal,
-        remainingStages: remaining,
+        pendingBeforeRetry: pendingBeforeRetry !== null,
+        pendingCleanup: restored.pendingCleanup,
+        journal: localStorage.getItem(KEY),
+        remainingStages,
         userEdit
       };
-    });
-    assert.equal(result.probeError, '', 'probe failure is handled as a retained-cleanup state, not a false absence');
-    assert.equal(result.probePending, true, 'exact-probe failure must keep cleanup pending');
-    assert.equal(result.probeJournalRetained, true, 'probe failure must preserve the exact finalized journal');
-    assert.equal(result.probeStageExists, true, 'probe failure must not delete the live staged database');
-    assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
-    assert.equal(result.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
-    assert.deepEqual(result.firstJournalNames, [result.failedName], 'journal must retain only the stage whose deletion failed');
-    assert.equal(result.firstStageExists, true, 'failed stage must remain on disk');
-    assert.equal(result.secondPending, false, 'retry must finish cleanup');
-    assert.equal(result.secondJournal, null, 'journal may be removed only after all stages are gone');
-    assert.deepEqual(result.remainingStages, [], 'no staged database may remain after retry');
-    assert.ok(result.userEdit, 'cleanup-only retry must not replay the protection archive over later user edits');
-    assert.equal(result.userEdit.name, '终态后用户编辑');
+    }, first);
+    assert.equal(second.pendingBeforeRetry, true, 'finalized journal must survive a real page reload');
+    assert.equal(second.pendingCleanup, false, 'retry after reload must finish cleanup');
+    assert.equal(second.journal, null, 'journal may be removed only after all stages are gone');
+    assert.deepEqual(second.remainingStages, [], 'no staged database may remain after retry');
+    assert.ok(second.userEdit, 'cleanup-only retry must not replay the protection archive over later user edits');
+    assert.equal(second.userEdit.name, '终态后用户编辑');
   });
 });
