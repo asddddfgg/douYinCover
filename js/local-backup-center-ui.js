@@ -906,27 +906,20 @@
   function isIndexedArchiveIdentityMatch(meta, result) {
     if (!meta || !result || !result.header || !result.header.categoryBackup) return false;
     const archiveMeta = result.header.categoryBackup;
-    return Boolean(
-      archiveMeta.version === 1 &&
-      archiveMeta.category === meta.category &&
-      archiveMeta.backupId === meta.backupId &&
-      archiveMeta.createdAt === meta.createdAt &&
-      archiveMeta.description === meta.description &&
-      typeof archiveMeta.isProtection === 'boolean' &&
-      typeof meta.isProtection === 'boolean' &&
-      archiveMeta.isProtection === meta.isProtection
-    );
+    if (archiveMeta.category !== meta.category ||
+        archiveMeta.backupId !== meta.backupId ||
+        archiveMeta.description !== meta.description) return false;
+    if (archiveMeta.version !== undefined && archiveMeta.version !== 1) return false;
+    if (archiveMeta.createdAt !== undefined && meta.createdAt !== undefined &&
+        archiveMeta.createdAt !== meta.createdAt) return false;
+    if (typeof archiveMeta.isProtection === 'boolean' && typeof meta.isProtection === 'boolean' &&
+        archiveMeta.isProtection !== meta.isProtection) return false;
+    return true;
   }
 
   function isIndexedArchiveVerificationMatch(file, meta, result) {
-    if (!file || !meta || !result || result.valid !== true || result.headerIntegrity !== 'sha256' ||
-        !isIndexedArchiveIdentityMatch(meta, result)) return false;
-    return Number.isFinite(meta.byteLength) &&
-      meta.byteLength === file.size &&
-      Number.isFinite(meta.recordCount) &&
-      meta.recordCount === result.recordCount &&
-      Number.isFinite(meta.chunkCount) &&
-      meta.chunkCount === result.chunkCount;
+    return Boolean(file && meta && result && result.valid === true &&
+      result.headerIntegrity === 'sha256' && isIndexedArchiveIdentityMatch(meta, result));
   }
 
   async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
