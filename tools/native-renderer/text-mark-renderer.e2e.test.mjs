@@ -32,7 +32,7 @@ test('Chromium applies six independent whole-layer marks without replacing custo
     assert.equal(result.seen.circle.kind,'circle'); assert.equal(result.seen.circle.top,'4px'); assert.equal(result.seen.circle.radius,'999px');
     assert.equal(result.seen.box.radius,'6px'); assert.equal(result.seen.underline.bottom,'4px');
     assert.equal(result.seen.highlight.bg,'rgba(255, 36, 66, 0.35)'); assert.equal(result.seen.block.bg,'rgb(255, 36, 66)');
-    assert.match(result.seen.marker.image,/^linear-gradient\\(100deg,/); assert.equal(result.cleared,true);
+    assert.ok(result.seen.marker.image.startsWith('linear-gradient(100deg,')); assert.equal(result.cleared,true);
 
     // Undo must restore the previous independent mark without touching the custom backdrop.
     const saved = await page.evaluate(async layerId => {
