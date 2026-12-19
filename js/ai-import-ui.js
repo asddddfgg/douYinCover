@@ -1383,7 +1383,7 @@ const AiImportUI = (function () {
             showResult('❌ buildDeepSeekPrompt 未就绪', 'error');
             return;
         }
-        const p = buildDeepSeekPrompt(raw, undefined, {});
+        const p = await buildDeepSeekPrompt(raw, undefined, {});
         const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system +
             '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
         let copiedManually = false;
@@ -1747,7 +1747,7 @@ const AiImportUI = (function () {
 
         try {
             const chunkRaw = (document.getElementById('ai-chunk-input') || {}).value || '测试原文';
-            const p = (typeof buildDeepSeekPrompt === 'function') ? buildDeepSeekPrompt(chunkRaw, undefined, {}) : null;
+            const p = (typeof buildDeepSeekPrompt === 'function') ? await buildDeepSeekPrompt(chunkRaw, undefined, {}) : null;
             const user = p ? p.user : '';
             line('提示词 user 末尾「最终强制命令」', user.includes('最终强制命令'));
             line('提示词 user 明确「3 份独立」', user.includes('3 份独立'));
