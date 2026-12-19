@@ -4292,7 +4292,7 @@ window.buildFixFeedbackText = buildFixFeedbackText;
 /* ============================================================
    50. 迭代闭环：把修稿反馈 + 上一版 JSON 拼成“下一轮完整提示词”
    ============================================================ */
-function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
+async function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
     options = options || {};
     if (!rawPreviousOutput) return systemPrompt || '';
 
@@ -4310,7 +4310,7 @@ function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
     if (!spec) return systemPrompt || '';
 
     const system = systemPrompt || ((typeof buildCompactSystemPrompt === 'function')
-        ? buildCompactSystemPrompt()
+        ? await buildCompactSystemPrompt()
         : '# 契约缺失');
 
     const fb = (typeof buildFixFeedbackText === 'function')
