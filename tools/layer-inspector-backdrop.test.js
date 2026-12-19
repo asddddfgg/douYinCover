@@ -94,7 +94,28 @@ function createHarness(options = {}) {
         if (options.catalogError) throw new Error('catalog unavailable');
         return [{ id: 'image:7', kind: 'image', name: '测试图片' }];
       },
-      applyBackdropToLayer(draft, id) { return applyImpl(draft, id); }
+      applyBackdropToAttachedLayer(targetLayer, id) {
+        const page = state.pages.find(candidate =>
+          candidate && Array.isArray(candidate.layers) && candidate.layers.includes(targetLayer));
+        if (!page) return Promise.resolve(false);
+        const before = targetLayer.backdrop && typeof targetLayer.backdrop === 'object'
+          ? JSON.stringify(targetLayer.backdrop) : null;
+        const draft = Object.assign({}, targetLayer);
+        if (targetLayer.backdrop && typeof targetLayer.backdrop === 'object') {
+          draft.backdrop = Object.assign({}, targetLayer.backdrop);
+        } else {
+          delete draft.backdrop;
+        }
+        return Promise.resolve(applyImpl(draft, id)).then(applied => {
+          if (applied !== true || !state.pages.includes(page) || !page.layers.includes(targetLayer)) return false;
+          const current = targetLayer.backdrop && typeof targetLayer.backdrop === 'object'
+            ? JSON.stringify(targetLayer.backdrop) : null;
+          if (current !== before) return false;
+          if (draft.backdrop && typeof draft.backdrop === 'object') targetLayer.backdrop = draft.backdrop;
+          else delete targetLayer.backdrop;
+          return true;
+        });
+      }
     }
   };
   vm.runInNewContext(inspectorSource, {
@@ -115,6 +136,7 @@ async function flush() {
   assert.doesNotMatch(panelSource, /"type":\s*"kraft"/);
   assert.match(panelSource, /"type":\s*"custom-css"/);
   assert.match(librarySource, /async function applyBackdropToLayer\(layer, id\)/);
+  assert.match(librarySource, /async function applyBackdropToAttachedLayer\(layer, id\)/);
 
   // The catalogue is read from the unified custom library, not from built-in presets.
   const normal = createHarness();
