@@ -9,6 +9,7 @@ on:
       - fix/bd-risk-177-r1-r5-final
       - fix/bd-risk-177-r6-journal-quota-preflight
       - fix/bd-risk-177-r7-atomic-compare-write
+      - fix/bd-risk-177-f2-rollback-required-fingerprint
       - feat/local-backup-center
   pull_request:
     branches:
@@ -18,7 +19,8 @@ on:
       - fix/bd-risk-177-r4-sha256
       - fix/bd-risk-177-r1-r5-final
       - fix/bd-risk-177-r6-journal-quota-preflight
-
+      - fix/bd-risk-177-r7-atomic-compare-write
+      - fix/bd-risk-177-f2-rollback-required-fingerprint
 jobs:
   renderer:
     runs-on: ubuntu-24.04
@@ -39,6 +41,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('tools/native-renderer/package.json') }}
+          save-always: true
       - name: Install Chromium system dependencies
         if: steps.playwright-cache.outputs.cache-hit == 'true'
         working-directory: tools/native-renderer

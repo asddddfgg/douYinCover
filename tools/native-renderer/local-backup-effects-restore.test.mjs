@@ -1604,6 +1604,50 @@ test('P5-1: partial settings crash leaves applying journal and matching protecti
     assert.ok(crashed.rows.includes('effect-existing:color:#111111;'));
 
     await reload();
+    const recoveryInterrupted = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      const keys = h.KEYS();
+      let tripped = false;
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (!tripped && keys.includes(key)) {
+            tripped = true;
+            throw new Error('synthetic second interruption during protection recovery');
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage,
+          isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      const journal = h.journal();
+      return {
+        message,
+        journal,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => ({ id: row.id, template: row.template })),
+        stages: await h.stageNames()
+      };
+    }, crashed);
+    assert.match(recoveryInterrupted.message, /synthetic second interruption during protection recovery/);
+    assert.equal(recoveryInterrupted.journal.phase, 'rollback-required');
+    assert.equal(recoveryInterrupted.journal.dataFingerprintVersion, 2);
+    assert.match(recoveryInterrupted.journal.preRestoreDataFingerprint, /^sha256:[0-9a-f]{64}$/);
+    assert.ok(Array.isArray(recoveryInterrupted.journal.intermediateDataFingerprints));
+    assert.ok(recoveryInterrupted.journal.intermediateDataFingerprints.length > 0);
+    assert.ok(recoveryInterrupted.stages.length > 0);
+
     const recovered = await page.evaluate(async input => {
       const h = window.__harness;
       const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
@@ -2172,6 +2216,448 @@ test('F2: failed completion-marker write plus later user edits is ambiguous and 
   });
 });
 
+test('F2: rollback-required journals still reject unknown live snapshots after later user edits', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const phase1 = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          throw new Error('synthetic cleanup interruption');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      if (!journal || !Array.isArray(journal.intermediateDataFingerprints)) {
+        throw new Error('new transition fingerprints were not persisted');
+      }
+      // Model an operation that was subsequently marked rollback-required before
+      // the user returned. The phase alone must not bypass the stronger snapshot check.
+      h.setJournal({
+        ...journal,
+        phase: 'rollback-required',
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false
+      });
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic later edit aborted'));
+      });
+      db.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edit-after-rollback-required'));
+      return {
+        first,
+        operationId: journal.operationId,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames(),
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description
+      };
+    });
+    assert.equal(phase1.first.pendingCleanup, true);
+    assert.ok(phase1.stages.length > 0);
+
+    const phase2 = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames()
+      };
+    }, phase1);
+
+    assert.match(phase2.message, /无法安全判断|不匹配恢复前/);
+    assert.deepEqual(phase2.rows, phase1.rows, 'later IndexedDB edits must remain untouched');
+    assert.deepEqual(phase2.settings, phase1.settings, 'later localStorage edits must remain untouched');
+    assert.deepEqual(phase2.stages, phase1.stages, 'all quarantine evidence must remain');
+    assert.equal(phase2.journal.operationId, phase1.operationId);
+    assert.equal(phase2.journal.phase, 'rollback-required');
+  });
+});
+
+test('F2 follow-up: exact target snapshot after failed compensation must restore the protection backup', { timeout: 120000 }, async () => {
+  await withPage(async (page, { reload }) => {
+    const interrupted = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const beforeRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const beforeSettings = h.readSettings(localStorage);
+      const keys = h.KEYS();
+      let settingWrites = 0;
+      let readbackArmed = false;
+      let rollbackArmed = false;
+      let databaseRollbackFailed = false;
+      let settingRollbackFailed = false;
+      const originalPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (rollbackArmed && !databaseRollbackFailed && this.transaction && this.transaction.db &&
+            this.transaction.db.name === h.EFFECTS_DB) {
+          databaseRollbackFailed = true;
+          throw new Error('synthetic database rollback failure');
+        }
+        return originalPut.apply(this, args);
+      };
+      const storage = {
+        getItem(key) {
+          if (readbackArmed && keys.includes(key)) {
+            readbackArmed = false;
+            rollbackArmed = true;
+            return 'CORRUPT_READBACK_' + key;
+          }
+          return localStorage.getItem(key);
+        },
+        setItem(key, value) {
+          if (keys.includes(key)) {
+            settingWrites++;
+            if (rollbackArmed && !settingRollbackFailed) {
+              settingRollbackFailed = true;
+              throw new Error('synthetic settings rollback failure');
+            }
+            if (settingWrites === keys.length) readbackArmed = true;
+          }
+          localStorage.setItem(key, value);
+        },
+        removeItem(key) {
+          if (keys.includes(key)) {
+            settingWrites++;
+            if (rollbackArmed && !settingRollbackFailed) {
+              settingRollbackFailed = true;
+              throw new Error('synthetic settings rollback failure');
+            }
+            if (settingWrites === keys.length) readbackArmed = true;
+          }
+          localStorage.removeItem(key);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage, createProtection: async () => protection
+        });
+      } catch (error) { message = error.message; }
+      finally { IDBObjectStore.prototype.put = originalPut; }
+      return {
+        message, journal: h.journal(), beforeRows, beforeSettings,
+        rowsAfterFailure: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settingsAfterFailure: h.readSettings(localStorage),
+        databaseRollbackFailed, settingRollbackFailed,
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName, protectionBackupId: protection.backupId,
+        protectionDescription: protection.description, stageNames: await h.stageNames()
+      };
+    });
+    assert.match(interrupted.message, /自动回滚也未完成/);
+    assert.equal(interrupted.journal.phase, 'rollback-required');
+    assert.equal(interrupted.journal.recoveryAttemptedAt, undefined);
+    assert.equal(interrupted.journal.recoveryFingerprintsPrepared, undefined);
+    assert.equal(interrupted.databaseRollbackFailed, true);
+    assert.equal(interrupted.settingRollbackFailed, true);
+    assert.ok(interrupted.stageNames.length > 0);
+    assert.ok(interrupted.rowsAfterFailure.includes('effect-existing:color:#111111;'));
+    assert.ok(interrupted.rowsAfterFailure.includes('effect-backup-only:color:#222222;'));
+    assert.equal(interrupted.settingsAfterFailure.find(item => item.key === 'douyin_effect_no_stroke').value, '1');
+    await reload();
+    const preparationInterrupted = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const storage = {
+        getItem: key => localStorage.getItem(key),
+        removeItem: key => localStorage.removeItem(key),
+        setItem(key, value) {
+          if (key === 'douyin_local_backup_center_pending_restore_v1') {
+            const journal = JSON.parse(value);
+            if (journal.recoveryAttemptedAt && journal.recoveryFingerprintsPrepared === true) {
+              throw new Error('synthetic crash before recovery fingerprints become durable');
+            }
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage, isJournalRecovery: true, expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription, expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message, journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage), stages: await h.stageNames()
+      };
+    }, interrupted);
+    assert.match(preparationInterrupted.message, /保护版本恢复尚未完成/);
+    assert.equal(preparationInterrupted.journal.phase, 'rollback-required');
+    assert.equal(typeof preparationInterrupted.journal.recoveryAttemptedAt, 'string');
+    assert.equal(preparationInterrupted.journal.recoveryFingerprintsPrepared, false);
+    assert.deepEqual(preparationInterrupted.rows, interrupted.rowsAfterFailure, 'fingerprint preparation failure must not touch live IndexedDB data');
+    assert.deepEqual(preparationInterrupted.settings, interrupted.settingsAfterFailure, 'fingerprint preparation failure must not touch live settings');
+    assert.ok(preparationInterrupted.stages.length > 0, 'quarantine evidence must remain for retry');
+    await reload();
+    const recovered = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+        storage: localStorage, isJournalRecovery: true, expectedBackupId: input.protectionBackupId,
+        expectedDescription: input.protectionDescription, expectedFileName: input.protectionFileName
+      });
+      return {
+        result, rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage), journal: h.journal(), stageNames: await h.stageNames()
+      };
+    }, interrupted);
+    assert.equal(recovered.result.restored, true);
+    assert.equal(recovered.result.recovery, true);
+    assert.deepEqual(recovered.rows, interrupted.beforeRows, 'recovery must restore protection rather than clean up the target snapshot');
+    assert.deepEqual(recovered.settings, interrupted.beforeSettings);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageNames, []);
+  });
+});
+test('F2: ownership setup failure keeps the recovery journal valid and retains unowned stages', { timeout: 120000 }, async () => {
+  await withPage(async (page, { reload }) => {
+    const setup = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          throw new Error('synthetic initial cleanup interruption');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage, createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      h.setJournal({
+        ...journal,
+        phase: 'rollback-required',
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false
+      });
+      return {
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        journal: h.journal()
+      };
+    });
+    assert.equal(setup.journal.phase, 'rollback-required');
+
+    const failed = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const originalPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (this.name === '__local_backup_center_stage_ownership_v1__') {
+          throw new Error('synthetic ownership marker write failure');
+        }
+        return originalPut.apply(this, args);
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage, isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      finally { IDBObjectStore.prototype.put = originalPut; }
+      const journal = h.journal();
+      const stages = await h.stageNames();
+      const owned = new Set(journal.stageDatabaseNames);
+      return {
+        message, journal, stages,
+        orphanStages: stages.filter(name => !owned.has(name)),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage)
+      };
+    }, setup);
+    assert.match(failed.message, /特效保护版本恢复尚未完成/);
+    assert.ok(failed.orphanStages.length > 0, 'unowned staging evidence must remain visible');
+    assert.deepEqual(failed.journal.stageDatabaseNames, failed.journal.stageOwnership.map(item => item.name));
+    assert.ok(failed.journal.stageOwnership.every(item => /^sha256:[0-9a-f]{64}$/.test(item.fingerprint)));
+    assert.deepEqual(failed.rows, setup.rows, 'ownership failure must not modify live IndexedDB data');
+    assert.deepEqual(failed.settings, setup.settings, 'ownership failure must not modify live settings');
+
+    await reload();
+    const retried = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+        storage: localStorage, isJournalRecovery: true,
+        expectedBackupId: input.protectionBackupId,
+        expectedDescription: input.protectionDescription,
+        expectedFileName: input.protectionFileName
+      });
+      return {
+        result, journal: h.journal(), stages: await h.stageNames()
+      };
+    }, setup);
+    assert.equal(retried.result.restored, true, 'a structurally valid journal must permit a safe retry');
+    assert.equal(retried.journal, null);
+    assert.deepEqual(retried.stages, failed.orphanStages, 'retry must not delete the unowned staging evidence');
+  });
+});
+
+test('F2: legacy rollback-required journals without fingerprints reject automatic recovery', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const phase1 = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name)) {
+          throw new Error('synthetic cleanup interruption');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, {
+          storage: localStorage,
+          createProtection: async () => protection
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const journal = h.journal();
+      if (!journal || !Array.isArray(journal.intermediateDataFingerprints)) {
+        throw new Error('new transition fingerprints were not persisted');
+      }
+      // Model an operation that was subsequently marked rollback-required before
+      // the user returned. The phase alone must not bypass the stronger snapshot check.
+      const legacyJournal = { ...journal };
+      delete legacyJournal.preRestoreDataFingerprint;
+      delete legacyJournal.intermediateDataFingerprints;
+      h.setJournal({
+        ...legacyJournal,
+        phase: 'rollback-required',
+        restoreCompleted: false,
+        rollbackCompleted: false,
+        restoreNotApplied: false
+      });
+      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('effects', 'readwrite');
+        const store = tx.objectStore('effects');
+        const request = store.get('effect-existing');
+        request.onsuccess = () => {
+          const row = request.result;
+          row.template = 'color:#abcdef;';
+          store.put(row);
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('synthetic later edit aborted'));
+      });
+      db.close();
+      const key = h.KEYS()[0];
+      localStorage.setItem(key, JSON.stringify('user-edit-after-rollback-required'));
+      return {
+        first,
+        operationId: journal.operationId,
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames(),
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName,
+        protectionBackupId: protection.backupId,
+        protectionDescription: protection.description
+      };
+    });
+    assert.equal(phase1.first.pendingCleanup, true);
+    assert.ok(phase1.stages.length > 0);
+
+    const phase2 = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, {
+        type: 'application/octet-stream'
+      });
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage: localStorage,
+          isJournalRecovery: true,
+          expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription,
+          expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message,
+        journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage),
+        stages: await h.stageNames()
+      };
+    }, phase1);
+
+    assert.match(phase2.message, /无法安全判断|不匹配恢复前/);
+    assert.deepEqual(phase2.rows, phase1.rows, 'later IndexedDB edits must remain untouched');
+    assert.deepEqual(phase2.settings, phase1.settings, 'later localStorage edits must remain untouched');
+    assert.deepEqual(phase2.stages, phase1.stages, 'all quarantine evidence must remain');
+    assert.equal(phase2.journal.operationId, phase1.operationId);
+    assert.equal(phase2.journal.phase, 'rollback-required');
+  });
+});
+
+
 test('F1: already-missing staged database is treated as cleaned idempotently', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
@@ -2694,6 +3180,7 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
+      const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic initial cleanup failure');
@@ -2710,21 +3197,12 @@ test('R9: protection recovery preserves a concurrent settings edit during its In
       }
 
       const journal = h.journal();
-      const editDb = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
-      await new Promise((resolve, reject) => {
-        const tx = editDb.transaction('effects', 'readwrite');
-        const store = tx.objectStore('effects');
-        const request = store.get('effect-existing');
-        request.onsuccess = () => {
-          const row = request.result;
-          row.template = 'color:#333333;';
-          store.put(row);
-        };
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic recovery setup edit aborted'));
-      });
-      editDb.close();
+      // Keep the committed target rows and restore the original settings snapshot.
+      // This is an exact legal intermediate state recorded by F2.
+      for (const item of preRestoreSettings) {
+        if (item.present) localStorage.setItem(item.key, item.value);
+        else localStorage.removeItem(item.key);
+      }
       h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
 
       const firstKey = h.KEYS()[0];
@@ -3174,6 +3652,7 @@ test('R4: completed protection recovery leaves applying state so later edits are
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
       const protection = await h.makeProtection(localStorage);
+      const preRestoreSettings = h.readSettings(localStorage);
       const originalDelete = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name)) throw new Error('synthetic first cleanup failure');
@@ -3190,21 +3669,12 @@ test('R4: completed protection recovery leaves applying state so later edits are
       }
 
       const journal = h.journal();
-      const db = await h.openDb(h.EFFECTS_DB, 'effects', 'id');
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction('effects', 'readwrite');
-        const store = tx.objectStore('effects');
-        const request = store.get('effect-existing');
-        request.onsuccess = () => {
-          const row = request.result;
-          row.template = 'color:#333333;';
-          store.put(row);
-        };
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error);
-        tx.onabort = () => reject(tx.error || new Error('synthetic partial recovery edit aborted'));
-      });
-      db.close();
+      // Keep the committed target rows and restore the original settings snapshot.
+      // This is an exact legal intermediate state recorded by F2.
+      for (const item of preRestoreSettings) {
+        if (item.present) localStorage.setItem(item.key, item.value);
+        else localStorage.removeItem(item.key);
+      }
       h.setJournal({ ...journal, phase: 'rollback-required', restoreCompleted: false });
 
       IDBFactory.prototype.deleteDatabase = function (name) {
