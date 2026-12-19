@@ -235,7 +235,15 @@ const ProjectManager = (function () {
         }
         suspendAutosave = true;
                 state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+        const loadedPages = JSON.parse(JSON.stringify(proj.data.pages));
+        let migratedLegacyTextMarks = false;
+        if (window.TextMarkModel) loadedPages.forEach(page => {
+            if (!page || !Array.isArray(page.layers)) return;
+            page.layers.forEach(layer => {
+                if (TextMarkModel.migrateLegacyLayer(layer)) migratedLegacyTextMarks = true;
+            });
+        });
+        state.pages = loadedPages;
         state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
         state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
         state.snapEnabled = proj.data.snapEnabled !== false;
