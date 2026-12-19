@@ -1250,8 +1250,8 @@
               ], operationId };
           await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
         } else {
-          await cleanupStage(targetStage);
-          await cleanupStage(protectionStage);
+          await cleanupStage(targetStage, operationId);
+          await cleanupStage(protectionStage, operationId);
         }
       }
       if (rollbackError) {
