@@ -292,7 +292,8 @@
       // Must be invoked synchronously from this button click.
       picker = window.showDirectoryPicker({ mode: 'readwrite' });
     } catch (error) {
-      status.textContent = '无法打开文件夹选择器：' + error.message;
+      logOperationFailure('folder-picker', '备份文件夹', error);
+      status.textContent = '无法打开文件夹选择器，请检查浏览器权限后重试。';
       return;
     }
     let handle;
@@ -311,8 +312,11 @@
       if (error && error.name === 'AbortError') {
         status.textContent = '已取消选择文件夹，没有写入任何文件。';
       } else {
-        status.textContent = '选择文件夹失败：' + error.message +
-          (/权限|授权/.test(error.message || '') ? '请重新点击“选择备份文件夹”并允许访问该文件夹。' : '');
+        logOperationFailure('folder-selection', '备份文件夹', error);
+        const denied = Boolean(error && (error.name === 'NotAllowedError' || error.name === 'SecurityError' || /权限|授权/.test(error.message || '')));
+        status.textContent = denied
+          ? '选择文件夹失败：没有获得文件夹读写权限。请重新点击“选择备份文件夹”并允许访问该文件夹。'
+          : '选择文件夹失败：无法确认备份文件夹访问权限，请重试。';
       }
       return;
     }
@@ -322,8 +326,7 @@
     try {
       await refreshHistoryWithPermission(handle);
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent += '\n读取历史记录失败：' + reason + '。请点击“刷新历史记录”重试。';
+      status.textContent += '\n' + historyRefreshFailureNotice(error, '备份历史');';
     }
   }
 
@@ -755,8 +758,7 @@
       await refreshHistoryWithPermission(directory, true);
       status.textContent = successMessage;
     } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent = successMessage + '\n备份已保存，但历史列表刷新失败：' + reason + '。请点击“刷新历史记录”查看。';
+      status.textContent = successMessage + '\n' + historyRefreshFailureNotice(error, '备份历史');';
     }
   }
 
@@ -886,7 +888,7 @@
       const directory = await permissionRequest;
       await refreshHistoryWithPermission(directory, true);
     } catch (error) {
-      status.textContent = '读取历史记录失败：' + error.message;
+      status.textContent = historyRefreshFailureNotice(error, '备份历史');
       setButtons();
     }
   }

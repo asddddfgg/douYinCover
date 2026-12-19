@@ -549,6 +549,10 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     assert.deepEqual(afterSecond.removeCalls, []);
     assert.equal(afterSecond.files.length, items.length * 2, '恢复失败不得删除任何备份或保护点文件');
 
+    // A failed history scan locks old rows until an explicit successful refresh.
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, panel, '历史记录已刷新');
+
     // Permission text must not hide a journal/rollback failure that may have
     // happened after recovery began. The protection-preservation guidance wins.
     await page.evaluate(() => {
@@ -571,15 +575,15 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
     const status = await waitForStatus(page, panel, '读取历史记录失败');
     assert.equal(status,
       '已选择保存文件夹。历史版本会保存在这个本机文件夹中。\n' +
-      '读取历史记录失败：synthetic history scan failure。请点击“刷新历史记录”重试。');
+      '历史列表刷新失败。请点击“刷新历史记录”核对最新状态。');
     assert.equal(/选择文件夹失败/.test(status), false, '文件夹已保存后不得报告选择文件夹失败');
     assert.equal(/请重新点击“选择备份文件夹”/.test(status), false, '不得要求用户重新选择文件夹掩盖扫描错误');
 
     const folderLine = await panel.locator('p').filter({ hasText: '备份位置：' }).textContent();
-    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder');
+    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder（需要重新授权或刷新历史记录；当前记录暂不可操作）');
     const prefs = await readPrefsRecord(page);
     assert.deepEqual(prefs, { dbExists: true, record: { name: 'Synthetic UI-05A folder', hasHandle: true } }, '目录句柄必须保留在设置区');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '目录句柄已生效，备份入口应可用');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史未刷新前不得操作旧记录或创建备份');
     assert.equal(await panel.getByRole('button', { name: '选择备份文件夹' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0, '首次扫描失败时历史列表保持为空');
@@ -594,6 +598,7 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
     assert.equal(await panel.locator('div[data-file-name]').count(), items.length);
     const refreshedFolderLine = await panel.locator('p').filter({ hasText: '备份位置：' }).textContent();
     assert.equal(refreshedFolderLine, '备份位置：Synthetic UI-05A folder · 历史版本：' + items.length + '份');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '成功刷新后恢复操作入口');
     assert.equal((await snapshot(page)).entriesCalls, 3, '手动刷新完成两轮遍历');
   });
 });
