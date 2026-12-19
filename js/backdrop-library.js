@@ -151,8 +151,9 @@
         } else {
             delete draft.backdrop;
         }
+        const generation = nextGeneration(layer);
         const applied = await applyBackdropToLayer(draft, id);
-        if (applied !== true) return false;
+        if (applied !== true || APPLY_GENERATIONS.get(layer) !== generation) return false;
         if (w.state !== currentState || !Array.isArray(currentState.pages) ||
             currentState.pages.indexOf(page) < 0 || !Array.isArray(page.layers) ||
             page.layers.indexOf(layer) < 0) return false;
