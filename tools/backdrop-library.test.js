@@ -57,5 +57,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   resolveSlow(images[0]);
   assert.equal(await slow, false);
   assert.equal(raced.backdrop.type, 'custom-css');
-  console.log('PASS backdrop-library: 23 checks / scenarios');
+  window.__backdropWorkshopReady = Promise.resolve(true);
+  window.CustomBackdropWorkshop.load = async () => { throw new Error('IndexedDB read failed'); };
+  await assert.rejects(api.getAllBackdropsMaster(), /IndexedDB read failed/);
+  console.log('PASS backdrop-library: 24 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });
