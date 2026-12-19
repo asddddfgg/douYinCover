@@ -897,7 +897,24 @@
     return null;
   }
 
+  const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
+
   async function restoreStylePacksFrom(file, options = {}) {
+    return withRestoreLock(() => restoreStylePacksFromGuarded(file, options));
+  }
+
+  async function withRestoreLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      fail('当前浏览器不支持跨标签页备份恢复互斥锁，已停止恢复。请使用支持 Web Locks 的 Chromium 浏览器。');
+    }
+    return locks.request(RESTORE_LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if (!lock) fail('另一个窗口正在执行备份恢复或续清理，请等待完成后重试。');
+      return task();
+    });
+  }
+
+  async function restoreStylePacksFromGuarded(file, options = {}) {
     assertDependencies();
     const storage = options.storage || localStorage;
     const pendingJournal = readPendingJournal(storage);
@@ -1000,8 +1017,11 @@
           await refreshStylePackUi()
         ].filter(Boolean);
         const uiWarning = uiWarnings.length ? uiWarnings.join('；') : null;
-        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
+        // Persist the terminal marker before quarantine cleanup. A crash during
+        // cleanup must never leave an applying journal that can replay the
+        // protection snapshot over edits made after successful recovery.
         const journalWarning = clearPendingJournal(storage, recoveryJournal, 'completed');
+        const cleanupWarnings = await cleanupStageNames(recoveryJournal.stageDatabaseNames);
         return Object.freeze({
           restored: true, recovery: true, category: 'style_packs',
           backupId: headerMeta.backupId, description: headerMeta.description,

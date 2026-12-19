@@ -173,11 +173,12 @@ async function preparePage(page, items, options = {}) {
     // the real module's rollback/retention failure message when __restoreFail is set.
     window.__restoreCalls = 0;
     window.__restoreFail = false;
+    window.__restoreFailMessage = null;
     window.LocalBackupCenterStylePacksRestore = {
       async restoreStylePacksFrom() {
         window.__restoreCalls++;
         if (window.__restoreFail) {
-          throw new Error('系统已停止本次操作。请保留备份和保护点，核对后再重试。');
+          throw new Error(window.__restoreFailMessage || '系统已停止本次操作。请保留备份和保护点，核对后再重试。');
         }
         return {
           restored: true,
@@ -511,7 +512,7 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     assert.deepEqual(after.removeCalls, [], '刷新失败不得删除任何备份或保护点文件');
     assert.equal(after.storage.includes(PENDING_JOURNAL_KEY), false, '不得写入待恢复记录');
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '恢复后历史刷新失败，操作入口必须锁定直到重新刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史刷新失败后必须先重新刷新才能操作');
     const confirmCount = await page.evaluate(() => window.__confirmMessages.length);
     assert.equal(confirmCount, 1);
   });
@@ -547,6 +548,20 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     assert.equal(afterSecond.entriesCalls - afterFirst.entriesCalls, 1, '失败分支的刷新尝试失败一次即止');
     assert.deepEqual(afterSecond.removeCalls, []);
     assert.equal(afterSecond.files.length, items.length * 2, '恢复失败不得删除任何备份或保护点文件');
+
+    // Permission text must not hide a journal/rollback failure that may have
+    // happened after recovery began. The protection-preservation guidance wins.
+    await page.evaluate(() => {
+      window.__restoreFailMessage = 'NotAllowedError: permission denied; rollback-required; __phase0_restore__synthetic';
+    });
+    await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
+    const mixed = await waitForStatus(page, panel, '样式包恢复未完成：恢复现场和保护备份已保留');
+    assert.equal(mixed,
+      '样式包恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。');
+    assert.equal(/NotAllowedError|rollback-required|__phase0_restore__/.test(mixed), false);
+    const afterThird = await snapshot(page);
+    assert.equal(afterThird.restoreCalls, 3);
+    assert.deepEqual(afterThird.removeCalls, []);
   });
 });
 
@@ -561,10 +576,10 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
     assert.equal(/请重新点击“选择备份文件夹”/.test(status), false, '不得要求用户重新选择文件夹掩盖扫描错误');
 
     const folderLine = await panel.locator('p').filter({ hasText: '备份位置：' }).textContent();
-    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder（需要重新授权或刷新历史记录；当前记录暂不可操作）');
+    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder');
     const prefs = await readPrefsRecord(page);
     assert.deepEqual(prefs, { dbExists: true, record: { name: 'Synthetic UI-05A folder', hasHandle: true } }, '目录句柄必须保留在设置区');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '首次扫描失败后必须先核对历史记录');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '目录句柄已生效，备份入口应可用');
     assert.equal(await panel.getByRole('button', { name: '选择备份文件夹' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0, '首次扫描失败时历史列表保持为空');

@@ -804,7 +804,24 @@
     return failures;
   }
 
+  const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
+
   async function restoreBackdropsFrom(file, options = {}) {
+    return withRestoreLock(() => restoreBackdropsFromGuarded(file, options));
+  }
+
+  async function withRestoreLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      fail('当前浏览器不支持跨标签页备份恢复互斥锁，已停止恢复。请使用支持 Web Locks 的 Chromium 浏览器。');
+    }
+    return locks.request(RESTORE_LOCK_NAME, { mode: 'exclusive', ifAvailable: true }, async lock => {
+      if (!lock) fail('另一个窗口正在执行备份恢复或续清理，请等待完成后重试。');
+      return task();
+    });
+  }
+
+  async function restoreBackdropsFromGuarded(file, options = {}) {
     assertDependencies();
     const storage = options.storage || localStorage;
     const pendingJournal = readPendingJournal(storage);

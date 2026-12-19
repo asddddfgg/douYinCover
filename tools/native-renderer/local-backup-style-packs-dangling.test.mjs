@@ -1479,14 +1479,37 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         startedAt: new Date().toISOString()
       }));
 
-      const recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(protection.file, {
-        storage: localStorage,
-        expectedBackupId: protection.backupId,
-        expectedDescription: protection.description,
-        expectedFileName: protection.fileName,
-        isJournalRecovery: true
-      });
+      let journalPhaseAtCleanup = null;
+      const originalDeleteDatabase = IDBFactory.prototype.deleteDatabase;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (BackdropPhase0Quarantine.isManagedName(name) && journalPhaseAtCleanup === null) {
+          const raw = localStorage.getItem(qa.JOURNAL_KEY);
+          journalPhaseAtCleanup = raw ? JSON.parse(raw).phase : null;
+        }
+        return originalDeleteDatabase.call(this, name);
+      };
+      const recoveryStorage = {
+        getItem: key => localStorage.getItem(key),
+        setItem: (key, value) => localStorage.setItem(key, value),
+        removeItem(key) {
+          if (key === qa.JOURNAL_KEY) throw new Error('synthetic terminal journal removal failure');
+          localStorage.removeItem(key);
+        }
+      };
+      let recovered;
+      try {
+        recovered = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(protection.file, {
+          storage: recoveryStorage,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName,
+          isJournalRecovery: true
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDeleteDatabase;
+      }
       const after = await qa.snapshot();
+      const terminalJournal = JSON.parse(localStorage.getItem(qa.JOURNAL_KEY) || 'null');
       const pack = after.packs.find(item => item.id === 'pack-journal-fallback');
       const cssPack = after.packs.find(item => item.id === 'pack-journal-css-fallback');
       return {
@@ -1507,7 +1530,9 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         packReferencesRestored: Boolean(pack && pack.effects[0].id === effect.id &&
           pack.backdrop.customId === backdrop.id && pack.background.customImageId === asset.id &&
           cssPack && cssPack.backdrop.customStyleId !== css.id),
-        journal: after.journal,
+        journalPhase: terminalJournal && terminalJournal.phase,
+        journalPhaseAtCleanup,
+        journalWarning: recovered.journalWarning,
         stageDbs: after.stageDbs
       };
     });
@@ -1523,7 +1548,9 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
     assert.equal(result.cssRestored, true);
     assert.equal(result.assetRestored, true);
     assert.equal(result.packReferencesRestored, true);
-    assert.equal(result.journal, null);
+    assert.equal(result.journalPhase, 'completed', 'terminal marker must remain if journal removal fails');
+    assert.equal(result.journalPhaseAtCleanup, 'completed', 'terminal marker must be durable before stage cleanup begins');
+    assert.match(result.journalWarning, /synthetic terminal journal removal failure/);
     assert.deepEqual(result.stageDbs, []);
   });
 });
