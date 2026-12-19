@@ -29,8 +29,8 @@
         const rotate = bounded(mark.rotate, 0, -15, 15);
         const el = doc.createElement('div');
 
-        el.className = 'layer-backdrop backdrop-mark';
-        if (el.dataset) el.dataset.markKind = bd.markKind;
+        el.className = 'layer-text-mark';
+        if (el.dataset) el.dataset.markKind = mark.kind;
         Object.assign(el.style, {
             position: 'absolute',
             zIndex: '0',
