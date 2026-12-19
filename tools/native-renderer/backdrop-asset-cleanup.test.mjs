@@ -44,6 +44,7 @@ test('通用资产删除和孤儿清理始终保留自定义底衬资产', async
       catch (error) { directDeleteError = error.message; }
       const afterDirectDelete = await AssetRegistry.get(backdropId);
       const cleanup = await AssetRegistry.cleanupUnused({ dryRun: false, minAgeDays: -1 });
+      await AssetRegistry.refresh();
       return {
         backdropId, stickerId,
         preview: { removed: preview.removed, items: preview.items.map(item => item.id), keptBackdrop: preview.keptBackdrop },

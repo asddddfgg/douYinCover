@@ -398,18 +398,35 @@ const AssetRegistry = (function () {
   async function remove(id) {
     if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
     await openDB();
-    const existing = await get(id);
-    if (existing && existing.type === 'backdrop') {
-      throw new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。');
-    }
-    await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
-      const req = tx.objectStore(STORE).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error || new Error('删除资产事务失败'));
-      tx.onabort = () => reject(tx.error || new Error('删除资产事务已取消'));
+      const store = tx.objectStore(STORE);
+      let blockedBackdrop = false;
+      let readFailure = null;
+      const request = store.get(id);
+      request.onsuccess = () => {
+        if (request.result && request.result.type === 'backdrop') {
+          blockedBackdrop = true;
+          try { tx.abort(); } catch (_) {}
+          return;
+        }
+        store.delete(id);
+      };
+      request.onerror = () => {
+        readFailure = request.error || new Error('读取待删除资产失败；为保护数据，已停止删除。');
+        try { tx.abort(); } catch (_) {}
+      };
+      tx.oncomplete = () => {
+        memoryCache.delete(id);
+        resolve();
+      };
+      tx.onerror = () => reject(blockedBackdrop
+        ? new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。')
+        : (readFailure || tx.error || new Error('删除资产事务失败')));
+      tx.onabort = () => reject(blockedBackdrop
+        ? new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。')
+        : (readFailure || tx.error || new Error('删除资产事务已取消')));
     });
-    memoryCache.delete(id);
   }
 
     function toSrc(asset, color) {
