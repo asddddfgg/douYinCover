@@ -994,7 +994,8 @@ function initEffectsManagerPanel() {
     });
 
     document.getElementById('btn-batch-upload').addEventListener('click', async () => {
-        const rawText = document.getElementById('ce-batch-json').value.trim();
+        const input = document.getElementById('ce-batch-json');
+        const rawText = input.value.trim();
         if (!rawText) { alert('请先粘贴符合格式的 JSON 代码！'); return; }
         const btn = document.getElementById('btn-batch-upload');
         const oldText = btn.innerHTML;
@@ -1003,64 +1004,82 @@ function initEffectsManagerPanel() {
         try {
             const newItems = JSON.parse(rawText);
             if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组 [...] 格式');
-            let customList = window.__effectsCustomListCache || [];
-            let countAdded = 0, countRenamed = 0;
+            if (!window.EffectsDB || typeof EffectsDB.putEffectsBatch !== 'function') {
+                throw new Error('当前版本不支持安全的批量保存，请刷新页面后重试。');
+            }
+            const customList = await EffectsDB.getAllEffects();
+            const knownById = new Map(customList.map(effect => [effect.id, effect]));
+            const pending = [];
+            let countAdded = 0, countRenamed = 0, countSkipped = 0;
 
             newItems.forEach(item => {
-                if (!item.id || !item.name) return;
-                // ✅ 新格式：必须二选一
-                //    - { params, template }（推荐）
-                //    - { css }（兼容，自动迁移成新格式）
-                let normalized = { id: item.id, name: item.name, hidden: false, deleted: false };
-                if (item.template) {
-                    normalized.params = item.params || {};
+                if (!item || typeof item !== 'object' || Array.isArray(item) ||
+                    typeof item.id !== 'string' || !item.id.trim() ||
+                    typeof item.name !== 'string' || !item.name.trim()) {
+                    countSkipped++;
+                    return;
+                }
+                // 保留语义、标签、兼容性和未来扩展字段，避免导入时静默丢失完整定义。
+                let normalized = { ...item, id: item.id.trim(), name: item.name.trim(), hidden: false, deleted: false };
+                if (typeof item.template === 'string' && item.template.trim()) {
+                    normalized.params = item.params && typeof item.params === 'object' && !Array.isArray(item.params)
+                        ? item.params : {};
                     normalized.template = item.template;
-                } else if (item.css) {
-                    // 自动迁移
+                    delete normalized.css;
+                } else if (typeof item.css === 'string' && item.css.trim()) {
                     const migrated = autoExtractParamsFromCss(item.css);
                     normalized.params = migrated.params;
                     normalized.template = migrated.template;
                     normalized.legacyCss = item.css;
-                    normalized.migratedFrom = 'v1-upload';
+                    normalized.migratedFrom = item.migratedFrom || 'v1-upload';
                 } else {
-                    return; // 两个都没有，跳过
+                    countSkipped++;
+                    return;
                 }
-                let existing = customList.find(ex => ex.id === item.id);
+
+                const existing = knownById.get(normalized.id);
                 if (existing) {
-                    const sameTemplate = (existing.template || existing.css || '').trim() ===
-                                        (normalized.template || normalized.css || '').trim();
-                    if (sameTemplate) return;
-                    let ver = 2;
-                    let newId = `${item.id}_v${ver}`;
-                    let newName = `${item.name} (v${ver})`;
-                    while (customList.some(ex => ex.id === newId)) {
-                        ver++; newId = `${item.id}_v${ver}`; newName = `${item.name} (v${ver})`;
+                    const existingTemplate = String(existing.template || existing.css || '').trim();
+                    const incomingTemplate = String(normalized.template || normalized.css || '').trim();
+                    if (existingTemplate === incomingTemplate) {
+                        countSkipped++;
+                        return;
                     }
-                    normalized.id = newId;
-                    normalized.name = newName;
-                    customList.push(normalized);
+                    const baseId = normalized.id;
+                    let version = 2;
+                    let nextId = baseId + '_v' + version;
+                    while (knownById.has(nextId)) {
+                        version++;
+                        nextId = baseId + '_v' + version;
+                    }
+                    normalized.id = nextId;
+                    normalized.name = normalized.name + ' (v' + version + ')';
                     countRenamed++;
                 } else {
-                    customList.push(normalized);
                     countAdded++;
                 }
+                knownById.set(normalized.id, normalized);
+                pending.push(normalized);
             });
 
-            for (const item of customList) {
-                try { await EffectsDB.putEffect(item); } catch (e) { console.error('写入失败', item.id, e); }
-            }
-            window.__effectsCustomListCache = customList;
-            document.getElementById('ce-batch-json').value = '';
+            if (pending.length) await EffectsDB.putEffectsBatch(pending);
+            window.__effectsCustomListCache = customList.concat(pending);
+            input.value = '';
             renderEffectsGrid();
-            if (document.getElementById('hidden-bin-container').style.display === 'block') renderHiddenBinList();
-            alert(`批量上传成功！新增 ${countAdded} 款特效` + (countRenamed > 0 ? `，为 ${countRenamed} 款存在重名但内容不同的特效自动创建了新版本。` : '。'));
+            const bin = document.getElementById('hidden-bin-container');
+            if (bin && bin.style.display === 'block') renderHiddenBinList();
+            alert(`批量导入完成：新增 ${countAdded} 款` +
+                (countRenamed ? `，冲突版本另存 ${countRenamed} 款` : '') +
+                (countSkipped ? `，跳过无效或重复项 ${countSkipped} 款` : '') +
+                '。全部新增记录已在同一数据库事务中保存。');
         } catch (err) {
-            alert('上传失败：' + err.message);
+            // 保存失败时保留输入内容，数据库事务整体回滚，不显示成功。
+            alert('导入失败，未确认写入：' + (err && err.message ? err.message : String(err)));
         } finally {
             btn.disabled = false;
             btn.innerHTML = oldText;
         }
-    });
+    });;
 }
 
 function showCopyableFormatModal() {
@@ -1205,22 +1224,23 @@ function sortByOrder(list, cat, area) {
     return sorted;
 }
 
-function deleteEffect(id, isCustom) {
+async function deleteEffect(id, isCustom) {
     if (!confirm('确定要删除这款特效吗？')) return;
     try {
         if (isCustom) {
-            if (window.EffectsDB) EffectsDB.deleteEffect(id).catch(() => {});
+            if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
+            await EffectsDB.deleteEffect(id);
             if (window.__effectsCustomListCache) {
                 window.__effectsCustomListCache = window.__effectsCustomListCache.filter(item => item.id !== id);
             }
+            // 旧 localStorage 兼容副本不是权威存储；清理失败不能掩盖数据库删除结果。
             try {
                 const raw = localStorage.getItem('douyin_custom_effects_v3');
                 if (raw) {
-                    let oldList = JSON.parse(raw);
-                    oldList = oldList.filter(item => item.id !== id);
+                    const oldList = JSON.parse(raw).filter(item => item.id !== id);
                     localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(oldList));
                 }
-            } catch (e) {}
+            } catch (error) { console.warn('旧版特效缓存清理未完成', error); }
         } else {
             let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
             if (!userOverrides[id]) userOverrides[id] = {};
@@ -1241,5 +1261,9 @@ function deleteEffect(id, isCustom) {
         renderEffectsGrid();
         const binBox = document.getElementById('hidden-bin-container');
         if (binBox && binBox.style.display === 'block') renderHiddenBinList();
-    } catch(e) { console.error(e); }
+    } catch(error) {
+        console.error('特效删除失败', error);
+        if (typeof showBgToast === 'function') showBgToast('删除失败：' + (error && error.message ? error.message : '请稍后重试'));
+        else alert('删除失败：' + (error && error.message ? error.message : '请稍后重试'));
+    }
 }
