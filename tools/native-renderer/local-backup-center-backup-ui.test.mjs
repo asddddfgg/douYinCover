@@ -429,17 +429,18 @@ test('UI-04: denied folder permission shows clear guidance, never writes, and al
     // Permission revoked after folder selection -> backup fails clearly and writes nothing.
     await page.evaluate(() => { window.__dir._permission = 'denied'; });
     await panel.getByRole('button', { name: '立即备份特效', exact: true }).click();
-    const failedStatus = await waitForStatus(page, '特效备份失败');
-    assert.match(failedStatus, /特效备份失败：没有获得备份文件夹读写权限。/);
-    assert.match(failedStatus, /请重新点击“选择备份文件夹”并允许访问该文件夹。/);
-    assert.match(failedStatus, /本次备份没有完成。/);
-    assert.equal(/备份成功/.test(failedStatus), false, '权限失败不得显示任何成功字样');
+    const failedStatus = await waitForStatus(page, '历史记录暂不可用');
+    assert.match(failedStatus, /历史记录暂不可用。现有记录仅供查看/);
     assert.deepEqual(await dirFiles(page), []);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), true,
+      '权限失效后必须锁定新备份，不能直接沿用旧授权状态');
 
-    // Re-grant -> retry succeeds.
+    // Re-grant + a complete history scan -> retry becomes available.
     await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), false);
     await panel.getByRole('button', { name: '立即备份特效', exact: true }).click();
     const retried = await waitForStatus(page, '特效备份成功');
     assert.match(retried, /^特效备份成功。/);
