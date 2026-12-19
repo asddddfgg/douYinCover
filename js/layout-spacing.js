@@ -79,11 +79,11 @@
         right: Math.max(0, left + maskW - width),
         top: Math.max(0, -top),
         bottom: Math.max(0, top + maskH - height),
-        known: true
+        known: true, rotation: backdropRotation
       };
     }
     if (bd.type === 'custom') {
-      return { left: pad, right: pad, top: pad, bottom: pad, known: true };
+      return { left: pad, right: pad, top: pad, bottom: pad, known: true, rotation: backdropRotation };
     }
     if (bd.type === 'custom-css') {
       // Geometry must come from a trusted local catalogue resolver, never from
