@@ -607,9 +607,16 @@
         continue;
       }
 
-      let exists = available.includes(name);
+      const listed = available.includes(name);
+      let exists = listed;
       try {
-        if (!exists) exists = await stageDatabaseExists(name);
+        if (!listed) {
+          exists = await stageDatabaseExists(name);
+          if (exists) {
+            failures.push({ name, message: '隔离库枚举结果不完整，无法安全确认整批清理；已保留现场。' });
+            continue;
+          }
+        }
       } catch (error) {
         failures.push({ name, message: '无法确认隔离库是否存在：' + messageOf(error) });
         continue;
