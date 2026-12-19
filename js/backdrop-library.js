@@ -13,17 +13,18 @@
         const kind = id.slice(0, split);
         const sourceId = id.slice(split + 1);
         if (kind === 'image') {
-            // BackdropDB uses autoIncrement numeric keys. Preserve IndexedDB key type.
-            if (!/^(?:0|[1-9]\\d*)$/.test(sourceId)) return null;
-            return { kind, sourceId: Number(sourceId) };
+            if (!/^(?:0|[1-9]\d*)$/.test(sourceId)) return null;
+            const numericId = Number(sourceId);
+            if (!Number.isSafeInteger(numericId)) return null;
+            return { kind, sourceId: numericId };
         }
-        if (kind !== 'css') return null;
+        if (kind !== 'css' || !/^bcs-[a-z0-9-]{8,80}$/i.test(sourceId)) return null;
         return { kind, sourceId };
     }
     function publicImage(item) {
         if (!item || item.backupArchived === true || item.id == null ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
-            !/^data:image\\//i.test(item.dataUrl)) return null;
+            !/^data:image\//i.test(item.dataUrl)) return null;
         return {
             id: 'image:' + String(item.id), sourceId: item.id,
             kind: item.isMask ? 'mask' : 'image', name: item.name,
@@ -31,13 +32,25 @@
         };
     }
     function publicCss(item) {
-        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' ||
-            typeof item.css !== 'string' || item.backupArchived === true) return null;
+        if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
+            typeof item.name !== 'string' || typeof item.css !== 'string' ||
+            item.backupArchived === true) return null;
         return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name };
+    }
+    async function ensureWorkshopReady() {
+        const workshop = w.CustomBackdropWorkshop;
+        if (!workshop || typeof workshop.getAll !== 'function') fail('CSS 底衬库尚未就绪');
+        if (w.__backdropWorkshopReady) {
+            const ready = await w.__backdropWorkshopReady;
+            if (ready !== true) fail('CSS 底衬库初始化失败');
+            return;
+        }
+        if (typeof workshop.load !== 'function') fail('CSS 底衬库尚未完成初始化');
+        await workshop.load();
     }
     async function getAllBackdropsMaster() {
         if (!w.BackdropDB || typeof w.BackdropDB.getAllBackdrops !== 'function') fail('图片底衬库尚未就绪');
-        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.getAll !== 'function') fail('CSS 底衬库尚未就绪');
+        await ensureWorkshopReady();
         const results = await Promise.all([
             w.BackdropDB.getAllBackdrops(),
             Promise.resolve(w.CustomBackdropWorkshop.getAll())
@@ -58,7 +71,7 @@
             if (!w.BackdropDB || typeof w.BackdropDB.getBackdropById !== 'function') fail('图片底衬库尚未就绪');
             return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId));
         }
-        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.getAll !== 'function') fail('CSS 底衬库尚未就绪');
+        await ensureWorkshopReady();
         const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
         return publicCss(item);
     }
