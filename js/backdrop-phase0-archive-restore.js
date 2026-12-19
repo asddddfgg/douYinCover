@@ -171,7 +171,15 @@
   }
   function streamReader(file) {
     if (!file || typeof file.stream !== 'function') fail('当前浏览器不支持文件流式读取，拒绝整文件载入内存。');
-    return globalThis.BackdropPhase0ArchiveFrames.createReader(file.stream());
+    let stream;
+    try { stream = file.stream(); }
+    catch (cause) {
+      const error = new Error('归档文件流无法打开。');
+      error.name = 'ArchiveStreamReadError';
+      error.cause = cause;
+      throw error;
+    }
+    return globalThis.BackdropPhase0ArchiveFrames.createReader(stream);
   }
   async function readArchive(reader, onChunk, onHeader) {
     try {
