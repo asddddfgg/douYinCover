@@ -599,7 +599,7 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
     assertOtherRowLocked(ui, BACKDROPS_B);
     assertOtherRowLocked(ui, BACKDROPS_C);
 
-    await search.fill('底衬');
+    await search.fill('底衬备份二');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 1);
     ui = await readUi(page);
     assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_B]);
