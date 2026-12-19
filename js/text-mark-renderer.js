@@ -48,7 +48,7 @@
             borderRadius: '0'
         });
 
-        switch (bd.markKind) {
+        switch (mark.kind) {
             case 'circle':
                 el.style.border = width + 'px solid ' + color;
                 el.style.borderRadius = '999px';
