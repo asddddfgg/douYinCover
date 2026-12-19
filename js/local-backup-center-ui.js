@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], historyStale: true, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], historyStale: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -264,6 +264,7 @@
 
   async function requestDirectoryPermission(handle) {
     if (!handle || handle.kind !== 'directory' || typeof handle.requestPermission !== 'function') {
+      markHistoryStale(handle);
       throw new Error('备份文件夹授权不可用，请重新选择本机文件夹。');
     }
     let permission;
@@ -302,6 +303,7 @@
       if (permission !== 'granted') throw new Error('没有获得文件夹读写权限。');
       await saveDirectoryHandle(handle);
       state.directory = handle;
+      state.historyStale = true;
       setButtons();
       folderLine.textContent = '备份位置：' + handle.name;
       status.textContent = '已选择保存文件夹。历史版本会保存在这个本机文件夹中。';

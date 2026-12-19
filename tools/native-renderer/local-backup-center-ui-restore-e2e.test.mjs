@@ -717,6 +717,39 @@ test('folder and restore permission denial keeps data unchanged, reports the err
   });
 });
 
+test('revoked permission during delete preserves files and disables stale history until reauthorized refresh', { timeout: 60000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => ({
+      entries: window.__dir._entriesCalls,
+      names: Array.from(window.__dir._files.keys()).sort(),
+      removes: window.__dir._removeCalls.slice()
+    }));
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+    await panel.getByRole('button', { name: '删除备份' }).first().click();
+    await waitForRestoreStatus(page, '删除备份未完成：没有获得备份文件夹访问权限');
+    const denied = await page.evaluate(() => ({
+      entries: window.__dir._entriesCalls,
+      names: Array.from(window.__dir._files.keys()).sort(),
+      removes: window.__dir._removeCalls.slice()
+    }));
+    assert.equal(denied.entries, before.entries, '权限拒绝后不得尝试自动扫描历史');
+    assert.deepEqual(denied.names, before.names, '权限拒绝不得改变备份文件');
+    assert.deepEqual(denied.removes, before.removes, '权限拒绝不得执行删除');
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).first().isDisabled(), true);
+    await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).first().isDisabled(), false);
+  });
+});
+
 test('failed history refresh keeps previous rows visible but disables all operations until a successful refresh', { timeout: 60000 }, async () => {
   await withRestorePage(async page => {
     await seedSyntheticState(page);
