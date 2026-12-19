@@ -360,6 +360,28 @@
         owned.add(item.name);
       }
       if (owned.size !== names.size || Array.from(owned).some(name => !names.has(name))) return false;
+    } else {
+      // BD-RISK-178: backdrops/style-packs may expose recovery or cleanup only
+      // when every staged DB is paired, in order, with its registry proof.
+      // Legacy journals without proofs remain visible as malformed and gated;
+      // the UI must never replay a protection snapshot or delete their stages.
+      if (typeof journal.operationId !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(journal.operationId) ||
+          !Array.isArray(journal.stageOwnership) ||
+          journal.stageOwnership.length !== journal.stageDatabaseNames.length) return false;
+      const names = new Set();
+      for (let index = 0; index < journal.stageDatabaseNames.length; index++) {
+        const name = journal.stageDatabaseNames[index];
+        const item = journal.stageOwnership[index];
+        if (!isManagedStageDatabaseName(name) || names.has(name) ||
+            !item || typeof item !== 'object' || Array.isArray(item) ||
+            Object.keys(item).sort().join(',') !== 'name,operationId,ownerToken,schemaSha256' ||
+            item.name !== name || item.operationId !== journal.operationId ||
+            typeof item.ownerToken !== 'string' ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(item.ownerToken) ||
+            typeof item.schemaSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(item.schemaSha256)) return false;
+        names.add(name);
+      }
     }
     return true;
   }
