@@ -164,6 +164,26 @@ function assertEffectsRestoreUnlocked() {
     }
 }
 
+async function withEffectsWriteLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+        // The restore implementation itself requires Web Locks, so without
+        // that API no restore can begin; the journal check still fails closed.
+        assertEffectsRestoreUnlocked();
+        return task();
+    }
+    return locks.request('local-backup-center-restore-v1', {
+        mode: 'exclusive',
+        ifAvailable: true
+    }, async lock => {
+        if (!lock) {
+            throw new Error('另一个窗口正在执行特效恢复或续清理，请等待完成后重试。');
+        }
+        assertEffectsRestoreUnlocked();
+        return task();
+    });
+}
+
 const EffectsDB = (function () {
     const DB_NAME = 'douyin_effects_db';
     const STORE = 'effects';
@@ -196,35 +216,38 @@ const EffectsDB = (function () {
     }
 
     async function putEffect(effect) {
-        assertEffectsRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).put(effect);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const req = tx.objectStore(STORE).put(effect);
+                req.onsuccess = () => resolve(req.result);
+                req.onerror = (e) => reject(e);
+            });
         });
     }
 
     async function deleteEffect(id) {
-        assertEffectsRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).delete(id);
-            req.onsuccess = () => resolve();
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const req = tx.objectStore(STORE).delete(id);
+                req.onsuccess = () => resolve();
+                req.onerror = (e) => reject(e);
+            });
         });
     }
 
     async function clearAll() {
-        assertEffectsRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).clear();
-            req.onsuccess = () => resolve();
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const req = tx.objectStore(STORE).clear();
+                req.onsuccess = () => resolve();
+                req.onerror = (e) => reject(e);
+            });
         });
     }
 
