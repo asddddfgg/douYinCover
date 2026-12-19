@@ -9,6 +9,9 @@ on:
       - 'js/ai-spec-generator.js'
       - 'js/ai-import-ui.js'
       - 'js/ai-spec.js'
+      - 'js/backdrop-panel.js'
+      - 'js/backdrop-workshop.js'
+      - 'index.html'
       - '.github/workflows/backdrop-library.yml'
   pull_request:
     paths:
