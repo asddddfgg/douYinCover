@@ -139,3 +139,73 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     await browser.close();
   }
 });
+
+
+test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史版本仍可用', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__storedBackdrops = [];
+      window.CustomBackdropStyleDB = {
+        getAll: async () => window.__storedBackdrops.slice(),
+        put: async item => { window.__storedBackdrops.push({ ...item }); },
+        markDeleted: async id => {
+          const item = window.__storedBackdrops.find(x => x.id === id);
+          if (!item) return false;
+          item.deletedAt = Date.now();
+          return true;
+        }
+      };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    page.on('dialog', dialog => dialog.accept());
+    await page.locator('#btn-backdrop-workshop').click();
+
+    const importCss = async css => {
+      const payload = { format: 'douyin-custom-backdrop', version: 1, name: '同名版本底衬', css };
+      await page.locator('.backdrop-workshop-code').fill(JSON.stringify(payload));
+      await page.locator('[data-parse]').click();
+      await page.locator('[data-save]').click();
+    };
+    await importCss('background:linear-gradient(90deg,#f00,#00f)');
+    await page.waitForFunction(() => window.__storedBackdrops.length === 1);
+    const first = await page.evaluate(() => ({ ...window.__storedBackdrops[0] }));
+    assert.equal(first.revision, 1);
+    assert.equal(first.version, 1, 'format/schema version must remain distinct from asset revision');
+
+    await importCss('background:linear-gradient(90deg,#00f,#0f0)');
+    await page.waitForFunction(() => window.__storedBackdrops.length === 2);
+    const versions = await page.evaluate(() => window.__storedBackdrops.map(x => ({
+      id: x.id, revision: x.revision, version: x.version, css: x.css
+    })));
+    assert.equal(versions[0].id === versions[1].id, false, 'each CSS revision must have a new immutable ID');
+    assert.deepEqual(versions.map(x => x.revision), [1, 2]);
+    assert.deepEqual(versions.map(x => x.version), [1, 1]);
+    assert.equal(versions[0].css.includes('#f00'), true, 'older CSS payload must remain unchanged');
+    assert.equal(versions[1].css.includes('#00f'), true);
+
+    const latestId = versions[1].id;
+    assert.equal(await page.locator('.custom-css-backdrop-card').count(), 1);
+    assert.equal(await page.locator('.custom-css-backdrop-card').getAttribute('data-custom-style-id'), latestId);
+    const rulesBeforeDelete = await page.locator('#custom-backdrop-style-rules').textContent();
+    assert.ok(rulesBeforeDelete.includes(versions[0].id));
+    assert.ok(rulesBeforeDelete.includes(versions[1].id), 'both versions must remain renderable by historical projects');
+
+    await page.locator('.custom-css-backdrop-card .bd-del').click();
+    await page.waitForFunction(() => window.__storedBackdrops[1].deletedAt > 0);
+    assert.equal(await page.locator('.custom-css-backdrop-card').count(), 1);
+    assert.equal(await page.locator('.custom-css-backdrop-card').getAttribute('data-custom-style-id'), versions[0].id,
+      'after deleting latest revision, previous available revision returns to the new-material catalogue');
+    const rulesAfterDelete = await page.locator('#custom-backdrop-style-rules').textContent();
+    assert.ok(rulesAfterDelete.includes(versions[0].id));
+    assert.ok(rulesAfterDelete.includes(versions[1].id), 'soft-deleted CSS must remain available to historical projects');
+  } finally {
+    await browser.close();
+  }
+});
