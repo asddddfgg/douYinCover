@@ -215,11 +215,8 @@ function validateSpec(spec) {
             ? getAllEffectsMaster().map(e => e.id)
             : []
     );
-    const validBackdrops = new Set(
-        (typeof BACKDROP_PRESETS !== 'undefined' && Array.isArray(BACKDROP_PRESETS))
-            ? BACKDROP_PRESETS.map(p => p.type)
-            : []
-    );
+    // 底衬只允许空值或两种真实自定义引用；旧内置类型不再进入 AI 新方案。
+    const validBackdropTypes = new Set(['custom', 'custom-css', 'none']);
     let brandColors = new Set();
     let brandFonts = new Set();
     let brandBgPresetIds = new Set();
@@ -384,8 +381,17 @@ function validateSpec(spec) {
             // 2f. 底衬
             if (layer.backdrop && typeof layer.backdrop === 'object') {
                 const bd = layer.backdrop;
-                if (bd.type && bd.type !== 'none' && bd.type !== 'custom' && !validBackdrops.has(bd.type)) {
-                    errors.push(lw + '：底衬 "' + bd.type + '" 不存在');
+                if (bd.type && !validBackdropTypes.has(bd.type)) {
+                    errors.push(lw + '：不支持旧内置底衬类型 "' + bd.type + '"；只能使用本地自定义底衬或 null');
+                }
+                if (bd.type === 'custom') {
+                    if (!Number.isSafeInteger(bd.customId) || bd.customId < 0) {
+                        errors.push(lw + '：图片/形状/蒙版底衬必须引用真实数字 customId');
+                    }
+                } else if (bd.type === 'custom-css') {
+                    if (typeof bd.customStyleId !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(bd.customStyleId)) {
+                        errors.push(lw + '：CSS 底衬必须引用真实 customStyleId');
+                    }
                 }
                 if (bd.color && !HEX_RE.test(String(bd.color))) {
                     warnings.push(lw + '：backdrop.color 不是合法 HEX，已删除');
@@ -1069,7 +1075,29 @@ function normalizeSpecPage(page, idx) {
 window.normalizeSpecPage = normalizeSpecPage;
 window.normalizeSpecLayer = normalizeSpecLayer;
 
-async function applyCoverSpec(spec, options) {
+async async function validateCustomBackdropRefs(spec) {
+    const errors = [];
+    if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
+        return ['统一自定义底衬目录尚未就绪，无法验证底衬引用'];
+    }
+    const refs = [];
+    (spec.pages || []).forEach((page, pageIndex) => (page.layers || []).forEach((layer, layerIndex) => {
+        if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
+        const bd = layer.backdrop;
+        if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) {
+            refs.push({ id: 'image:' + bd.customId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
+        } else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') {
+            refs.push({ id: 'css:' + bd.customStyleId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
+        }
+    }));
+    const results = await Promise.all(refs.map(async ref => {
+        try { return await BackdropLibrary.getBackdropById(ref.id) ? null : ref.label + ' 引用了不存在或已删除的底衬 ' + ref.id; }
+        catch (error) { return ref.label + ' 底衬读取失败：' + (error && error.message || String(error)); }
+    }));
+    return results.filter(Boolean);
+}
+
+function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====
     try {
         window.__applyLogs = window.__applyLogs || [];
@@ -1104,6 +1132,10 @@ async function applyCoverSpec(spec, options) {
     }
 
     const { ok, errors, warnings } = validateSpec(spec);
+    const backdropRefErrors = await validateCustomBackdropRefs(spec);
+    if (backdropRefErrors.length) {
+        return { ok: false, errors: (errors || []).concat(backdropRefErrors), warnings, applied: false, pages: null };
+    }
     if (!ok && !dryRun) {
         return { ok: false, errors, warnings, applied: false, pages: null };
     }
