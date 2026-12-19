@@ -227,23 +227,6 @@
         ensureStyleTag();
         renderCards();
     }
-    function detachStyleFromPages(pages, id) {
-        let count = 0;
-        (pages || []).forEach(page => (page && Array.isArray(page.layers) ? page.layers : []).forEach(layer => {
-            if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' &&
-                layer.backdrop.customStyleId === id) {
-                // 只移除底衬配置，不触碰文字图层的任何其他属性。
-                delete layer.backdrop;
-                count++;
-            }
-        }));
-        return count;
-    }
-    function detachStyleFromHistory(id) {
-        const history = w.state && w.state.history;
-        if (!history || !Array.isArray(history.stack)) return;
-        history.stack.forEach(snapshot => detachStyleFromPages(snapshot && snapshot.pages, id));
-    }
     async function remove(id) {
         const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
         if (!item) return;

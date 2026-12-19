@@ -59,40 +59,7 @@ const ProjectDB = (function () {
             tx.onerror = (e) => reject(e);
         });
     }
-    async function detachBackdropStyle(styleId) {
-        const db = await open();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const store = tx.objectStore(STORE);
-            let changedProjects = 0;
-            let failed = false;
-            const req = store.openCursor();
-            req.onsuccess = () => {
-                const cursor = req.result;
-                if (!cursor) return;
-                const project = cursor.value;
-                let changed = false;
-                const pages = project && project.data && Array.isArray(project.data.pages) ? project.data.pages : [];
-                pages.forEach(page => (page && Array.isArray(page.layers) ? page.layers : []).forEach(layer => {
-                    if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' &&
-                        layer.backdrop.customStyleId === styleId) {
-                        delete layer.backdrop;
-                        changed = true;
-                    }
-                }));
-                if (changed) {
-                    changedProjects++;
-                    cursor.update(project);
-                }
-                cursor.continue();
-            };
-            req.onerror = () => { failed = true; reject(req.error || new Error('扫描项目引用失败')); };
-            tx.oncomplete = () => { if (!failed) resolve(changedProjects); };
-            tx.onerror = () => { if (!failed) reject(tx.error || new Error('清理项目底衬引用失败')); };
-            tx.onabort = () => { if (!failed) reject(tx.error || new Error('清理项目底衬引用已回滚')); };
-        });
-    }
-    return { put, getAll, get, remove, detachBackdropStyle };
+    return { put, getAll, get, remove };
 })();
 
 const ProjectManager = (function () {
