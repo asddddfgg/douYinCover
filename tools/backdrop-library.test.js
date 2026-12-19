@@ -57,5 +57,5 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   resolveSlow(images[0]);
   assert.equal(await slow, false);
   assert.equal(raced.backdrop.type, 'custom-css');
-  console.log('PASS backdrop-library: 16 assertions / scenarios');
+  console.log('PASS backdrop-library: 23 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });
