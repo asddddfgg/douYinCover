@@ -2921,13 +2921,15 @@ test('R2: effects ownership fingerprints never mutate archived staging database 
       assert.equal(stage.version, 1, stage.name + ': archive database version must remain unchanged');
       assert.deepEqual(stage.stores, [stage.storeName], stage.name + ': only archive-defined stores may remain');
       assert.equal(stage.registrySourceName, stage.sourceName);
+      assert.ok(stage.stageFingerprint);
+      assert.match(stage.stageFingerprint.sha256, /^sha256:[0-9a-f]{64}$/);
       assert.deepEqual(stage.stageFingerprint, {
         version: 1,
         databaseName: stage.name,
         sourceName: stage.sourceName,
         storeName: stage.storeName,
         operationId: result.journal.operationId,
-        sha256: assert.match(stage.stageFingerprint.sha256, /^sha256:[0-9a-f]{64}$/) && stage.stageFingerprint.sha256
+        sha256: stage.stageFingerprint.sha256
       });
     }
   });
