@@ -364,10 +364,14 @@
       if (!lock) fail('另一个窗口正在执行备份恢复或清理；请等待完成后重试。');
       let pendingJournal = null;
       try {
-        const raw = globalThis.localStorage &&
-          localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
-        if (raw !== null && raw !== undefined) pendingJournal = raw;
-      } catch (_) {
+        const storage = globalThis.localStorage;
+        if (!storage || typeof storage.getItem !== 'function') {
+          fail('当前浏览器无法读取恢复操作记录；为保护数据，已停止人工删除隔离库。');
+        }
+        const raw = storage.getItem('douyin_local_backup_center_pending_restore_v1');
+        if (raw !== null) pendingJournal = raw;
+      } catch (error) {
+        if (error && /无法读取恢复操作记录/.test(error.message || '')) throw error;
         fail('无法核对当前恢复操作记录；为保护数据，已停止人工删除隔离库。');
       }
       if (pendingJournal !== null) {
