@@ -1714,9 +1714,6 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
       return {
         status: panelNode.querySelector('[role="status"]').textContent,
         deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
-        buttonTexts: Array.from(panelNode.querySelectorAll('button')).map(button => button.textContent),
-        rows: Array.from(panelNode.querySelectorAll('div[data-file-name]')).map(row => ({ fileName: row.getAttribute('data-file-name'), category: row.getAttribute('data-category') })),
-        orphanSidecarText: dir._files.has(q.orphanName + '.meta.json') ? H.dec.decode(dir._files.get(q.orphanName + '.meta.json')) : null,
         fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
       };
     });
@@ -2036,7 +2033,7 @@ test('QA-06 refreshing while another tab is still writing the sidecar keeps one 
       return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：') || node.textContent.startsWith('删除备份已停止：'));
     });
     const afterB = await qa06ReadPanelState(pageB);
-    assert.match(afterB.status, /^删除备份未完成：/);
+    assert.match(afterB.status, /^删除备份已停止：所选记录与当前文件不一致。/);
     assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
     assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
     assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
@@ -2258,8 +2255,21 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     await page.evaluate(() => {
       window.__qa06FailRemoveName = window.__qa06.orphanName;
       window.__qa06FailRemoveMessage = 'synthetic archive delete failure';
+      window.__qa06ClosedWritesBeforeArchiveFail = window.__dir._closedWrites.length;
     });
     await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    // The previous sidecar-failure status has the same prefix. Wait for this attempt's
+    // archive-removal call and sidecar restoration before reading the final UI state.
+    await page.waitForFunction(() => {
+      const q = window.__qa06;
+      const dir = window.__dir;
+      return dir._removeCalls.includes(q.orphanName) &&
+        dir._closedWrites.length > window.__qa06ClosedWritesBeforeArchiveFail;
+    });
+    await page.waitForFunction(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length === 2;
+    });
     await qa06WaitStatusText(page, '删除备份未完成：系统无法确认所有相关文件均已删除。');
     const archiveFailure = await page.evaluate(() => {
       const H = window.__lb;
@@ -2279,6 +2289,9 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
         originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
         keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
         deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        buttonTexts: Array.from(panelNode.querySelectorAll('button')).map(button => button.textContent),
+        rows: Array.from(panelNode.querySelectorAll('div[data-file-name]')).map(row => ({ fileName: row.getAttribute('data-file-name'), category: row.getAttribute('data-category') })),
+        orphanSidecarText: dir._files.has(q.orphanName + '.meta.json') ? H.dec.decode(dir._files.get(q.orphanName + '.meta.json')) : null,
         fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
         removeCalls: dir._removeCalls.slice()
       };
