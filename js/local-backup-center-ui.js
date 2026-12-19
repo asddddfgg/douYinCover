@@ -326,7 +326,7 @@
     try {
       await refreshHistoryWithPermission(handle);
     } catch (error) {
-      status.textContent += '\n' + historyRefreshFailureNotice(error, '备份历史');';
+      status.textContent += '\n' + historyRefreshFailureNotice(error, '备份历史');
     }
   }
 
@@ -757,7 +757,7 @@
       await refreshHistoryWithPermission(directory, true);
       status.textContent = successMessage;
     } catch (error) {
-      status.textContent = successMessage + '\n' + historyRefreshFailureNotice(error, '备份历史');';
+      status.textContent = successMessage + '\n' + historyRefreshFailureNotice(error, '备份历史');
     }
   }
 
