@@ -262,7 +262,7 @@
             alert('请先选中一个文字图层');
             return;
         }
-        if (!records.some(x => x.id === id && !x.backupArchived)) return;
+        if (!records.some(x => x.id === id && !x.backupArchived && !x.deletedAt)) return;
         try {
             if (!w.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
                 throw new Error('统一底衬接口尚未就绪');

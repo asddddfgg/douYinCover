@@ -17,7 +17,10 @@ const window = {
     return { id: 41, name: '已删除的历史图片', dataUrl: imageData, isMask: false, deletedAt: 123 };
   }},
   CustomBackdropStyleDB: { async getAll() {
-    return [{ id: 'bcs-history01', name: '已删除的历史 CSS', css: 'background:linear-gradient(red,blue)', before: '', after: '', deletedAt: 456 }];
+    return [
+      { id: 'bcs-history01', name: '历史 CSS', css: 'background:linear-gradient(red,blue)', before: '', after: '', deletedAt: 456, revision: 1 },
+      { id: 'bcs-history02', name: '历史 CSS', css: 'background:linear-gradient(blue,green)', before: '', after: '', revision: 2 }
+    ];
   }},
   AssetRegistry: { async get() { return null; } }
 };
@@ -31,7 +34,7 @@ vm.runInNewContext(source, context);
   assert.equal(bundle.backdrops[0].customId, 41);
   assert.equal(bundle.backdrops[0].dataUrl, imageData);
   assert.equal(bundle.customBackdropStyles.length, 1);
-  assert.equal(bundle.customBackdropStyles[0].id, 'bcs-history01');
+  assert.equal(bundle.customBackdropStyles[0].id, 'bcs-history01', 'historical project must export the exact old CSS revision, not the newer same-name revision');
   assert.equal(bundle.customBackdropStyles[0].css, 'background:linear-gradient(red,blue)');
   assert.equal(bundle.pages[0].layers[0].backdrop.customId, 41);
   assert.equal(bundle.pages[0].layers[1].backdrop.customStyleId, 'bcs-history01');
