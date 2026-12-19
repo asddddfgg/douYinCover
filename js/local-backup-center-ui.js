@@ -260,7 +260,7 @@
 
   function isDirectoryAccessFailure(error) {
     const name = error && error.name;
-    if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'InvalidStateError'].includes(name)) return true;
+    if (['NotAllowedError', 'SecurityError', 'NotReadableError', 'InvalidStateError', 'UnknownError', 'AbortError', 'QuotaExceededError', 'OperationError', 'NotFoundError'].includes(name)) return true;
     const message = error && error.message ? error.message : String(error || '');
     return /permission|access denied|not allowed|not readable|权限|授权|拒绝访问/i.test(message);
   }
@@ -280,6 +280,7 @@
     state.historyUnavailableReason = error && error.message ? error.message : String(error || '历史记录核验失败');
     setButtons();
     renderHistory();
+    status.textContent = historyUnavailableNotice();
   }
 
   function markHistoryAvailable() {
