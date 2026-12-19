@@ -62,6 +62,63 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal('backdrop' in layer, false);
   await assert.rejects(api.applyBackdropToLayer({ type: 'image', x: 1 }, 'image:7'));
   await assert.rejects(api.applyBackdropToLayer({ type: 'text' }, 'image:404'));
+  const attachedLayer = { type: 'text', content: 'attached', backdrop: { color: '#111111' } };
+  const attachedPage = { layers: [attachedLayer] };
+  window.state = { pages: [attachedPage] };
+  assert.equal(await api.applyBackdropToAttachedLayer(attachedLayer, 'image:7'), true);
+  assert.equal(attachedLayer.backdrop.customId, 7);
+
+  let resolveDetached;
+  const detachedLayer = { type: 'text', content: 'detached', backdrop: { color: '#222222' } };
+  const detachedPage = { layers: [detachedLayer] };
+  window.state.pages = [detachedPage];
+  window.BackdropDB.getBackdropById = () => new Promise(resolve => { resolveDetached = resolve; });
+  const detachedApply = api.applyBackdropToAttachedLayer(detachedLayer, 'image:7');
+  detachedPage.layers = [];
+  resolveDetached(images[0]);
+  assert.equal(await detachedApply, false);
+  assert.equal(detachedLayer.backdrop.color, '#222222');
+  assert.equal(detachedLayer.backdrop.customId, undefined);
+
+  let resolveEdited;
+  const editedLayer = { type: 'text', content: 'edited', backdrop: { color: '#333333' } };
+  const editedPage = { layers: [editedLayer] };
+  window.state.pages = [editedPage];
+  window.BackdropDB.getBackdropById = () => new Promise(resolve => { resolveEdited = resolve; });
+  const editedApply = api.applyBackdropToAttachedLayer(editedLayer, 'image:7');
+  editedLayer.backdrop.color = '#ABCDEF';
+  resolveEdited(images[0]);
+  assert.equal(await editedApply, false);
+  assert.equal(editedLayer.backdrop.color, '#ABCDEF');
+  assert.equal(editedLayer.backdrop.customId, undefined);
+
+  // Two overlapping requests for the same live layer must obey latest-request-wins.
+  let resolveFirstAttached;
+  const concurrentLayer = { type: 'text', content: 'attached concurrent' };
+  const concurrentPage = { layers: [concurrentLayer] };
+  window.state.pages = [concurrentPage];
+  window.BackdropDB.getBackdropById = id => id === 7
+    ? new Promise(resolve => { resolveFirstAttached = resolve; })
+    : Promise.resolve(images.find(x => x.id === id) || null);
+  const firstAttached = api.applyBackdropToAttachedLayer(concurrentLayer, 'image:7');
+  const secondAttached = await api.applyBackdropToAttachedLayer(concurrentLayer, 'css:bcs-12345678');
+  resolveFirstAttached(images[0]);
+  assert.equal(secondAttached, true);
+  assert.equal(await firstAttached, false, 'older attached-layer request must not overwrite the newer selection');
+  assert.equal(concurrentLayer.backdrop.type, 'custom-css');
+  assert.equal(concurrentLayer.backdrop.customStyleId, 'bcs-12345678');
+
+  const safePanelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const inspectorSource = fs.readFileSync(__dirname + '/../js/layer-inspector.js', 'utf8');
+  const safeWorkshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
+  assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
+  assert.match(safeWorkshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
+  assert.doesNotMatch(safePanelSource, /applyBackdropToLayer\(layer, 'image:'/);
+  assert.doesNotMatch(safeWorkshopSource, /applyBackdropToLayer\(layer, 'css:'/);
+  assert.match(inspectorSource, /applyBackdropToAttachedLayer\(layer, id\)/);
+  assert.match(inspectorSource, /applyBackdropToAttachedLayer\(layer, 'none'\)/);
+  assert.doesNotMatch(inspectorSource, /applyBackdropToLayer\(draft, id\)/);
+
   let resolveSlow;
   window.BackdropDB.getBackdropById = id => id === 7
     ? new Promise(resolve => { resolveSlow = resolve; })
@@ -108,11 +165,17 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
+  assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
+  assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
+  const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
+  const renderGridEnd = panelSource.indexOf("console.log('[BackdropPanel]", renderGridStart);
+  assert.ok(renderGridStart >= 0 && renderGridEnd > renderGridStart, 'image picker renderer must remain identifiable for its contract test');
+  assert.doesNotMatch(panelSource.slice(renderGridStart, renderGridEnd), /BackdropDB\.getAllBackdrops\(\)/, 'the picker renderer must not bypass the unified catalogue');
   assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.deleteBackdrop\(item\.id\)/);
   assert.match(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
   assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
   assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
   assert.match(workshopSource, /if \(item\.backupArchived \|\| item\.deletedAt\) return/);
-  console.log('PASS backdrop-library + AI + soft-delete protections: 43 checks / scenarios');
+  console.log('PASS backdrop-library + AI + soft-delete protections: 50 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });

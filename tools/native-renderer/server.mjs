@@ -345,6 +345,8 @@ async function renderBundle(bundle, scale) {
       await Promise.all(images.map(img => img.decode().catch(() => {
         throw new Error('图片加载失败：' + (img.currentSrc || img.src || 'unknown'));
       })));
+      // Verify the complete visual layer contract before taking the PNG screenshots.
+      const textMarks = [];
       // assetId-backed sticker layers must reach the actual editor DOM as decoded images.
       for (const p of data.pages) {
         for (const layer of (p.layers || [])) {
@@ -377,6 +379,13 @@ async function renderBundle(bundle, scale) {
                 throw new Error('自定义文字特效未应用：' + layer.effectClass);
               }
             }
+          }
+          if (layer.textMark) {
+            const markEl = layerEl && layerEl.querySelector('.layer-text-mark');
+            if (!markEl || markEl.dataset.markKind !== layer.textMark.kind) {
+              throw new Error('整层文字标记未进入正式导出画布：' + layer.id + ' / ' + layer.textMark.kind);
+            }
+            textMarks.push({ layerId: layer.id, kind: markEl.dataset.markKind });
           }
         }
       }
@@ -451,7 +460,7 @@ async function renderBundle(bundle, scale) {
         }
         output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
-      return { pages: output, width: 360, height: 640, hydratedAssetCount };
+      return { pages: output, width: 360, height: 640, hydratedAssetCount, textMarks };
     }, bundle);
     if (blockedExternalRequests.length) {
       throw new Error('为保护本地项目隐私，渲染过程禁止访问外网；检测到外部资源请求：' + [...new Set(blockedExternalRequests)].join(', '));

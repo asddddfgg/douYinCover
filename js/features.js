@@ -114,22 +114,11 @@ const Features = (function () {
             state.saveState();
             return;
         }
-        // 其它 6 种走 backdrop 盒子
-        if (!layer.backdrop) {
-            let seedColor = null;
-            try {
-                if (window.BackdropBrand && BackdropBrand.defaultColor) seedColor = BackdropBrand.defaultColor('mark', layer);
-            } catch (e) { }
-            layer.backdrop = { type: 'none', color: seedColor || 'transparent', opacity: 1, padding: 12, rotate: 0 };
-        }
-        const bd = layer.backdrop;
-        bd.type = 'mark';
-        bd.markKind = kind;
-        bd.markColor = markColor;
-        bd.markWidth = markWidth;
-        bd.padding = Math.max(8, markWidth * 3);
-        bd.opacity = 1;
-        bd.rotate = 0;
+        // 六种整层标记使用独立字段，不占用或覆盖自定义底衬。
+        layer.textMark = TextMarkModel.normalize({
+            kind, color: markColor, width: markWidth,
+            padding: Math.max(8, markWidth * 3), opacity: 1, rotate: 0
+        });
         state.saveState();
         renderCanvas();
         renderLayerList();
@@ -157,12 +146,11 @@ const Features = (function () {
             state.saveState();
             return;
         }
-                // 2. 无选区 → 清整层 mark 底衬 + 纯文字样式
+                // 2. 无选区 → 清除整层标记与纯文字样式，不触碰自定义底衬。
         const layer = getSelectedTextLayer();
         if (!layer) return;
-        if (layer.backdrop && layer.backdrop.type === 'mark') {
-            layer.backdrop.type = 'none';
-        }
+        delete layer.textMark;
+        if (layer.backdrop && layer.backdrop.type === 'mark') delete layer.backdrop;
         if (layer.textStyle) {
             const ti = document.querySelector(`.canvas-layer[data-id="${layer.id}"] .text-content-editable`);
             if (ti) {
@@ -567,7 +555,7 @@ const Features = (function () {
         console.log('[Features] 初始化完成：标记 / 主题 / 排版 / 安全区');
     }
 
-    return { init, applyMark, applyInlineMark, toggleSafeArea, renderSafeAreaDOM };
+    return { init, applyMark, applyInlineMark, clearMark, toggleSafeArea, renderSafeAreaDOM };
 })();
 
 

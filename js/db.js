@@ -138,6 +138,52 @@ const BackdropDB = (function () {
 // ============================================================
 // 特效库 IndexedDB 存储（替代 localStorage 的 douyin_custom_effects_v3）
 // ============================================================
+function assertEffectsRestoreUnlocked() {
+    const key = 'douyin_local_backup_center_pending_restore_v1';
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch (_) {
+        throw new Error('无法确认特效恢复状态，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    if (raw === null) return;
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) {
+        throw new Error('特效恢复状态记录异常，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    const categories = ['effects', 'backdrops', 'style_packs'];
+    const phases = ['applying', 'rollback-required', 'completed', 'rolled-back'];
+    if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+        journal.version !== 1 || !categories.includes(journal.category) ||
+        !phases.includes(journal.phase)) {
+        throw new Error('无法确认特效恢复状态，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    if (journal.category === 'effects' &&
+        (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
+        throw new Error('特效恢复尚未完成，暂时禁止修改特效。请先在本地备份中心完成恢复或恢复保护版本。');
+    }
+}
+
+async function withEffectsWriteLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+        // The restore implementation itself requires Web Locks, so without
+        // that API no restore can begin; the journal check still fails closed.
+        assertEffectsRestoreUnlocked();
+        return task();
+    }
+    return locks.request('local-backup-center-restore-v1', {
+        mode: 'exclusive',
+        ifAvailable: true
+    }, async lock => {
+        if (!lock) {
+            throw new Error('另一个窗口正在执行特效恢复或续清理，请等待完成后重试。');
+        }
+        assertEffectsRestoreUnlocked();
+        return task();
+    });
+}
+
 const EffectsDB = (function () {
     const DB_NAME = 'douyin_effects_db';
     const STORE = 'effects';
@@ -170,36 +216,87 @@ const EffectsDB = (function () {
     }
 
     async function putEffect(effect) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).put(effect);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                tx.objectStore(STORE).put(effect);
+                tx.oncomplete = () => resolve(effect.id);
+                tx.onerror = () => reject(tx.error || new Error('特效保存失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效保存已取消'));
+            });
+        });
+    }
+
+    async function putEffectsBatch(effects) {
+        if (!Array.isArray(effects)) throw new TypeError('特效批量数据必须是数组');
+        if (effects.length === 0) return 0;
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                let settled = false;
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                tx.oncomplete = () => {
+                    if (settled) return;
+                    settled = true;
+                    resolve(effects.length);
+                };
+                tx.onerror = () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(tx.error || new Error('特效批量保存失败'));
+                };
+                tx.onabort = () => {
+                    if (settled) return;
+                    settled = true;
+                    reject(tx.error || new Error('特效批量保存已取消'));
+                };
+                try {
+                    effects.forEach(effect => {
+                        if (!effect || typeof effect !== 'object' || typeof effect.id !== 'string' || !effect.id) {
+                            throw new TypeError('特效记录缺少有效 ID');
+                        }
+                        store.put(effect);
+                    });
+                } catch (error) {
+                    try { tx.abort(); } catch (_) {}
+                    if (!settled) {
+                        settled = true;
+                        reject(error);
+                    }
+                }
+            });
         });
     }
 
     async function deleteEffect(id) {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).delete(id);
-            req.onsuccess = () => resolve();
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                tx.objectStore(STORE).delete(id);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error || new Error('特效删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效删除已取消'));
+            });
         });
     }
 
     async function clearAll() {
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const req = tx.objectStore(STORE).clear();
-            req.onsuccess = () => resolve();
-            req.onerror = (e) => reject(e);
+        return withEffectsWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                tx.objectStore(STORE).clear();
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error || new Error('特效清空失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效清空已取消'));
+            });
         });
     }
 
-    return { getAllEffects, putEffect, deleteEffect, clearAll };
+    return { getAllEffects, putEffect, putEffectsBatch, deleteEffect, clearAll };
 })();
 window.EffectsDB = EffectsDB;
 

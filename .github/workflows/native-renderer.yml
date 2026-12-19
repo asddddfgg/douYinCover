@@ -14,6 +14,7 @@ on:
       - fix/bd-risk-179-user-facing-restore-errors
       - feat/local-backup-center
       - feat/custom-backdrops-only
+      - fix/layer-inspector-custom-backdrops
   pull_request:
     branches:
       - main
@@ -86,8 +87,14 @@ jobs:
           node --check js/backdrop-phase0-quarantine.js
           node --check js/backdrop-workshop.js
           node --check js/db.js
+          node --check js/effects.js
           node --check js/backdrop-panel.js
           node --check js/app.js
+          node --check js/text-mark-model.js
+          node --check js/text-mark-renderer.js
+          node --check js/features.js
+          node --check js/projects.js
+          node --check js/ai-spec.js
           node --check js/native-export-bundle.js
       - name: Run renderer tests
         working-directory: tools/native-renderer

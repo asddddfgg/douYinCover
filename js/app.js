@@ -730,6 +730,46 @@ function enterTextEditMode(layerId) {
     }, 30);
 }
 
+function syncBackdropElementGeometry(layer, backdropEl, backdropOverride) {
+    if (!layer || !backdropEl) return false;
+    // Callers may pass either the .layer-backdrop node or its owning .canvas-layer.
+    // Resolve the actual backdrop node so resize/auto-height updates never mutate the text layer box.
+    const backdropNode = backdropEl.classList && backdropEl.classList.contains('layer-backdrop')
+        ? backdropEl
+        : (typeof backdropEl.querySelector === 'function' ? backdropEl.querySelector('.layer-backdrop') : null);
+    if (!backdropNode) return false;
+    const bd = backdropOverride || layer.backdrop;
+    if (!bd || (bd.type !== 'custom' && bd.type !== 'custom-css')) return false;
+    const pad = (bd.padding !== undefined ? bd.padding : 12);
+
+    if (bd.type === 'custom' && bd.isMask) {
+        const w = layer.width || 0;
+        const h = layer.height || 0;
+        const sizeScale = (bd.sizeScale != null && isFinite(bd.sizeScale))
+            ? Math.max(0.3, Math.min(12, bd.sizeScale))
+            : 4;
+        const baseSide = Math.max(w, h) || 1;
+        const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
+        const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
+        backdropNode.style.width = maskW + 'px';
+        backdropNode.style.height = maskH + 'px';
+        backdropNode.style.left = ((w - maskW) / 2 + 15) + 'px';
+        backdropNode.style.top = ((h - maskH) / 2) + 'px';
+        backdropNode.style.right = 'auto';
+        backdropNode.style.bottom = 'auto';
+    } else {
+        // Clear any previous mask's fixed pixel dimensions before using inset geometry.
+        backdropNode.style.width = '';
+        backdropNode.style.height = '';
+        backdropNode.style.left = (-pad) + 'px';
+        backdropNode.style.top = (-pad) + 'px';
+        backdropNode.style.right = (-pad) + 'px';
+        backdropNode.style.bottom = (-pad) + 'px';
+    }
+    return true;
+}
+window.syncBackdropElementGeometry = syncBackdropElementGeometry;
+
 function createBackdropElement(layer) {
     if (!layer || !layer.backdrop || !layer.backdrop.type || layer.backdrop.type === 'none') return null;
     // 新方案只渲染用户自定义图片/形状/蒙版与 CSS；旧内置引用不再回退成色块。
@@ -748,29 +788,7 @@ function createBackdropElement(layer) {
     const el = document.createElement('div');
     el.className = 'layer-backdrop';
     el.style.zIndex = '0';
-    const pad = (bd.padding !== undefined ? bd.padding : 12);
-
-    if (bd.isMask) {
-        const w = layer.width || 0;
-        const h = layer.height || 0;
-        const sizeScale = (bd.sizeScale != null && isFinite(bd.sizeScale))
-            ? Math.max(0.3, Math.min(12, bd.sizeScale))
-            : 4;
-        const baseSide = Math.max(w, h) || 1;
-        const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
-        const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
-        el.style.width = maskW + 'px';
-        el.style.height = maskH + 'px';
-        el.style.left = ((w - maskW) / 2 + 15) + 'px';
-        el.style.top = ((h - maskH) / 2) + 'px';
-        el.style.right = 'auto';
-        el.style.bottom = 'auto';
-    } else {
-        el.style.left = (-pad) + 'px';
-        el.style.top = (-pad) + 'px';
-        el.style.right = (-pad) + 'px';
-        el.style.bottom = (-pad) + 'px';
-    }
+    syncBackdropElementGeometry(layer, el, bd);
 
     el.style.opacity = (bd.opacity !== undefined ? bd.opacity : 1);
     el.style.transform = 'rotate(' + (bd.rotate || 0) + 'deg)';
@@ -1103,6 +1121,9 @@ function renderCanvas() {
 
                 const backdropEl = createBackdropElement(layer);
                 if (backdropEl) el.appendChild(backdropEl);
+                // 整层文字标记与自定义底衬是独立视觉层，可同时存在。
+                const textMarkEl = window.TextMarkRenderer ? TextMarkRenderer.createElement(layer) : null;
+                if (textMarkEl) el.appendChild(textMarkEl);
 
 // 背景框类特效的判定已收口到 effects.js 的 isEffectBgBox（见下方 effectList 循环）
 
@@ -1264,6 +1285,8 @@ if (bgBoxEffectId) {
                         const h = textInner.offsetHeight + 4; // padding 2*2
                         if (Math.abs((layer.height || 0) - h) > 1) {
                             layer.height = h;
+                            const layerEl = textInner.closest('.canvas-layer');
+                            if (layerEl) syncBackdropElementGeometry(layer, layerEl.querySelector('.layer-backdrop'));
                         }
                     };
                     requestAnimationFrame(syncAutoHeight);

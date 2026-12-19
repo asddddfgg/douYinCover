@@ -13,6 +13,21 @@ const EFFECT_NORMAL_TEXT_KEY = 'douyin_effects_normal_order_text';
 const EFFECT_NORMAL_WHOLE_KEY = 'douyin_effects_normal_order_whole';
 const EFFECT_CATEGORY_OVERRIDES_KEY = 'douyin_effects_category_overrides';
 
+
+// All user-visible effect settings mutations share the restore lock.
+function withEffectsSettingsWrite(task) {
+    const run = typeof withEffectsWriteLock === 'function'
+        ? withEffectsWriteLock(task)
+        : Promise.resolve().then(() => {
+            if (typeof assertEffectsRestoreUnlocked === 'function') assertEffectsRestoreUnlocked();
+            return task();
+        });
+    return Promise.resolve(run).catch(error => {
+        if (typeof showBgToast === 'function') showBgToast('特效设置未保存：' + (error && error.message ? error.message : '请稍后重试'));
+        else console.error('特效设置未保存', error);
+        return false;
+    });
+}
 function getEffectCategory(eff) {
     if (!eff) return 'text';
     let overrides = {};
@@ -46,14 +61,15 @@ function saveEffectOrder(cat, area, ids) {
     const key = area === 'pinned'
         ? (cat === 'text' ? EFFECT_PINNED_TEXT_KEY : EFFECT_PINNED_WHOLE_KEY)
         : (cat === 'text' ? EFFECT_NORMAL_TEXT_KEY : EFFECT_NORMAL_WHOLE_KEY);
-    try { localStorage.setItem(key, JSON.stringify(ids)); } catch (e) {}
+    localStorage.setItem(key, JSON.stringify(ids));
 }
 
-function moveEffectToCategory(id, targetCat) {
+async function moveEffectToCategory(id, targetCat) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
-    try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
+    overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}');
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('特效分类设置格式异常，已停止修改。');
     overrides[id] = targetCat;
-    try { localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides)); } catch (e) {}
+    localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides));
 
     let states = {};
     try { states = JSON.parse(localStorage.getItem(EFFECT_STATE_KEY) || '{}'); } catch (e) {}
@@ -74,14 +90,15 @@ function moveEffectToCategory(id, targetCat) {
     }
     if (typeof renderEffectsGrid === 'function') renderEffectsGrid();
     if (typeof showBgToast === 'function') showBgToast(`已移到${targetCat === 'text' ? '文字特效' : '整层特效'}栏`);
-}
+}); }
 
-function restoreEffectCategory(id) {
+async function restoreEffectCategory(id) { return withEffectsSettingsWrite(async () => {
     let overrides = {};
-    try { overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}'); } catch (e) {}
+    overrides = JSON.parse(localStorage.getItem(EFFECT_CATEGORY_OVERRIDES_KEY) || '{}');
+    if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('特效分类设置格式异常，已停止修改。');
     if (!overrides[id]) return;
     delete overrides[id];
-    try { localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides)); } catch (e) {}
+    localStorage.setItem(EFFECT_CATEGORY_OVERRIDES_KEY, JSON.stringify(overrides));
     ['text', 'whole'].forEach(cat => {
         ['pinned', 'normal'].forEach(area => {
             const ids = getEffectOrder(cat, area).filter(x => x !== id);
@@ -89,9 +106,9 @@ function restoreEffectCategory(id) {
         });
     });
     if (typeof renderEffectsGrid === 'function') renderEffectsGrid();
-}
+}); }
 
-function migrateEffectOrdersIfNeeded() {
+async function migrateEffectOrdersIfNeeded() { return withEffectsSettingsWrite(async () => {
     const hasText = localStorage.getItem(EFFECT_PINNED_TEXT_KEY) !== null;
     const hasWhole = localStorage.getItem(EFFECT_PINNED_WHOLE_KEY) !== null;
     if (hasText || hasWhole) return;
@@ -117,7 +134,7 @@ function migrateEffectOrdersIfNeeded() {
     saveEffectOrder('text', 'pinned', textPinned);
     saveEffectOrder('whole', 'pinned', wholePinned);
     try { localStorage.removeItem('douyin_effects_pinned_order'); } catch (e) {}
-}
+}); }
 
 /* ============================================================
    统一格式核心：template + params → CSS
@@ -593,10 +610,12 @@ function augmentEffectWithCss(eff) {
    特效库读取 + 自动迁移你上传的几十种
    ============================================================ */
 function initEffectsLibrary() {
-    migrateEffectOrdersIfNeeded();
     initEffectsManagerPanel();
-    // 暴露启动读取 Promise，供隔离渲染器等待真实特效库初始化完成。
-    window.__effectsLibraryReady = loadEffectsFromDB();
+    // Migrate settings under the same cross-tab lock before loading/rendering the library.
+    window.__effectsLibraryReady = (async () => {
+        await migrateEffectOrdersIfNeeded();
+        return loadEffectsFromDB();
+    })();
     return window.__effectsLibraryReady;
 }
 
@@ -764,7 +783,6 @@ function getPinnedEffectsList() {
 }
 
 function renderEffectsGrid() {
-    migrateEffectOrdersIfNeeded();
     const grid = document.getElementById('effects-grid');
     if (!grid) return;
     grid.innerHTML = '';
@@ -976,6 +994,7 @@ function initEffectsManagerPanel() {
     panelDiv.className = 'effects-control-panel';
     panelDiv.innerHTML = `
         <div style="display: flex; gap: 4px;">
+            <button id="btn-export-custom-effects" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-file-export"></i> 导出特效 JSON</button>
             <button id="btn-show-format" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-circle-info"></i> 查看特效格式</button>
             <button id="btn-show-hidden-bin" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-eye-slash"></i> 已隐藏特效</button>
         </div>
@@ -984,6 +1003,23 @@ function initEffectsManagerPanel() {
         <div id="hidden-bin-container" style="display:none;" class="sub-panel-box"></div>
     `;
     sidebar.appendChild(panelDiv);
+
+    document.getElementById('btn-export-custom-effects').addEventListener('click', async (event) => {
+        const btn = event.currentTarget;
+        const old = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 校验并导出…';
+        try {
+            const result = await exportCustomEffectsJson();
+            if (typeof showBgToast === 'function') showBgToast('已导出 ' + result.count + ' 款自定义特效 JSON');
+            else alert('已导出 ' + result.count + ' 款自定义特效 JSON 文件。');
+        } catch (error) {
+            alert('导出失败：' + (error && error.message ? error.message : String(error)));
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = old;
+        }
+    });
 
     document.getElementById('btn-show-format').addEventListener('click', () => { showCopyableFormatModal(); });
 
@@ -994,73 +1030,159 @@ function initEffectsManagerPanel() {
     });
 
     document.getElementById('btn-batch-upload').addEventListener('click', async () => {
-        const rawText = document.getElementById('ce-batch-json').value.trim();
+        const input = document.getElementById('ce-batch-json');
+        const rawText = input.value.trim();
         if (!rawText) { alert('请先粘贴符合格式的 JSON 代码！'); return; }
         const btn = document.getElementById('btn-batch-upload');
         const oldText = btn.innerHTML;
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 保存中…';
         try {
-            const newItems = JSON.parse(rawText);
-            if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组 [...] 格式');
-            let customList = window.__effectsCustomListCache || [];
-            let countAdded = 0, countRenamed = 0;
+            const importData = await parseCustomEffectsImport(rawText);
+            const newItems = importData.effects;
+            if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组或有效的特效备份文件。');
+            if (!window.EffectsDB || typeof EffectsDB.putEffectsBatch !== 'function') {
+                throw new Error('当前版本不支持安全的批量保存，请刷新页面后重试。');
+            }
+            const customList = await EffectsDB.getAllEffects();
+            const knownById = new Map(customList.map(effect => [effect.id, effect]));
+            const pending = [];
+            let countAdded = 0, countRenamed = 0, countSkipped = 0;
 
             newItems.forEach(item => {
-                if (!item.id || !item.name) return;
-                // ✅ 新格式：必须二选一
-                //    - { params, template }（推荐）
-                //    - { css }（兼容，自动迁移成新格式）
-                let normalized = { id: item.id, name: item.name, hidden: false, deleted: false };
-                if (item.template) {
-                    normalized.params = item.params || {};
+                if (!item || typeof item !== 'object' || Array.isArray(item) ||
+                    typeof item.id !== 'string' || !item.id.trim() ||
+                    typeof item.name !== 'string' || !item.name.trim()) {
+                    countSkipped++;
+                    return;
+                }
+                // 保留语义、标签、兼容性和未来扩展字段，避免导入时静默丢失完整定义。
+                let normalized = { ...item, id: item.id.trim(), name: item.name.trim(), hidden: false, deleted: false };
+                if (typeof item.template === 'string' && item.template.trim()) {
+                    normalized.params = item.params && typeof item.params === 'object' && !Array.isArray(item.params)
+                        ? item.params : {};
                     normalized.template = item.template;
-                } else if (item.css) {
-                    // 自动迁移
+                    delete normalized.css;
+                } else if (typeof item.css === 'string' && item.css.trim()) {
                     const migrated = autoExtractParamsFromCss(item.css);
                     normalized.params = migrated.params;
                     normalized.template = migrated.template;
                     normalized.legacyCss = item.css;
-                    normalized.migratedFrom = 'v1-upload';
+                    normalized.migratedFrom = item.migratedFrom || 'v1-upload';
                 } else {
-                    return; // 两个都没有，跳过
+                    countSkipped++;
+                    return;
                 }
-                let existing = customList.find(ex => ex.id === item.id);
+
+                const existing = knownById.get(normalized.id);
                 if (existing) {
-                    const sameTemplate = (existing.template || existing.css || '').trim() ===
-                                        (normalized.template || normalized.css || '').trim();
-                    if (sameTemplate) return;
-                    let ver = 2;
-                    let newId = `${item.id}_v${ver}`;
-                    let newName = `${item.name} (v${ver})`;
-                    while (customList.some(ex => ex.id === newId)) {
-                        ver++; newId = `${item.id}_v${ver}`; newName = `${item.name} (v${ver})`;
+                    const existingTemplate = String(existing.template || existing.css || '').trim();
+                    const incomingTemplate = String(normalized.template || normalized.css || '').trim();
+                    if (existingTemplate === incomingTemplate) {
+                        countSkipped++;
+                        return;
                     }
-                    normalized.id = newId;
-                    normalized.name = newName;
-                    customList.push(normalized);
+                    const baseId = normalized.id;
+                    let version = 2;
+                    let nextId = baseId + '_v' + version;
+                    while (knownById.has(nextId)) {
+                        version++;
+                        nextId = baseId + '_v' + version;
+                    }
+                    normalized.id = nextId;
+                    normalized.name = normalized.name + ' (v' + version + ')';
                     countRenamed++;
                 } else {
-                    customList.push(normalized);
                     countAdded++;
                 }
+                knownById.set(normalized.id, normalized);
+                pending.push(normalized);
             });
 
-            for (const item of customList) {
-                try { await EffectsDB.putEffect(item); } catch (e) { console.error('写入失败', item.id, e); }
-            }
-            window.__effectsCustomListCache = customList;
-            document.getElementById('ce-batch-json').value = '';
+            if (pending.length) await EffectsDB.putEffectsBatch(pending);
+            window.__effectsCustomListCache = customList.concat(pending);
+            input.value = '';
             renderEffectsGrid();
-            if (document.getElementById('hidden-bin-container').style.display === 'block') renderHiddenBinList();
-            alert(`批量上传成功！新增 ${countAdded} 款特效` + (countRenamed > 0 ? `，为 ${countRenamed} 款存在重名但内容不同的特效自动创建了新版本。` : '。'));
+            const bin = document.getElementById('hidden-bin-container');
+            if (bin && bin.style.display === 'block') renderHiddenBinList();
+            alert((importData.legacy ? '旧版数组导入完成：' : '完整备份校验通过并导入完成：') + `新增 ${countAdded} 款` +
+                (countRenamed ? `，冲突版本另存 ${countRenamed} 款` : '') +
+                (countSkipped ? `，跳过无效或重复项 ${countSkipped} 款` : '') +
+                '。全部新增记录已在同一数据库事务中保存。');
         } catch (err) {
-            alert('上传失败：' + err.message);
+            // 保存失败时保留输入内容，数据库事务整体回滚，不显示成功。
+            alert('导入失败，未确认写入：' + (err && err.message ? err.message : String(err)));
         } finally {
             btn.disabled = false;
             btn.innerHTML = oldText;
         }
-    });
+    });;
+}
+
+// 版本化自定义特效备份：规范化 JSON 后计算 SHA-256，禁止弱哈希降级。
+function canonicalizeEffectsBackupValue(value) {
+    if (Array.isArray(value)) return '[' + value.map(canonicalizeEffectsBackupValue).join(',') + ']';
+    if (value && typeof value === 'object') {
+        return '{' + Object.keys(value).sort().map(key =>
+            JSON.stringify(key) + ':' + canonicalizeEffectsBackupValue(value[key])
+        ).join(',') + '}';
+    }
+    return JSON.stringify(value);
+}
+
+async function digestEffectsBackup(effects) {
+    if (!window.crypto || !window.crypto.subtle || typeof window.crypto.subtle.digest !== 'function') {
+        throw new Error('当前环境不支持 SHA-256 完整性校验，已停止导出/导入；不会使用弱哈希替代。');
+    }
+    const bytes = new TextEncoder().encode(canonicalizeEffectsBackupValue(effects));
+    const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function exportCustomEffectsJson() {
+    if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
+    const records = await EffectsDB.getAllEffects();
+    // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
+    const effects = JSON.parse(JSON.stringify(records));
+    const envelope = {
+        format: 'douyin-custom-effects-backup',
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        count: effects.length,
+        effects,
+        sha256: await digestEffectsBackup(effects)
+    };
+    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'douyin-custom-effects-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+    return { count: effects.length, fileName: 'douyin-custom-effects.json' };
+}
+
+async function parseCustomEffectsImport(text) {
+    const parsed = JSON.parse(text);
+    if (Array.isArray(parsed)) {
+        // 兼容旧版 AI 批量导入数组；它不是备份文件，不宣称具备完整性校验。
+        return { effects: parsed, legacy: true };
+    }
+    if (!parsed || typeof parsed !== 'object' ||
+        parsed.format !== 'douyin-custom-effects-backup' || parsed.version !== 1 ||
+        !Array.isArray(parsed.effects) || !Number.isInteger(parsed.count) ||
+        parsed.count !== parsed.effects.length || typeof parsed.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(parsed.sha256)) {
+        throw new Error('文件格式或版本不受支持，未写入任何特效。');
+    }
+    const actual = await digestEffectsBackup(parsed.effects);
+    if (actual !== parsed.sha256) throw new Error('SHA-256 校验失败，文件可能已损坏或被修改；未写入任何特效。');
+    return { effects: parsed.effects, legacy: false };
 }
 
 function showCopyableFormatModal() {
@@ -1135,17 +1257,20 @@ function renderHiddenBinList() {
     });
 }
 
-function toggleEffectHidden(id) {
+async function toggleEffectHidden(id) { return withEffectsSettingsWrite(async () => {
     try {
         let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
         if (!userOverrides[id]) userOverrides[id] = {};
         userOverrides[id].hidden = !userOverrides[id].hidden;
         localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
         renderEffectsGrid();
-    } catch(e) { console.error(e); }
-}
+    } catch(e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效显示状态保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
+}); }
 
-function toggleEffectPinned(id) {
+async function toggleEffectPinned(id) { return withEffectsSettingsWrite(async () => {
     try {
         let userOverrides = JSON.parse(localStorage.getItem(EFFECT_STATE_KEY) || '{}');
         if (!userOverrides[id]) userOverrides[id] = {};
@@ -1170,10 +1295,13 @@ function toggleEffectPinned(id) {
             saveEffectOrder(cat, 'normal', arr);
         }
         renderEffectsGrid();
-    } catch (e) { console.error(e); }
-}
+    } catch (e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效置顶状态保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
+}); }
 
-function movePinnedOrder(id, direction) {
+async function movePinnedOrder(id, direction) { return withEffectsSettingsWrite(async () => {
     try {
         const all = getAllEffectsMaster();
         const eff = all.find(e => e.id === id);
@@ -1193,8 +1321,11 @@ function movePinnedOrder(id, direction) {
         const temp = ids[idx]; ids[idx] = ids[targetIdx]; ids[targetIdx] = temp;
         saveEffectOrder(cat, area, ids);
         renderEffectsGrid();
-    } catch (e) { console.error(e); }
-}
+    } catch (e) {
+        console.error(e);
+        if (typeof showBgToast === 'function') showBgToast('特效排序保存失败：' + (e && e.message ? e.message : '请重试'));
+    }
+}); }
 
 function sortByOrder(list, cat, area) {
     const orderIds = getEffectOrder(cat, area);
@@ -1205,41 +1336,50 @@ function sortByOrder(list, cat, area) {
     return sorted;
 }
 
-function deleteEffect(id, isCustom) {
+async function deleteEffect(id, isCustom) {
     if (!confirm('确定要删除这款特效吗？')) return;
     try {
         if (isCustom) {
-            if (window.EffectsDB) EffectsDB.deleteEffect(id).catch(() => {});
+            if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
+            await EffectsDB.deleteEffect(id);
             if (window.__effectsCustomListCache) {
                 window.__effectsCustomListCache = window.__effectsCustomListCache.filter(item => item.id !== id);
             }
+            // 旧 localStorage 兼容副本不是权威存储；清理失败不能掩盖数据库删除结果。
             try {
                 const raw = localStorage.getItem('douyin_custom_effects_v3');
                 if (raw) {
-                    let oldList = JSON.parse(raw);
-                    oldList = oldList.filter(item => item.id !== id);
+                    const oldList = JSON.parse(raw).filter(item => item.id !== id);
                     localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(oldList));
                 }
-            } catch (e) {}
+            } catch (error) { console.warn('旧版特效缓存清理未完成', error); }
         } else {
-            let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
-            if (!userOverrides[id]) userOverrides[id] = {};
-            userOverrides[id].deleted = true;
-            userOverrides[id].pinned = false;
-            localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
-            let pinnedIds = [];
-            try { pinnedIds = JSON.parse(localStorage.getItem('douyin_effects_pinned_order') || '[]'); } catch(e) {}
-            pinnedIds = pinnedIds.filter(pid => pid !== id);
-            localStorage.setItem('douyin_effects_pinned_order', JSON.stringify(pinnedIds));
+            await withEffectsSettingsWrite(async () => {
+                let userOverrides = JSON.parse(localStorage.getItem('douyin_effects_states_v3') || '{}');
+                if (!userOverrides[id]) userOverrides[id] = {};
+                userOverrides[id].deleted = true;
+                userOverrides[id].pinned = false;
+                localStorage.setItem('douyin_effects_states_v3', JSON.stringify(userOverrides));
+                let pinnedIds = [];
+                try { pinnedIds = JSON.parse(localStorage.getItem('douyin_effects_pinned_order') || '[]'); } catch(e) {}
+                pinnedIds = pinnedIds.filter(pid => pid !== id);
+                localStorage.setItem('douyin_effects_pinned_order', JSON.stringify(pinnedIds));
+            });
         }
-        ['text', 'whole'].forEach(c => {
-            ['pinned', 'normal'].forEach(area => {
-                const ids = getEffectOrder(c, area).filter(x => x !== id);
-                saveEffectOrder(c, area, ids);
+        await withEffectsSettingsWrite(async () => {
+            ['text', 'whole'].forEach(c => {
+                ['pinned', 'normal'].forEach(area => {
+                    const ids = getEffectOrder(c, area).filter(x => x !== id);
+                    saveEffectOrder(c, area, ids);
+                });
             });
         });
         renderEffectsGrid();
         const binBox = document.getElementById('hidden-bin-container');
         if (binBox && binBox.style.display === 'block') renderHiddenBinList();
-    } catch(e) { console.error(e); }
+    } catch(error) {
+        console.error('特效删除失败', error);
+        if (typeof showBgToast === 'function') showBgToast('删除失败：' + (error && error.message ? error.message : '请稍后重试'));
+        else alert('删除失败：' + (error && error.message ? error.message : '请稍后重试'));
+    }
 }

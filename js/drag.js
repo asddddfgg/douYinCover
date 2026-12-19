@@ -641,6 +641,7 @@ if (cornerHandle) {
                 el.style.top = layer.y + 'px';
                 el.style.width = layer.width + 'px';
                 el.style.height = layer.height + 'px';
+                if (window.syncBackdropElementGeometry) window.syncBackdropElementGeometry(layer, el);
                 if (layer.type === 'text') {
                     const textEl = el.querySelector('.text-content-editable');
                     if (textEl) textEl.style.fontSize = layer.fontSize;
@@ -723,6 +724,7 @@ if (cornerHandle) {
                                 el.style.top = l.y + 'px';
                                 el.style.width = l.width + 'px';
                                 el.style.height = l.height + 'px';
+                                if (window.syncBackdropElementGeometry) window.syncBackdropElementGeometry(l, el);
                                 if (l.type === 'text') {
                                     const t = el.querySelector('.text-content-editable');
                                     if (t) t.style.fontSize = l.fontSize;
@@ -756,6 +758,7 @@ if (cornerHandle) {
                 el.style.top = dragLayer.y + 'px';
                 el.style.width = dragLayer.width + 'px';
                 el.style.height = dragLayer.height + 'px';
+                if (window.syncBackdropElementGeometry) window.syncBackdropElementGeometry(dragLayer, el);
                 if (dragLayer.type === 'text' && resizeMode === 'corner') {
                     const textEl = el.querySelector('.text-content-editable');
                     if (textEl) textEl.style.fontSize = dragLayer.fontSize;

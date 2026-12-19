@@ -1376,7 +1376,7 @@ function setupContextMenuEvents() {
     document.getElementById('ctx-copy-style').addEventListener('click', () => {
         const layer = state.getSelectedLayer();
         if (layer) {
-            state.copiedStyle = { ...layer };
+            state.copiedStyle = JSON.parse(JSON.stringify(layer));
             delete state.copiedStyle.id;
             delete state.copiedStyle.content;
             delete state.copiedStyle.x;
@@ -1388,7 +1388,10 @@ function setupContextMenuEvents() {
     document.getElementById('ctx-paste').addEventListener('click', () => {
         const layer = state.getSelectedLayer();
         if (layer && state.copiedStyle) {
-            Object.assign(layer, state.copiedStyle);
+            const copiedStyle = JSON.parse(JSON.stringify(state.copiedStyle));
+            // Optional whole-layer mark is part of the copied style: absence means clear it.
+            if (!Object.prototype.hasOwnProperty.call(copiedStyle, 'textMark')) delete layer.textMark;
+            Object.assign(layer, copiedStyle);
             state.saveState();
             renderCanvas();
             updateTopToolbarUI(layer);
