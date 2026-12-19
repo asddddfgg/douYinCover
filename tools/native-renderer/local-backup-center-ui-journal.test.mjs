@@ -405,7 +405,7 @@ test('BD-178 UI: non-effects pending cleanup stays with its category module and 
       window.LocalBackupCenterBackdropsRestore = {
         async restoreBackdropsFrom() {
           return {
-            restored: true, recovery: true, category: 'backdrops',
+            restored: true, category: 'backdrops',
             pendingCleanup: true, operationId: 'bd178-backdrops-cleanup',
             protection: { fileName: window.__bd177.protectionName }
           };
