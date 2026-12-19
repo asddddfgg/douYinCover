@@ -113,7 +113,7 @@
 
   async function cleanupStage(stage, operationId) {
     const ownership = stageOwnershipOf(stage, operationId);
-    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
     return [];
   }
 
