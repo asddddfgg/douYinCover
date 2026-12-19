@@ -1098,6 +1098,34 @@ async function validateCustomBackdropRefs(spec) {
     return results.filter(Boolean);
 }
 
+async function applySpecBackdropRefsThroughLibrary(pages) {
+    if (!window.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
+        return ['统一自定义底衬接口尚未就绪，无法应用 AI 底衬'];
+    }
+    const errors = [];
+    for (let pageIndex = 0; pageIndex < (pages || []).length; pageIndex++) {
+        const page = pages[pageIndex];
+        const layers = Array.isArray(page && page.layers) ? page.layers : [];
+        for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+            const layer = layers[layerIndex];
+            if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') continue;
+            const bd = layer.backdrop;
+            let unifiedId = null;
+            if (bd.type === 'none') unifiedId = 'none';
+            else if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) unifiedId = 'image:' + bd.customId;
+            else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') unifiedId = 'css:' + bd.customStyleId;
+            else continue;
+            try {
+                const applied = await BackdropLibrary.applyBackdropToLayer(layer, unifiedId);
+                if (applied !== true) errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用被更新选择覆盖');
+            } catch (error) {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用失败：' + (error && error.message || String(error)));
+            }
+        }
+    }
+    return errors;
+}
+
 async function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====
     try {
@@ -1183,6 +1211,10 @@ async function applyCoverSpec(spec, options) {
     }
 
     const newPages = (spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
+    const backdropApplyErrors = await applySpecBackdropRefsThroughLibrary(newPages);
+    if (backdropApplyErrors.length) {
+        return { ok: false, errors: (errors || []).concat(backdropApplyErrors), warnings, applied: false, pages: null };
+    }
 
     // ✅ 页码规则：单页不加；多页每页加 "01 / 07"
     try {
