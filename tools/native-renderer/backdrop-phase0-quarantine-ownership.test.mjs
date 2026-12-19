@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const QUARANTINE_PATH = path.resolve(process.cwd(), '../../js/backdrop-phase0-quarantine.js');
+const REGISTRY_DB = '__phase0_restore_ownership_registry_v1';
+
+async function withPage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'phase0-quarantine-ownership-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>quarantine ownership</title><body></body>');
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ path: QUARANTINE_PATH });
+    await run(page);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+const SCHEMA = {
+  version: 1,
+  stores: [{
+    name: 'records',
+    keyPath: 'id',
+    autoIncrement: false,
+    indexes: [{ name: 'byKind', keyPath: 'kind', unique: false, multiEntry: false }]
+  }]
+};
+
+async function seedStage(page, name, schema = SCHEMA) {
+  return page.evaluate(async ({ name, schema }) => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, schema.version);
+      request.onupgradeneeded = () => {
+        for (const spec of schema.stores) {
+          const store = request.result.createObjectStore(spec.name, {
+            keyPath: spec.keyPath, autoIncrement: spec.autoIncrement
+          });
+          for (const index of spec.indexes) {
+            store.createIndex(index.name, index.keyPath, {
+              unique: index.unique, multiEntry: index.multiEntry
+            });
+          }
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    db.close();
+  }, { name, schema });
+}
+
+async function register(page, name, schema = SCHEMA) {
+  return page.evaluate(({ name, schema }) =>
+    BackdropPhase0Quarantine.registerOwnership(name, {
+      operationId: 'ownership-test-operation',
+      sourceName: 'synthetic_source_db',
+      schema
+    }), { name, schema });
+}
+
+async function exists(page, name) {
+  return page.evaluate(async name =>
+    (await indexedDB.databases()).some(item => item.name === name), name);
+}
+
+test('quarantine ownership: valid proof deletes only its matching staged database and registry record', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000001';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    assert.equal(await exists(page, name), true);
+    const result = await page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof });
+    assert.equal(result.deleted, true);
+    assert.equal(await exists(page, name), false);
+    assert.equal(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name), null);
+  });
+});
+
+test('quarantine ownership: mismatched operation or token fails closed and preserves database', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000002';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    const altered = { ...proof, ownerToken: '00000000-0000-4000-8000-000000000000' };
+    await assert.rejects(page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof: altered }), /不匹配/);
+    assert.equal(await exists(page, name), true);
+    assert.ok(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name));
+  });
+});
+
+test('quarantine ownership: changed staged database schema fails closed', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000003';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(async name => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = resolve; request.onerror = () => reject(request.error);
+      });
+    }, name);
+    await seedStage(page, name, {
+      version: 1,
+      stores: [{ name: 'records', keyPath: 'id', autoIncrement: false, indexes: [] }]
+    });
+    await assert.rejects(page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof }), /Schema与所有权登记不一致/);
+    assert.equal(await exists(page, name), true);
+  });
+});
+
+test('quarantine ownership: missing registry record cannot authorize deleting an existing database', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000004';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(async registryName => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(registryName);
+        request.onsuccess = resolve; request.onerror = () => reject(request.error);
+      });
+    }, REGISTRY_DB);
+    await assert.rejects(page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof }), /缺少所有权登记记录/);
+    assert.equal(await exists(page, name), true);
+  });
+});
+
+test('quarantine ownership: corrupted registry schema digest fails closed', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__ownership__00000000-0000-4000-8000-000000000005';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(async ({ name }) => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('__phase0_restore_ownership_registry_v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('owners', 'readwrite');
+        const store = tx.objectStore('owners');
+        const request = store.get(name);
+        request.onsuccess = () => {
+          const record = request.result;
+          record.schemaSha256 = '0'.repeat(64);
+          store.put(record);
+        };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, { name });
+    await assert.rejects(page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof }), /不匹配/);
+    assert.equal(await exists(page, name), true);
+  });
+});
+
+test('quarantine ownership: explicit manual deletion remains available for legacy unregistered stages', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__legacy__00000000-0000-4000-8000-000000000006';
+    await seedStage(page, name);
+    const result = await page.evaluate(name => BackdropPhase0Quarantine.deleteOne(name, name), name);
+    assert.equal(result.deleted, true);
+    assert.equal(await exists(page, name), false);
+  });
+});
