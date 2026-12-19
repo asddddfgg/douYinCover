@@ -9,7 +9,7 @@ const images = [
   { id: 9, name: '坏记录', dataUrl: 'not-a-data-url', isMask: false }
 ];
 const styles = [
-  { id: '7', name: '同号 CSS', css: 'background:red' },
+  { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
   { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true }
 ];
 const window = {
@@ -20,28 +20,28 @@ const window = {
       return images.find(x => x.id === id) || null;
     }
   },
-  CustomBackdropWorkshop: { getAll() { return styles.slice(); } }
+  CustomBackdropWorkshop: { async load() { return styles.slice(); }, getAll() { return styles.slice(); } }
 };
 vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error });
 (async () => {
   const api = window.BackdropLibrary;
   const all = await api.getAllBackdropsMaster();
-  assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'css:7']);
+  assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'css:bcs-12345678']);
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
-  assert.equal(all.find(x => x.id === 'css:7').kind, 'css');
+  assert.equal(all.find(x => x.id === 'css:bcs-12345678').kind, 'css');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
   assert.equal(await api.getBackdropById('image:7').then(x => x.kind), 'image');
-  assert.equal(await api.getBackdropById('css:7').then(x => x.kind), 'css');
+  assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css');
   assert.equal(await api.getBackdropById('image:404'), null);
   assert.equal(await api.getBackdropById('image:07'), null);
   assert.equal(await api.getBackdropById('7'), null);
-  assert.equal(await api.getBackdropById('css:css-2'), null);
+  assert.equal(await api.getBackdropById('css:bcs-87654321'), null);
   const layer = { type: 'text', content: '保留文字', x: 11, backdrop: { color: '#123456', opacity: 0.4, padding: 22, rotate: 3, customStyleId: 'stale' } };
   assert.equal(await api.applyBackdropToLayer(layer, 'image:7'), true);
   assert.deepEqual(JSON.parse(JSON.stringify(layer)), { type: 'text', content: '保留文字', x: 11, backdrop: { color: '#123456', opacity: 0.4, padding: 22, rotate: 3, type: 'custom', customId: 7, sizeMode: 'cover', isMask: false } });
-  assert.equal(await api.applyBackdropToLayer(layer, 'css:7'), true);
+  assert.equal(await api.applyBackdropToLayer(layer, 'css:bcs-12345678'), true);
   assert.equal(layer.backdrop.type, 'custom-css');
-  assert.equal(layer.backdrop.customStyleId, '7');
+  assert.equal(layer.backdrop.customStyleId, 'bcs-12345678');
   assert.equal('customId' in layer.backdrop, false);
   assert.equal(await api.applyBackdropToLayer(layer, 'none'), true);
   assert.equal('backdrop' in layer, false);
@@ -53,7 +53,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     : Promise.resolve(images.find(x => x.id === id) || null);
   const raced = { type: 'text', content: '竞态' };
   const slow = api.applyBackdropToLayer(raced, 'image:7');
-  await api.applyBackdropToLayer(raced, 'css:7');
+  await api.applyBackdropToLayer(raced, 'css:bcs-12345678');
   resolveSlow(images[0]);
   assert.equal(await slow, false);
   assert.equal(raced.backdrop.type, 'custom-css');
