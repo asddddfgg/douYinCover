@@ -928,101 +928,114 @@
     let incompleteArchives = 0;
     let invalidArchives = 0;
     const unrecognizedArchives = new Set();
+
     for await (const [name, handle] of directory.entries()) {
       if (name.endsWith('.dycbak.meta.json') && handle.kind === 'file') {
         sidecarNames.add(name);
+        // File-system reads are part of the scan itself. Do not turn an I/O failure into a
+        // harmless "corrupt sidecar" warning: an incomplete scan must keep history locked.
+        const file = await handle.getFile();
+        const sidecarText = await file.text();
+        let meta;
         try {
-          const file = await handle.getFile();
-          const meta = JSON.parse(await file.text());
-          if (!meta || meta.version !== 1 || !['effects', 'backdrops', 'style_packs'].includes(meta.category) ||
-              typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
-              !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
-              !Number.isFinite(Date.parse(meta.createdAt)) || typeof meta.description !== 'string' ||
-              name !== meta.fileName + '.meta.json') {
-            const sidecarArchiveName = meta && typeof meta.fileName === 'string' && meta.fileName.endsWith('.dycbak') &&
-              name === meta.fileName + '.meta.json' ? meta.fileName : name;
-            unrecognizedArchives.add(sidecarArchiveName);
-            continue;
-          }
-          // UI-05B-01: a sidecar whose archive name carries no category token, or a different
-          // category token, is an unrecognized backup file: never show it as valid history.
-          if (categoryFromFileName(meta.fileName) !== meta.category) {
-            unrecognizedArchives.add(meta.fileName);
-            continue;
-          }
-          let exists = false;
-          let size = 0;
-          try {
-            const archiveHandle = await directory.getFileHandle(meta.fileName);
-            const archiveFile = await archiveHandle.getFile();
-            exists = archiveFile.size > 0;
-            size = archiveFile.size;
-          } catch (error) {
-            const missing = error && (error.name === 'NotFoundError' || /file not found|not found/i.test(error.message || ''));
-            if (!missing) throw error;
-          }
-          indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+          meta = JSON.parse(sidecarText);
         } catch (error) {
-          if ((error && error.name === 'NotFoundError') || isDirectoryAccessFailure(error)) throw error;
-          unreadableSidecars++;
+          if (error instanceof SyntaxError) {
+            unreadableSidecars++;
+            continue;
+          }
+          throw error;
         }
+
+        if (!meta || meta.version !== 1 || !['effects', 'backdrops', 'style_packs'].includes(meta.category) ||
+            typeof meta.backupId !== 'string' || typeof meta.fileName !== 'string' ||
+            !meta.fileName.endsWith('.dycbak') || typeof meta.createdAt !== 'string' ||
+            !Number.isFinite(Date.parse(meta.createdAt)) || typeof meta.description !== 'string' ||
+            name !== meta.fileName + '.meta.json') {
+          const sidecarArchiveName = meta && typeof meta.fileName === 'string' && meta.fileName.endsWith('.dycbak') &&
+            name === meta.fileName + '.meta.json' ? meta.fileName : name;
+          unrecognizedArchives.add(sidecarArchiveName);
+          continue;
+        }
+        // UI-05B-01: a sidecar whose archive name carries no category token, or a different
+        // category token, is an unrecognized backup file: never show it as valid history.
+        if (categoryFromFileName(meta.fileName) !== meta.category) {
+          unrecognizedArchives.add(meta.fileName);
+          continue;
+        }
+        let exists = false;
+        let size = 0;
+        try {
+          const archiveHandle = await directory.getFileHandle(meta.fileName);
+          const archiveFile = await archiveHandle.getFile();
+          exists = archiveFile.size > 0;
+          size = archiveFile.size;
+        } catch (error) {
+          const missing = error && (error.name === 'NotFoundError' || /file not found|not found/i.test(error.message || ''));
+          if (!missing) throw error;
+        }
+        indexedArchives.add(meta.fileName);
+        items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
       }
     }
+
     // Recover an archive whose write completed but whose sidecar was interrupted.
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind !== 'file' || !name.endsWith('.dycbak') ||
           (!name.includes('-effects-') && !name.includes('-backdrops-') && !name.includes('-style-packs-')) || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
-      let file = null;
+      const file = await handle.getFile();
+      if (!file || file.size === 0) {
+        incompleteArchives++;
+        continue;
+      }
+      let verified;
       try {
-        file = await handle.getFile();
-        if (!file || file.size === 0) {
-          incompleteArchives++;
-          continue;
-        }
-        const verified = await BackdropPhase0ArchiveRestore.verify(file);
-        const archiveMeta = verified.header?.categoryBackup;
-        if (!verified.valid || verified.headerIntegrity !== 'sha256') {
-          invalidArchives++;
-          continue;
-        }
-        if (!['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
-            categoryFromFileName(name) !== archiveMeta.category ||
-            typeof archiveMeta.backupId !== 'string' ||
-            typeof archiveMeta.createdAt !== 'string' ||
-            !Number.isFinite(Date.parse(archiveMeta.createdAt)) ||
-            typeof archiveMeta.description !== 'string') {
-          unrecognizedArchives.add(name);
-          continue;
-        }
-        const recoveredAt = new Date().toISOString();
-        const meta = {
-          version: 1,
-          category: archiveMeta.category,
-          backupId: archiveMeta.backupId,
-          createdAt: archiveMeta.createdAt,
-          description: archiveMeta.description,
-          fileName: name,
-          byteLength: file.size,
-          recordCount: verified.recordCount,
-          chunkCount: verified.chunkCount,
-          verified: true,
-          verifiedAt: recoveredAt,
-          isProtection: Boolean(archiveMeta.isProtection),
-          origin: 'auto-recovered',
-          recoveredAt
-        };
-        const metaFileName = name + '.meta.json';
-        await writeJsonFile(directory, metaFileName, meta);
-        indexedArchives.add(name);
-        recoveredOrphans++;
-        items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
+        verified = await BackdropPhase0ArchiveRestore.verify(file);
       } catch (error) {
         if ((error && error.name === 'NotFoundError') || isDirectoryAccessFailure(error)) throw error;
-        if (file && file.size === 0) incompleteArchives++;
-        else invalidArchives++;
+        invalidArchives++;
+        continue;
       }
+      const archiveMeta = verified.header?.categoryBackup;
+      if (!verified.valid || verified.headerIntegrity !== 'sha256') {
+        invalidArchives++;
+        continue;
+      }
+      if (!['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
+          categoryFromFileName(name) !== archiveMeta.category ||
+          typeof archiveMeta.backupId !== 'string' ||
+          typeof archiveMeta.createdAt !== 'string' ||
+          !Number.isFinite(Date.parse(archiveMeta.createdAt)) ||
+          typeof archiveMeta.description !== 'string') {
+        unrecognizedArchives.add(name);
+        continue;
+      }
+      const recoveredAt = new Date().toISOString();
+      const meta = {
+        version: 1,
+        category: archiveMeta.category,
+        backupId: archiveMeta.backupId,
+        createdAt: archiveMeta.createdAt,
+        description: archiveMeta.description,
+        fileName: name,
+        byteLength: file.size,
+        recordCount: verified.recordCount,
+        chunkCount: verified.chunkCount,
+        verified: true,
+        verifiedAt: recoveredAt,
+        isProtection: Boolean(archiveMeta.isProtection),
+        origin: 'auto-recovered',
+        recoveredAt
+      };
+      const metaFileName = name + '.meta.json';
+      // A failed sidecar write means recovery/scanning did not finish; propagate and keep the
+      // previous complete history snapshot locked rather than reporting a successful scan.
+      await writeJsonFile(directory, metaFileName, meta);
+      indexedArchives.add(name);
+      recoveredOrphans++;
+      items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
     }
+
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     state.history = items;
     state.unrecognizedBackups = Array.from(unrecognizedArchives);
