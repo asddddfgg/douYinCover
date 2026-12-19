@@ -2027,14 +2027,20 @@ test('BD-RISK-178 finalized style-pack journal rejects invalid stage lists befor
         localStorage.setItem(key, JSON.stringify(malformed));
         const before = localStorage.getItem(key);
         let error = '';
+        let result = null;
         try {
-          await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
+          result = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(window.__stage1ProtectionFile, {
             storage: localStorage, expectedBackupId: setup.protection.backupId,
             expectedDescription: setup.protection.description, expectedFileName: setup.protection.fileName,
             isJournalRecovery: true
           });
         } catch (e) { error = e.message || String(e); }
-        return { error, before, after: localStorage.getItem(key),
+        return { error, result: result ? {
+            pendingCleanup: result.pendingCleanup,
+            cleanupWarnings: result.cleanupWarnings,
+            journalWarning: result.journalWarning
+          } : null,
+          before, after: localStorage.getItem(key),
           names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
       }, { malformed, setup });
       assert.match(outcome.error, /非法暂存库名称/, label);
@@ -2071,7 +2077,9 @@ test('BD-RISK-178 style packs: missing or mismatched ownership proof blocks all 
         return { error, before, after: localStorage.getItem(key),
           names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
       }, { malformed, setup });
-      assert.match(outcome.error, /所有权凭证|operationId/, label);
+      assert.equal(outcome.error, '', label + ': finalized data remains successful while unsafe cleanup stays pending');
+      assert.ok(outcome.result && outcome.result.pendingCleanup, label + ': cleanup must remain pending');
+      assert.ok(outcome.result.cleanupWarnings && outcome.result.cleanupWarnings.length > 0, label + ': explain why cleanup is blocked');
       assert.equal(outcome.after, outcome.before, label);
       assert.deepEqual(outcome.names, setup.stagedNames.slice().sort(), label);
     });
