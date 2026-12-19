@@ -1075,7 +1075,7 @@ function normalizeSpecPage(page, idx) {
 window.normalizeSpecPage = normalizeSpecPage;
 window.normalizeSpecLayer = normalizeSpecLayer;
 
-async async function validateCustomBackdropRefs(spec) {
+async function validateCustomBackdropRefs(spec) {
     const errors = [];
     if (!spec || !Array.isArray(spec.pages)) return [];
     if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
