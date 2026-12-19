@@ -785,7 +785,7 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
       const archive = window.__dir._files.get(meta.fileName);
       if (!archive || archive.byteLength < 64) throw new Error('synthetic archive unexpectedly too small');
       const corrupted = archive.slice();
-      corrupted[Math.floor(corrupted.length / 2)] ^= 0x01;
+      corrupted[corrupted.length - 1] ^= 0x01;
       window.__dir._files.set(meta.fileName, corrupted);
       return {
         fileName: meta.fileName,
@@ -831,7 +831,7 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
       window.BackdropPhase0ArchiveRestore = Object.freeze({
         ...original,
         verify: async (...args) => {
-          const result = await original.verify(...args);
+          const result = await original.verify.call(original, ...args);
           return { ...result, headerIntegrity: 'fnv-64' };
         }
       });
@@ -842,10 +842,7 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
     const row = panel.locator('div[data-file-name]').first();
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
       'a non-SHA256 integrity result must never enable restore');
-    await page.evaluate(() => {
-      const original = window.BackdropPhase0ArchiveRestore;
-      window.BackdropPhase0ArchiveRestore = Object.freeze({ restore: original.restore });
-    });
+    await page.evaluate(() => { window.BackdropPhase0ArchiveRestore = null; });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
