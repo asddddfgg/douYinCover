@@ -476,12 +476,15 @@
         fail('无法核对当前恢复操作记录；为保护数据，已停止人工删除隔离库。');
       }
       const record = await readOwnershipRecord(name);
+      if (pendingJournal && (
+          pendingJournal.stageDatabaseNames.includes(name) ||
+          (Array.isArray(pendingJournal.stageOwnership) &&
+            pendingJournal.stageOwnership.some(proof => proof && proof.name === name)))) {
+        fail('该隔离数据库仍被恢复操作记录引用；必须由对应恢复操作凭证完成清理，不能人工绕过。');
+      }
       if (record && pendingJournal) {
         const names = pendingJournal.stageDatabaseNames;
         const proofs = pendingJournal.stageOwnership;
-        if (names.includes(name)) {
-          fail('该隔离数据库仍被恢复操作记录引用；必须由对应恢复操作凭证完成清理，不能人工绕过。');
-        }
         if (pendingJournal.category === 'backdrops' || pendingJournal.category === 'style_packs') {
           // A registered orphan may be manually removed only when the existing
           // non-effects journal itself proves that it does not reference this DB.
