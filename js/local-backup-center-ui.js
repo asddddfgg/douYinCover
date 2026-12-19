@@ -895,6 +895,15 @@
       folderLine.textContent = '备份位置：' + directory.name + '（正在核对历史记录，暂不可操作）';
       setButtons();
     }
+    try {
+      await scanHistoryWithPermission(directory, alreadyAuthorized);
+    } catch (error) {
+      markHistoryStale(directory);
+      throw error;
+    }
+  }
+
+  async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
     const sidecarNames = new Set();

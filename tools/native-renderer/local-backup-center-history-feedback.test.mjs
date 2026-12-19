@@ -323,7 +323,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     assert.equal(sidecar.verified, true, '刷新失败前验证结果已写回');
     assert.equal(sidecar.recordCount, 7);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false, '结束后必须解除忙状态');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '历史刷新失败后必须先重新刷新才能操作');
 
     // Manual refresh afterwards recovers the list without repeating verification.
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
@@ -561,10 +561,10 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
     assert.equal(/请重新点击“选择备份文件夹”/.test(status), false, '不得要求用户重新选择文件夹掩盖扫描错误');
 
     const folderLine = await panel.locator('p').filter({ hasText: '备份位置：' }).textContent();
-    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder');
+    assert.equal(folderLine, '备份位置：Synthetic UI-05A folder（需要重新授权或刷新历史记录；当前记录暂不可操作）');
     const prefs = await readPrefsRecord(page);
     assert.deepEqual(prefs, { dbExists: true, record: { name: 'Synthetic UI-05A folder', hasHandle: true } }, '目录句柄必须保留在设置区');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '目录句柄已生效，备份入口应可用');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '首次扫描失败后必须先核对历史记录');
     assert.equal(await panel.getByRole('button', { name: '选择备份文件夹' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0, '首次扫描失败时历史列表保持为空');
