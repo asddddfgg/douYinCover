@@ -260,3 +260,34 @@ test('quarantine ownership: absent database and absent registry entry are idempo
     assert.equal(await exists(page, name), false);
   });
 });
+
+
+test('quarantine ownership: batch preflight stops before deleting any stage when a later registry record is missing', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const names = [
+      '__phase0_restore__batchmissing__00000000-0000-4000-8000-000000000012',
+      '__phase0_restore__batchmissing__00000000-0000-4000-8000-000000000013'
+    ];
+    for (const name of names) await seedStage(page, name);
+    const proofs = [];
+    for (const name of names) proofs.push(await register(page, name));
+    await page.evaluate(async name => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('__phase0_restore_ownership_registry_v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('owners', 'readwrite');
+        tx.objectStore('owners').delete(name);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    }, names[1]);
+    await assert.rejects(page.evaluate(({ names, proofs }) =>
+      BackdropPhase0Quarantine.deleteOwnedBatch(names.map((name, index) => ({ name, proof: proofs[index] }))),
+    { names, proofs }), /整批清理已停止/);
+    assert.equal(await exists(page, names[0]), true, 'first valid stage must remain because preflight is whole-batch');
+    assert.equal(await exists(page, names[1]), true, 'stage without registry proof must remain');
+  });
+});
