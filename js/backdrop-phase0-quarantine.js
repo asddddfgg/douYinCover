@@ -362,25 +362,31 @@
       mode: 'exclusive', ifAvailable: true
     }, async lock => {
       if (!lock) fail('另一个窗口正在执行备份恢复或清理；请等待完成后重试。');
-      let pendingJournal = null;
+      let journalNames = null;
       try {
         const storage = globalThis.localStorage;
         if (!storage || typeof storage.getItem !== 'function') {
           fail('当前浏览器无法读取恢复操作记录；为保护数据，已停止人工删除隔离库。');
         }
         const raw = storage.getItem('douyin_local_backup_center_pending_restore_v1');
-        if (raw !== null) pendingJournal = raw;
+        if (raw !== null) {
+          const journal = JSON.parse(raw);
+          if (!journal || typeof journal !== 'object' || !Array.isArray(journal.stageDatabaseNames)) {
+            fail('恢复操作记录格式异常，无法确认隔离库是否仍被引用；已停止人工删除。');
+          }
+          journalNames = journal.stageDatabaseNames;
+        }
       } catch (error) {
-        if (error && /无法读取恢复操作记录/.test(error.message || '')) throw error;
+        if (error && /恢复操作记录/.test(error.message || '')) throw error;
         fail('无法核对当前恢复操作记录；为保护数据，已停止人工删除隔离库。');
       }
-      if (pendingJournal !== null) {
-        fail('当前存在待处理的恢复操作记录；请先通过对应恢复入口完成或核对清理，不能人工删除隔离库。');
-      }
       const record = await readOwnershipRecord(name);
+      if (record && journalNames && journalNames.includes(name)) {
+        fail('该隔离数据库仍被恢复操作记录引用；必须由对应恢复操作凭证完成清理，不能人工绕过。');
+      }
       if (record) {
-        // A registered orphan with no pending journal can only be manually
-        // removed through its exact registry proof and live Schema validation.
+        // A registered orphan not referenced by the pending journal can only
+        // be manually removed through its exact registry proof and live Schema.
         return deleteOwned(name, confirmation, {
           operationId: record.operationId,
           ownerToken: record.ownerToken,
