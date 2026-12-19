@@ -428,3 +428,37 @@ test('quarantine ownership: unsupported journal version blocks registered-stage 
     assert.equal(await exists(page, name), true);
   });
 });
+
+
+test('quarantine ownership: exact existence probe reports missing without creating a database and propagates open failures', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const missingName = '__phase0_restore__missing__00000000-0000-4000-8000-000000000099';
+    const missing = await page.evaluate(async name => {
+      const before = (await indexedDB.databases()).map(item => item.name);
+      const result = await BackdropPhase0Quarantine.existsExact(name);
+      const after = (await indexedDB.databases()).map(item => item.name);
+      return { result, before: before.includes(name), after: after.includes(name) };
+    }, missingName);
+    assert.equal(missing.result, false, 'an absent exact-name probe must report false');
+    assert.equal(missing.before, false);
+    assert.equal(missing.after, false, 'probing absence must not leave an empty IndexedDB database');
+
+    const failure = await page.evaluate(async name => {
+      const ownDescriptor = Object.getOwnPropertyDescriptor(indexedDB, 'open');
+      Object.defineProperty(indexedDB, 'open', {
+        configurable: true,
+        value() { throw new Error('synthetic indexedDB.open failure'); }
+      });
+      try {
+        let message = '';
+        try { await BackdropPhase0Quarantine.existsExact(name); }
+        catch (error) { message = error && error.message ? error.message : String(error); }
+        return message;
+      } finally {
+        if (ownDescriptor) Object.defineProperty(indexedDB, 'open', ownDescriptor);
+        else delete indexedDB.open;
+      }
+    }, '__phase0_restore__probeerror__00000000-0000-4000-8000-000000000098');
+    assert.match(failure, /synthetic indexedDB\.open failure/, 'probe errors must not be converted into absence');
+  });
+});

@@ -1583,3 +1583,158 @@ test('malformed persisted dependency rollback entries fail closed before protect
     assert.match(error, /恢复日志中的依赖回滚记录ID无效/);
   });
 });
+
+
+test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failure and resumes without replaying protection data', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const KEY = 'douyin_local_backup_center_pending_restore_v1';
+      const seed = async (name, storeName, rows, withIndex = false) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => {
+            const store = request.result.createObjectStore(storeName, { keyPath: 'id' });
+            if (withIndex) store.createIndex('createdAt', 'createdAt', { unique: false });
+          };
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      await seed('douyin_style_packs_db', 'packs', [{
+        id: 'pack-before', version: 1, name: '保护点中的样式包', categoryId: 'uncategorized',
+        style: { color: '#123456' }, effects: [], backdrop: null, background: null,
+        createdAt: 100, updatedAt: 100
+      }], true);
+      localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify([
+        { id: 'uncategorized', name: '未分类', builtin: true }
+      ]));
+      localStorage.setItem('douyin_style_pack_evolve_settings_v1', JSON.stringify({
+        enabled: true, minImpressions: 20, minTryons: 8
+      }));
+      localStorage.setItem('douyin_style_pack_policy_baseline_v1', JSON.stringify({
+        samples: 20, applyRate: 0.5, undoRate: 0.2, skipRate: 0.3, updatedAt: 100
+      }));
+
+      const parts = [];
+      const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+      const meta = await LocalBackupCenterCore.exportStylePacksTo(sink, {
+        storage: localStorage, description: 'BD-RISK-178 样式包恢复前保护点', isProtection: true
+      });
+      const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(size);
+      let offset = 0;
+      for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+      const fileName = '20261219-120000-style-packs-' + meta.backupId + '.dycbak';
+      const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+      const stage = await BackdropPhase0ArchiveRestore.restore(file, {
+        confirm: header => header.categoryBackup?.category === 'style_packs' &&
+          header.categoryBackup?.backupId === meta.backupId &&
+          header.categoryBackup?.description === meta.description
+      });
+      const names = stage.databases.map(item => item.name);
+      const ownership = stage.databases.map(item => item.ownership);
+      if (!names.length) throw new Error('synthetic protection archive did not create a staged database');
+
+      const journal = {
+        version: 1, category: 'style_packs', operationId: stage.operationId,
+        phase: 'completed', dataFinalized: true, finalOutcome: 'completed',
+        restoreCompleted: true, rollbackCompleted: false, restoreNotApplied: false,
+        finalizedAt: new Date().toISOString(),
+        targetBackupId: meta.backupId, targetFileName: fileName,
+        protectionBackupId: meta.backupId, protectionFileName: fileName,
+        protectionDescription: meta.description,
+        stageDatabaseNames: names.slice(), stageOwnership: ownership,
+        dependencyWrites: [], startedAt: new Date().toISOString()
+      };
+      localStorage.setItem(KEY, JSON.stringify(journal));
+
+      // A user edit after the durable terminal marker must survive cleanup retry.
+      const live = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = live.transaction('packs', 'readwrite');
+        tx.objectStore('packs').put({
+          id: 'user-edit-after-finalize', version: 1, name: '终态后用户编辑',
+          categoryId: 'uncategorized', style: { color: '#abcdef' }, effects: [],
+          backdrop: null, background: null, createdAt: 200, updatedAt: 200
+        });
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      live.close();
+
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
+      const failedName = names[0];
+      let injected = false;
+      IDBFactory.prototype.deleteDatabase = function (name) {
+        if (name === failedName && !injected) {
+          injected = true;
+          throw new Error('synthetic staged database deletion failure');
+        }
+        return originalDelete.call(this, name);
+      };
+      let first;
+      try {
+        first = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+          storage: localStorage, expectedBackupId: meta.backupId,
+          expectedDescription: meta.description, expectedFileName: fileName,
+          isJournalRecovery: true
+        });
+      } finally {
+        IDBFactory.prototype.deleteDatabase = originalDelete;
+      }
+      const firstJournal = JSON.parse(localStorage.getItem(KEY));
+      const firstExists = await BackdropPhase0Quarantine.existsExact(failedName);
+
+      // Re-enter the real restore entry point as a later page-session retry.
+      const second = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+        storage: localStorage, expectedBackupId: meta.backupId,
+        expectedDescription: meta.description, expectedFileName: fileName,
+        isJournalRecovery: true
+      });
+      const secondJournal = localStorage.getItem(KEY);
+      const remaining = (await indexedDB.databases()).map(item => item.name)
+        .filter(name => name.startsWith('__phase0_restore__'));
+      const current = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_style_packs_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const userEdit = await new Promise((resolve, reject) => {
+        const request = current.transaction('packs', 'readonly')
+          .objectStore('packs').get('user-edit-after-finalize');
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(request.error);
+      });
+      current.close();
+      return {
+        firstPending: first.pendingCleanup,
+        firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
+        firstJournalFinalized: firstJournal && firstJournal.dataFinalized === true,
+        firstStageExists: firstExists,
+        secondPending: second.pendingCleanup,
+        secondJournal: secondJournal,
+        remainingStages: remaining,
+        userEdit
+      };
+    });
+    assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
+    assert.equal(result.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
+    assert.ok(result.firstJournalNames.length > 0, 'failed stage name must remain in the journal');
+    assert.equal(result.firstStageExists, true, 'failed stage must remain on disk');
+    assert.equal(result.secondPending, false, 'retry must finish cleanup');
+    assert.equal(result.secondJournal, null, 'journal may be removed only after all stages are gone');
+    assert.deepEqual(result.remainingStages, [], 'no staged database may remain after retry');
+    assert.ok(result.userEdit, 'cleanup-only retry must not replay the protection archive over later user edits');
+    assert.equal(result.userEdit.name, '终态后用户编辑');
+  });
+});
