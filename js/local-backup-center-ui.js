@@ -1407,8 +1407,10 @@
         }
       }
       const current = state.history.find(item => item.fileName === meta.fileName);
-      if (current) {
+      const restoreErrorText = error && error.message ? error.message : String(error);
+      if (current && /完整性|归档|SHA-256|Header|Chunk|历史记录.*不一致|完整有效/.test(restoreErrorText)) {
         current.currentVerified = false;
+        if (/历史记录.*不一致/.test(restoreErrorText)) current.identityMismatch = true;
         renderHistory();
         setButtons();
       }
