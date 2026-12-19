@@ -2317,7 +2317,7 @@ test('F2: rollback-required journals still reject unknown live snapshots after l
 });
 
 test('F2 follow-up: exact target snapshot after failed compensation must restore the protection backup', { timeout: 120000 }, async () => {
-  await withPage(async page => {
+  await withPage(async (page, { reload }) => {
     const interrupted = await page.evaluate(async () => {
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
