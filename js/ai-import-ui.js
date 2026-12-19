@@ -1164,7 +1164,7 @@ const AiImportUI = (function () {
 
     async function copyContract() {
         if (typeof generateAiSpecMarkdown !== 'function') return;
-        const md = generateAiSpecMarkdown();
+        const md = await generateAiSpecMarkdown();
         if (window.Utils && Utils.clipboard && Utils.clipboard.copy) await Utils.clipboard.copy(md);
         else if (navigator.clipboard) await navigator.clipboard.writeText(md).catch(() => {});
         if (typeof showBgToast === 'function') showBgToast('AI 契约已复制');
@@ -1739,7 +1739,7 @@ const AiImportUI = (function () {
         const line = (label, ok, extra) => out.push({ label, ok, extra: extra || '' });
 
         try {
-            const md = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+            const md = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             line('契约 ## 1b 多方案段', md.includes('## 1b. 多方案输出'));
             line('契约「方案 A（主推）」', md.includes('方案 A（主推）'));
             line('契约「方案 C（换视觉语言）」', md.includes('方案 C（换视觉语言）'));
