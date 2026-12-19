@@ -145,6 +145,9 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
+  assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
+  assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
+  assert.doesNotMatch(panelSource, /BackdropDB\.getAllBackdrops\(\)/, 'the picker must not bypass the unified catalogue');
   assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.deleteBackdrop\(item\.id\)/);
   assert.match(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
