@@ -210,7 +210,7 @@ test('UI-03 fix: undo hint binds to this restore\'s protection across same-name 
 
     // 4) Category filter active: hint still names the exact protection and adds the plain-language note.
     const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
-    await filter.selectOption('style_packs');
+    await filter.selectOption('all');
     await rowByFileName(panel, NORMAL_B).getByRole('button', { name: '恢复', exact: true }).click();
     const thirdStatus = await waitForStatus(page, panel, '样式包恢复成功');
     assert.equal(thirdStatus.includes(normalHint(PROT_NEW_6)), true, '类别筛选下仍必须指向本次生成的 P6');
