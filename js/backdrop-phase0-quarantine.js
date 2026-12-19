@@ -362,13 +362,32 @@
       mode: 'exclusive', ifAvailable: true
     }, async lock => {
       if (!lock) fail('另一个窗口正在执行备份恢复或清理；请等待完成后重试。');
+      let pendingJournal = null;
+      try {
+        const raw = globalThis.localStorage &&
+          localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+        if (raw !== null && raw !== undefined) pendingJournal = raw;
+      } catch (_) {
+        fail('无法核对当前恢复操作记录；为保护数据，已停止人工删除隔离库。');
+      }
+      if (pendingJournal !== null) {
+        fail('当前存在待处理的恢复操作记录；请先通过对应恢复入口完成或核对清理，不能人工删除隔离库。');
+      }
       const record = await readOwnershipRecord(name);
       if (record) {
-        fail('该隔离数据库已有恢复操作所有权登记；必须由对应恢复操作凭证完成清理，不能人工绕过。');
+        // A registered orphan with no pending journal can only be manually
+        // removed through its exact registry proof and live Schema validation.
+        return deleteOwned(name, confirmation, {
+          operationId: record.operationId,
+          ownerToken: record.ownerToken,
+          schemaSha256: record.schemaSha256
+        });
       }
       if (!(await list()).includes(name)) {
         fail('隔离数据库已不存在或不再符合安全识别规则，未执行删除。');
       }
+      // Legacy stages without registry entries remain eligible for explicit,
+      // typed-name manual deletion. Never erase a registry record here.
       await new Promise((resolve, reject) => {
         const request = indexedDB.deleteDatabase(name);
         request.onblocked = () => {
@@ -378,9 +397,6 @@
         request.onsuccess = () => resolve();
         request.onerror = () => reject(request.error || new Error('删除隔离数据库失败。'));
       });
-      // Manual deletion is reserved for legacy/unregistered stages. Never erase
-      // a registry record here: if registration raced with deletion, leave that
-      // evidence intact so the ownership-aware cleanup path can reconcile it.
       return Object.freeze({ deleted: true, name });
     });
   }
