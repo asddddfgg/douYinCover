@@ -20,7 +20,7 @@ test('UI-02: history list supports category filter, description search and time 
         { category: 'effects', fileName: '20261215-100000-effects-11111111-1111-4111-8111-111111111111.dycbak', createdAt: '2026-12-15T10:00:00.000Z', description: '金色描边特效调整', backupId: 'synthetic-effects-a' },
         { category: 'effects', fileName: '20261217-100000-effects-22222222-2222-4222-8222-222222222222.dycbak', createdAt: '2026-12-17T10:00:00.000Z', description: '新增20款特效 Gold', backupId: 'synthetic-effects-b' },
         { category: 'backdrops', fileName: '20261216-100000-backdrops-33333333-3333-4333-8333-333333333333.dycbak', createdAt: '2026-12-16T10:00:00.000Z', description: '底衬水彩风格', backupId: 'synthetic-backdrops-c' },
-        { category: 'style_packs', fileName: '20261214-100000-style-packs-44444444-4444-4444-8444-444444444444.dycbak', createdAt: '2026-12-14T10:00:00.000Z', description: '风格包金色系列', backupId: 'synthetic-style-packs-d' }
+        { category: 'backdrops', fileName: '20261214-100000-backdrops-44444444-4444-4444-8444-444444444444.dycbak', createdAt: '2026-12-14T10:00:00.000Z', description: '底衬金色系列', backupId: 'synthetic-backdrops-d' }
       ];
       const files = [];
       for (const item of items) {
@@ -75,7 +75,7 @@ test('UI-02: history list supports category filter, description search and time 
       .filter(node => node.textContent.includes(' · '))
       .map(node => node.nextElementSibling ? node.nextElementSibling.textContent : ''));
 
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '风格包金色系列']);
+    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
 
     const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
     const search = panel.locator('input[aria-label="搜索备份说明关键词"]');
@@ -84,14 +84,12 @@ test('UI-02: history list supports category filter, description search and time 
     await filter.selectOption('effects');
     assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '金色描边特效调整']);
     await filter.selectOption('backdrops');
-    assert.deepEqual(await visibleRows(), ['底衬水彩风格']);
-    await filter.selectOption('style_packs');
-    assert.deepEqual(await visibleRows(), ['风格包金色系列']);
+    assert.deepEqual(await visibleRows(), ['底衬水彩风格', '底衬金色系列']);
     await filter.selectOption('all');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '风格包金色系列']);
+    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
 
     await search.fill('金色');
-    assert.deepEqual(await visibleRows(), ['金色描边特效调整', '风格包金色系列']);
+    assert.deepEqual(await visibleRows(), ['金色描边特效调整', '底衬金色系列']);
     await search.fill('gold');
     assert.deepEqual(await visibleRows(), ['新增20款特效 Gold']);
     await filter.selectOption('effects');
@@ -105,9 +103,9 @@ test('UI-02: history list supports category filter, description search and time 
     await search.fill('');
     await filter.selectOption('all');
     await sort.selectOption('oldest');
-    assert.deepEqual(await visibleRows(), ['风格包金色系列', '金色描边特效调整', '底衬水彩风格', '新增20款特效 Gold']);
+    assert.deepEqual(await visibleRows(), ['底衬金色系列', '金色描边特效调整', '底衬水彩风格', '新增20款特效 Gold']);
     await sort.selectOption('newest');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '风格包金色系列']);
+    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
 
     const result = await page.evaluate(async () => {
       const directory = window.__syntheticDirectory;

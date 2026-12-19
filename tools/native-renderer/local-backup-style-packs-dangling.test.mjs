@@ -1808,7 +1808,6 @@ async function stage1ResumeThroughUi(page, setup, opts = {}) {
   await page.getByRole('button', { name: '本地备份中心' }).click();
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-  await panel.getByRole('button', { name: '样式包', exact: true }).click();
   const panelText = await panel.innerText();
   if (!panelText.includes(setup.protection.description)) {
     throw new Error('UI history did not expose protection row. Panel text: ' + panelText.slice(0, 2000));

@@ -14,10 +14,10 @@ import { chromium } from 'playwright';
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
 
 const EFFECTS_A = '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak';
-const STYLE_B = '20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak';
+const BACKDROPS_B = '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
 const BACKDROPS_C = '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
-const PROTECTION_EXISTING = '20261217-113000-style-packs-55555555-5555-4555-8555-555555555555.dycbak';
-const PROTECTION_FILE = '20261217-130000-style-packs-99999999-9999-4999-8999-999999999999.dycbak';
+const PROTECTION_EXISTING = '20261217-113000-backdrops-55555555-5555-4555-8555-555555555555.dycbak';
+const PROTECTION_FILE = '20261217-130000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
 const ANOMALY_FILE = '20261217-140000-style-packs-44444444-4444-4444-8444-444444444444.dycbak';
 
 function makeMeta(category, fileName, description, extra = {}) {
@@ -41,7 +41,7 @@ function makeMeta(category, fileName, description, extra = {}) {
 function defaultItems() {
   return [
     makeMeta('effects', EFFECTS_A, '特效备份一', { createdAt: '2026-12-17T10:00:00.000Z' }),
-    makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' }),
+    makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' }),
     makeMeta('backdrops', BACKDROPS_C, '底衬备份三', { createdAt: '2026-12-17T12:00:00.000Z' })
   ];
 }
@@ -125,27 +125,24 @@ async function preparePage(page, spec) {
       }
     };
 
-    window.LocalBackupCenterStylePacksRestore = {
-      async restoreStylePacksFrom() {
-        window.__restoreCalls++;
-        window.__restoreGateOpen = true;
-        if (window.__restoreGate) await window.__restoreGate;
-        if (window.__restoreFail) {
-          throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
-        }
-        return {
-          restored: true,
-          category: 'style_packs',
-          protection: { fileName: window.__protectionFileName },
-          restoredPackCount: 1
-        };
-      }
-    };
     window.LocalBackupCenterEffectsRestore = {
       async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects restore'); }
     };
     window.LocalBackupCenterBackdropsRestore = {
-      async restoreBackdropsFrom() { window.__restoreCalls++; throw new Error('unexpected backdrops restore'); }
+      async restoreBackdropsFrom() {
+        window.__restoreCalls++;
+        window.__restoreGateOpen = true;
+        if (window.__restoreGate) await window.__restoreGate;
+        if (window.__restoreFail) {
+          throw new Error('底衬恢复失败，已恢复底衬和设置的保护版本；保护备份仍保留。');
+        }
+        return {
+          restored: true,
+          category: 'backdrops',
+          protection: { fileName: window.__protectionFileName },
+          restoredBackdropCount: 1
+        };
+      }
     };
 
     class FakeFileHandle {
@@ -383,7 +380,7 @@ async function withPage(spec, run) {
 }
 
 test('UI-06: verify shows 验证中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await armGate(page, 'verify');
@@ -392,14 +389,14 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
 
     let ui = await readUi(page);
     assertRowLocked(ui, EFFECTS_A, 'verify', '验证中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     assertTopControls(ui, true);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
 
     await dispatchRowAction(page, EFFECTS_A, 'verify');
     await dispatchRowAction(page, EFFECTS_A, 'verify');
     await dispatchRowAction(page, EFFECTS_A, 'delete');
-    await dispatchRowAction(page, STYLE_B, 'verify');
+    await dispatchRowAction(page, BACKDROPS_B, 'verify');
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A], '进行中重复点击不得重复调用验证');
     assert.deepEqual(ui.deleteCalls, [], '进行中点击删除不得触发删除');
@@ -411,30 +408,30 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertTopControls(ui, false);
   });
 });
 
 test('UI-06: restore shows 恢复中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
     await armGate(page, 'restore');
-    await clickRowAction(panel, STYLE_B, 'restore');
+    await clickRowAction(panel, BACKDROPS_B, 'restore');
     await waitGateOpen(page, 'restore');
 
     let ui = await readUi(page);
-    assertRowLocked(ui, STYLE_B, 'restore', '恢复中…');
+    assertRowLocked(ui, BACKDROPS_B, 'restore', '恢复中…');
     assertOtherRowLocked(ui, EFFECTS_A);
     assertTopControls(ui, true);
     assert.equal(ui.restoreCalls, 1);
     assert.equal(ui.confirmMessages.length, 1);
 
-    await dispatchRowAction(page, STYLE_B, 'restore');
-    await dispatchRowAction(page, STYLE_B, 'delete');
-    await dispatchRowAction(page, STYLE_B, 'verify');
+    await dispatchRowAction(page, BACKDROPS_B, 'restore');
+    await dispatchRowAction(page, BACKDROPS_B, 'delete');
+    await dispatchRowAction(page, BACKDROPS_B, 'verify');
     await dispatchRowAction(page, EFFECTS_A, 'restore');
     ui = await readUi(page);
     assert.equal(ui.restoreCalls, 1, '进行中重复点击不得重复调用恢复');
@@ -443,19 +440,19 @@ test('UI-06: restore shows 恢复中… with native disabled immediately, ignore
     assert.deepEqual(ui.deleteCalls, []);
 
     await releaseGate(page, 'restore');
-    const status = await waitStatus(page, '样式包恢复成功');
-    assert.match(status, /样式包恢复成功。/);
+    const status = await waitStatus(page, '底衬恢复成功');
+    assert.match(status, /底衬恢复成功。/);
     assert.equal(status.includes('文件：' + PROTECTION_FILE), true);
     ui = await readUi(page);
     assert.equal(ui.restoreCalls, 1);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertIdleButtons(ui, EFFECTS_A);
     assertTopControls(ui, false);
   });
 });
 
 test('UI-06: delete shows 删除中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -465,14 +462,14 @@ test('UI-06: delete shows 删除中… with native disabled immediately, ignores
 
     let ui = await readUi(page);
     assertRowLocked(ui, EFFECTS_A, 'delete', '删除中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     assertTopControls(ui, true);
     assert.deepEqual(ui.deleteCalls, [EFFECTS_A]);
     assert.equal(ui.confirmMessages.length, 1);
 
     await dispatchRowAction(page, EFFECTS_A, 'delete');
     await dispatchRowAction(page, EFFECTS_A, 'verify');
-    await dispatchRowAction(page, STYLE_B, 'delete');
+    await dispatchRowAction(page, BACKDROPS_B, 'delete');
     ui = await readUi(page);
     assert.deepEqual(ui.deleteCalls, [EFFECTS_A], '进行中重复点击不得重复调用删除');
     assert.equal(ui.confirmMessages.length, 1);
@@ -484,13 +481,13 @@ test('UI-06: delete shows 删除中… with native disabled immediately, ignores
     ui = await readUi(page);
     assert.deepEqual(ui.deleteCalls, [EFFECTS_A]);
     assert.equal(ui.rows.some(row => row.fileName === EFFECTS_A), false);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertTopControls(ui, false);
   });
 });
 
 test('UI-06: verify failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__verifyMode = 'throw'; });
@@ -499,7 +496,7 @@ test('UI-06: verify failure restores row buttons and labels after the async oper
     await waitGateOpen(page, 'verify');
     let ui = await readUi(page);
     assertRowLocked(ui, EFFECTS_A, 'verify', '验证中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
 
     await releaseGate(page, 'verify');
     const status = await waitStatus(page, '备份验证失败：synthetic verify failure');
@@ -507,14 +504,14 @@ test('UI-06: verify failure restores row buttons and labels after the async oper
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertTopControls(ui, false);
     assert.equal(status.includes('验证通过'), false);
   });
 });
 
 test('UI-06: delete failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; window.__deleteFail = true; });
@@ -523,7 +520,7 @@ test('UI-06: delete failure restores row buttons and labels after the async oper
     await waitGateOpen(page, 'delete');
     let ui = await readUi(page);
     assertRowLocked(ui, EFFECTS_A, 'delete', '删除中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
 
     await releaseGate(page, 'delete');
     const status = await waitStatus(page, '删除备份未完成：synthetic delete failure');
@@ -532,31 +529,31 @@ test('UI-06: delete failure restores row buttons and labels after the async oper
     assert.deepEqual(ui.deleteCalls, [EFFECTS_A]);
     assert.deepEqual(ui.removeCalls, []);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertTopControls(ui, false);
     assert.equal(ui.rows.some(row => row.fileName === EFFECTS_A), true);
   });
 });
 
 test('UI-06: restore failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; window.__restoreFail = true; });
     await armGate(page, 'restore');
-    await clickRowAction(panel, STYLE_B, 'restore');
+    await clickRowAction(panel, BACKDROPS_B, 'restore');
     await waitGateOpen(page, 'restore');
     let ui = await readUi(page);
-    assertRowLocked(ui, STYLE_B, 'restore', '恢复中…');
+    assertRowLocked(ui, BACKDROPS_B, 'restore', '恢复中…');
     assertOtherRowLocked(ui, EFFECTS_A);
 
     await releaseGate(page, 'restore');
-    const status = await waitStatus(page, '样式包恢复未完成：');
-    assert.match(status, /^样式包恢复未完成：样式包恢复失败，已恢复样式包和设置的保护版本/);
+    const status = await waitStatus(page, '底衬恢复未完成：');
+    assert.match(status, /^底衬恢复未完成：底衬恢复失败，已恢复底衬和设置的保护版本/);
     ui = await readUi(page);
     assert.equal(ui.restoreCalls, 1);
     assert.equal(ui.confirmMessages.length, 1);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assertIdleButtons(ui, EFFECTS_A);
     assertTopControls(ui, false);
   });
@@ -585,9 +582,9 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
     await sort.selectOption('oldest');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 3);
     ui = await readUi(page);
-    assert.deepEqual(ui.rows.map(row => row.fileName), [EFFECTS_A, STYLE_B, BACKDROPS_C]);
+    assert.deepEqual(ui.rows.map(row => row.fileName), [EFFECTS_A, BACKDROPS_B, BACKDROPS_C]);
     assertRowLocked(ui, EFFECTS_A, 'verify', '验证中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     assertOtherRowLocked(ui, BACKDROPS_C);
 
     await sort.selectOption('newest');
@@ -596,16 +593,16 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
       return Boolean(first) && first.getAttribute('data-file-name') === '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
     });
     ui = await readUi(page);
-    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_C, STYLE_B, EFFECTS_A]);
+    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_C, BACKDROPS_B, EFFECTS_A]);
     assertRowLocked(ui, EFFECTS_A, 'verify', '验证中…');
-    assertOtherRowLocked(ui, STYLE_B);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     assertOtherRowLocked(ui, BACKDROPS_C);
 
-    await search.fill('样式包');
+    await search.fill('底衬');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 1);
     ui = await readUi(page);
-    assert.deepEqual(ui.rows.map(row => row.fileName), [STYLE_B]);
-    assertOtherRowLocked(ui, STYLE_B);
+    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_B]);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     await search.fill('');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 3);
     ui = await readUi(page);
@@ -615,13 +612,13 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
     await waitStatus(page, '验证通过：');
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
-    for (const fileName of [EFFECTS_A, STYLE_B, BACKDROPS_C]) assertIdleButtons(ui, fileName);
+    for (const fileName of [EFFECTS_A, BACKDROPS_B, BACKDROPS_C]) assertIdleButtons(ui, fileName);
     assertTopControls(ui, false);
   });
 });
 
 test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or delete', { timeout: 40000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -641,7 +638,7 @@ test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or 
 
     await armGate(page, 'restore');
     await page.evaluate(() => {
-      const button = document.querySelector('div[data-file-name="20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak"] button[data-action="restore"]');
+      const button = document.querySelector('div[data-file-name="20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak"] button[data-action="restore"]');
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
@@ -649,9 +646,9 @@ test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or 
     ui = await readUi(page);
     assert.equal(ui.confirmMessages.length, 1, '同任务连点恢复只能确认一次');
     assert.equal(ui.restoreCalls, 1, '同任务连点恢复只能调用一次');
-    assertRowLocked(ui, STYLE_B, 'restore', '恢复中…');
+    assertRowLocked(ui, BACKDROPS_B, 'restore', '恢复中…');
     await releaseGate(page, 'restore');
-    await waitStatus(page, '样式包恢复成功');
+    await waitStatus(page, '底衬恢复成功');
 
     await armGate(page, 'delete');
     await page.evaluate(() => {
@@ -670,7 +667,7 @@ test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or 
 });
 
 test('UI-06: different rows follow the existing global busy mutex and become usable after it ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -680,10 +677,10 @@ test('UI-06: different rows follow the existing global busy mutex and become usa
     await waitGateOpen(page, 'verify');
 
     let ui = await readUi(page);
-    assertOtherRowLocked(ui, STYLE_B);
-    await dispatchRowAction(page, STYLE_B, 'verify');
-    await dispatchRowAction(page, STYLE_B, 'restore');
-    await dispatchRowAction(page, STYLE_B, 'delete');
+    assertOtherRowLocked(ui, BACKDROPS_B);
+    await dispatchRowAction(page, BACKDROPS_B, 'verify');
+    await dispatchRowAction(page, BACKDROPS_B, 'restore');
+    await dispatchRowAction(page, BACKDROPS_B, 'delete');
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A], '其他记录在全局 busy 期间不得触发验证');
     assert.equal(ui.restoreCalls, 0, '其他记录在全局 busy 期间不得触发恢复');
@@ -694,27 +691,27 @@ test('UI-06: different rows follow the existing global busy mutex and become usa
     await releaseGate(page, 'verify');
     await waitStatus(page, '验证通过：');
     ui = await readUi(page);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     await page.evaluate(() => { window.__verifyGate = null; window.__verifyGateOpen = false; });
-    await clickRowAction(panel, STYLE_B, 'verify');
-    const secondStatus = await waitStatus(page, '验证通过：20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak');
+    await clickRowAction(panel, BACKDROPS_B, 'verify');
+    const secondStatus = await waitStatus(page, '验证通过：20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak');
     assert.match(secondStatus, /共7条记录/);
     ui = await readUi(page);
-    assert.deepEqual(ui.verifyCalls, [EFFECTS_A, STYLE_B]);
+    assert.deepEqual(ui.verifyCalls, [EFFECTS_A, BACKDROPS_B]);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
   });
 });
 
 test('UI-06: anomaly notice, manual refresh and failure recovery keep existing behavior', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })], { withAnomaly: true });
+  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })], { withAnomaly: true });
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     const before = await snapshotFiles(page);
     let ui = await readUi(page);
     assert.equal(ui.anomalyCount, '1');
     assert.equal(ui.anomalyVisible, true);
-    assert.deepEqual(ui.rows.map(row => row.fileName).sort(), [EFFECTS_A, STYLE_B].sort());
+    assert.deepEqual(ui.rows.map(row => row.fileName).sort(), [EFFECTS_A, BACKDROPS_B].sort());
 
     await armGate(page, 'verify');
     await clickRowAction(panel, EFFECTS_A, 'verify');
@@ -729,17 +726,17 @@ test('UI-06: anomaly notice, manual refresh and failure recovery keep existing b
     assert.equal(ui.anomalyVisible, true);
     assert.equal(ui.anomalyText.includes('无法识别'), true);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     // Verification legitimately writes its result back to the verified row's sidecar (UI-05A),
     // while archives and the unrecognized anomaly files must stay byte-identical.
     const afterVerify = await snapshotFiles(page);
     const beforeAnomaly = before.filter(entry => entry.name.startsWith(ANOMALY_FILE));
     const afterAnomaly = afterVerify.filter(entry => entry.name.startsWith(ANOMALY_FILE));
     assert.deepEqual(afterAnomaly, beforeAnomaly, '验证不得改动异常文件');
-    for (const name of [EFFECTS_A, STYLE_B]) {
+    for (const name of [EFFECTS_A, BACKDROPS_B]) {
       assert.deepEqual(afterVerify.find(entry => entry.name === name), before.find(entry => entry.name === name));
     }
-    assert.deepEqual(afterVerify.find(entry => entry.name === STYLE_B + '.meta.json'), before.find(entry => entry.name === STYLE_B + '.meta.json'));
+    assert.deepEqual(afterVerify.find(entry => entry.name === BACKDROPS_B + '.meta.json'), before.find(entry => entry.name === BACKDROPS_B + '.meta.json'));
 
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     const refreshStatus = await waitStatus(page, '历史记录已刷新');
@@ -761,13 +758,13 @@ test('UI-06: anomaly notice, manual refresh and failure recovery keep existing b
     assert.equal(ui.anomalyCount, '1', '操作失败后异常提示仍保留');
     assert.equal(ui.anomalyVisible, true);
     assertIdleButtons(ui, EFFECTS_A);
-    assertIdleButtons(ui, STYLE_B);
+    assertIdleButtons(ui, BACKDROPS_B);
     assert.deepEqual(await snapshotFiles(page), afterVerify, '删除失败不得改动任何备份文件');
   });
 });
 
 test('UI-06: protection row restores 撤销恢复 label and enabled state after an operation failure', { timeout: 30000 }, async () => {
-  const protectionMeta = makeMeta('style_packs', PROTECTION_EXISTING, '恢复前保护点 · 样式包', {
+  const protectionMeta = makeMeta('backdrops', PROTECTION_EXISTING, '恢复前保护点 · 底衬', {
     createdAt: '2026-12-17T11:30:00.000Z',
     isProtection: true
   });
@@ -784,10 +781,10 @@ test('UI-06: protection row restores 撤销恢复 label and enabled state after 
     await waitGateOpen(page, 'restore');
     ui = await readUi(page);
     assertRowLocked(ui, PROTECTION_EXISTING, 'restore', '恢复中…');
-    assert.match(ui.confirmMessages[0], /确定恢复这份样式包备份吗/);
+    assert.match(ui.confirmMessages[0], /确定恢复这份底衬备份吗/);
 
     await releaseGate(page, 'restore');
-    await waitStatus(page, '样式包恢复未完成：');
+    await waitStatus(page, '底衬恢复未完成：');
     ui = await readUi(page);
     const restoredRow = rowOf(ui, PROTECTION_EXISTING);
     assert.deepEqual(buttonOf(restoredRow, 'restore'), { action: 'restore', text: '撤销恢复', disabled: false });
