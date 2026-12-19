@@ -854,10 +854,16 @@
     const remainingNames = [], remainingOwnership = [];
     for (let index = 0; index < names.length; index++) {
       const name = names[index], proof = ownership[index];
-      let record;
-      try { record = await BackdropPhase0Quarantine.readOwnershipRecord(name); }
-      catch (_) { return { names: names.slice(), ownership: ownership.map(item => ({ ...item })), enumFailed: true }; }
-      if (available.includes(name) || record !== null) {
+      let record, exactExists;
+      try {
+        record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+        // The namespace listing can be incomplete. Probe the exact database
+        // independently before dropping its Journal evidence.
+        exactExists = await BackdropPhase0Quarantine.existsExact(name);
+      } catch (_) {
+        return { names: names.slice(), ownership: ownership.map(item => ({ ...item })), enumFailed: true };
+      }
+      if (available.includes(name) || exactExists || record !== null) {
         remainingNames.push(name);
         remainingOwnership.push({ ...proof });
       }
@@ -965,8 +971,7 @@
   }
 
   async function stageNameExists(name) {
-    const names = new Set((await indexedDB.databases()).map(item => item.name));
-    return names.has(name);
+    return BackdropPhase0Quarantine.existsExact(name);
   }
 
   async function presentStageNames(names) {
