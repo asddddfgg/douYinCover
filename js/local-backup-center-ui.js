@@ -1367,7 +1367,7 @@
       status.textContent = userFacingOperationFailure('restore', categoryLabel, error) +
         (historyRefreshError
           ? '\n' + historyRefreshFailureNotice(historyRefreshError, categoryLabel)
-          : '');
+          : (state.historyUnavailable ? '\n' + historyUnavailableNotice() : ''));
     } finally {
       state.busy = false;
       state.activeOperation = null;
