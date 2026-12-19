@@ -22,11 +22,11 @@
         const doc = w.document;
         if (!doc || typeof doc.createElement !== 'function') return null;
 
-        const color = safeColor(bd.markColor);
-        const width = bounded(bd.markWidth, 4, 1, 20);
-        const padding = bounded(bd.padding, Math.max(8, width * 3), 0, 80);
-        const opacity = bounded(bd.opacity, 1, 0, 1);
-        const rotate = bounded(bd.rotate, 0, -15, 15);
+        const color = safeColor(mark.color);
+        const width = bounded(mark.width, 4, 1, 20);
+        const padding = bounded(mark.padding, Math.max(8, width * 3), 0, 80);
+        const opacity = bounded(mark.opacity, 1, 0, 1);
+        const rotate = bounded(mark.rotate, 0, -15, 15);
         const el = doc.createElement('div');
 
         el.className = 'layer-backdrop backdrop-mark';
