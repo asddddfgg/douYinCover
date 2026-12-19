@@ -179,7 +179,7 @@ test('UI-03: history main view only shows time, category, description and action
 
       // 1) Main view structure: time · category, description, actions, collapsed details only.
       assert.deepEqual(main.children, ['STRONG', 'DIV', 'DIV', 'DETAILS']);
-      assert.match(main.title, / · (特效|底衬|样式包)$/);
+      assert.match(main.title, / · (特效|底衬|旧样式包备份)$/);
       assert.equal(main.description, item.description);
       assert.equal(main.summary, '详情');
       assert.equal(main.detailsOpen, false, '详情必须默认收起');
@@ -330,8 +330,8 @@ test('UI-03: UI-02 filter, search and sort keep working and rows stay collapsed 
 
     await filter.selectOption('effects');
     assert.deepEqual(await visibleFileNames(), [items[0].fileName, items[4].fileName]);
-    await filter.selectOption('style_packs');
-    assert.deepEqual(await visibleFileNames(), [items[1].fileName, items[2].fileName]);
+    await filter.selectOption('backdrops');
+    assert.deepEqual(await visibleFileNames(), [items[3].fileName]);
     await filter.selectOption('all');
 
     await search.fill('精简');

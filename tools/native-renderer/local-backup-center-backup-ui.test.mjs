@@ -231,11 +231,10 @@ test('UI-04: backup creation follows category -> folder -> optional note -> 立�
     assert.equal(await panel.locator('textarea').getAttribute('maxlength'), '500');
     assert.equal(await panel.locator('textarea').getAttribute('required'), null, '说明不得设为必填');
 
-    // 2) All three main categories are selectable with plain labels and update the action button.
+    // 2) Only the two supported categories are selectable with plain labels and update the action button.
     const expectations = [
       ['特效', '立即备份特效', /自定义的特效/, /不包含作品、底衬、贴纸或样式包/],
       ['底衬', '立即备份底衬', /图片底衬、形状遮罩和自定义 CSS 底衬/, /不包含作品和其他类别数据/],
-      ['样式包', '立即备份样式包', /风格包、分类和相关设置/, /不会覆盖你现有的资源/]
     ];
     for (const [tabName, buttonName, descRe, extraRe] of expectations) {
       await panel.getByRole('button', { name: tabName, exact: true }).click();
@@ -283,11 +282,11 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
     assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), false);
 
     // 5) Empty note: allowed, saved as empty, reported as 未填写, history refreshed.
-    await panel.getByRole('button', { name: '样式包', exact: true }).click();
-    await panel.getByRole('button', { name: '立即备份样式包', exact: true }).click();
-    const styleStatus = await waitForStatus(page, '样式包备份成功');
-    assert.match(styleStatus, /^样式包备份成功。\n时间：.+\n说明：（未填写）$/);
-    assert.equal(/分段|记录：|归档|SHA|sidecar|journal/.test(styleStatus), false, '备份成功提示不得出现内部术语');
+    await panel.getByRole('button', { name: '底衬', exact: true }).click();
+    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
+    const backdropEmptyStatus = await waitForStatus(page, '底衬备份成功');
+    assert.match(backdropEmptyStatus, /^底衬备份成功。\n时间：.+\n说明：（未填写）$/);
+    assert.equal(/分段|记录：|归档|SHA|sidecar|journal/.test(backdropEmptyStatus), false, '备份成功提示不得出现内部术语');
     assert.equal(await panel.locator('textarea').inputValue(), '', '备份成功后清空说明输入框');
     const afterEmpty = await page.evaluate(async () => {
       const metas = [];
@@ -297,7 +296,7 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
       return { metas, files: Array.from(window.__dir.files.keys()).sort() };
     });
     assert.equal(afterEmpty.metas.length, 1);
-    assert.equal(afterEmpty.metas[0].category, 'style_packs');
+    assert.equal(afterEmpty.metas[0].category, 'backdrops');
     assert.equal(afterEmpty.metas[0].description, '');
     assert.equal(afterEmpty.metas[0].isProtection, false);
     assert.equal(afterEmpty.files.length, 2, '一次备份只生成一个归档与一个索引');
@@ -313,13 +312,13 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
     assert.match(effectsStatus, /^特效备份成功。\n时间：.+\n说明：金色描边特效 批次1$/);
     assert.equal(await panel.locator('textarea').inputValue(), '');
     const calls = await exportCalls(page);
-    assert.deepEqual(calls.map(item => item.category), ['style_packs', 'effects']);
+    assert.deepEqual(calls.map(item => item.category), ['backdrops', 'effects']);
     assert.equal(calls.every(item => item.isProtection === false), true);
     assert.equal(calls.every(item => item.storageIsLocalStorage === true), true);
     assert.equal(await rows.count(), 2);
     assert.equal(await rows.filter({ hasText: '金色描边特效 批次1' }).count(), 1);
 
-    // 7) Third category: backdrops backup succeeds and refreshes history.
+    // 7) A second backdrops backup succeeds and refreshes history.
     await panel.getByRole('button', { name: '底衬', exact: true }).click();
     await panel.locator('textarea').fill('渐变底衬合集');
     await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
@@ -334,13 +333,13 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
       }
       return result;
     });
-    assert.deepEqual(metas.map(item => item.category).sort(), ['backdrops', 'effects', 'style_packs']);
+    assert.deepEqual(metas.map(item => item.category).sort(), ['backdrops', 'backdrops', 'effects']);
     assert.equal(metas.find(item => item.category === 'effects').description, '金色描边特效 批次1');
 
     // UI-02: filter / search / sort keep working on the refreshed history.
     const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
     await filter.selectOption('backdrops');
-    assert.equal(await rows.count(), 1);
+    assert.equal(await rows.count(), 2);
     assert.match(await rows.first().innerText(), /渐变底衬合集/);
     await filter.selectOption('all');
     const search = panel.locator('input[aria-label="搜索备份说明关键词"]');
