@@ -256,7 +256,7 @@ const ProjectManager = (function () {
 
         currentProjectId = proj.id;
         currentProjectName = proj.name;
-        isDirty = false;
+        isDirty = migratedLegacyTextMarks;
         localStorage.setItem(AUTOSAVE_KEY, proj.id);
 
         if (typeof renderAll === 'function') renderAll();
