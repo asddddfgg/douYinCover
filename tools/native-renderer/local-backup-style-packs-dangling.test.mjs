@@ -1534,7 +1534,9 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
         packReferencesRestored: Boolean(pack && pack.effects[0].id === effect.id &&
           pack.backdrop.customId === backdrop.id && pack.background.customImageId === asset.id &&
           cssPack && cssPack.backdrop.customStyleId !== css.id),
-        journal: after.journal,
+        journalPhase: terminalJournal && terminalJournal.phase,
+        journalPhaseAtCleanup,
+        journalWarning: recovered.journalWarning,
         stageDbs: after.stageDbs
       };
     });
@@ -1550,7 +1552,9 @@ test('BD-RISK-178 journal recovery restores missing dependencies from the verifi
     assert.equal(result.cssRestored, true);
     assert.equal(result.assetRestored, true);
     assert.equal(result.packReferencesRestored, true);
-    assert.equal(result.journal, null);
+    assert.equal(result.journalPhase, 'completed', 'terminal marker must remain if journal removal fails');
+    assert.equal(result.journalPhaseAtCleanup, 'completed', 'terminal marker must be durable before stage cleanup begins');
+    assert.match(result.journalWarning, /synthetic terminal journal removal failure/);
     assert.deepEqual(result.stageDbs, []);
   });
 });
