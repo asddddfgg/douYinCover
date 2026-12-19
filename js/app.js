@@ -1103,6 +1103,9 @@ function renderCanvas() {
 
                 const backdropEl = createBackdropElement(layer);
                 if (backdropEl) el.appendChild(backdropEl);
+                // 整层文字标记与自定义底衬是独立视觉层，可同时存在。
+                const textMarkEl = window.TextMarkRenderer ? TextMarkRenderer.createElement(layer) : null;
+                if (textMarkEl) el.appendChild(textMarkEl);
 
 // 背景框类特效的判定已收口到 effects.js 的 isEffectBgBox（见下方 effectList 循环）
 
