@@ -13,6 +13,7 @@ on:
       - 'js/backdrop-workshop.js'
       - 'js/text-layers.js'
       - 'js/app.js'
+      - 'js/backdrop-brand.js'
       - 'style.css'
       - 'index.html'
       - '.github/workflows/backdrop-library.yml'
