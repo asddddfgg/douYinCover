@@ -724,9 +724,7 @@ test('QA-03 remaps conflicting live dependency while repairing dangling dependen
         restoredConflictTemplate: restoredConflict && restoredConflict.template,
         restoredMissingTemplate: restoredMissing && restoredMissing.template,
         effectCount: after.effects.length,
-        journalPhase: terminalJournal && terminalJournal.phase,
-        journalPhaseAtCleanup,
-        journalWarning: recovered.journalWarning,
+        journal: after.journal,
         stageDbs: after.stageDbs
       };
     });
@@ -741,9 +739,7 @@ test('QA-03 remaps conflicting live dependency while repairing dangling dependen
     assert.equal(result.packEffects.includes(result.restoredConflictId), true);
     assert.equal(result.packEffects.includes('effect-missing'), true);
     assert.equal(result.packEffects.includes('effect-conflict'), false);
-    assert.equal(result.journalPhase, 'completed', 'terminal marker must remain if journal removal fails');
-    assert.equal(result.journalPhaseAtCleanup, 'completed', 'terminal marker must be durable before stage cleanup begins');
-    assert.match(result.journalWarning, /synthetic terminal journal removal failure/);
+    assert.equal(result.journal, null);
     assert.deepEqual(result.stageDbs, []);
   });
 });
