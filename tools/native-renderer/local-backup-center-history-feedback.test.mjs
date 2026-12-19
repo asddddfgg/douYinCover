@@ -202,6 +202,7 @@ async function openPanel(page) {
 async function openWithFolder(page, panel) {
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
   await panel.locator('div[data-file-name]').first().waitFor();
+  await page.evaluate(() => { window.__verifyCalls = 0; });
   return panel;
 }
 

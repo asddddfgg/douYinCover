@@ -220,6 +220,7 @@ async function chooseFolder(page, panel) {
     const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
     return Boolean(node) && node.textContent.includes('历史记录已刷新');
   });
+  await page.evaluate(() => { window.__verifyCalls = []; });
 }
 
 function rowByFileName(panel, fileName) {
