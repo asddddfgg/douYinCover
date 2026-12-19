@@ -8,7 +8,7 @@
 //   ❌ 不负责：底衬纹理生成（在 backdrop-textures.js）
 //   ❌ 不负责：底衬 IndexedDB 存取（在 db.js 的 BackdropDB）
 // 依赖：state / BACKDROP_PRESETS（text-layers.js 声明）/ BackdropDB /
-//       BackdropTextures / AssetRegistry
+//       AssetRegistry / BackdropLibrary
 // 被依赖：app.js（initTextLayersModule → setupBackdropPanel）
 // 加载顺序：必须晚于 text-layers.js（本文件函数声明覆盖 text-layers.js 同名旧声明）
 //          必须晚于 app.js
@@ -129,73 +129,6 @@ function renderBackdropGrid() {
     renderCustomBackdropGrid(grid);
 }
 
-function createBackdropCard(preset) {
-    const card = document.createElement('div');
-    card.className = 'backdrop-card';
-    card.dataset.backdropType = preset.type;
-    card.setAttribute('draggable', 'false');
-    card.addEventListener('dragstart', (e) => e.preventDefault());
-
-    const currentLayer = state.getSelectedLayer();
-    if (currentLayer && currentLayer.backdrop && currentLayer.backdrop.type === preset.type) {
-        card.classList.add('active');
-    }
-
-    const preview = document.createElement('div');
-    preview.className = 'bd-preview';
-    preview.style.backgroundSize = 'cover';
-    preview.style.backgroundPosition = 'center';
-    preview.style.backgroundRepeat = 'no-repeat';
-
-    if (preset.type === 'none') {
-        preview.innerHTML = '<span style="color:#8b949e;font-size:11px;">无</span>';
-        preview.style.background = 'repeating-linear-gradient(45deg, #21262d, #21262d 4px, #161b22 4px, #161b22 8px)';
-    } else if (preset.type === 'custom') {
-    } else if (window.BackdropTextures && BackdropTextures.isCanvasTexture(preset.type)) {
-        const dataUrl = BackdropTextures.get(preset.type, null);
-        if (dataUrl) {
-            preview.style.background = 'transparent';
-            preview.style.backgroundImage = `url(${dataUrl})`;
-            preview.style.backgroundSize = 'cover';
-        } else {
-            preview.style.background = '#30363d';
-        }
-    } else {
-        preview.classList.add(`backdrop-${preset.type}`);
-        if (preset.type === 'brush') {
-            preview.style.background = 'rgba(255,235,59,0.55)';
-        }
-    }
-
-    const name = document.createElement('div');
-    name.className = 'bd-name';
-    name.textContent = preset.name;
-
-    card.appendChild(preview);
-    card.appendChild(name);
-
-    card.addEventListener('click', () => {
-        const layer = state.getSelectedLayer();
-        if (!layer || layer.type !== 'text') {
-            alert('请先选中一个文字图层');
-            return;
-        }
-        if (!layer.backdrop) {
-            layer.backdrop = { color: _brandBackdropColor(preset.type, layer), opacity: 1, padding: 12, rotate: 0 };
-        }
-        layer.backdrop.type = preset.type;
-        if (preset.type === 'custom') return;
-
-        if (!layer.backdrop.color) {
-            layer.backdrop.color = _brandBackdropColor(preset.type, layer);
-        }
-        state.saveState();
-        renderCanvas();
-        syncBackdropPanelToLayer(layer);
-    });
-
-    return card;
-}
 
 async function renderCustomBackdropGrid(grid) {
     const uploadCard = document.createElement('div');
