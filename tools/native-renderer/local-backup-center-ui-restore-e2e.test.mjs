@@ -884,6 +884,12 @@ test('BD-RISK-181 archive and sidecar identity mismatch disables restore without
     await qa06WaitStatusText(page, '历史记录已刷新');
     const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
     assert.equal(await row.count(), 1, 'the indexed row remains visible until an explicit integrity check');
+    await page.waitForFunction(fileName => {
+      const row = Array.from(document.querySelectorAll('div[data-file-name]'))
+        .find(item => item.getAttribute('data-file-name') === fileName);
+      const restore = row && row.querySelector('button[data-action="restore"]');
+      return Boolean(restore && !restore.disabled);
+    }, before.fileName, { timeout: 20000 });
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
     await row.getByRole('button', { name: '验证', exact: true }).click();
     await waitForRestoreStatus(page, '备份验证未通过');
