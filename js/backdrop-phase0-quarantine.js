@@ -339,8 +339,21 @@
       }
     }
     const results = [];
+    const failures = [];
+    // The complete set has passed preflight. Attempt every authorized deletion
+    // even if one database is blocked, so a later retry only needs the residues.
     for (const item of items) {
-      results.push(await deleteOwned(item.name, item.name, item.proof));
+      try {
+        results.push(await deleteOwned(item.name, item.name, item.proof));
+      } catch (error) {
+        failures.push({ name: item.name, message: error && error.message ? error.message : String(error) });
+      }
+    }
+    if (failures.length) {
+      const error = new Error('隔离库批量清理部分未完成；其余已预检项目已继续处理：' +
+        failures.map(item => item.name + '：' + item.message).join('；'));
+      error.cleanupFailures = failures;
+      throw error;
     }
     return Object.freeze(results);
   }
