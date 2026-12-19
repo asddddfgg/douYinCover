@@ -353,3 +353,21 @@ test('quarantine ownership: registered orphan cannot be manually deleted when an
     assert.equal(await exists(page, name), true, 'malformed unrelated journal must not authorize manual deletion');
   });
 });
+
+
+test('quarantine ownership: unsupported journal version blocks registered-stage manual cleanup', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__journalversion__00000000-0000-4000-8000-000000000016';
+    await seedStage(page, name);
+    const proof = await register(page, name);
+    await page.evaluate(({ name, proof }) => {
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 2, category: 'backdrops', operationId: proof.operationId, phase: 'applying',
+        stageDatabaseNames: [], stageOwnership: []
+      }));
+    }, { name, proof });
+    await assert.rejects(page.evaluate(name =>
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /恢复操作记录格式异常/);
+    assert.equal(await exists(page, name), true);
+  });
+});
