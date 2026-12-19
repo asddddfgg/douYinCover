@@ -70,6 +70,9 @@ test('AI page replace, append, canvas spec export and long-text split preserve i
           !exportedLayer.backdrop || exportedLayer.backdrop.type !== 'custom') {
         throw new Error('canvas spec export dropped mark or custom backdrop');
       }
+      // Capture each lifecycle stage before later split-test mutations change the same live layer.
+      const appendedKind = appended.textMark.kind;
+      const exportedKind = exportedLayer.textMark.kind;
       exportedLayer.textMark.color = '#FFFFFF';
       if (appended.textMark.color !== '#654321') throw new Error('canvas spec export shared a mutable textMark reference');
 
@@ -86,8 +89,8 @@ test('AI page replace, append, canvas spec export and long-text split preserve i
 
       return {
         replacedKind: replaced.textMark.kind,
-        appendedKind: appended.textMark.kind,
-        exportedKind: exportedLayer.textMark.kind,
+        appendedKind,
+        exportedKind,
         splitCount: splitLayers.length,
         splitKinds: splitLayers.map(layer => layer.textMark.kind),
         splitColorsIndependent: splitLayers[1].textMark.color === '#AABBCC'
