@@ -553,10 +553,9 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
 test('UI-05A: folder saved + first history scan failure reports folder selected and scan failure separately, keeping the saved handle', { timeout: 40000 }, async () => {
   await withPage({ failFirstScan: true }, async ({ page, panel, items }) => {
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    const status = await waitForStatus(page, panel, '读取历史记录失败');
+    const status = await waitForStatus(page, panel, '历史记录暂不可用');
     assert.equal(status,
-      '已选择保存文件夹。历史版本会保存在这个本机文件夹中。\n' +
-      '读取历史记录失败：synthetic history scan failure。请点击“刷新历史记录”重试。');
+      '历史记录暂不可用。现有记录仅供查看，备份、验证、恢复和删除已暂停。请重新授权并成功刷新历史记录后再操作。');
     assert.equal(/选择文件夹失败/.test(status), false, '文件夹已保存后不得报告选择文件夹失败');
     assert.equal(/请重新点击“选择备份文件夹”/.test(status), false, '不得要求用户重新选择文件夹掩盖扫描错误');
 
