@@ -119,7 +119,7 @@
 
   async function cleanupStageEntries(names, ownership, operationId) {
     validateStageOwnership(names, ownership, operationId);
-    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership);
+    await BackdropPhase0Quarantine.deleteOwnedBatch(ownership.map(proof => ({ name: proof.name, proof })));
     return [];
   }
 
