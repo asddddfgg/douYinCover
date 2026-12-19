@@ -1495,6 +1495,7 @@
     const ownership = Array.isArray(pendingJournal.stageOwnership)
       ? pendingJournal.stageOwnership.map(item => ({ ...item })) : [];
     let recoveryJournal = null;
+    let recoveryLiveWriteStarted = false;
     try {
       const presentOwnership = await retainPresentStageEntries(ownership);
       ownership.splice(0, ownership.length, ...presentOwnership);
@@ -1544,6 +1545,10 @@
       };
       writeOwnedJournal(storage, recoveryJournal);
       if (guard) guard.assert();
+      // From this point onward, the live write transaction may commit or fail
+      // after a partial cross-store change. Keep the prepared fingerprint set
+      // authoritative in the failure journal once this boundary is crossed.
+      recoveryLiveWriteStarted = true;
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
         await writeEffectsRows(plan.mergedRows, liveBefore);
       }
@@ -1590,6 +1595,13 @@
         lastError: messageOf(error),
         failedAt: new Date().toISOString()
       };
+      // Before the first live write, a failed preparation attempt is safe to
+      // retry using the unchanged snapshot. Do not persist an in-memory true
+      // whose journal write failed. After the write boundary, retain true so
+      // recovery is classified against this attempt's fingerprints.
+      if (recoveryJournal && !recoveryLiveWriteStarted) {
+        failureJournal.recoveryFingerprintsPrepared = false;
+      }
       try { writeOwnedJournal(storage, failureJournal); } catch (_) {}
       throw new Error('特效保护版本恢复尚未完成，请不要编辑特效，可再次选择同一保护点重试。原因：' +
         messageOf(error) + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
