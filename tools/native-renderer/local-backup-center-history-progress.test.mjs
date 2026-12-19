@@ -572,11 +572,12 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
     const sort = panel.locator('select[aria-label="历史版本按时间排序"]');
 
     await filter.selectOption('backdrops');
-    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 1);
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 2);
     let ui = await readUi(page);
-    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_C]);
+    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_C, BACKDROPS_B]);
+    assertOtherRowLocked(ui, BACKDROPS_B);
     assertOtherRowLocked(ui, BACKDROPS_C);
-    assert.equal(ui.rows[0].buttons.some(button => button.text.includes('中…')), false, '忙碌文案不得错误应用到另一条记录');
+    assert.equal(ui.rows.every(row => row.buttons.every(button => !button.text.includes('中…'))), true, '忙碌文案不得错误应用到其他记录');
 
     await filter.selectOption('all');
     await sort.selectOption('oldest');

@@ -1808,11 +1808,12 @@ async function stage1ResumeThroughUi(page, setup, opts = {}) {
   await page.getByRole('button', { name: '本地备份中心' }).click();
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+  await panel.getByText('备份位置：Synthetic backup folder').waitFor({ timeout: 10000 });
+  await panel.getByText(setup.protection.description).waitFor({ timeout: 10000 });
   const panelText = await panel.innerText();
   if (!panelText.includes(setup.protection.description)) {
-    throw new Error('UI history did not expose protection row. Panel text: ' + panelText.slice(0, 2000));
+    throw new Error('UI history did not expose protection row after folder scan. Panel text: ' + panelText.slice(0, 2000));
   }
-  await panel.getByText(setup.protection.description).waitFor();
   await panel.getByRole('button', { name: '恢复保护点' }).click();
   await page.waitForFunction(() => window.__uiDone === true, null, { timeout: 60000 });
 
