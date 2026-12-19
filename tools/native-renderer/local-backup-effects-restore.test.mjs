@@ -2399,6 +2399,43 @@ test('F2 follow-up: exact target snapshot after failed compensation must restore
     assert.ok(interrupted.rowsAfterFailure.includes('effect-backup-only:color:#222222;'));
     assert.equal(interrupted.settingsAfterFailure.find(item => item.key === 'douyin_effect_no_stroke').value, '1');
     await reload();
+    const preparationInterrupted = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const storage = {
+        getItem: key => localStorage.getItem(key),
+        removeItem: key => localStorage.removeItem(key),
+        setItem(key, value) {
+          if (key === 'douyin_local_backup_center_pending_restore_v1') {
+            const journal = JSON.parse(value);
+            if (journal.recoveryAttemptedAt && journal.recoveryFingerprintsPrepared === true) {
+              throw new Error('synthetic crash before recovery fingerprints become durable');
+            }
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+          storage, isJournalRecovery: true, expectedBackupId: input.protectionBackupId,
+          expectedDescription: input.protectionDescription, expectedFileName: input.protectionFileName
+        });
+      } catch (error) { message = error.message; }
+      return {
+        message, journal: h.journal(),
+        rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage), stages: await h.stageNames()
+      };
+    }, interrupted);
+    assert.match(preparationInterrupted.message, /保护版本恢复尚未完成/);
+    assert.equal(preparationInterrupted.journal.phase, 'rollback-required');
+    assert.equal(typeof preparationInterrupted.journal.recoveryAttemptedAt, 'string');
+    assert.equal(preparationInterrupted.journal.recoveryFingerprintsPrepared, false);
+    assert.deepEqual(preparationInterrupted.rows, interrupted.rowsAfterFailure, 'fingerprint preparation failure must not touch live IndexedDB data');
+    assert.deepEqual(preparationInterrupted.settings, interrupted.settingsAfterFailure, 'fingerprint preparation failure must not touch live settings');
+    assert.ok(preparationInterrupted.stages.length > 0, 'quarantine evidence must remain for retry');
+    await reload();
     const recovered = await page.evaluate(async input => {
       const h = window.__harness;
       const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
