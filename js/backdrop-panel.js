@@ -7,7 +7,7 @@
 //   ❌ 不负责：底衬在画布上的实际渲染（在 app.js 的 createBackdropElement）
 //   ❌ 不负责：底衬纹理生成（在 backdrop-textures.js）
 //   ❌ 不负责：底衬 IndexedDB 存取（在 db.js 的 BackdropDB）
-// 依赖：state / BACKDROP_PRESETS（text-layers.js 声明）/ BackdropDB /
+// 依赖：state / BackdropDB / BackdropLibrary /
 //       AssetRegistry / BackdropLibrary
 // 被依赖：app.js（initTextLayersModule → setupBackdropPanel）
 // 加载顺序：必须晚于 text-layers.js（本文件函数声明覆盖 text-layers.js 同名旧声明）
@@ -18,7 +18,7 @@ window.__BACKDROP_PANEL_READY__ = true;
 console.log('[BackdropPanel] P1 骨架就位，等待函数体迁移');
 
 // ⚠️ 不重复声明以下全局数据（由 text-layers.js 声明，本文件读全局）：
-//    BACKDROP_PRESETS / currentBackdropCategory / backdropCache
+//    currentBackdropCategory / backdropCache
 //    SHAPE_FORMAT / SHAPE_MASK_SIZE / SVG_ALLOWED_TAGS / SVG_ALLOWED_ATTRS
 
 // 底衬颜色属于品牌约束：新建底衬时不再写死 #fff8dc / #d2b48c，改取品牌角色色
