@@ -40,6 +40,24 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
       try { await EffectsDB.putEffect({ id: 'malformed', name: 'Malformed' }); }
       catch (_) { malformedRejected = true; }
 
+      localStorage.removeItem('douyin_local_backup_center_pending_restore_v1');
+      const originalLocksDescriptor = Object.getOwnPropertyDescriptor(navigator, 'locks');
+      let requestedLock = null;
+      Object.defineProperty(navigator, 'locks', {
+        configurable: true,
+        value: {
+          async request(name, options, callback) {
+            requestedLock = { name, mode: options.mode, ifAvailable: options.ifAvailable };
+            return callback(null);
+          }
+        }
+      });
+      let lockBusyRejected = false;
+      try { await EffectsDB.putEffect({ id: 'lock-busy', name: 'Lock busy' }); }
+      catch (error) { lockBusyRejected = /另一个窗口正在执行特效恢复/.test(error.message); }
+      if (originalLocksDescriptor) Object.defineProperty(navigator, 'locks', originalLocksDescriptor);
+      else delete navigator.locks;
+
       const originalGetItem = Storage.prototype.getItem;
       Storage.prototype.getItem = function () { throw new Error('synthetic storage unavailable'); };
       let storageFailureRejected = false;
@@ -66,6 +84,8 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
         whilePending: whilePending.map(item => item.id).sort(),
         malformedRejected,
         storageFailureRejected,
+        lockBusyRejected,
+        requestedLock,
         unrelatedCategoryAllowed,
         terminalJournalAllowed,
         finalIds: (await EffectsDB.getAllEffects()).map(item => item.id).sort()
@@ -77,6 +97,10 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
     assert.deepEqual(result.whilePending, ['existing'], 'pending restore must not change live effect rows');
     assert.equal(result.malformedRejected, true, 'corrupt journal must fail closed');
     assert.equal(result.storageFailureRejected, true, 'unreadable storage must fail closed');
+    assert.equal(result.lockBusyRejected, true, 'a restore holding the shared cross-tab lock must block effect writes');
+    assert.deepEqual(result.requestedLock, {
+      name: 'local-backup-center-restore-v1', mode: 'exclusive', ifAvailable: true
+    });
     assert.equal(result.unrelatedCategoryAllowed, true, 'backdrop restore must not block independent effect edits');
     assert.equal(result.terminalJournalAllowed, true, 'a terminal effects journal must not block later edits');
     assert.deepEqual(result.finalIds, ['after-restore', 'backdrop-restore-safe', 'existing']);
