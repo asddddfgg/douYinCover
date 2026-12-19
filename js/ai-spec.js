@@ -95,7 +95,7 @@ function sanitizeSpecBrand(spec, options) {
                     if (!near) return;
                     const msg = lw + '：' + key + ' ' + val + ' 不在品牌色板（最近 ' + near.hex + '）';
                     // 文字色保留严格模式语义（自测里有反例）；色块/底衬属于大面积装饰，直接规整
-                    if (key === 'color' && strict) {
+                    if ((key === 'color' || key === 'textMark.color') && strict) {
                         out.errors.push(msg);
                         return;
                     }
