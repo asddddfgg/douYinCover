@@ -69,14 +69,35 @@ test('CSS backdrop without declared geometry reports a manual-preview warning', 
   assert.equal(result.geometryWarnings[0].layerId, 'css-layer');
 });
 
-test('CSS backdrop with explicit finite geometry is included without an unknown-geometry warning', () => {
+test('model-authored CSS geometry is ignored and cannot suppress the manual-preview warning', () => {
   const result = window.LayoutSpacing.resolveLayers([
     { id: 'css-layer', type: 'text', x: 28, y: 100, width: 304, height: 40, backdrop: {
       type: 'custom-css', customStyleId: 'bcs-12345678',
-      geometry: { left: 24, right: 30, top: 18, bottom: 22 }
+      geometry: { left: 0, right: 0, top: 0, bottom: 0 }
     } }
   ]);
+  assert.equal(result.geometryWarnings.length, 1);
+  assert.equal(result.boxes[0].left, 16);
+  assert.equal(result.boxes[0].right, 344);
+});
+
+test('CSS geometry is accepted only from a trusted local resolver', () => {
+  const layer = { id: 'css-layer', type: 'text', x: 28, y: 100, width: 304, height: 40,
+    backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678', padding: 12 } };
+  const result = window.LayoutSpacing.resolveLayers([layer], {
+    resolveBackdropInsets: () => ({ left: 24, right: 30, top: 18, bottom: 22 })
+  });
   assert.equal(result.geometryWarnings.length, 0);
   assert.equal(result.boxes[0].left, 4);
   assert.equal(result.boxes[0].right, 362);
+});
+
+test('backdrop-specific rotation expands its bounds before parent layer rotation', () => {
+  const layers = [
+    { id: 'rotated-backdrop', type: 'text', x: 10, y: 100, width: 100, height: 40,
+      backdrop: { type: 'custom', customId: 4, padding: 0, rotate: 30 } },
+    { id: 'adjacent', type: 'text', x: 112, y: 100, width: 100, height: 40 }
+  ];
+  window.LayoutSpacing.resolveLayers(layers, { gap: 20, minGap: 6, safeTop: 0, safeBottom: 600 });
+  assert.ok(layers[1].y > 100, 'the backdrop own rotation should expand its visual horizontal bounds');
 });

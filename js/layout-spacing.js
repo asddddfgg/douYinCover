@@ -65,7 +65,8 @@
     if (!bd || !bd.type || bd.type === 'none') {
       return { left: 0, right: 0, top: 0, bottom: 0, known: true };
     }
-    var pad = Math.max(0, num(bd.padding, 12));
+    var pad = Math.min(2000, Math.max(0, num(bd.padding, 12)));
+    var backdropRotation = num(bd.rotate, 0);
     if (bd.type === 'custom' && bd.isMask === true) {
       var scale = Math.max(0.3, Math.min(12, num(bd.sizeScale, 4)));
       var maskW = width * scale + pad * 2;
@@ -85,39 +86,54 @@
       return { left: pad, right: pad, top: pad, bottom: pad, known: true };
     }
     if (bd.type === 'custom-css') {
-      if (validGeometry(bd.geometry)) {
+      // Geometry must come from a trusted local catalogue resolver, never from
+      // model-authored layer.backdrop fields.
+      var declared = null;
+      if (typeof opts.resolveBackdropInsets === 'function') {
+        try { declared = opts.resolveBackdropInsets(layer, bd); } catch (e) { declared = null; }
+      }
+      if (validGeometry(declared)) {
         return {
-          left: bd.geometry.left, right: bd.geometry.right,
-          top: bd.geometry.top, bottom: bd.geometry.bottom,
-          known: true
+          left: declared.left, right: declared.right,
+          top: declared.top, bottom: declared.bottom,
+          known: true, rotation: backdropRotation
         };
       }
       return {
         left: pad, right: pad, top: pad, bottom: pad,
-        known: false,
-        reason: 'CSS 底衬未声明可视外扩几何；阴影、变换和伪元素可能超出基础留白。'
+        known: false, rotation: backdropRotation,
+        reason: 'CSS 底衬缺少可信的本地可视外扩声明；阴影、变换和伪元素可能超出基础留白。'
       };
     }
     return {
       left: pad, right: pad, top: pad, bottom: pad,
       known: false,
+      rotation: backdropRotation,
       reason: '底衬类型没有可识别的几何规则。'
     };
   }
 
-  function rotatedBounds(x, y, width, height, centerX, centerY, rotation) {
-    var rad = rotation * Math.PI / 180;
-    if (Math.abs(rad) < 0.000001) {
+  function rotatedBounds(x, y, width, height, centerX, centerY, rotation, backdropRotation) {
+    var ownRotation = ((num(backdropRotation, 0) % 360) + 360) % 360;
+    var layerRotation = ((num(rotation, 0) % 360) + 360) % 360;
+    var ownRad = ownRotation * Math.PI / 180;
+    var layerRad = layerRotation * Math.PI / 180;
+    if (Math.abs(ownRad) < 0.000001 && Math.abs(layerRad) < 0.000001) {
       return { left: x, right: x + width, top: y, bottom: y + height };
     }
-    var cos = Math.cos(rad), sin = Math.sin(rad);
+    var ownCos = Math.cos(ownRad), ownSin = Math.sin(ownRad);
+    var layerCos = Math.cos(layerRad), layerSin = Math.sin(layerRad);
+    var ownCenterX = x + width / 2, ownCenterY = y + height / 2;
     var corners = [
       [x, y], [x + width, y], [x, y + height], [x + width, y + height]
     ].map(function (point) {
-      var dx = point[0] - centerX, dy = point[1] - centerY;
+      var ownDx = point[0] - ownCenterX, ownDy = point[1] - ownCenterY;
+      var ownX = ownCenterX + ownDx * ownCos - ownDy * ownSin;
+      var ownY = ownCenterY + ownDx * ownSin + ownDy * ownCos;
+      var dx = ownX - centerX, dy = ownY - centerY;
       return {
-        x: centerX + dx * cos - dy * sin,
-        y: centerY + dx * sin + dy * cos
+        x: centerX + dx * layerCos - dy * layerSin,
+        y: centerY + dx * layerSin + dy * layerCos
       };
     });
     return {
@@ -146,7 +162,7 @@
       x - insets.left, y - insets.top,
       w + insets.left + insets.right,
       textH + insets.top + insets.bottom,
-      x + w / 2, y + textH / 2, rotation
+      x + w / 2, y + textH / 2, rotation, insets.rotation
     );
 
     return {
