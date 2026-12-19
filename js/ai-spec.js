@@ -95,7 +95,7 @@ function sanitizeSpecBrand(spec, options) {
                     if (!near) return;
                     const msg = lw + '：' + key + ' ' + val + ' 不在品牌色板（最近 ' + near.hex + '）';
                     // 文字色保留严格模式语义（自测里有反例）；色块/底衬属于大面积装饰，直接规整
-                    if ((key === 'color' || key === 'textMark.color') && strict) {
+                    if (key === 'color' && strict) {
                         out.errors.push(msg);
                         return;
                     }
@@ -425,6 +425,12 @@ function validateSpec(spec) {
                     const up = String(layer.color).toUpperCase();
                     if (!brandColors.has(up)) {
                         errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板中');
+                    }
+                }
+                if (layer.textMark && layer.textMark.color) {
+                    const markColor = String(layer.textMark.color).toUpperCase();
+                    if (!brandColors.has(markColor)) {
+                        errors.push(lw + '：严格色彩模式下文字标记颜色 ' + layer.textMark.color + ' 不在当前品牌色板中');
                     }
                 }
             }
