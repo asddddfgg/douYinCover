@@ -1098,7 +1098,7 @@ async function validateCustomBackdropRefs(spec) {
     return results.filter(Boolean);
 }
 
-function applyCoverSpec(spec, options) {
+async function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====
     try {
         window.__applyLogs = window.__applyLogs || [];
@@ -4447,7 +4447,7 @@ function getSnapshots() {
 }
 window.getSnapshots = getSnapshots;
 
-function restoreSnapshot(snapId) {
+async function restoreSnapshot(snapId) {
     if (!window.state) return { ok: false, reason: 'state 未就绪' };
     const list = getSnapshots();
     const snap = list.find(x => x.id === snapId);
