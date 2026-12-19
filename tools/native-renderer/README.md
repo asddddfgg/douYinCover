@@ -16,7 +16,7 @@
 
 注意：Windows 浏览器安全模型不允许普通 `file://` 页面自行启动本机进程，因此不能让双击 `index.html` 本身启动服务；`打开设计器.vbs` 是无需安装浏览器扩展、且保留原有本地存储的最小权限启动入口。
 
-- 项目依赖写入 `tools/native-renderer/node_modules`。启动器会检查该版本 Playwright 对应的 Chromium 可执行文件；缓存存在时直接复用，不重复执行浏览器安装。
+- 项目依赖写入 `tools/native-renderer/node_modules`。启动器会检查该版本 Playwright 对应的 Chromium 与 headless shell 可执行文件；两者缓存均存在时直接复用，不重复执行浏览器安装。
 - npm 缓存、Chromium 浏览器和临时文件固定写入 `D:\\douyinCover-cache`。
 - 需要 Node.js 20+、D 盘和网络连接；Chromium 下载可能占用数百 MB。
 - 脚本不会清理或删除任何文件，也不会修改系统级 PowerShell 执行策略。
