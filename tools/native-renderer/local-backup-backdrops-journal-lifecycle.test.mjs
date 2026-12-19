@@ -436,9 +436,14 @@ test('BD-RISK-178 backdrops: any missing or mismatched ownership proof blocks th
         return { error, before, after: localStorage.getItem(key),
           names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
       }, { malformed, setup });
-      assert.equal(outcome.error, '', label + ': finalized data remains successful while unsafe cleanup stays pending');
-      assert.ok(outcome.result && outcome.result.pendingCleanup, label + ': cleanup must remain pending');
-      assert.ok(outcome.result.cleanupWarnings && outcome.result.cleanupWarnings.length > 0, label + ': explain why cleanup is blocked');
+      if (label === 'wrong-token') {
+        assert.equal(outcome.error, '', label + ': finalized data remains successful while unsafe cleanup stays pending');
+        assert.ok(outcome.result && outcome.result.pendingCleanup, label + ': cleanup must remain pending');
+        assert.ok(outcome.result.cleanupWarnings && outcome.result.cleanupWarnings.length > 0, label + ': explain why cleanup is blocked');
+      } else {
+        assert.match(outcome.error, /所有权凭证|operationId/, label);
+        assert.equal(outcome.result, null, label + ': malformed proof must stop before cleanup');
+      }
       assert.equal(outcome.after, outcome.before, label);
       assert.deepEqual(outcome.names, setup.stagedNames.slice().sort(), label);
     });
