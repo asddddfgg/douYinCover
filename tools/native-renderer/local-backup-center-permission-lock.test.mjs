@@ -33,9 +33,10 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
       const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
       const archiveFile = new File(['synthetic'], meta.fileName, { type: 'application/octet-stream' });
       class FakeFileHandle {
-        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; this.failAccess = false; }
+        constructor(file) { this.kind = 'file'; this.name = file.name; this.file = file; this.failAccess = null; this.failText = false; }
         async getFile() {
-          if (this.failAccess) throw new DOMException('permission revoked during file read', 'NotAllowedError');
+          if (this.failAccess) throw this.failAccess;
+          if (this.failText) return { size: this.file.size, async text() { throw new Error('synthetic file.text I/O failure'); } };
           return this.file;
         }
       }
@@ -144,7 +145,7 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     // A permission exception while reading a sidecar must propagate rather than be counted as corruption.
     await page.evaluate(() => {
       window.__permissionDirectory.failEntries = false;
-      window.__permissionDirectory.sidecarHandle.failAccess = true;
+      window.__permissionDirectory.sidecarHandle.failAccess = new DOMException('permission revoked during file read', 'NotAllowedError');
     });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
@@ -152,6 +153,26 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
     assert.equal(await page.evaluate(() => window.__verifyCalls), 0);
+
+    // Generic I/O errors from getFile/text are not malformed JSON. They must abort the scan,
+    // preserve the prior snapshot, and keep all operations locked.
+    await page.evaluate(() => {
+      window.__permissionDirectory.sidecarHandle.failAccess = new Error('synthetic filesystem read failure');
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await row.count(), 1, 'generic getFile I/O failure must preserve the previous snapshot');
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
+
+    await page.evaluate(() => {
+      window.__permissionDirectory.sidecarHandle.failAccess = null;
+      window.__permissionDirectory.sidecarHandle.failText = true;
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await row.count(), 1, 'file.text I/O failure must preserve the previous snapshot');
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
