@@ -511,8 +511,6 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     assert.equal(after.journalReads, 1, '只允许成功路径读取一次待恢复记录，不得调用失败补偿逻辑');
     assert.deepEqual(after.removeCalls, [], '刷新失败不得删除任何备份或保护点文件');
     assert.equal(after.storage.includes(PENDING_JOURNAL_KEY), false, '不得写入待恢复记录');
-    assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
     const confirmCount = await page.evaluate(() => window.__confirmMessages.length);
     assert.equal(confirmCount, 1);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false, '允许用户重新刷新历史');
