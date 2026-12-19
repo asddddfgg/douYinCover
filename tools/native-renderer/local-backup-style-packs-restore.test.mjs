@@ -1564,6 +1564,7 @@ test('malformed persisted dependency rollback entries fail closed before protect
         protectionBackupId: 'protection-id',
         protectionFileName: 'protection.dycbak',
         stageDatabaseNames: [],
+        stageOwnership: [],
         dependencyWrites: [{
           type: 'effect',
           id: '',
