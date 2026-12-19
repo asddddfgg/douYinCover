@@ -14,6 +14,7 @@ on:
       - fix/bd-risk-179-user-facing-restore-errors
       - feat/local-backup-center
       - feat/custom-backdrops-only
+      - fix/layer-inspector-custom-backdrops
   pull_request:
     branches:
       - main
