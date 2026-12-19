@@ -1,4 +1,4 @@
-/* Renders legacy text emphasis marks. These are text annotations, not backdrop assets. */
+/* Renders independent whole-layer text annotations; never reads backdrop data. */
 (function (w) {
     'use strict';
 
