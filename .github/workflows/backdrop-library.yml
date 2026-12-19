@@ -7,11 +7,8 @@ on:
       - 'js/backdrop-library.js'
       - 'js/text-mark-renderer.js'
       - 'tools/text-mark-renderer.test.js'
-      - 'js/text-mark-renderer.js'
-      - 'tools/text-mark-renderer.test.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
-      - 'tools/text-mark-renderer.test.js'
       - 'tools/backdrop-history-export.test.js'
       - 'js/ai-spec-generator.js'
       - 'js/ai-import-ui.js'
@@ -29,11 +26,14 @@ on:
   pull_request:
     paths:
       - 'js/backdrop-library.js'
+      - 'js/text-mark-renderer.js'
+      - 'tools/text-mark-renderer.test.js'
+      - 'js/app.js'
+      - 'index.html'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
       - '.github/workflows/backdrop-library.yml'
-
 permissions:
   contents: read
 
