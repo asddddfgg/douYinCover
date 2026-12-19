@@ -2937,10 +2937,9 @@ test('R2: missing or tampered internal ownership markers retain staged databases
 
 
 
-test('R10: a second file-origin tab cannot start effects restore while the first tab holds the restore lock', { timeout: 120000 }, async () => {
+test('R10: effects, backdrop, and style-pack restores share one cross-tab lock', { timeout: 120000 }, async () => {
   await withContext(async ({ openPage }) => {
     const firstPage = await openPage();
-    const secondPage = await openPage();
     const setup = await firstPage.evaluate(async () => {
       const h = window.__harness;
       const backup = await h.seedBackupAndCurrent();
@@ -2958,44 +2957,65 @@ test('R10: a second file-origin tab cannot start effects restore while the first
           });
         } catch (error) {
           window.__r10.error = error && error.message || String(error);
-        } finally {
-          window.__r10.done = true;
         }
       };
       return { hasWebLocks: Boolean(navigator.locks && typeof navigator.locks.request === 'function') };
     });
     assert.equal(setup.hasWebLocks, true, 'the local file origin must expose Web Locks before restore can be enabled');
 
-    await firstPage.evaluate(() => { void window.__startR10Restore(); return true; });
+    await firstPage.evaluate(() => {
+      void window.__startR10Restore();
+      return true;
+    });
     await firstPage.waitForFunction(() => window.__r10 && window.__r10.entered === true);
 
-    const second = await secondPage.evaluate(async () => {
-      let protectionCalled = false;
-      let message = '';
-      try {
-        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(new Blob(['invalid']), {
-          storage: localStorage,
-          createProtection: async () => {
-            protectionCalled = true;
-            return null;
-          }
-        });
-      } catch (error) {
-        message = error && error.message || String(error);
+    const secondPage = await openPage();
+    for (const file of [
+      'style-pack-dependency-restore.js',
+      'local-backup-center-backdrops-restore.js',
+      'local-backup-center-style-packs-restore.js'
+    ]) {
+      await secondPage.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+    }
+    const attempts = await secondPage.evaluate(async () => {
+      const definitions = [
+        ['effects', () => LocalBackupCenterEffectsRestore.restoreEffectsFrom],
+        ['backdrops', () => LocalBackupCenterBackdropsRestore.restoreBackdropsFrom],
+        ['style_packs', () => LocalBackupCenterStylePacksRestore.restoreStylePacksFrom]
+      ];
+      const results = [];
+      for (const [category, getRestore] of definitions) {
+        let protectionCalled = false;
+        let message = '';
+        try {
+          await getRestore()(new Blob(['invalid']), {
+            storage: localStorage,
+            createProtection: async () => {
+              protectionCalled = true;
+              return null;
+            }
+          });
+        } catch (error) {
+          message = error && error.message || String(error);
+        }
+        results.push({ category, message, protectionCalled });
       }
-      return { message, protectionCalled };
+      return results;
     });
-    assert.match(second.message, /另一个窗口正在执行备份恢复或续清理/);
-    assert.equal(second.protectionCalled, false, 'a rejected second tab must stop before protection export or staging');
+    assert.equal(attempts.length, 3);
+    for (const attempt of attempts) {
+      assert.match(attempt.message, /另一个窗口正在执行(?:特效|备份)恢复或续清理/);
+      assert.equal(attempt.protectionCalled, false, attempt.category + ' must stop before protection export or staging');
+    }
 
     await firstPage.evaluate(() => window.__r10.release());
-    await firstPage.waitForFunction(() => window.__r10 && window.__r10.done === true);
+    await firstPage.waitForFunction(() => window.__r10 && (window.__r10.result !== null || window.__r10.error !== null));
     const first = await firstPage.evaluate(() => ({
       error: window.__r10.error,
       completed: Boolean(window.__r10.result && window.__r10.result.completed)
     }));
     assert.equal(first.error, null);
-    assert.equal(first.completed, true, 'the lock owner must finish normally after releasing the test gate');
+    assert.equal(first.completed, true);
     await firstPage.close();
     await secondPage.close();
   });
