@@ -206,13 +206,13 @@ test('quarantine ownership: valid empty-string IndexedDB key paths remain compat
   });
 });
 
-test('quarantine ownership: explicit manual deletion remains available for legacy unregistered stages', { timeout: 60000 }, async () => {
+test('quarantine ownership: explicit manual deletion remains available for unreferenced legacy stages', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const name = '__phase0_restore__legacy__00000000-0000-4000-8000-000000000006';
     await seedStage(page, name);
     const rawJournal = JSON.stringify({
       version: 1, category: 'backdrops', operationId: 'legacy-unregistered-stage',
-      phase: 'completed', stageDatabaseNames: [name]
+      phase: 'completed', stageDatabaseNames: []
       // Deliberately no stageOwnership: legacy stages require typed-name confirmation.
     });
     await page.evaluate(raw => localStorage.setItem('douyin_local_backup_center_pending_restore_v1', raw), rawJournal);
@@ -223,6 +223,25 @@ test('quarantine ownership: explicit manual deletion remains available for legac
       'manual legacy deletion must not rewrite or erase the legacy journal');
   });
 });
+
+test('quarantine ownership: manual deletion cannot remove an unregistered legacy stage referenced by a pending journal', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__legacyreferenced__00000000-0000-4000-8000-000000000007';
+    await seedStage(page, name);
+    const rawJournal = JSON.stringify({
+      version: 1, category: 'backdrops', operationId: 'legacy-referenced-stage',
+      phase: 'completed', stageDatabaseNames: [name]
+      // Legacy journal has no stageOwnership, but the explicit name reference still blocks deletion.
+    });
+    await page.evaluate(raw => localStorage.setItem('douyin_local_backup_center_pending_restore_v1', raw), rawJournal);
+    await assert.rejects(page.evaluate(name => BackdropPhase0Quarantine.deleteOne(name, name), name), /仍被恢复操作记录引用/);
+    assert.equal(await exists(page, name), true);
+    assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), rawJournal);
+  });
+});
+
+
+
 
 
 test('quarantine ownership: resumes cleanup when database deletion succeeded but registry removal was interrupted', { timeout: 60000 }, async () => {
