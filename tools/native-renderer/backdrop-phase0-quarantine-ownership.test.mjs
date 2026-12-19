@@ -313,7 +313,7 @@ test('quarantine ownership: manual legacy delete cannot bypass an existing owner
       }));
     }, { name, proof });
     await assert.rejects(page.evaluate(name =>
-      BackdropPhase0Quarantine.deleteOne(name, name), name), /名称与所有权清单不一致/);
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /所有权清单缺失或损坏/);
     await page.evaluate(({ name, proof }) => {
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1, category: 'backdrops', operationId: proof.operationId, phase: 'applying',
