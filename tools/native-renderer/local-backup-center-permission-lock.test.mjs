@@ -66,6 +66,12 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
       window.__permissionMeta = meta;
       window.__permissionDirectory = new FakeDirectoryHandle();
       window.__verifyCalls = 0;
+      window.__restoreCalls = 0;
+      window.__deleteCalls = 0;
+      window.__confirmCalls = 0;
+      window.confirm = () => { window.__confirmCalls++; return true; };
+      window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { window.__restoreCalls++; } };
+      window.LocalBackupCenterDelete = { async deleteBackupFiles() { window.__deleteCalls++; } };
       window.BackdropPhase0ArchiveRestore = {
         async verify() { window.__verifyCalls++; return { valid: true, headerIntegrity: 'sha256', recordCount: 1, chunkCount: 1, header: { categoryBackup: { category: 'effects', backupId: meta.backupId, description: meta.description } } }; }
       };
@@ -101,7 +107,19 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     // the in-handler guard must stop it before opening or verifying the archive.
     await verify.evaluate(button => { button.disabled = false; });
     await verify.click();
-    assert.equal(await page.evaluate(() => window.__verifyCalls), 0);
+    const restore = row.getByRole('button', { name: '恢复' });
+    await restore.evaluate(button => { button.disabled = false; });
+    await restore.click();
+    const remove = row.getByRole('button', { name: '删除备份' });
+    await remove.evaluate(button => { button.disabled = false; });
+    await remove.click();
+    assert.deepEqual(await page.evaluate(() => ({
+      verify: window.__verifyCalls,
+      restore: window.__restoreCalls,
+      delete: window.__deleteCalls,
+      confirm: window.__confirmCalls
+    })), { verify: 0, restore: 0, delete: 0, confirm: 0 },
+    'all three stale row handlers must independently reject unavailable history');
     const entriesBeforeDeniedRefresh = await page.evaluate(() => window.__permissionDirectory.entriesCalls);
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
@@ -115,13 +133,22 @@ test('BD-RISK-180: revoked permission and incomplete scans retain history but lo
     assert.equal(await row.count(), 1);
     assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), false);
 
-    // A mid-scan access failure must not be swallowed as a corrupt sidecar or replace the old list.
+    // A directory enumeration failure must retain the old snapshot and lock all actions.
+    await page.evaluate(() => { window.__permissionDirectory.failEntries = true; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
+    assert.equal(await row.count(), 1, 'failed enumeration must preserve the previous complete snapshot');
+    assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+
+    // A permission exception while reading a sidecar must propagate rather than be counted as corruption.
     await page.evaluate(() => {
+      window.__permissionDirectory.failEntries = false;
       window.__permissionDirectory.sidecarHandle.failAccess = true;
     });
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
     await page.getByRole('status').filter({ hasText: '历史记录暂不可用' }).waitFor();
-    assert.equal(await row.count(), 1, 'failed scan must preserve the previous complete snapshot');
+    assert.equal(await row.count(), 1, 'sidecar access failure must preserve the previous complete snapshot');
     assert.equal(await row.getByRole('button', { name: '验证' }).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
     assert.equal(await page.evaluate(() => window.__verifyCalls), 0);
