@@ -468,7 +468,10 @@
               !['effects', 'backdrops', 'style_packs'].includes(pendingJournal.category) ||
               typeof pendingJournal.operationId !== 'string' || !pendingJournal.operationId ||
               !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(pendingJournal.phase) ||
-              (pendingJournal.stageOwnership !== undefined && !Array.isArray(pendingJournal.stageOwnership))) {
+              (pendingJournal.stageOwnership !== undefined &&
+                (!Array.isArray(pendingJournal.stageOwnership) ||
+                  pendingJournal.stageOwnership.some(proof => !proof || typeof proof !== 'object' ||
+                    Array.isArray(proof) || typeof proof.name !== 'string' || !proof.name)))) {
             fail('恢复操作记录格式异常，无法确认隔离库是否仍被引用；已停止人工删除。');
           }
         }
