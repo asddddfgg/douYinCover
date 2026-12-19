@@ -175,7 +175,7 @@ async function flush() {
   // Legacy built-in references remain untouched until the user explicitly selects a custom item.
   const legacy = createHarness({ initialBackdrop: { type: 'sticky', color: '#D2B48C' } });
   await flush();
-  assert.match(legacy.status.textContent, /不会自动转换/);
+  assert.match(legacy.body.innerHTML, /不会自动转换/);
   assert.equal(legacy.layer.backdrop.type, 'sticky');
   assert.equal(legacy.state.saveCount, 0);
 
