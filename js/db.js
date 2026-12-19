@@ -45,14 +45,20 @@ const BackdropDB = (function () {
     const db = await openDB();
     return new Promise((resolve, reject) => {
         const tx = db.transaction('backdrops', 'readwrite');
-        const req = tx.objectStore('backdrops').add({
-            name: name,
-            dataUrl: dataUrl,
-            isMask: !!isMask,                                         // ⭐ 新增这行
-            createdAt: Date.now()
-        });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = (e) => reject(e);
+        const store = tx.objectStore('backdrops');
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+            const versions = (allReq.result || []).filter(item => item.name === name);
+            const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
+            const req = store.add({
+                name: name, dataUrl: dataUrl, isMask: !!isMask,
+                version: version, createdAt: Date.now()
+            });
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = (e) => reject(e);
+        };
+        allReq.onerror = (e) => reject(e);
+        tx.onerror = (e) => reject(e);
     });
 }
 
@@ -61,7 +67,7 @@ const BackdropDB = (function () {
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
-            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived));
+            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt));
             req.onerror = (e) => reject(e);
         });
     }
@@ -88,42 +94,52 @@ const BackdropDB = (function () {
     }
 
 
-       async function upsertBackdropByName(name, dataUrl, isMask = true) {   // ⭐ 加参数，默认 true
-    assertBackdropRestoreUnlocked();
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('backdrops', 'readwrite');
-        const store = tx.objectStore('backdrops');
-        const getAllReq = store.getAll();
-        getAllReq.onsuccess = () => {
-            const all = getAllReq.result || [];
-            const existing = all.find(it => it.name === name);
-            if (existing) {
-                existing.dataUrl = dataUrl;
-                existing.isMask = !!isMask;                            // ⭐ 覆盖时更新 isMask
-                existing.backupArchived = false;
-                existing.createdAt = existing.createdAt || Date.now();
-                const putReq = store.put(existing);
-                putReq.onsuccess = () => resolve(existing.id);
-                putReq.onerror = (e) => reject(e);
-            } else {
+    async function upsertBackdropByName(name, dataUrl, isMask = true) {
+        // 兼容旧调用名：现在只追加新版本，绝不原地覆盖任何已被项目引用的记录。
+        assertBackdropRestoreUnlocked();
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('backdrops', 'readwrite');
+            const store = tx.objectStore('backdrops');
+            const getAllReq = store.getAll();
+            getAllReq.onsuccess = () => {
+                const versions = (getAllReq.result || []).filter(it => it.name === name);
+                const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
                 const addReq = store.add({
-                    name: name,
-                    dataUrl: dataUrl,
-                    isMask: !!isMask,                                  // ⭐ 新增时带上 isMask
-                    createdAt: Date.now()
+                    name: name, dataUrl: dataUrl, isMask: !!isMask,
+                    version: version, createdAt: Date.now()
                 });
                 addReq.onsuccess = () => resolve(addReq.result);
-                addReq.onerror = (e) => reject(e);
-            }
-        };
-        getAllReq.onerror = (e) => reject(e);
-    });
-}
+                addReq.onerror = e => reject(e);
+            };
+            getAllReq.onerror = e => reject(e);
+            tx.onerror = e => reject(e);
+        });
+    }
+
+    async function markBackdropDeleted(id) {
+        assertBackdropRestoreUnlocked();
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('backdrops', 'readwrite');
+            const store = tx.objectStore('backdrops');
+            const req = store.get(id);
+            req.onsuccess = () => {
+                const item = req.result;
+                if (!item) { resolve(false); return; }
+                item.deletedAt = Date.now();
+                item.updatedAt = item.deletedAt;
+                const putReq = store.put(item);
+                putReq.onerror = e => reject(e);
+                putReq.onsuccess = () => resolve(true);
+            };
+            req.onerror = e => reject(e);
+            tx.onerror = e => reject(e);
+        });
+    }
 
 
-
-        return { addBackdrop, getAllBackdrops, getBackdropById, deleteBackdrop, upsertBackdropByName };
+        return { addBackdrop, getAllBackdrops, getBackdropById, deleteBackdrop, markBackdropDeleted, upsertBackdropByName };
 })();
 
 
@@ -235,6 +251,17 @@ const CustomBackdropStyleDB = (function () {
             tx.onabort = () => reject(tx.error || new Error('底衬保存已取消'));
         });
     }
+    async function update(item) {
+        assertBackdropRestoreUnlocked();
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE, 'readwrite');
+            tx.objectStore(STORE).put(item);
+            tx.oncomplete = () => resolve(item.id);
+            tx.onerror = () => reject(tx.error || new Error('底衬更新失败'));
+            tx.onabort = () => reject(tx.error || new Error('底衬更新已取消'));
+        });
+    }
     async function deleteItem(id) {
         assertBackdropRestoreUnlocked();
         const db = await openDB();
@@ -245,6 +272,6 @@ const CustomBackdropStyleDB = (function () {
             tx.onerror = () => reject(tx.error);
         });
     }
-    return { getAll, put, delete: deleteItem };
+    return { getAll, put, update, delete: deleteItem };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;
