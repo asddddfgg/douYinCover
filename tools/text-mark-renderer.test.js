@@ -41,7 +41,7 @@ for (const kind of kinds) {
   } else if (kind === 'block') {
     assert.equal(element.style.backgroundColor, '#123456');
   } else if (kind === 'marker') {
-    assert.match(element.style.backgroundImage, /^linear-gradient\\(100deg,/);
+    assert.match(element.style.backgroundImage, /^linear-gradient\(100deg,/);
   }
 }
 assert.match(window.TextMarkRenderer.createElement({ backdrop: { type: 'mark', markKind: 'circle' } }).style.border, /#FF2442/);
