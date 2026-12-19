@@ -304,6 +304,47 @@
     return Object.freeze({ deleted: exists, alreadyAbsent: !exists, name });
   }
 
+  async function deleteOwnedBatch(items) {
+    if (!Array.isArray(items)) fail('隔离库批量所有权清理清单无效；未删除任何数据库。');
+    const seen = new Set();
+    // Complete preflight for the entire set before the first destructive call.
+    for (const item of items) {
+      if (!item || typeof item.name !== 'string' || seen.has(item.name)) {
+        fail('隔离库批量所有权清理清单包含无效或重复名称；未删除任何数据库。');
+      }
+      seen.add(item.name);
+      validateProof(item.name, item.name, item.proof);
+      const record = await readOwnershipRecord(item.name);
+      const exists = await databaseExists(item.name);
+      if (!record) {
+        if (exists) fail('隔离数据库缺少所有权登记记录；为保护现场，整批清理已停止。');
+        continue;
+      }
+      if (record.version !== 1 || record.name !== item.name ||
+          record.operationId !== item.proof.operationId ||
+          record.ownerToken !== item.proof.ownerToken ||
+          record.schemaSha256 !== item.proof.schemaSha256 ||
+          !/^[0-9a-f]{64}$/.test(record.schemaSha256)) {
+        fail('隔离数据库所有权凭证与登记记录不匹配；整批清理已停止。');
+      }
+      const schema = canonicalSchema(record.schema);
+      if (await sha256(schema) !== record.schemaSha256) {
+        fail('隔离数据库登记Schema摘要损坏；整批清理已停止。');
+      }
+      if (exists) {
+        const actual = await actualSchema(item.name);
+        if (!actual || stable(actual) !== stable(schema)) {
+          fail('隔离数据库实际Schema与所有权登记不一致；整批清理已停止。');
+        }
+      }
+    }
+    const results = [];
+    for (const item of items) {
+      results.push(await deleteOwned(item.name, item.name, item.proof));
+    }
+    return Object.freeze(results);
+  }
+
   async function list() {
     const databases = await indexedDB.databases();
     return databases.filter(item => item && typeof item.name === 'string' &&
@@ -329,7 +370,7 @@
   }
 
   globalThis.BackdropPhase0Quarantine = Object.freeze({
-    list, deleteOne, registerOwnership, readOwnershipRecord, deleteOwned,
+    list, deleteOne, registerOwnership, readOwnershipRecord, deleteOwned, deleteOwnedBatch,
     isManagedName: name => typeof name === 'string' && NAME_PATTERN.test(name)
   });
 
