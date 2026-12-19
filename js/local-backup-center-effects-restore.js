@@ -352,6 +352,25 @@
     const current = await readCurrentEffects(storage);
     const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
     const actual = await dataFingerprint(current, version);
+    // A failed initial restore may leave the exact target snapshot live. That
+    // digest is not a completion marker: the matching state is still eligible
+    // for protection recovery. Preserve F2's ambiguity guard for any unknown edit.
+    if (journal.phase === 'rollback-required' && journal.recoveryAttemptedAt === undefined) {
+      if (typeof journal.preRestoreDataFingerprint === 'string' &&
+          Array.isArray(journal.intermediateDataFingerprints)) {
+        if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+        if (actual === journal.dataFingerprint || journal.intermediateDataFingerprints.includes(actual)) {
+          return 'partially-applied';
+        }
+      }
+      return 'ambiguous';
+    }
+    // A protection-recovery attempt first persists its attempt marker, then
+    // replaces all fingerprints in a second journal write. If a crash occurs
+    // between those writes, the old digest set cannot classify this attempt.
+    if (journal.recoveryAttemptedAt !== undefined && journal.recoveryFingerprintsPrepared !== true) {
+      return 'ambiguous';
+    }
     if (actual === journal.dataFingerprint) return 'restored';
     // Once a completion state was durably recorded, a later mismatch is a
     // subsequent user edit: cleanup only, never reapply the old protection.
@@ -436,6 +455,11 @@
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
           (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          (journal.recoveryAttemptedAt !== undefined &&
+            (typeof journal.recoveryAttemptedAt !== 'string' || !Number.isFinite(Date.parse(journal.recoveryAttemptedAt)))) ||
+          (journal.recoveryFingerprintsPrepared !== undefined &&
+            (typeof journal.recoveryFingerprintsPrepared !== 'boolean' || journal.recoveryAttemptedAt === undefined ||
+             (journal.recoveryFingerprintsPrepared === true && journal.preRestoreDataFingerprint === undefined))) ||
           ((journal.preRestoreDataFingerprint === undefined) !==
             (journal.intermediateDataFingerprints === undefined)) ||
           (journal.preRestoreDataFingerprint !== undefined &&
@@ -1485,7 +1509,8 @@
         phase: 'applying',
         stageDatabaseNames: stageNamesOf(recoveryStage, tracked),
         stageOwnership: ownership,
-        recoveryAttemptedAt: new Date().toISOString()
+        recoveryAttemptedAt: new Date().toISOString(),
+        recoveryFingerprintsPrepared: false
       };
       writeOwnedJournal(storage, recoveryJournal);
       const liveBefore = await readCurrentEffects(storage);
@@ -1504,7 +1529,8 @@
         preRestoreDataFingerprint: await dataFingerprint(liveBefore, 2),
         intermediateDataFingerprints: await expectedApplyIntermediateFingerprints(
           liveBefore, expectedRecoveryData, plan.nextSettings
-        )
+        ),
+        recoveryFingerprintsPrepared: true
       };
       writeOwnedJournal(storage, recoveryJournal);
       if (guard) guard.assert();
