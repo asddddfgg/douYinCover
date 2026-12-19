@@ -88,6 +88,11 @@ jobs:
           node --check js/db.js
           node --check js/backdrop-panel.js
           node --check js/app.js
+          node --check js/text-mark-model.js
+          node --check js/text-mark-renderer.js
+          node --check js/features.js
+          node --check js/projects.js
+          node --check js/ai-spec.js
           node --check js/native-export-bundle.js
       - name: Run renderer tests
         working-directory: tools/native-renderer
