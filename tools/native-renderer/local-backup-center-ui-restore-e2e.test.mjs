@@ -691,9 +691,13 @@ test('folder and restore permission denial keeps data unchanged, reports the err
     assert.equal(deniedRestore.metas.filter(item => item.isProtection).length, 0);
     assert.equal(deniedRestore.fileNames.length, 2);
     assert.deepEqual(deniedRestore.removeCalls, []);
-    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true,
+      '恢复操作权限被拒后，必须先完整刷新历史才能重新开放备份');
 
     await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.getByRole('status').filter({ hasText: '历史记录已刷新' }).waitFor();
+    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), false);
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
     await waitForRestoreStatus(page, '样式包恢复成功');
     const retried = await collectState(page);
