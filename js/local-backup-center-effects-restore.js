@@ -630,10 +630,9 @@
   async function cleanupStageNames(entries, operationId) {
     const deleted = [];
     const failures = [];
-    const seen = new Set();
     const items = Array.isArray(entries) ? entries : [];
+    const seen = new Set();
     let available;
-    let enumFailed = false;
     try {
       available = await BackdropPhase0Quarantine.list();
     } catch (error) {
@@ -644,58 +643,120 @@
         enumFailed: true
       };
     }
+
+    // Phase 1: verify the complete set before deleting anything. Effects journals
+    // carry their own content fingerprint, while the quarantine registry carries
+    // the database/schema deletion proof. Both must agree for every existing stage.
+    const candidates = [];
     for (const entry of items) {
       const name = entry && entry.name;
-      if (!name || seen.has(name)) continue;
+      if (typeof name !== 'string' || !name || seen.has(name)) {
+        failures.push({ name, message: '隔离库清理清单包含空名称或重复名称，整批停止。' });
+        continue;
+      }
       seen.add(name);
       if (!BackdropPhase0Quarantine.isManagedName(name) ||
-          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName)) {
-        failures.push({ name, message: '隔离库归属信息无效，未删除。' });
+          ![DB_NAME, SETTINGS_DB].includes(entry.sourceName) ||
+          entry.storeName !== storeNameForSource(entry.sourceName) ||
+          typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
+        failures.push({ name, message: '隔离库归属信息无效，整批停止。' });
         continue;
       }
+
       let exists = available.includes(name);
-      if (!exists) {
-        // Do not trust a possibly incomplete enumeration as proof of absence.
-        exists = await stageDatabaseExists(name);
+      try {
+        if (!exists) exists = await stageDatabaseExists(name);
+      } catch (error) {
+        failures.push({ name, message: '无法确认隔离库是否存在：' + messageOf(error) });
+        continue;
       }
-      if (!exists) {
+
+      let record;
+      try {
+        record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+      } catch (error) {
+        failures.push({ name, message: '无法读取隔离库所有权登记：' + messageOf(error) });
+        continue;
+      }
+
+      // A database and its registry entry both absent is an idempotently completed
+      // deletion. A registry-only residue is still cleaned using its exact proof.
+      if (!exists && !record) {
         deleted.push(name);
         continue;
       }
+      if (!record || record.name !== name || record.sourceName !== entry.sourceName ||
+          typeof record.operationId !== 'string' || !record.operationId ||
+          typeof record.ownerToken !== 'string' ||
+          typeof record.schemaSha256 !== 'string') {
+        failures.push({ name, message: '隔离库缺少匹配的所有权登记，整批停止。' });
+        continue;
+      }
+
       try {
-        await verifyOwnedStage(entry, operationId);
-        await BackdropPhase0Quarantine.deleteOne(name, name);
-        // Re-enumerate and independently probe after every deletion.
-        let remaining;
-        try { remaining = await BackdropPhase0Quarantine.list(); }
-        catch (error) { throw new Error('删除后重新枚举失败：' + messageOf(error)); }
-        if (remaining.includes(name) || await stageDatabaseExists(name)) {
-          throw new Error('删除后仍能发现该隔离库。');
-        }
-        deleted.push(name);
+        if (exists) await verifyOwnedStage(entry, operationId);
       } catch (error) {
         failures.push({ name, message: messageOf(error) });
+        continue;
+      }
+      candidates.push({
+        name,
+        proof: {
+          operationId: record.operationId,
+          ownerToken: record.ownerToken,
+          schemaSha256: record.schemaSha256
+        }
+      });
+    }
+
+    // Any failed preflight blocks every destructive action in this batch.
+    if (failures.length) {
+      for (const item of candidates) {
+        failures.push({ name: item.name, message: '同批其他隔离库预检失败，整批未开始删除。' });
+      }
+      return { deleted, failures, enumFailed: false };
+    }
+
+    if (candidates.length) {
+      try {
+        // The caller already owns the shared restore lock. Use the proof-based
+        // batch API directly; deleteOne is the separately locked manual UI path.
+        await BackdropPhase0Quarantine.deleteOwnedBatch(candidates);
+      } catch (error) {
+        for (const item of candidates) {
+          failures.push({ name: item.name, message: '隔离库整批所有权清理未完成：' + messageOf(error) });
+        }
+        return { deleted, failures, enumFailed: false };
       }
     }
+
+    // Phase 2: independently confirm both database and registry are gone.
+    let remaining;
     try {
-      const remaining = await BackdropPhase0Quarantine.list();
-      for (const entry of items) {
-        const name = entry && entry.name;
-        if (!name || !seen.has(name) || failures.some(item => item.name === name)) continue;
-        if (remaining.includes(name) || await stageDatabaseExists(name)) {
-          failures.push({ name, message: '最终检查仍能发现该隔离库。' });
-        }
-      }
+      remaining = await BackdropPhase0Quarantine.list();
     } catch (error) {
-      enumFailed = true;
-      for (const entry of items) {
-        const name = entry && entry.name;
-        if (name && !failures.some(item => item.name === name)) {
-          failures.push({ name, message: '最终枚举失败：' + messageOf(error) });
+      return {
+        deleted,
+        failures: items.map(item => ({ name: item && item.name, message: '清理后重新枚举失败：' + messageOf(error) })),
+        enumFailed: true
+      };
+    }
+    for (const entry of items) {
+      const name = entry && entry.name;
+      if (deleted.includes(name)) continue;
+      try {
+        const exists = remaining.includes(name) || await stageDatabaseExists(name);
+        const record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+        if (exists || record) {
+          failures.push({ name, message: '清理后隔离数据库或所有权登记仍然存在。' });
+        } else {
+          deleted.push(name);
         }
+      } catch (error) {
+        failures.push({ name, message: '清理后无法确认数据库与所有权登记状态：' + messageOf(error) });
       }
     }
-    return { deleted, failures, enumFailed };
+    return { deleted, failures, enumFailed: false };
   }
 
   function cleanupWarningText(failures) {
