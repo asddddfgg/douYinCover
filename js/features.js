@@ -146,12 +146,11 @@ const Features = (function () {
             state.saveState();
             return;
         }
-                // 2. 无选区 → 清整层 mark 底衬 + 纯文字样式
+                // 2. 无选区 → 清除整层标记与纯文字样式，不触碰自定义底衬。
         const layer = getSelectedTextLayer();
         if (!layer) return;
-        if (layer.backdrop && layer.backdrop.type === 'mark') {
-            layer.backdrop.type = 'none';
-        }
+        delete layer.textMark;
+        if (layer.backdrop && layer.backdrop.type === 'mark') delete layer.backdrop;
         if (layer.textStyle) {
             const ti = document.querySelector(`.canvas-layer[data-id="${layer.id}"] .text-content-editable`);
             if (ti) {
