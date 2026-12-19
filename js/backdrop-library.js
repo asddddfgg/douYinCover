@@ -22,7 +22,7 @@
         return { kind, sourceId };
     }
     function publicImage(item) {
-        if (!item || item.backupArchived === true || item.id == null ||
+        if (!item || item.backupArchived === true || !Number.isSafeInteger(item.id) || item.id < 0 ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
             !/^data:image\//i.test(item.dataUrl)) return null;
         return {
