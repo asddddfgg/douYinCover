@@ -333,3 +333,23 @@ test('quarantine ownership: manual legacy delete cannot bypass an existing owner
     assert.equal(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name), null);
   });
 });
+
+
+test('quarantine ownership: registered orphan cannot be manually deleted when an unrelated journal has no valid ownership proof list', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__malformedjournal__00000000-0000-4000-8000-000000000015';
+    await seedStage(page, name);
+    await register(page, name);
+    await page.evaluate(() => {
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1, category: 'backdrops', phase: 'completed',
+        stageDatabaseNames: []
+        // Deliberately omit operationId and stageOwnership. The readable name
+        // list alone cannot prove that this registered DB is unrelated.
+      }));
+    });
+    await assert.rejects(page.evaluate(name =>
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /所有权清单缺失或损坏/);
+    assert.equal(await exists(page, name), true, 'malformed unrelated journal must not authorize manual deletion');
+  });
+});
