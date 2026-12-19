@@ -326,11 +326,14 @@
     if (!journal || typeof journal.dataFingerprint !== 'string' || !FINGERPRINT_RE.test(journal.dataFingerprint)) {
       fail('恢复操作记录缺少数据阶段校验信息，已停止。');
     }
+    // A rollback-required journal records a failed compensation attempt. Its phase
+    // is authoritative even when the live snapshot still matches the target digest:
+    // cleanup must never discard the protection stages before protection recovery.
+    if (journal.phase === 'rollback-required') return 'rollback-required';
     const current = await readCurrentEffects(storage);
     const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
     const actual = await dataFingerprint(current, version);
     if (actual === journal.dataFingerprint) return 'restored';
-    if (journal.phase === 'rollback-required') return 'rollback-required';
     // Once the completed data snapshot was durably recorded, a later mismatch is
     // a subsequent live edit. Preserve it and resume cleanup only; never reapply
     // the old protection archive over newer user work.

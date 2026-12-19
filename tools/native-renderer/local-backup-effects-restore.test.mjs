@@ -1104,6 +1104,107 @@ test('C/D: localStorage partial writes, readback failures, and compensation rule
   }
 });
 
+test('R6: rollback-required phase wins when failed compensation leaves the target snapshot intact', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const interrupted = await page.evaluate(async () => {
+      const h = window.__harness;
+      const backup = await h.seedBackupAndCurrent();
+      const protection = await h.makeProtection(localStorage);
+      const beforeRows = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const beforeSettings = h.readSettings(localStorage);
+      const keys = h.KEYS();
+      const rollbackKey = keys[0];
+      let settingWrites = 0;
+      let readbackArmed = false;
+      let rollbackArmed = false;
+      let databaseRollbackFailed = false;
+      let settingRollbackFailed = false;
+      const originalPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (rollbackArmed && !databaseRollbackFailed && this.transaction && this.transaction.db &&
+            this.transaction.db.name === h.EFFECTS_DB) {
+          databaseRollbackFailed = true;
+          throw new Error('synthetic database rollback failure');
+        }
+        return originalPut.apply(this, args);
+      };
+      const storage = {
+        getItem(key) {
+          if (readbackArmed && keys.includes(key)) {
+            readbackArmed = false;
+            rollbackArmed = true;
+            return 'CORRUPT_READBACK_' + key;
+          }
+          return localStorage.getItem(key);
+        },
+        setItem(key, value) {
+          if (keys.includes(key)) {
+            settingWrites++;
+            if (rollbackArmed && key === rollbackKey) {
+              settingRollbackFailed = true;
+              throw new Error('synthetic settings rollback failure');
+            }
+            if (settingWrites === keys.length) readbackArmed = true;
+          }
+          localStorage.setItem(key, value);
+        },
+        removeItem(key) {
+          if (keys.includes(key)) {
+            settingWrites++;
+            if (rollbackArmed && key === rollbackKey) {
+              settingRollbackFailed = true;
+              throw new Error('synthetic settings rollback failure');
+            }
+            if (settingWrites === keys.length) readbackArmed = true;
+          }
+          localStorage.removeItem(key);
+        }
+      };
+      let message = '';
+      try {
+        await LocalBackupCenterEffectsRestore.restoreEffectsFrom(backup.file, { storage, createProtection: async () => protection });
+      } catch (error) { message = error.message; }
+      finally { IDBObjectStore.prototype.put = originalPut; }
+      const rowsAfterFailure = (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort();
+      const settingsAfterFailure = h.readSettings(localStorage);
+      return {
+        message, journal: h.journal(), beforeRows, beforeSettings, rowsAfterFailure, settingsAfterFailure,
+        databaseRollbackFailed, settingRollbackFailed,
+        protectionBytes: Array.from(new Uint8Array(await protection.file.arrayBuffer())),
+        protectionFileName: protection.fileName, protectionBackupId: protection.backupId,
+        protectionDescription: protection.description, stageNames: await h.stageNames()
+      };
+    });
+    assert.match(interrupted.message, /自动回滚也未完成/);
+    assert.equal(interrupted.journal.phase, 'rollback-required');
+    assert.equal(interrupted.databaseRollbackFailed, true);
+    assert.equal(interrupted.settingRollbackFailed, true);
+    assert.ok(interrupted.stageNames.length > 0);
+    assert.ok(interrupted.rowsAfterFailure.includes('effect-existing:color:#111111;'), 'failed DB compensation must leave target rows live');
+    assert.ok(interrupted.rowsAfterFailure.includes('effect-backup-only:color:#222222;'));
+    assert.equal(interrupted.settingsAfterFailure.find(item => item.key === 'douyin_effect_no_stroke').value, '1',
+      'injected readback error must not mutate target settings');
+    await reload();
+    const recovered = await page.evaluate(async input => {
+      const h = window.__harness;
+      const file = new File([new Uint8Array(input.protectionBytes)], input.protectionFileName, { type: 'application/octet-stream' });
+      const result = await LocalBackupCenterEffectsRestore.restoreEffectsFrom(file, {
+        storage: localStorage, isJournalRecovery: true, expectedBackupId: input.protectionBackupId,
+        expectedDescription: input.protectionDescription, expectedFileName: input.protectionFileName
+      });
+      return {
+        result, rows: (await h.readAll(h.EFFECTS_DB, 'effects')).map(row => row.id + ':' + row.template).sort(),
+        settings: h.readSettings(localStorage), journal: h.journal(), stageNames: await h.stageNames()
+      };
+    }, interrupted);
+    assert.equal(recovered.result.restored, true);
+    assert.equal(recovered.result.recovery, true);
+    assert.deepEqual(recovered.rows, interrupted.beforeRows, 'restart recovery must restore protection, not accept target digest');
+    assert.deepEqual(recovered.settings, interrupted.beforeSettings);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageNames, []);
+  });
+});
 test('E: journal recognition, fail-closed rules, and category gating', { timeout: 60000 }, async () => {
   const cases = [
     { name: 'corrupt journal', mode: 'corrupt', expected: /无法读取或格式异常/ },
