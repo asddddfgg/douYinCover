@@ -46,8 +46,12 @@ test('Chromium applies six independent whole-layer marks without replacing custo
       const restored = window.state.findLayerById(layerId);
       if (restored.textMark.kind !== 'marker' || restored.backdrop.customId !== 987654) throw new Error('undo lost mark or custom backdrop');
       await window.ProjectManager.save(true);
-      return {projectId:window.ProjectManager.getCurrentId(),layerId};
+      const bundle = await window.NativeExport.buildBundle();
+      const bundledLayer = bundle.pages.flatMap(page => page.layers || []).find(item => item.id === layerId);
+      if (!bundledLayer || bundledLayer.textMark.kind !== 'marker') throw new Error('native export bundle dropped layer.textMark');
+      return {projectId:window.ProjectManager.getCurrentId(),layerId,bundledMark:bundledLayer.textMark.kind};
     }, result.layerId);
+    assert.equal(saved.bundledMark,'marker','native export bundle must preserve independent whole-layer mark data');
     await page.reload({waitUntil:'load'});
     await page.waitForFunction(({layerId}) => {
       const layer = window.state && window.state.findLayerById(layerId);
@@ -181,14 +185,28 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
         markColor:relaxedLayer.textMark && relaxedLayer.textMark.color,
         backdrop:relaxedLayer.backdrop
       };
+      const applyResult = await window.applyCoverSpec(relaxedSpec,{autoDecorate:false});
+      const appliedLayer = window.state.pages[0] && window.state.pages[0].layers[0];
+      const applied = {
+        ok:applyResult.ok,
+        applied:applyResult.applied,
+        kind:appliedLayer && appliedLayer.textMark && appliedLayer.textMark.kind,
+        backdrop:appliedLayer && appliedLayer.backdrop,
+        dom:!!document.querySelector('.canvas-layer[data-id="'+(appliedLayer && appliedLayer.id)+'"] .layer-text-mark')
+      };
       palette.colors = originalColors;
       BrandManager.data.strictColors = originalStrict;
-      return {strict,relaxed};
+      return {strict,relaxed,applied};
     });
     assert.equal(result.strict.markColor,'#AABBCC','strict mode must not silently rewrite the submitted mark color');
     assert.equal(result.strict.backdrop,undefined,'legacy mark must migrate out of backdrop before backdrop validation');
     assert.ok(result.strict.errors.some(error => error.includes('文字标记颜色')),'strict mode must report the non-brand mark color');
     assert.equal(result.relaxed.backdrop,undefined,'relaxed mode must still migrate legacy mark');
     assert.equal(result.relaxed.markColor,'#112233','relaxed mode should normalize mark color to the nearest brand color');
+    assert.equal(result.applied.ok,true,'AI apply pipeline should accept the migrated legacy mark');
+    assert.equal(result.applied.applied,true,'AI apply pipeline should apply the spec');
+    assert.equal(result.applied.kind,'circle','AI apply pipeline must retain migrated whole-layer mark');
+    assert.equal(result.applied.backdrop,undefined,'AI apply must not reclassify legacy mark as a backdrop');
+    assert.equal(result.applied.dom,true,'AI apply must render the whole-layer mark in the editor DOM');
   } finally { await browser.close(); }
 });
