@@ -1,7 +1,7 @@
 // ============================================================
 // backdrop-panel.js — 底衬面板 + 形状导入（P1：从 text-layers.js 迁出）
 // 职责边界：
-//   ✅ 负责：底衬面板 UI（setupBackdropPanel）、预设网格渲染、
+//   ✅ 负责：底衬面板 UI（setupBackdropPanel）、自定义底衬目录渲染、
 //            自定义底衬上传/删除、底衬格式查看弹窗、
 //            形状批量导入（SVG/JSON）
 //   ❌ 不负责：底衬在画布上的实际渲染（在 app.js 的 createBackdropElement）
@@ -316,16 +316,17 @@ function showBackdropFormatModal() {
     if (existing) existing.remove();
 
     const sampleJson = `{
-  "type": "kraft",
-  "color": "#d2b48c",
+  "type": "custom",
+  "customId": 3,
+  "isMask": false,
+  "sizeMode": "cover",
   "opacity": 0.95,
   "padding": 16,
   "rotate": -1.5
 }`;
     const sampleCustomJson = `{
-  "type": "custom",
-  "customId": 3,
-  "sizeMode": "cover",
+  "type": "custom-css",
+  "customStyleId": "bcs-12345678",
   "opacity": 0.9,
   "padding": 14,
   "rotate": -2,
@@ -349,14 +350,14 @@ function showBackdropFormatModal() {
         <h3 style="margin-bottom:10px;color:#f1e05a;font-size:14px;"><i class="fa-solid fa-code"></i> 底衬格式说明</h3>
         <p style="margin-bottom:8px;line-height:1.4;color:#8b949e;">下面是可以直接粘贴到 <code style="color:#58a6ff;">layer.backdrop</code> 的结构。所有字段均为可选，缺省时用默认值。</p>
         <div style="margin-bottom:10px;">
-            <div style="font-weight:bold;color:#c9d1d9;margin-bottom:4px;">预设底衬示例</div>
+            <div style="font-weight:bold;color:#c9d1d9;margin-bottom:4px;">自定义图片 / 蒙版底衬示例</div>
             <textarea readonly style="width:100%;height:110px;background:#0d1117;border:1px solid #30363d;color:#58a6ff;padding:8px;border-radius:4px;font-family:monospace;font-size:11px;resize:none;outline:none;user-select:text;">${sampleJson}</textarea>
             <div style="margin-top:4px;text-align:right;">
-                <button class="btn" data-copy-sample="preset" style="padding:2px 8px;font-size:10px;"><i class="fa-solid fa-copy"></i> 复制</button>
+                <button class="btn" data-copy-sample="image" style="padding:2px 8px;font-size:10px;"><i class="fa-solid fa-copy"></i> 复制</button>
             </div>
         </div>
         <div style="margin-bottom:10px;">
-            <div style="font-weight:bold;color:#c9d1d9;margin-bottom:4px;">自定义上传底衬示例</div>
+            <div style="font-weight:bold;color:#c9d1d9;margin-bottom:4px;">自定义 CSS 底衬示例</div>
             <textarea readonly style="width:100%;height:130px;background:#0d1117;border:1px solid #30363d;color:#58a6ff;padding:8px;border-radius:4px;font-family:monospace;font-size:11px;resize:none;outline:none;user-select:text;">${sampleCustomJson}</textarea>
             <div style="margin-top:4px;text-align:right;">
                 <button class="btn" data-copy-sample="custom" style="padding:2px 8px;font-size:10px;"><i class="fa-solid fa-copy"></i> 复制</button>
@@ -382,7 +383,7 @@ function showBackdropFormatModal() {
     box.querySelectorAll('[data-copy-sample]').forEach(btn => {
         btn.addEventListener('click', () => {
             const which = btn.dataset.copySample;
-            const text = which === 'preset' ? sampleJson : sampleCustomJson;
+            const text = which === 'image' ? sampleJson : sampleCustomJson;
             Utils.clipboard.copy(text);
             btn.innerHTML = '<i class="fa-solid fa-check"></i> 已复制';
             setTimeout(() => { btn.innerHTML = '<i class="fa-solid fa-copy"></i> 复制'; }, 1200);

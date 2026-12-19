@@ -13,6 +13,7 @@
   var DC = w.DesignConstants || {};
   var state = w.state;
   var currentLayerId = null;
+  var backdropRenderGeneration = 0;
   var overlay = null, panel = null;
 
   function esc(s) {
@@ -54,7 +55,7 @@
   function backdropColor(type, layer) {
     try {
       if (w.BackdropBrand && w.BackdropBrand.defaultColor) {
-        return w.BackdropBrand.defaultColor(type || 'sticky', layer, palette());
+        return w.BackdropBrand.defaultColor(type || 'custom', layer, palette());
       }
     } catch (e) { }
     return null;
@@ -202,21 +203,23 @@
 
   function backdropHtml(layer) {
     var bd = layer.backdrop || {};
-    var list = Array.isArray(w.BACKDROP_PRESETS) ? w.BACKDROP_PRESETS : [];
-    var opts = list.map(function (p) {
-      return '<option value="' + esc(p.type) + '"' + (bd.type === p.type ? ' selected' : '') + '>' + esc(p.name) + '</option>';
-    }).join('');
-    if (!opts) opts = '<option value="none">无</option>';
+    var currentId = bd.type === 'custom-css' && bd.customStyleId
+      ? 'css:' + bd.customStyleId
+      : (bd.type === 'custom' && Number.isSafeInteger(bd.customId) ? 'image:' + String(bd.customId) : '');
+    var legacy = bd.type && bd.type !== 'none' && bd.type !== 'custom' && bd.type !== 'custom-css';
     return [
       '<div class="li-grid">',
-      '<label>类型 <select class="li-select" id="li-bd-type">' + opts + '</select></label>',
+      '<label>自定义素材 <select class="li-select" id="li-bd-type"><option value="">正在读取自定义素材…</option></select></label>',
       '<label>透明度 <input class="li-num" id="li-bd-opacity" type="number" min="0" max="100" value="' + Math.round((bd.opacity == null ? 1 : bd.opacity) * 100) + '"></label>',
       '<label>内边距 <input class="li-num" id="li-bd-padding" type="number" min="0" max="40" value="' + (bd.padding == null ? 12 : bd.padding) + '"></label>',
       '<label>旋转 <input class="li-num" id="li-bd-rotate" type="number" min="-15" max="15" value="' + (bd.rotate == null ? 0 : bd.rotate) + '"></label>',
       '</div>',
-      '<div class="li-add-line"><span>底衬色</span>' + (swatches('bd', bd.color) || '') + '</div>',
-      '<div class="li-add-line"><button class="li-btn" data-li-bd-apply="1">应用底衬</button>',
-      '<button class="li-btn danger" data-li-bd-clear="1">清除底衬</button></div>'
+      '<div class="li-sub" id="li-bd-status">' + (legacy ? '当前图层保留着历史底衬引用；不会自动转换。选择新的自定义素材后才会替换。' : '素材目录只显示当前可用的自定义图片、蒙版和 CSS 底衬。') + '</div>',
+      (bd.type === 'custom' && bd.isMask === true
+        ? '<div class="li-add-line"><span>蒙版颜色</span>' + swatches('bd', bd.color) + '</div>'
+        : ''),
+      '<div class="li-add-line"><button class="li-btn" data-li-bd-apply="1">应用所选素材</button>',
+      '<button class="li-btn danger" data-li-bd-clear="1">清除当前图层底衬</button></div>'
     ].join('');
   }
 
@@ -234,7 +237,7 @@
             msgs.push('背景色 ' + layer.bgColor + ' → 最近品牌色 ' + (n && n.hex));
           }
         }
-        if (layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
+        if (layer.backdrop && (layer.backdrop.type === 'custom' || layer.backdrop.type === 'custom-css')) {
           if (!layer.backdrop.color) {
             var dc = backdropColor(layer.backdrop.type, layer);
             if (dc) msgs.push('底衬色缺省 → 渲染将使用品牌色 ' + dc);
@@ -408,42 +411,171 @@
   }
 
 
-  function bindBackdrop(body) {
+  function backdropLayerIsAttached(page, layer) {
+    return !!(state && Array.isArray(state.pages) &&
+      state.pages.indexOf(page) >= 0 && page && Array.isArray(page.layers) &&
+      page.layers.indexOf(layer) >= 0);
+  }
+
+  function saveCapturedBackdrop(page, layer) {
+    try { if (state && state.saveState) state.saveState(); } catch (e) { }
+    try {
+      if (typeof w.renderAll === 'function') w.renderAll();
+      else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+    } catch (e) { }
+    render();
+  }
+
+  function loadBackdropCatalog(body, layer, page, generation) {
+    var select = body.querySelector('#li-bd-type');
+    var status = body.querySelector('#li-bd-status');
+    if (!select) return;
+    if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function') {
+      select.innerHTML = '<option value="">自定义底衬目录不可用</option>';
+      if (status) status.textContent = '底衬目录尚未就绪，未修改图层数据。';
+      return;
+    }
+    w.BackdropLibrary.getAllBackdropsMaster().then(function (items) {
+      if (generation !== backdropRenderGeneration || !body.isConnected ||
+          !panel || panel.querySelector('#li-body') !== body) return;
+      if (!Array.isArray(items)) throw new Error('自定义底衬目录格式无效');
+      var current = layer.backdrop || {};
+      var selected = current.type === 'custom-css' && current.customStyleId
+        ? 'css:' + current.customStyleId
+        : (current.type === 'custom' && Number.isSafeInteger(current.customId)
+          ? 'image:' + String(current.customId) : '');
+      var options = ['<option value="">选择自定义底衬…</option>'];
+      items.forEach(function (item) {
+        if (!item || typeof item.id !== 'string') return;
+        var kind = item.kind === 'mask' ? '蒙版' : (item.kind === 'css' ? 'CSS' : '图片');
+        options.push('<option value="' + esc(item.id) + '"' +
+          (item.id === selected ? ' selected' : '') + '>' +
+          esc(item.name) + '（' + kind + '）</option>');
+      });
+      if (!items.length) options.push('<option value="" disabled>目录中暂无自定义底衬</option>');
+      select.innerHTML = options.join('');
+      if (status && !items.length) status.textContent = '目录中暂无自定义底衬。可先在底衬面板上传图片/蒙版或创建 CSS 底衬。';
+    }).catch(function (error) {
+      if (generation !== backdropRenderGeneration || !body.isConnected ||
+          !panel || panel.querySelector('#li-body') !== body) return;
+      select.innerHTML = '<option value="">读取自定义底衬失败</option>';
+      if (status) status.textContent = '读取底衬目录失败，图层数据未修改。可关闭后重试。' +
+        (error && error.message ? '（' + esc(error.message) + '）' : '');
+      toast('底衬目录读取失败，未修改图层数据');
+    });
+  }
+
+  function bindBackdrop(body, layer, page, generation) {
     body.querySelectorAll('[data-li-color][data-li-target="bd"]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var c = btn.getAttribute('data-li-color');
-        commit(function (l) {
-          l.backdrop = Object.assign({ type: 'sticky', color: backdropColor('sticky', l), opacity: 1, padding: 12, rotate: 0 }, l.backdrop || {});
-          l.backdrop.color = c;
-        });
+        if (!layer.backdrop || layer.backdrop.type !== 'custom' || layer.backdrop.isMask !== true) {
+          toast('只有已应用的蒙版底衬支持颜色设置');
+          return;
+        }
+        if (!backdropLayerIsAttached(page, layer)) {
+          toast('原图层已不存在，未修改数据');
+          return;
+        }
+        layer.backdrop.color = c;
+        saveCapturedBackdrop(page, layer);
       });
     });
+
     var bdApply = body.querySelector('[data-li-bd-apply]');
-    if (bdApply) bdApply.addEventListener('click', function () {
-      var type = (body.querySelector('#li-bd-type') || {}).value || 'sticky';
+    if (bdApply) bdApply.addEventListener('click', async function () {
+      var select = body.querySelector('#li-bd-type');
+      var id = select && select.value;
+      if (!id) { toast('请先从自定义底衬目录选择素材'); return; }
+      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToLayer !== 'function') {
+        toast('自定义底衬应用接口尚未就绪');
+        return;
+      }
+      if (!backdropLayerIsAttached(page, layer)) {
+        toast('原图层已不存在，未修改数据');
+        return;
+      }
+      var originalBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
+        ? JSON.stringify(layer.backdrop) : null;
+      var draft = Object.assign({}, layer);
+      if (layer.backdrop && typeof layer.backdrop === 'object') {
+        draft.backdrop = Object.assign({}, layer.backdrop);
+      } else {
+        delete draft.backdrop;
+      }
       var opacity = Number((body.querySelector('#li-bd-opacity') || {}).value);
       var padding = Number((body.querySelector('#li-bd-padding') || {}).value);
       var rotate = Number((body.querySelector('#li-bd-rotate') || {}).value);
-      commit(function (l) {
-        l.backdrop = Object.assign({ type: 'sticky', color: backdropColor(type, l), opacity: 1, padding: 12, rotate: 0 }, l.backdrop || {});
-        l.backdrop.type = type;
-        if (Number.isFinite(opacity)) l.backdrop.opacity = Math.max(0, Math.min(1, opacity / 100));
-        if (Number.isFinite(padding)) l.backdrop.padding = Math.max(0, Math.min(40, padding));
-        if (Number.isFinite(rotate)) l.backdrop.rotate = Math.max(-15, Math.min(15, rotate));
-        if (!l.backdrop.color) l.backdrop.color = backdropColor(type, l);
-      });
-      toast('已应用底衬');
+      try {
+        var applied = await w.BackdropLibrary.applyBackdropToLayer(draft, id);
+        if (applied !== true) { toast('底衬应用已取消，原图层未修改'); return; }
+        if (!backdropLayerIsAttached(page, layer)) {
+          toast('应用期间原图层已移除，未写入项目');
+          return;
+        }
+        var currentBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
+          ? JSON.stringify(layer.backdrop) : null;
+        if (currentBackdrop !== originalBackdrop) {
+          toast('应用期间图层底衬已发生变化，本次操作已取消');
+          return;
+        }
+        if (!draft.backdrop) { toast('自定义底衬应用结果无效'); return; }
+        if (Number.isFinite(opacity)) draft.backdrop.opacity = Math.max(0, Math.min(1, opacity / 100));
+        if (Number.isFinite(padding)) draft.backdrop.padding = Math.max(0, Math.min(40, padding));
+        if (Number.isFinite(rotate)) draft.backdrop.rotate = Math.max(-15, Math.min(15, rotate));
+        layer.backdrop = draft.backdrop;
+        saveCapturedBackdrop(page, layer);
+        toast('已应用自定义底衬');
+      } catch (error) {
+        toast('自定义底衬应用失败，原图层未修改：' +
+          (error && error.message ? error.message : String(error)));
+      }
     });
+
     var bdClear = body.querySelector('[data-li-bd-clear]');
-    if (bdClear) bdClear.addEventListener('click', function () {
-      commit(function (l) { l.backdrop = { type: 'none', color: backdropColor('none', l), opacity: 1, padding: 12, rotate: 0 }; });
-      toast('已清除底衬');
+    if (bdClear) bdClear.addEventListener('click', async function () {
+      if (!w.BackdropLibrary || typeof w.BackdropLibrary.applyBackdropToLayer !== 'function') {
+        toast('自定义底衬应用接口尚未就绪');
+        return;
+      }
+      if (!backdropLayerIsAttached(page, layer)) {
+        toast('原图层已不存在，未修改数据');
+        return;
+      }
+      var originalBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
+        ? JSON.stringify(layer.backdrop) : null;
+      var draft = Object.assign({}, layer);
+      if (layer.backdrop && typeof layer.backdrop === 'object') {
+        draft.backdrop = Object.assign({}, layer.backdrop);
+      }
+      try {
+        var cleared = await w.BackdropLibrary.applyBackdropToLayer(draft, 'none');
+        if (cleared !== true) { toast('清除操作已取消，原图层未修改'); return; }
+        if (!backdropLayerIsAttached(page, layer)) {
+          toast('清除期间原图层已移除，未写入项目');
+          return;
+        }
+        var currentBackdrop = layer.backdrop && typeof layer.backdrop === 'object'
+          ? JSON.stringify(layer.backdrop) : null;
+        if (currentBackdrop !== originalBackdrop) {
+          toast('清除期间图层底衬已发生变化，本次操作已取消');
+          return;
+        }
+        delete layer.backdrop;
+        saveCapturedBackdrop(page, layer);
+        toast('已清除当前图层底衬');
+      } catch (error) {
+        toast('清除底衬失败，原图层未修改：' +
+          (error && error.message ? error.message : String(error)));
+      }
     });
   }
 
   function render() {
     if (!panel) return;
+    var page = currentPage();
     var layer = getLayer();
+    var generation = ++backdropRenderGeneration;
     var body = panel.querySelector('#li-body');
     if (!body) return;
     if (!layer) {
@@ -462,7 +594,8 @@
       '<section class="li-sec"><h3>合规审计</h3>' + auditHtml(layer) + '</section>'
     ].join('');
     bindBody(body);
-    bindBackdrop(body);
+    bindBackdrop(body, layer, page, generation);
+    loadBackdropCatalog(body, layer, page, generation);
   }
 
 

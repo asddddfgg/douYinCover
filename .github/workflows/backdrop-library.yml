@@ -16,6 +16,8 @@ on:
       - 'js/text-layers.js'
       - 'js/app.js'
       - 'js/backdrop-brand.js'
+      - 'js/layer-inspector.js'
+      - 'tools/layer-inspector-backdrop.test.js'
       - 'style.css'
       - 'index.html'
       - '.github/workflows/backdrop-library.yml'
@@ -44,6 +46,7 @@ jobs:
           node --check js/native-export-bundle.js
           node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
+          node --check tools/layer-inspector-backdrop.test.js
           node --check js/ai-spec-generator.js
           node --check js/ai-import-ui.js
           node --check js/ai-spec.js
@@ -55,4 +58,5 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
