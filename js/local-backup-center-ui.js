@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], historyStale: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], historyStale: false, busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], verificationFailures: new Set(), identityMismatches: new Set(), activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -966,7 +966,7 @@
           // verification at backup time only; the current file is not claimed to be re-verified
           // until the user explicitly verifies it or starts a restore (which verifies before writes).
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, currentVerified: null, actualByteLength: size, metaFileName: name });
+          items.push({ ...meta, exists, currentVerified: state.verificationFailures.has(meta.fileName) ? false : null, identityMismatch: state.identityMismatches.has(meta.fileName), actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1136,7 +1136,7 @@
               ? '本次完整性验证通过；恢复时仍会再次校验'
               : (meta.currentVerified === false
                 ? '本次验证未通过，已禁用恢复；原文件未被修改'
-                : '尚未在本次历史刷新中重新验证；恢复前会再次完整校验')))),
+                : '尚未在本次历史刷新中重新验证；恢复前会再次完整校验'))))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
@@ -1170,6 +1170,8 @@
         const verifiedAt = new Date().toISOString();
         const next = { ...sidecarMeta, byteLength: file.size, verified: true, verifiedAt, recordCount: result.recordCount, chunkCount: result.chunkCount };
         await writeJsonFile(directory, meta.metaFileName, next);
+        state.verificationFailures.delete(meta.fileName);
+        state.identityMismatches.delete(meta.fileName);
         const current = state.history.find(item => item.fileName === meta.fileName);
         if (current) {
           current.currentVerified = true;
@@ -1184,12 +1186,14 @@
         }
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
+        state.verificationFailures.add(meta.fileName);
         const current = state.history.find(item => item.fileName === meta.fileName);
         if (current) {
           current.currentVerified = false;
           if (verificationResult && verificationResult.header && verificationResult.header.categoryBackup &&
               !isIndexedArchiveIdentityMatch(meta, verificationResult)) {
             current.identityMismatch = true;
+            state.identityMismatches.add(meta.fileName);
           }
           renderHistory();
           setButtons();
@@ -1205,7 +1209,10 @@
         await refreshHistoryWithPermission(directory, true);
         const refreshed = state.history.find(item => item.fileName === meta.fileName);
         if (refreshed) {
+          state.verificationFailures.delete(meta.fileName);
+          state.identityMismatches.delete(meta.fileName);
           refreshed.currentVerified = true;
+          refreshed.identityMismatch = false;
           renderHistory();
           setButtons();
         }
@@ -1410,7 +1417,11 @@
       const restoreErrorText = error && error.message ? error.message : String(error);
       if (current && /完整性|归档|SHA-256|Header|Chunk|历史记录.*不一致|完整有效/.test(restoreErrorText)) {
         current.currentVerified = false;
-        if (/历史记录.*不一致/.test(restoreErrorText)) current.identityMismatch = true;
+        state.verificationFailures.add(meta.fileName);
+        if (/历史记录.*不一致/.test(restoreErrorText)) {
+          current.identityMismatch = true;
+          state.identityMismatches.add(meta.fileName);
+        }
         renderHistory();
         setButtons();
       }
@@ -1470,6 +1481,8 @@
           (refreshError ? '\n' + historyRefreshFailureNotice(refreshError, categoryLabel) : '');
         return;
       }
+      state.verificationFailures.delete(meta.fileName);
+      state.identityMismatches.delete(meta.fileName);
       // UI-05A F2: deleteBackupFiles already succeeded. A later history refresh failure only adds a
       // refresh notice: it must never say the deletion is incomplete, contradict the deletion, or
       // delete anything again.
