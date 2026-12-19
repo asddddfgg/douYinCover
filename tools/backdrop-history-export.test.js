@@ -21,7 +21,7 @@ const window = {
   }},
   AssetRegistry: { async get() { return null; } }
 };
-const context = { window, state: window.state, console, Date, Set, Map, Array, String, JSON, Math,
+const context = { window, state: window.state, BackdropDB: window.BackdropDB, console, Date, Set, Map, Array, String, JSON, Math,
   BrandManager: { data: { name: 'test' } }, getAllEffectsMaster() { return []; } };
 vm.runInNewContext(source, context);
 (async () => {
