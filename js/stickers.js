@@ -397,14 +397,19 @@ const AssetRegistry = (function () {
 
   async function remove(id) {
     if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
-    memoryCache.delete(id);
     await openDB();
-    return new Promise((resolve, reject) => {
+    const existing = await get(id);
+    if (existing && existing.type === 'backdrop') {
+      throw new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。');
+    }
+    await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const req = tx.objectStore(STORE).delete(id);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('删除资产事务失败'));
+      tx.onabort = () => reject(tx.error || new Error('删除资产事务已取消'));
     });
+    memoryCache.delete(id);
   }
 
     function toSrc(asset, color) {
@@ -533,6 +538,7 @@ const AssetRegistry = (function () {
     const live = collectLiveAssetIds();
     const toRemove = [];
     let keptBuiltin = 0;
+    let keptBackdrop = 0;
     let keptRecent = 0;
     let keptLive = 0;
     let totalBytes = 0;
@@ -540,6 +546,8 @@ const AssetRegistry = (function () {
     for (const a of all) {
       // 内置素材永久保留
       if (a.source === 'builtin' || a.source === 'api') { keptBuiltin++; continue; }
+      // 底衬资产可能被未打开的历史项目引用；通用贴纸清理无法完整证明其引用归零，永久跳过物理删除。
+      if (a.type === 'backdrop') { keptBackdrop++; continue; }
       // 还在用
       if (live.has(a.id)) { keptLive++; continue; }
       // 太新（最近 minAgeDays 天新增的），先不删，防止误删
@@ -572,6 +580,7 @@ const AssetRegistry = (function () {
       dryRun,
       removed: toRemove.length,
       keptBuiltin,
+      keptBackdrop,
       keptRecent,
       keptLive,
       totalBytes,
@@ -1392,6 +1401,7 @@ window.DouyinCover.listByType = AssetRegistry.listByType;
                 '<div style="font-size:13px;color:#7ee787;font-weight:600;margin-bottom:6px;">没有可清理的孤儿资产</div>' +
                 '<div style="font-size:11px;color:#8b949e;line-height:1.8;">' +
                 '内置素材 ' + result.keptBuiltin + ' 个（永久保留）<br>' +
+                '自定义底衬 ' + (result.keptBackdrop || 0) + ' 个（始终保留）<br>' +
                 '最近新增 ' + result.keptRecent + ' 个（7 天内不删）<br>' +
                 '正在使用 ' + result.keptLive + ' 个' +
                 '</div></div>';
@@ -1410,8 +1420,8 @@ window.DouyinCover.listByType = AssetRegistry.listByType;
             });
             listHtml += '</div>';
             listHtml += '<div style="margin-top:10px;font-size:11px;color:#8b949e;line-height:1.7;">' +
-                '只删：不在任何页、背景、品牌包里的资产，且创建超过 7 天。<br>' +
-                '不会删：内置素材、最近 7 天新增的、正在被引用的。' +
+                '只删：不在当前画布、背景、品牌包里的非底衬资产，且创建超过 7 天。<br>' +
+                '不会删：内置素材、自定义底衬、最近 7 天新增的、正在被引用的。' +
                 '</div>';
             body.innerHTML = listHtml;
         }
