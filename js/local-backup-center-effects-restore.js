@@ -176,9 +176,6 @@
     return normalizeStageValues(entry, rows.map(item => item.value));
   }
 
-  const OWNERSHIP_STORE = '__local_backup_center_stage_ownership_v1__';
-  const OWNERSHIP_KEY = 'ownership';
-
   function openExistingStageDatabase(name, version, onUpgrade) {
     return new Promise((resolve, reject) => {
       const request = version === undefined ? indexedDB.open(name) : indexedDB.open(name, version);
@@ -230,68 +227,10 @@
     }
   }
 
-  function readStageOwnershipMarker(name) {
-    return new Promise((resolve, reject) => {
-      openExistingStageDatabase(name).then(db => {
-        if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
-          db.close();
-          resolve(null);
-          return;
-        }
-        const tx = db.transaction(OWNERSHIP_STORE, 'readonly');
-        const get = tx.objectStore(OWNERSHIP_STORE).get(OWNERSHIP_KEY);
-        get.onsuccess = () => resolve(get.result || null);
-        get.onerror = () => reject(get.error || new Error('读取隔离库内部归属标记失败：' + name));
-        tx.oncomplete = () => db.close();
-        tx.onerror = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务失败：' + name)); };
-        tx.onabort = () => { db.close(); reject(tx.error || new Error('读取隔离库内部归属标记事务中止：' + name)); };
-      }).catch(reject);
-    });
-  }
-
-  async function writeStageOwnershipMarker(entry, marker) {
-    const schema = await BackdropPhase0CursorReader.inspectStore(entry.name, entry.storeName);
-    const db = await openExistingStageDatabase(entry.name, schema.databaseVersion + 1, opened => {
-      if (!opened.objectStoreNames.contains(OWNERSHIP_STORE)) {
-        opened.createObjectStore(OWNERSHIP_STORE, { keyPath: 'key' });
-      }
-    });
-    try {
-      if (!db.objectStoreNames.contains(OWNERSHIP_STORE)) {
-        fail('隔离库内部归属标记仓库未创建：' + entry.name);
-      }
-      await new Promise((resolve, reject) => {
-        const tx = db.transaction(OWNERSHIP_STORE, 'readwrite');
-        tx.objectStore(OWNERSHIP_STORE).put({ key: OWNERSHIP_KEY, ...marker });
-        tx.oncomplete = resolve;
-        tx.onerror = () => reject(tx.error || new Error('写入隔离库内部归属标记失败：' + entry.name));
-        tx.onabort = () => reject(tx.error || new Error('写入隔离库内部归属标记事务中止：' + entry.name));
-      });
-    } finally {
-      db.close();
-    }
-    const actual = await readStageOwnershipMarker(entry.name);
-    if (!actual || stable(actual) !== stable({ key: OWNERSHIP_KEY, ...marker })) {
-      fail('隔离库内部归属标记写入后回读不一致：' + entry.name);
-    }
-  }
-
-  function assertStageOwnershipMarker(marker, entry, operationId, contentFingerprint) {
-    if (!marker || marker.key !== OWNERSHIP_KEY ||
-        marker.format !== 'local-backup-center-stage-ownership:v1' ||
-        marker.databaseName !== entry.name ||
-        marker.sourceName !== entry.sourceName ||
-        marker.storeName !== entry.storeName ||
-        marker.operationId !== operationId ||
-        marker.contentFingerprint !== contentFingerprint) {
-      fail('隔离库内部归属标记与当前恢复操作不一致，拒绝删除：' + entry.name);
-    }
-  }
-
-  // The journal is not the sole source of attribution: each staged database carries
-  // a separately stored ownership marker written before live data changes. This detects
-  // journal-only name/ownership substitution. It is not a defense against arbitrary
-  // same-origin script, which can rewrite both the journal and IndexedDB marker.
+  // The journal is not the sole source of attribution: the separate ownership
+  // registry stores the staged-content fingerprint without mutating the archive DB
+  // schema. This detects journal-only substitution, but not arbitrary same-origin
+  // script that can rewrite both the journal and the registry.
   async function assignOwnershipFingerprints(entries, operationId) {
     if (typeof operationId !== 'string' || !UUID_RE.test(operationId)) {
       fail('隔离库归属登记缺少有效 operationId，已停止。');
@@ -310,20 +249,20 @@
       if (entry.fingerprint && entry.fingerprint !== contentFingerprint) {
         fail('隔离库内容与 journal 归属指纹不一致，拒绝登记：' + entry.name);
       }
-      const marker = {
-        format: 'local-backup-center-stage-ownership:v1',
-        databaseName: entry.name,
+      const registry = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+      if (!registry || registry.sourceName !== entry.sourceName) {
+        fail('隔离库缺少匹配的独立所有权登记，拒绝写入内容指纹：' + entry.name);
+      }
+      await BackdropPhase0Quarantine.setStageFingerprint(entry.name, {
+        operationId: registry.operationId,
+        ownerToken: registry.ownerToken,
+        schemaSha256: registry.schemaSha256
+      }, {
+        operationId,
         sourceName: entry.sourceName,
         storeName: entry.storeName,
-        operationId,
-        contentFingerprint
-      };
-      const existingMarker = await readStageOwnershipMarker(entry.name);
-      if (existingMarker) {
-        assertStageOwnershipMarker(existingMarker, entry, operationId, contentFingerprint);
-      } else {
-        await writeStageOwnershipMarker(entry, marker);
-      }
+        fingerprint: contentFingerprint
+      });
       entry.fingerprint = contentFingerprint;
     }
     return entries;
@@ -336,8 +275,13 @@
         typeof entry.fingerprint !== 'string' || !FINGERPRINT_RE.test(entry.fingerprint)) {
       fail('隔离库归属信息无效，已停止清理：' + String(entry && entry.name));
     }
-    const marker = await readStageOwnershipMarker(entry.name);
-    assertStageOwnershipMarker(marker, entry, operationId, entry.fingerprint);
+    const record = await BackdropPhase0Quarantine.readOwnershipRecord(entry.name);
+    const marker = record && record.stageFingerprint;
+    if (!marker || marker.version !== 1 || marker.databaseName !== entry.name ||
+        marker.sourceName !== entry.sourceName || marker.storeName !== entry.storeName ||
+        marker.operationId !== operationId || marker.sha256 !== entry.fingerprint) {
+      fail('隔离库独立登记中的内容指纹与当前恢复操作不一致，拒绝删除：' + entry.name);
+    }
     const rows = await readOwnedStageRows(entry);
     const actual = await fingerprint({ operationId, sourceName: entry.sourceName, rows });
     if (actual !== entry.fingerprint) {
