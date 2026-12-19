@@ -5,8 +5,13 @@ on:
     branches: [feat/custom-backdrops-only, fix/layer-inspector-custom-backdrops]
     paths:
       - 'js/backdrop-library.js'
+      - 'js/text-mark-renderer.js'
+      - 'tools/text-mark-renderer.test.js'
+      - 'js/text-mark-renderer.js'
+      - 'tools/text-mark-renderer.test.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
+      - 'tools/text-mark-renderer.test.js'
       - 'tools/backdrop-history-export.test.js'
       - 'js/ai-spec-generator.js'
       - 'js/ai-import-ui.js'
@@ -43,6 +48,8 @@ jobs:
       - name: Syntax check
         run: |
           node --check js/backdrop-library.js
+          node --check js/text-mark-renderer.js
+          node --check tools/text-mark-renderer.test.js
           node --check js/native-export-bundle.js
           node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
@@ -58,5 +65,6 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/text-mark-renderer.test.js
           node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
