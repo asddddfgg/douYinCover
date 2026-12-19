@@ -130,11 +130,12 @@ const BackdropDB = (function () {
                 item.deletedAt = Date.now();
                 item.updatedAt = item.deletedAt;
                 const putReq = store.put(item);
-                putReq.onerror = e => reject(e);
-                putReq.onsuccess = () => resolve(true);
+                putReq.onerror = () => reject(putReq.error || new Error('图片底衬删除标记写入失败'));
             };
-            req.onerror = e => reject(e);
-            tx.onerror = e => reject(e);
+            req.onerror = () => reject(req.error || new Error('图片底衬删除标记读取失败'));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('图片底衬删除标记事务失败'));
+            tx.onabort = () => reject(tx.error || new Error('图片底衬删除标记事务已取消'));
         });
     }
 

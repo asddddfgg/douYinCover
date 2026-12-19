@@ -95,7 +95,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const dbSource = fs.readFileSync(__dirname + '/../js/db.js', 'utf8');
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
-  assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
+  assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)[\s\S]*?tx\.oncomplete = \(\) => resolve\(true\)/);
   assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
   assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
