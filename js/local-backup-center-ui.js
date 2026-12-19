@@ -847,7 +847,7 @@
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || state.historyStale || busy;
-    restoreButton.disabled = !meta.exists || !canRestore || state.historyStale || busy;
+    restoreButton.disabled = !meta.exists || meta.currentVerified !== true || !canRestore || state.historyStale || busy;
     deleteButton.disabled = Boolean(state.pendingJournal) || state.historyStale || busy;
   }
 
@@ -903,6 +903,28 @@
     }
   }
 
+  function isIndexedArchiveVerificationMatch(file, meta, result) {
+    if (!file || !meta || !result || result.valid !== true || result.headerIntegrity !== 'sha256') return false;
+    const archiveMeta = result.header && result.header.categoryBackup;
+    return Boolean(
+      archiveMeta &&
+      archiveMeta.version === 1 &&
+      archiveMeta.category === meta.category &&
+      archiveMeta.backupId === meta.backupId &&
+      archiveMeta.createdAt === meta.createdAt &&
+      archiveMeta.description === meta.description &&
+      typeof archiveMeta.isProtection === 'boolean' &&
+      typeof meta.isProtection === 'boolean' &&
+      archiveMeta.isProtection === meta.isProtection &&
+      Number.isFinite(meta.byteLength) &&
+      meta.byteLength === file.size &&
+      Number.isFinite(meta.recordCount) &&
+      meta.recordCount === result.recordCount &&
+      Number.isFinite(meta.chunkCount) &&
+      meta.chunkCount === result.chunkCount
+    );
+  }
+
   async function scanHistoryWithPermission(directory, alreadyAuthorized = false) {
     if (!alreadyAuthorized) await requestDirectoryPermission(directory);
     const items = [];
@@ -910,6 +932,7 @@
     const indexedArchives = new Set();
     let recoveredOrphans = 0;
     let unreadableSidecars = 0;
+    let damagedIndexedArchives = 0;
     let incompleteArchives = 0;
     let invalidArchives = 0;
     const unrecognizedArchives = new Set();
@@ -937,14 +960,30 @@
           }
           let exists = false;
           let size = 0;
+          let currentVerified = false;
           try {
             const archiveHandle = await directory.getFileHandle(meta.fileName);
             const archiveFile = await archiveHandle.getFile();
             exists = archiveFile.size > 0;
             size = archiveFile.size;
-          } catch (_) {}
+            if (exists) {
+              const verifier = globalThis.BackdropPhase0ArchiveRestore &&
+                BackdropPhase0ArchiveRestore.verify;
+              if (typeof verifier === 'function') {
+                try {
+                  const verified = await verifier.call(BackdropPhase0ArchiveRestore, archiveFile, { purpose: 'history-scan' });
+                  currentVerified = isIndexedArchiveVerificationMatch(archiveFile, meta, verified);
+                } catch (_) {
+                  currentVerified = false;
+                }
+              }
+            }
+          } catch (_) {
+            currentVerified = false;
+          }
+          if (exists && !currentVerified) damagedIndexedArchives++;
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+          items.push({ ...meta, exists, currentVerified, actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1014,6 +1053,7 @@
     if (incompleteArchives) scanWarnings.push('有' + incompleteArchives + '个未完成或空归档文件无法验证，未将其当作可恢复备份。');
     if (invalidArchives) scanWarnings.push('有' + invalidArchives + '个无法验证的归档文件，未将其当作可恢复备份。');
     if (unreadableSidecars) scanWarnings.push('有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。');
+    if (damagedIndexedArchives) scanWarnings.push('有' + damagedIndexedArchives + '份带索引的备份当前未通过完整性校验，已禁用恢复；原文件未被修改。');
     if (state.unrecognizedBackups.length) {
       scanWarnings.push('发现' + state.unrecognizedBackups.length + '个无法识别的备份文件，未将它们加入历史记录。这些文件没有被修改或删除。请核对文件后再处理。');
     }
@@ -1105,9 +1145,12 @@
       }
       detailBody.append(
         el('div', {}, '类型：' + (meta.isProtection ? '恢复前保护点' : '普通备份')),
-        el('div', {}, '校验状态：' + (meta.exists
-          ? (meta.verified === true ? '已通过验证，恢复时仍会再次完整校验' : '备份文件存在，恢复时会完整校验')
-          : '备份文件缺失或为空')),
+        el('div', {}, '备份时校验：' + (meta.verified === true ? '已通过' : '未记录')),
+        el('div', {}, '当前文件：' + (!meta.exists
+          ? '备份文件缺失或为空，已禁用恢复'
+          : (meta.currentVerified === true
+            ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
+            : '当前文件未通过或无法确认完整性，已禁用恢复；原文件未被修改'))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
@@ -1132,13 +1175,10 @@
         const fileHandle = await directory.getFileHandle(meta.fileName);
         const file = await fileHandle.getFile();
         const result = await BackdropPhase0ArchiveRestore.verify(file);
-        if (!result.valid || result.headerIntegrity !== 'sha256' ||
-            result.header.categoryBackup?.category !== meta.category ||
-            result.header.categoryBackup?.backupId !== meta.backupId ||
-            result.header.categoryBackup?.description !== meta.description) {
+        if (!isIndexedArchiveVerificationMatch(file, meta, result)) {
           throw new Error('归档内容与历史索引不一致或完整性验证失败。');
         }
-        const next = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
+        const next = { ...meta, byteLength: file.size, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
         await writeJsonFile(directory, meta.metaFileName, next);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {

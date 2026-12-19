@@ -775,6 +775,78 @@ test('failed history refresh keeps previous rows visible but disables all operat
   });
 });
 
+test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked damaged and cannot be restored', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
+      const archive = window.__dir._files.get(meta.fileName);
+      if (!archive || archive.byteLength < 64) throw new Error('synthetic archive unexpectedly too small');
+      const corrupted = archive.slice();
+      corrupted[Math.floor(corrupted.length / 2)] ^= 0x01;
+      window.__dir._files.set(meta.fileName, corrupted);
+      return {
+        fileName: meta.fileName,
+        sidecarName: meta.fileName + '.meta.json',
+        archive: Array.from(corrupted),
+        sidecar: Array.from(window.__dir._files.get(meta.fileName + '.meta.json')),
+        size: corrupted.byteLength
+      };
+    });
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
+    assert.equal(await row.count(), 1, 'corrupted archive remains visible for inspection and manual deletion');
+    await row.locator('summary').click();
+    const details = await row.locator('details').innerText();
+    assert.match(details, /备份时校验：已通过/);
+    assert.match(details, /当前文件：当前文件未通过或无法确认完整性，已禁用恢复/);
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '验证', exact: true }).isDisabled(), false);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+
+    await row.getByRole('button', { name: '验证', exact: true }).click();
+    await waitForRestoreStatus(page, '备份验证失败');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    const after = await page.evaluate(({ fileName, sidecarName }) => ({
+      archive: Array.from(window.__dir._files.get(fileName)),
+      sidecar: Array.from(window.__dir._files.get(sidecarName)),
+      archiveSize: window.__dir._files.get(fileName)?.byteLength
+    }), { fileName: before.fileName, sidecarName: before.sidecarName });
+    assert.equal(after.archiveSize, before.size);
+    assert.deepEqual(after.archive, before.archive, 'scan and failed verify must not rewrite damaged archive bytes');
+    assert.deepEqual(after.sidecar, before.sidecar, 'scan and failed verify must not rewrite sidecar bytes');
+  });
+});
+
+test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archives', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const originalVerify = await page.evaluate(() => {
+      const verifier = window.BackdropPhase0ArchiveRestore.verify;
+      window.BackdropPhase0ArchiveRestore.verify = async (...args) => {
+        const result = await verifier(...args);
+        return { ...result, headerIntegrity: 'fnv-64' };
+      };
+      return true;
+    });
+    assert.equal(originalVerify, true);
+    const panel = await openPanelAndChooseFolder(page);
+    const row = panel.locator('div[data-file-name]').first();
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a non-SHA256 integrity result must never enable restore');
+    await page.evaluate(() => { window.BackdropPhase0ArchiveRestore.verify = undefined; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
+      'a missing verifier must not leave a previously verified row usable');
+  });
+});
+
 test('restore in progress locks conflicting controls and ignores repeated restore and delete clicks', { timeout: 60000 }, async () => {
   await withRestorePage(async page => {
     await seedSyntheticState(page);
