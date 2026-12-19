@@ -2,7 +2,7 @@ name: Custom Backdrop Library
 
 on:
   push:
-    branches: [feat/custom-backdrops-only]
+    branches: [feat/custom-backdrops-only, fix/layer-inspector-custom-backdrops]
     paths:
       - 'js/backdrop-library.js'
       - 'js/native-export-bundle.js'
