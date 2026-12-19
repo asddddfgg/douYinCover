@@ -17,8 +17,8 @@
     }
 
     function createElement(layer) {
-        const bd = layer && layer.backdrop;
-        if (!bd || bd.type !== 'mark' || !KINDS.has(bd.markKind)) return null;
+        const mark = layer && layer.textMark;
+        if (!mark || !KINDS.has(mark.kind)) return null;
         const doc = w.document;
         if (!doc || typeof doc.createElement !== 'function') return null;
 
