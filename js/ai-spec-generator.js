@@ -15,7 +15,7 @@ window.__AI_SPEC_GENERATOR_READY__ = true;
  * 生成结构化契约对象（供 JSON 输出与内部消费）
  * @returns {object}
  */
-function generateAiSpecDoc() {
+async function generateAiSpecDoc() {
     const noStrokePref = !!(window.EffectPrefs && EffectPrefs.getNoStroke && EffectPrefs.getNoStroke());
     const effects = (typeof getAllEffectsMaster === 'function')
         ? getAllEffectsMaster()
@@ -54,9 +54,12 @@ function generateAiSpecDoc() {
         texture: p.texture || 'none'
     }));
 
-    const backdrops = (typeof BACKDROP_PRESETS !== 'undefined' && Array.isArray(BACKDROP_PRESETS))
-        ? BACKDROP_PRESETS.map(p => ({ type: p.type, name: p.name, cat: p.cat }))
-        : [];
+    if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
+        throw new Error('统一自定义底衬目录尚未就绪，无法生成 AI 契约');
+    }
+    const backdrops = (await BackdropLibrary.getAllBackdropsMaster()).map(item => ({
+        id: item.id, kind: item.kind, name: item.name
+    }));
 
     let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: false, strictFonts: false };
     try {
@@ -106,8 +109,8 @@ window.generateAiSpecDoc = generateAiSpecDoc;
  * 生成给 DeepSeek 的 Markdown 契约文档（可复制到剪贴板）
  * @returns {string}
  */
-function generateAiSpecMarkdown() {
-    const doc = generateAiSpecDoc();
+async function generateAiSpecMarkdown() {
+    const doc = await generateAiSpecDoc();
     const noStrokePref = !!(window.EffectPrefs && EffectPrefs.getNoStroke && EffectPrefs.getNoStroke());
     const lines = [];
 
@@ -370,11 +373,9 @@ function generateAiSpecMarkdown() {
     lines.push('- 每页至少有 1 个文字图层带特效，不得整页无特效');
     lines.push('');
     lines.push('### 强制 B：底衬多样化（backdrop）');
-    lines.push('- 同一份方案里，必须使用 **至少 3 种不同的 backdrop.type**');
-    lines.push('- 从以下类型里选：paper / grid / sticky / notebook / tape / torn / kraft / fiber / watercolor / xuan / parchment / newspaper / chalkboard / cork / canvas-texture / linen / glass / polaroid / ticket / washi');
-    lines.push('- 禁止所有底衬都是 paper；禁止所有文字图层都无底衬');
-    lines.push('- 每页至少有 1 个文字图层带底衬，不得整页无底衬');
-    lines.push('- 底衬的颜色必须从当前品牌色板里选（严格色彩模式下）或与主色协调');
+    lines.push('- 底衬是可选项，不得为了满足丰富度而强行添加；无底衬 backdrop: null 合法。');
+    lines.push('- 需要底衬时，只能选择第 5 节列出的本地真实素材 ID，不得使用内置预设名称或虚构类型。');
+    lines.push('- 图片/形状/蒙版与 CSS 底衬必须使用对应的真实引用字段；不得把 CSS ID 写入 customId，反之亦然。');
     lines.push('');
     lines.push('### 强制 C：字号与字重层次（fontSize / bold）');
     lines.push('- 每页必须至少有 **3 个不同字号**（例如 44px / 24px / 18px），不得所有文字同一字号');
@@ -409,7 +410,7 @@ function generateAiSpecMarkdown() {
     lines.push('输出 JSON 前，在心里逐条数一遍：');
     lines.push('');
     lines.push('- □ effectClass 用了 ≥4 种？');
-    lines.push('- □ backdrop.type 用了 ≥3 种？');
+    lines.push('- □ 每个非空底衬 ID 都能在第 5 节本地目录中找到？');
     lines.push('- □ 每页有 ≥3 个不同字号？');
     lines.push('- □ 每页有 ≥1 处行内装饰？');
     lines.push('- □ 每页有 ≥1 个色块标签？');
@@ -808,7 +809,7 @@ if (window.AppSelfTest && typeof AppSelfTest.register === 'function') {
     check('generateAiSpecMarkdown', typeof generateAiSpecMarkdown === 'function');
     if (typeof generateAiSpecMarkdown !== 'function') return rows;
     var md = '';
-    try { md = generateAiSpecMarkdown() || ''; check('生成契约不抛错', true); }
+    try { md = await generateAiSpecMarkdown() || ''; check('生成契约不抛错', true); }
     catch (e) { check('生成契约不抛错', false, e.message); return rows; }
     check('含 6k-1', md.indexOf('6k-1') >= 0);
     check('含 6k-2', md.indexOf('6k-2') >= 0);
