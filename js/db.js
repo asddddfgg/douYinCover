@@ -220,9 +220,10 @@ const EffectsDB = (function () {
             const db = await openDB();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readwrite');
-                const req = tx.objectStore(STORE).put(effect);
-                req.onsuccess = () => resolve(req.result);
-                req.onerror = (e) => reject(e);
+                tx.objectStore(STORE).put(effect);
+                tx.oncomplete = () => resolve(effect.id);
+                tx.onerror = () => reject(tx.error || new Error('特效保存失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效保存已取消'));
             });
         });
     }
@@ -274,9 +275,10 @@ const EffectsDB = (function () {
             const db = await openDB();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readwrite');
-                const req = tx.objectStore(STORE).delete(id);
-                req.onsuccess = () => resolve();
-                req.onerror = (e) => reject(e);
+                tx.objectStore(STORE).delete(id);
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error || new Error('特效删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效删除已取消'));
             });
         });
     }
@@ -286,9 +288,10 @@ const EffectsDB = (function () {
             const db = await openDB();
             return new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readwrite');
-                const req = tx.objectStore(STORE).clear();
-                req.onsuccess = () => resolve();
-                req.onerror = (e) => reject(e);
+                tx.objectStore(STORE).clear();
+                tx.oncomplete = () => resolve();
+                tx.onerror = () => reject(tx.error || new Error('特效清空失败'));
+                tx.onabort = () => reject(tx.error || new Error('特效清空已取消'));
             });
         });
     }
