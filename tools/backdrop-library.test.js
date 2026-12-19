@@ -79,8 +79,13 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
     { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
   ]);
+  const aiMarkdown = await aiWindow.generateAiSpecMarkdown();
+  assert.equal(aiMarkdown.includes('image:7'), true);
+  assert.equal(aiMarkdown.includes('css:bcs-12345678'), true);
+  assert.equal(aiMarkdown.includes('backdrop: null'), true);
+  assert.equal(aiMarkdown.includes('paper / grid / sticky'), false);
   aiWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue unavailable'); };
   await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
   assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
-  console.log('PASS backdrop-library + AI catalogue: 28 checks / scenarios');
+  console.log('PASS backdrop-library + AI catalogue: 32 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });
