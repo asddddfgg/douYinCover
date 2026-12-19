@@ -242,6 +242,12 @@ test('quarantine ownership: absent database and absent registry entry are idempo
     const name = '__phase0_restore__absent__00000000-0000-4000-8000-000000000011';
     await seedStage(page, name);
     const proof = await register(page, name);
+    await page.evaluate(async name => {
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onsuccess = resolve; request.onerror = () => reject(request.error);
+      });
+    }, name);
     await page.evaluate(async () => {
       await new Promise((resolve, reject) => {
         const request = indexedDB.deleteDatabase('__phase0_restore_ownership_registry_v1');
