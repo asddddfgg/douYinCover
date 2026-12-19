@@ -372,7 +372,12 @@
         if (raw !== null) {
           pendingJournal = JSON.parse(raw);
           if (!pendingJournal || typeof pendingJournal !== 'object' ||
-              !Array.isArray(pendingJournal.stageDatabaseNames)) {
+              !Array.isArray(pendingJournal.stageDatabaseNames) ||
+              !pendingJournal.stageDatabaseNames.every(stageName =>
+                typeof stageName === 'string' && stageName.length > 0) ||
+              new Set(pendingJournal.stageDatabaseNames).size !== pendingJournal.stageDatabaseNames.length ||
+              !['effects', 'backdrops', 'style_packs'].includes(pendingJournal.category) ||
+              !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(pendingJournal.phase)) {
             fail('恢复操作记录格式异常，无法确认隔离库是否仍被引用；已停止人工删除。');
           }
         }
@@ -384,16 +389,31 @@
       if (record && pendingJournal) {
         const names = pendingJournal.stageDatabaseNames;
         const proofs = pendingJournal.stageOwnership;
-        if (names.length > 0 && !Array.isArray(proofs)) {
-          fail('恢复操作记录缺少隔离库所有权清单；已停止人工删除。');
-        }
-        if (Array.isArray(proofs) &&
-            (proofs.length !== names.length ||
-             names.some((stageName, index) => !proofs[index] || proofs[index].name !== stageName))) {
-          fail('恢复操作记录中的隔离库名称与所有权清单不一致；已停止人工删除。');
-        }
-        if (names.includes(name) || (Array.isArray(proofs) && proofs.some(item => item && item.name === name))) {
+        if (names.includes(name)) {
           fail('该隔离数据库仍被恢复操作记录引用；必须由对应恢复操作凭证完成清理，不能人工绕过。');
+        }
+        if (pendingJournal.category === 'backdrops' || pendingJournal.category === 'style_packs') {
+          // A registered orphan may be manually removed only when the existing
+          // non-effects journal itself proves that it does not reference this DB.
+          // Missing/malformed proof lists cannot establish non-ownership.
+          if (typeof pendingJournal.operationId !== 'string' ||
+              !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(pendingJournal.operationId) ||
+              !Array.isArray(proofs) || proofs.length !== names.length ||
+              proofs.some((proof, index) => !proof || typeof proof !== 'object' || Array.isArray(proof) ||
+                Object.keys(proof).sort().join(',') !== 'name,operationId,ownerToken,schemaSha256' ||
+                proof.name !== names[index] || proof.operationId !== pendingJournal.operationId ||
+                typeof proof.ownerToken !== 'string' ||
+                !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proof.ownerToken) ||
+                typeof proof.schemaSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(proof.schemaSha256))) {
+            fail('恢复操作记录的所有权清单缺失或损坏；无法证明该隔离库未被引用，已停止人工删除。');
+          }
+        } else if (pendingJournal.category === 'effects') {
+          if (!Array.isArray(proofs) || proofs.length !== names.length ||
+              proofs.some((proof, index) => !proof || typeof proof !== 'object' ||
+                proof.name !== names[index] || typeof proof.fingerprint !== 'string' ||
+                !/^sha256:[0-9a-f]{64}$/.test(proof.fingerprint))) {
+            fail('特效恢复操作记录的隔离库清单异常；已停止人工删除。');
+          }
         }
       }
       if (record) {
