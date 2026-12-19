@@ -270,6 +270,75 @@
     return Object.freeze({ name, operationId: record.operationId, ownerToken, schemaSha256 });
   }
 
+  async function setStageFingerprint(name, proof, metadata) {
+    validateProof(name, name, proof);
+    if (!metadata || typeof metadata.operationId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(metadata.operationId) ||
+        typeof metadata.sourceName !== 'string' || !metadata.sourceName ||
+        typeof metadata.storeName !== 'string' || !metadata.storeName ||
+        typeof metadata.fingerprint !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(metadata.fingerprint)) {
+      fail('隔离库内容指纹登记参数无效；拒绝写入。');
+    }
+    const record = await readOwnershipRecord(name);
+    if (!record || record.version !== 1 || record.name !== name ||
+        record.operationId !== proof.operationId || record.ownerToken !== proof.ownerToken ||
+        record.schemaSha256 !== proof.schemaSha256 || record.sourceName !== metadata.sourceName) {
+      fail('隔离库内容指纹与所有权登记不匹配；拒绝写入。');
+    }
+    const schema = canonicalSchema(record.schema);
+    if (await sha256(schema) !== record.schemaSha256) {
+      fail('隔离库登记Schema摘要损坏；拒绝写入内容指纹。');
+    }
+    const marker = {
+      version: 1,
+      databaseName: name,
+      sourceName: metadata.sourceName,
+      storeName: metadata.storeName,
+      operationId: metadata.operationId,
+      sha256: metadata.fingerprint
+    };
+    if (record.stageFingerprint && stable(record.stageFingerprint) !== stable(marker)) {
+      fail('隔离库已有内容指纹与本次恢复不一致；拒绝覆盖。');
+    }
+
+    const db = await openRegistry(false);
+    if (!db) fail('隔离库所有权登记库不存在；拒绝写入内容指纹。');
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(REGISTRY_STORE, 'readwrite');
+        const store = tx.objectStore(REGISTRY_STORE);
+        const request = store.get(name);
+        let failure = null;
+        request.onsuccess = () => {
+          const current = request.result;
+          if (!current || current.version !== record.version || current.name !== record.name ||
+              current.operationId !== record.operationId || current.sourceName !== record.sourceName ||
+              current.ownerToken !== record.ownerToken || current.schemaSha256 !== record.schemaSha256 ||
+              stable(current.schema) !== stable(record.schema) ||
+              stable(current.stageFingerprint) !== stable(record.stageFingerprint)) {
+            failure = new Error('隔离库所有权登记在内容指纹写入期间发生变化；拒绝覆盖。');
+            try { tx.abort(); } catch (_) {}
+            return;
+          }
+          store.put({ ...current, stageFingerprint: marker });
+        };
+        request.onerror = () => {
+          failure = request.error || new Error('读取隔离库所有权登记失败；内容指纹未写入。');
+          try { tx.abort(); } catch (_) {}
+        };
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(failure || tx.error || new Error('隔离库内容指纹登记事务失败。'));
+        tx.onabort = () => reject(failure || tx.error || new Error('隔离库内容指纹登记事务中止。'));
+      });
+    } finally { db.close(); }
+
+    const readBack = await readOwnershipRecord(name);
+    if (!readBack || stable(readBack.stageFingerprint) !== stable(marker)) {
+      fail('隔离库内容指纹写入后读回不一致；拒绝继续。');
+    }
+    return readBack;
+  }
+
   async function deleteOwned(name, confirmation, proof) {
     validateProof(name, confirmation, proof);
     const record = await readOwnershipRecord(name);
@@ -462,7 +531,7 @@
   }
 
   globalThis.BackdropPhase0Quarantine = Object.freeze({
-    list, deleteOne, registerOwnership, readOwnershipRecord, deleteOwned, deleteOwnedBatch,
+    list, deleteOne, registerOwnership, readOwnershipRecord, setStageFingerprint, deleteOwned, deleteOwnedBatch,
     isManagedName: name => typeof name === 'string' && NAME_PATTERN.test(name)
   });
 
