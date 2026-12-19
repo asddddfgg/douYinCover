@@ -354,19 +354,35 @@
   async function deleteOne(name, confirmation) {
     if (typeof name !== 'string' || !NAME_PATTERN.test(name)) fail('数据库名称不属于受控隔离库命名空间，拒绝删除。');
     if (confirmation !== name) fail('确认名称不匹配，未删除任何数据库。');
-    if (!(await list()).includes(name)) fail('隔离数据库已不存在或不再符合安全识别规则，未执行删除。');
-    await new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(name);
-      request.onblocked = () => {
-        const status = typeof document !== 'undefined' && document.getElementById('backdrop-phase0-quarantine-status');
-        if (status) status.textContent = '删除请求正在等待其他标签页关闭该隔离数据库连接；尚未确认删除完成。请勿重复点击。';
-      };
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error || new Error('删除隔离数据库失败。'));
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+      fail('当前浏览器不支持安全的隔离库人工清理互斥锁；已停止删除。');
+    }
+    return locks.request('local-backup-center-restore-v1', {
+      mode: 'exclusive', ifAvailable: true
+    }, async lock => {
+      if (!lock) fail('另一个窗口正在执行备份恢复或清理；请等待完成后重试。');
+      const record = await readOwnershipRecord(name);
+      if (record) {
+        fail('该隔离数据库已有恢复操作所有权登记；必须由对应恢复操作凭证完成清理，不能人工绕过。');
+      }
+      if (!(await list()).includes(name)) {
+        fail('隔离数据库已不存在或不再符合安全识别规则，未执行删除。');
+      }
+      await new Promise((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name);
+        request.onblocked = () => {
+          const status = typeof document !== 'undefined' && document.getElementById('backdrop-phase0-quarantine-status');
+          if (status) status.textContent = '删除请求正在等待其他标签页关闭该隔离数据库连接；尚未确认删除完成。请勿重复点击。';
+        };
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error || new Error('删除隔离数据库失败。'));
+      });
+      // Manual deletion is reserved for legacy/unregistered stages. Never erase
+      // a registry record here: if registration raced with deletion, leave that
+      // evidence intact so the ownership-aware cleanup path can reconcile it.
+      return Object.freeze({ deleted: true, name });
     });
-    const record = await readOwnershipRecord(name);
-    if (record) await removeOwnershipRecord(name, record.ownerToken);
-    return Object.freeze({ deleted: true, name });
   }
 
   globalThis.BackdropPhase0Quarantine = Object.freeze({
