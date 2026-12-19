@@ -31,6 +31,7 @@ function _brandBackdropColor(type, layer) {
 
 function setupBackdropPanel() {
     setupBackdropImport();
+    currentBackdropCategory = 'custom';
 
     const tabsEl = document.getElementById('backdrop-tabs');
     if (tabsEl) {
@@ -123,18 +124,9 @@ function setupBackdropPanel() {
 function renderBackdropGrid() {
     const grid = document.getElementById('backdrop-grid');
     if (!grid) return;
+    currentBackdropCategory = 'custom';
     grid.innerHTML = '';
-
-    if (currentBackdropCategory === 'custom') {
-        renderCustomBackdropGrid(grid);
-        return;
-    }
-
-    const list = BACKDROP_PRESETS.filter(p => p.cat === currentBackdropCategory);
-    list.forEach(preset => {
-        const card = createBackdropCard(preset);
-        grid.appendChild(card);
-    });
+    renderCustomBackdropGrid(grid);
 }
 
 function createBackdropCard(preset) {
@@ -269,29 +261,20 @@ async function renderCustomBackdropGrid(grid) {
             card.appendChild(name);
             card.appendChild(del);
 
-            card.addEventListener('click', () => {
+            card.addEventListener('click', async () => {
                 const layer = state.getSelectedLayer();
                 if (!layer || layer.type !== 'text') {
                     alert('请先选中一个文字图层');
                     return;
                 }
-                if (!layer.backdrop) {
-                    layer.backdrop = { color: _brandBackdropColor('custom', layer), opacity: 1, padding: 12, rotate: 0 };
+                try {
+                    await BackdropLibrary.applyBackdropToLayer(layer, 'image:' + item.id);
+                    state.saveState();
+                    renderCanvas();
+                    syncBackdropPanelToLayer(layer);
+                } catch (error) {
+                    alert('应用底衬失败：' + error.message);
                 }
-                layer.backdrop.type = 'custom';
-                layer.backdrop.customId = item.id;
-                layer.backdrop.sizeMode = layer.backdrop.sizeMode || 'cover';
-                if (item.isMask) {
-                    layer.backdrop.isMask = true;
-                    if (!layer.backdrop.color) {
-                        layer.backdrop.color = _brandBackdropColor('custom', layer) || '#FFFFFF';
-                    }
-                } else {
-                    layer.backdrop.isMask = false;
-                }
-                state.saveState();
-                renderCanvas();
-                syncBackdropPanelToLayer(layer);
             });
 
             grid.appendChild(card);
