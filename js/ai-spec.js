@@ -822,7 +822,7 @@ window.buildChunkPayload = buildChunkPayload;
 /* ============================================================
    3b. 一键提示词拼装（system = 契约，user = 分块）
    ============================================================ */
-function buildDeepSeekPrompt(rawText, separators, options) {
+async function buildDeepSeekPrompt(rawText, separators, options) {
     options = options || {};
     const compact = !!options.compact;
     const ultraCompact = !!options.ultraCompact;
@@ -835,7 +835,7 @@ function buildDeepSeekPrompt(rawText, separators, options) {
     }
     const contract = compact
         ? ((typeof buildCompactSystemPrompt === 'function') ? buildCompactSystemPrompt() : '# 简洁契约缺失')
-        : ((typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '# 契约缺失，请先生成');
+        : ((typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '# 契约缺失，请先生成');
     const payload = buildChunkPayload(rawText, separators);
 
     const systemPart = contract;
@@ -2822,7 +2822,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ffffff',
         subColor: '#00e5ff',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'paper', color: '#fff8dc', opacity: 0.92, padding: 14, rotate: -1 }
+        backlineBackdrop: null
     },
     {
         id: 'fresh-cream',
@@ -2834,7 +2834,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ff6b9d',
         subColor: '#5a4a42',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'washi', color: '#fdf2f8', opacity: 0.95, padding: 16, rotate: -2 }
+        backlineBackdrop: null
     },
     {
         id: 'cyber-neon',
@@ -5116,8 +5116,8 @@ const AI_PROMPT_PRESETS = [
         id: 'chunk-beautify',
         name: '整块美化',
         description: '按契约把原文分成多页并输出完整 spec',
-        build: (raw) => {
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+        build: async (raw) => {
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n请按上面契约对下面内容做分块美化，输出一份完整的 douyin-cover-spec JSON：\n\n' + raw;
         }
     },
@@ -5125,9 +5125,9 @@ const AI_PROMPT_PRESETS = [
         id: 'redesign',
         name: '整本重设计',
         description: '给现有画布重新配风格（不改变内容）',
-        build: (raw) => {
+        build: async (raw) => {
             const spec = (typeof exportCanvasAsSpec === 'function') ? exportCanvasAsSpec() : null;
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n下面是当前画布的 spec。请保持所有文字内容不变，只重设计背景 / 特效 / 配色 / 版式，让整体更具抖音爆款风格。' +
                 '\n输出与输入结构完全一致的 JSON。\n\n当前画布：\n```json\n' + JSON.stringify(spec, null, 2) + '\n```';
         }
@@ -6101,7 +6101,7 @@ function checkAiSpecDependencies() {
         ['getAllEffectsMaster', typeof getAllEffectsMaster === 'function'],
         ['renderEffectCss', typeof renderEffectCss === 'function'],
         ['BG_PRESETS', Array.isArray(window.BG_PRESETS)],
-        ['BACKDROP_PRESETS', typeof BACKDROP_PRESETS !== 'undefined'],
+        ['BackdropLibrary', !!(window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function')],
         ['backgroundToCss', typeof backgroundToCss === 'function']
     ];
     // 可选依赖：缺了走 ai-spec.js 内置兜底，不算故障
@@ -7665,10 +7665,10 @@ window.buildSpecChecklist = buildSpecChecklist;
 /* ============================================================
    120. 契约导出为可下载的 Markdown
    ============================================================ */
-function downloadSpecContractMarkdown() {
+async function downloadSpecContractMarkdown() {
     if (typeof generateAiSpecMarkdown !== 'function') return { ok: false, reason: '契约生成器未就绪' };
     try {
-        const md = generateAiSpecMarkdown();
+        const md = await generateAiSpecMarkdown();
         const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
