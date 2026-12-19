@@ -1537,31 +1537,9 @@ function setupContextMenuEvents() {
    文字底衬面板（部分函数已被 backdrop-panel.js 覆盖，保留数据声明）
    ============================================================ */
 
-const BACKDROP_PRESETS = [
-    { type: 'none', name: '无', cat: 'paper' },
-    { type: 'paper', name: '横线便笺', cat: 'paper' },
-    { type: 'grid', name: '方格便笺', cat: 'paper' },
-    { type: 'sticky', name: '便利贴', cat: 'paper' },
-    { type: 'notebook', name: '笔记本内页', cat: 'paper' },
-    { type: 'tape', name: '胶带贴纸', cat: 'paper' },
-    { type: 'torn', name: '基础撕边', cat: 'paper' },
-    { type: 'kraft', name: '牛皮纸', cat: 'texture' },
-    { type: 'fiber', name: '纸张纤维', cat: 'texture' },
-    { type: 'watercolor', name: '水彩纸', cat: 'texture' },
-    { type: 'xuan', name: '宣纸', cat: 'texture' },
-    { type: 'parchment', name: '羊皮纸', cat: 'texture' },
-    { type: 'newspaper', name: '旧报纸', cat: 'texture' },
-    { type: 'chalkboard', name: '黑板', cat: 'texture' },
-    { type: 'cork', name: '软木板', cat: 'texture' },
-    { type: 'canvas-texture', name: '油画布', cat: 'texture' },
-    { type: 'linen', name: '亚麻布', cat: 'texture' },
-    { type: 'glass', name: '毛玻璃', cat: 'decor' },
-    { type: 'polaroid', name: '拍立得', cat: 'decor' },
-    { type: 'ticket', name: '车票/电影票', cat: 'decor' },
-    { type: 'washi', name: '日式和纸', cat: 'decor' }
-];
+// 旧内置文字底衬目录已移除；只保留用户自定义素材入口。
 
-let currentBackdropCategory = 'paper';
+let currentBackdropCategory = 'custom';
 let backdropCache = {};
 
 /* ============================================================
