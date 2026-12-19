@@ -708,3 +708,25 @@ test('BD-178 UI: finalized journal with no staged databases is finalized on relo
       'final journal removal must not invoke any restore entry');
   });
 });
+
+
+test('BD-178 UI: finalized journals with invalid, non-string, or mixed stage names are blocked and preserved', { timeout: 60000 }, async () => {
+  const valid = '__phase0_restore__styles__00000000-0000-4000-8000-00000000000d';
+  const cases = [['invalid-string', ['not-a-managed-stage']], ['non-string', [7]], ['null-entry', [null]], ['mixed-valid-invalid', [valid, 'not-a-managed-stage']]];
+  for (const [label, names] of cases) {
+    await withPage(async page => {
+      await page.addScriptTag({ content: HARNESS });
+      await seedSidecars(page, 'style_packs');
+      await seedJournal(page, {
+        phase: 'completed', dataFinalized: true, finalOutcome: 'completed',
+        restoreCompleted: true, rollbackCompleted: false, restoreNotApplied: false,
+        finalizedAt: '2026-12-19T03:00:00.000Z', stageDatabaseNames: names
+      }, 'style_packs');
+      const raw = await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+      const panel = await openPanel(page, 'style_packs');
+      assert.match(await panel.innerText(), /发现格式异常的完成终态恢复记录/, label);
+      assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw, label);
+      assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true, label);
+    });
+  }
+});

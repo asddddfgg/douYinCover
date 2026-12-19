@@ -362,3 +362,37 @@ test('BD-RISK-178 stage1 backdrops: journal removal failure keeps finalized jour
     assert.equal(result.userEditPresent, true, 'user edit preserved');
   });
 });
+
+
+test('BD-RISK-178 finalized backdrop journal rejects invalid stage lists before any cleanup', { timeout: 120000 }, async () => {
+  const cases = [
+    ['invalid-string', setup => ['not-a-managed-stage']],
+    ['non-string', setup => [7]],
+    ['null-entry', setup => [null]],
+    ['mixed-valid-invalid', setup => [setup.stagedNames[0], 'not-a-managed-stage']]
+  ];
+  for (const [label, makeNames] of cases) {
+    await withPage(async page => {
+      const setup = await page.evaluate(SETUP);
+      const malformed = { ...setup.finalizedBase, stageDatabaseNames: makeNames(setup) };
+      const outcome = await page.evaluate(async ({ malformed, setup }) => {
+        const key = 'douyin_local_backup_center_pending_restore_v1';
+        localStorage.setItem(key, JSON.stringify(malformed));
+        const before = localStorage.getItem(key);
+        let error = '';
+        try {
+          await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(window.__st1File, {
+            storage: localStorage, expectedBackupId: setup.protection.backupId,
+            expectedDescription: setup.protection.description, expectedFileName: setup.protection.fileName,
+            isJournalRecovery: true
+          });
+        } catch (e) { error = e.message || String(e); }
+        return { error, before, after: localStorage.getItem(key),
+          names: (await indexedDB.databases()).map(x => x.name).filter(n => n.startsWith('__phase0_restore__')).sort() };
+      }, { malformed, setup });
+      assert.match(outcome.error, /非法暂存库名称/, label);
+      assert.equal(outcome.after, outcome.before, label);
+      assert.deepEqual(outcome.names, setup.stagedNames.slice().sort(), label);
+    });
+  }
+});

@@ -314,6 +314,11 @@
     return category === 'effects' ? '特效' : (category === 'backdrops' ? '底衬' : '样式包');
   }
 
+  function isManagedStageDatabaseName(name) {
+    return typeof name === 'string' &&
+      /^__phase0_restore__[A-Za-z0-9_-]{1,36}__[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(name);
+  }
+
   function hasValidJournalStructure(journal) {
     if (!journal || typeof journal !== 'object' || Array.isArray(journal)) return false;
     if (journal.version !== 1 || !['effects', 'backdrops', 'style_packs'].includes(journal.category)) return false;
@@ -365,6 +370,7 @@
   // or offer to replay the protection snapshot over later user edits.
   function isFinalizedCleanupJournal(journal) {
     if (!hasValidJournalStructure(journal) || journal.dataFinalized !== true) return false;
+    if (journal.category !== 'effects' && !journal.stageDatabaseNames.every(isManagedStageDatabaseName)) return false;
     if (!['completed', 'rolled-back'].includes(journal.phase)) return false;
     if (!['completed', 'rolled-back', 'restore-not-applied'].includes(journal.finalOutcome)) return false;
     const expectedPhase = journal.finalOutcome === 'completed' ? 'completed' : 'rolled-back';
@@ -378,6 +384,7 @@
 
   function isResumableTerminalJournal(journal) {
     return Boolean(hasValidJournalStructure(journal) &&
+      (journal.category === 'effects' || journal.stageDatabaseNames.every(isManagedStageDatabaseName)) &&
       ['completed', 'rolled-back'].includes(journal.phase) &&
       Array.isArray(journal.stageDatabaseNames) &&
       journal.stageDatabaseNames.length > 0 &&

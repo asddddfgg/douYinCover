@@ -57,6 +57,13 @@
     return true;
   }
 
+  function assertManagedStageDatabaseNames(names) {
+    if (!Array.isArray(names) || !names.every(name => BackdropPhase0Quarantine.isManagedName(name))) {
+      fail('完成终态恢复记录包含非法暂存库名称；为保护数据，已停止清理并保留原记录。');
+    }
+    return names;
+  }
+
   function readPendingJournal(storage) {
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) return null;
@@ -82,6 +89,7 @@
           journal.restoreNotApplied !== (journal.finalOutcome === 'restore-not-applied')) {
         fail('完成终态恢复记录格式无效；为保护数据，已停止新的恢复操作。');
       }
+      assertManagedStageDatabaseNames(journal.stageDatabaseNames);
       if (journal.category === 'style_packs') validateJournalDependencyWrites(journal);
       return journal;
     }
@@ -141,6 +149,7 @@
   // journal is deleted only after all stages are confirmed gone, so a refresh
   // between terminal-write and full cleanup can resume from the retained journal.
   function finalizedJournal(journal, outcome) {
+    assertManagedStageDatabaseNames(journal.stageDatabaseNames);
     return {
       ...journal,
       phase: terminalPhaseOf(outcome),
@@ -173,6 +182,7 @@
   // enumeration AND independently probed). Enumeration failure keeps the name in
   // the journal so cleanup can be resumed; it never proves absence.
   async function presentStageNames(names) {
+    assertManagedStageDatabaseNames(names);
     let available;
     try { available = await BackdropPhase0Quarantine.list(); }
     catch (error) { return { names: Array.isArray(names) ? names.slice() : [], enumFailed: true }; }
@@ -221,6 +231,7 @@
   }
 
   async function cleanupStageNames(names) {
+    assertManagedStageDatabaseNames(names);
     const failures = [];
     for (const name of Array.isArray(names) ? names : []) {
       if (!BackdropPhase0Quarantine.isManagedName(name)) continue;
