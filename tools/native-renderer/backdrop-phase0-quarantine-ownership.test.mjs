@@ -167,6 +167,26 @@ test('quarantine ownership: corrupted registry schema digest fails closed', { ti
   });
 });
 
+test('quarantine ownership: batch preflight prevents partial deletion when any proof is invalid', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const names = [
+      '__phase0_restore__batch__00000000-0000-4000-8000-000000000008',
+      '__phase0_restore__batch__00000000-0000-4000-8000-000000000009'
+    ];
+    for (const name of names) await seedStage(page, name);
+    const proofs = [];
+    for (const name of names) proofs.push(await register(page, name));
+    const invalid = { ...proofs[1], ownerToken: '00000000-0000-4000-8000-000000000000' };
+    await assert.rejects(page.evaluate(({ names, proofs, invalid }) =>
+      BackdropPhase0Quarantine.deleteOwnedBatch([
+        { name: names[0], proof: proofs[0] },
+        { name: names[1], proof: invalid }
+      ]), { names, proofs, invalid }), /整批清理已停止/);
+    assert.equal(await exists(page, names[0]), true);
+    assert.equal(await exists(page, names[1]), true);
+  });
+});
+
 test('quarantine ownership: valid empty-string IndexedDB key paths remain compatible with archive schemas', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const name = '__phase0_restore__emptykey__00000000-0000-4000-8000-000000000007';
