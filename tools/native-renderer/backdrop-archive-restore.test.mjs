@@ -138,7 +138,7 @@ test('streaming archive verifier and isolated restore validate every record and 
       return {
         verified: { valid: verified.valid, records: verified.recordCount, chunks: verified.chunkCount, stores: verified.storeCount },
         restored: { records: restored.recordCount, dbCount: restored.databases.length, check, ownership: restored.databases[0]?.ownership },
-        failure: { present: !!failure, incomplete: failure?.incomplete?.length || 0, incompleteExists, message: failure?.message || '' },
+        failure: { present: !!failure, incomplete: failure?.incomplete?.length || 0, incompleteExists, incompleteHasOwnership: !!failure?.incomplete?.[0]?.ownership?.ownerToken, message: failure?.message || '' },
         collision: { rejected: /名称已存在|拒绝覆盖/.test(collisionFailure), message: collisionFailure, dataPreserved: collisionCheck === 'must-survive' },
         created: [...dbNames, collisionName, ...(failure?.incomplete || []).map(x => x.name)]
       };
@@ -155,6 +155,7 @@ test('streaming archive verifier and isolated restore validate every record and 
     assert.equal(result.failure.present, true);
     assert.equal(result.failure.incomplete, 1);
     assert.equal(result.failure.incompleteExists, true);
+    assert.equal(result.failure.incompleteHasOwnership, true);
     assert.match(result.failure.message, /归档格式错误|Footer|截断/);
     assert.equal(result.collision.rejected, true);
     assert.equal(result.collision.dataPreserved, true);
