@@ -411,11 +411,7 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
     assert.match(status, /验证通过：20261217-100000-effects-11111111-1111-4111-8111-111111111111\.dycbak，共7条记录。/);
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
-    const failedRow = rowOf(ui, EFFECTS_A);
-    assert.deepEqual(buttonOf(failedRow, 'verify'), { action: 'verify', text: '验证', disabled: false });
-    assert.deepEqual(buttonOf(failedRow, 'restore'), { action: 'restore', text: '恢复', disabled: true },
-      'a failed current-file verification must lock restore until a later verification succeeds');
-    assert.deepEqual(buttonOf(failedRow, 'delete'), { action: 'delete', text: '删除备份', disabled: false });
+    assertIdleButtons(ui, EFFECTS_A);
     assertIdleButtons(ui, STYLE_B);
     assertTopControls(ui, false);
   });
@@ -494,7 +490,7 @@ test('UI-06: delete shows 删除中… with native disabled immediately, ignores
   });
 });
 
-test('UI-06: verify failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
+test('UI-06: verify failure restores labels and locks restore until verification succeeds', { timeout: 30000 }, async () => {
   const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('style_packs', STYLE_B, '样式包备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
@@ -511,7 +507,11 @@ test('UI-06: verify failure restores row buttons and labels after the async oper
     assert.equal(status, '备份验证未通过：文件可能损坏、格式不受支持，或与历史索引不一致。未执行恢复，也未修改当前项目数据。');
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
-    assertIdleButtons(ui, EFFECTS_A);
+    const failedRow = rowOf(ui, EFFECTS_A);
+    assert.deepEqual(buttonOf(failedRow, 'verify'), { action: 'verify', text: '验证', disabled: false });
+    assert.deepEqual(buttonOf(failedRow, 'restore'), { action: 'restore', text: '恢复', disabled: true },
+      'a failed current-file verification must lock restore until a later verification succeeds');
+    assert.deepEqual(buttonOf(failedRow, 'delete'), { action: 'delete', text: '删除备份', disabled: false });
     assertIdleButtons(ui, STYLE_B);
     assertTopControls(ui, false);
     assert.equal(status.includes('验证通过'), false);
