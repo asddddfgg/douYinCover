@@ -96,7 +96,6 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
   assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
 
-  const dbSource = fs.readFileSync(__dirname + '/../js/db.js', 'utf8');
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
