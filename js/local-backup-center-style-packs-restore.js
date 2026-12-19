@@ -311,7 +311,7 @@
 
   // One terminal lifecycle used by every success/rollback path:
   //   1. write + read-back-verify finalized journal (fail-closed)
-  //   2. clean up staged databases (each verified by deleteOne)
+  //   2. preflight and clean up all staged databases through deleteOwnedBatch ownership proofs
   //   3. persist the remaining staged list; if any remain, keep the finalized
   //      journal for resumable cleanup after refresh
   //   4. only when no stages remain, delete the journal
