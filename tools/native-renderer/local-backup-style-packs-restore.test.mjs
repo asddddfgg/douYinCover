@@ -403,7 +403,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'style_packs',
-        operationId: 'synthetic-style-pack-interrupted',
+        operationId: '77777777-7777-4777-8777-777777777777',
         phase: 'applying',
         targetBackupId: 'synthetic-style-pack-target',
         targetFileName: 'target.dycbak',
@@ -411,6 +411,7 @@ test('interrupted style pack restore is recovered from its persisted protection 
         protectionFileName: protection.fileName,
         protectionDescription: protection.description,
         stageDatabaseNames: [],
+        stageOwnership: [],
         startedAt: new Date().toISOString()
       }));
       let editBlocked = false;
@@ -1117,7 +1118,7 @@ test('interrupted dependency insertion is preserved during protection recovery',
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'style_packs',
-        operationId: 'synthetic-crash-after-dependency-add',
+        operationId: '88888888-8888-4888-8888-888888888888',
         phase: 'applying',
         targetBackupId: 'synthetic-target',
         targetFileName: 'target.dycbak',
