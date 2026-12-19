@@ -403,8 +403,13 @@ test('BD-RISK-178 backdrops: any missing or mismatched ownership proof blocks th
     ['missing-proof', journal => ({ ...journal, stageOwnership: [] })],
     ['wrong-operation', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' })) })],
     ['wrong-token', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, ownerToken: '00000000-0000-4000-8000-000000000000' })) })],
+    ['malformed-token', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, ownerToken: 'not-a-uuid' })) })],
     ['wrong-hash', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, schemaSha256: 'bad' })) })],
-    ['wrong-name', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, name: item.name + '-other' })) })]
+    ['wrong-name', journal => ({ ...journal, stageOwnership: journal.stageOwnership.map(item => ({ ...item, name: item.name + '-other' })) })],
+    ['duplicate-name', journal => ({ ...journal,
+      stageDatabaseNames: [journal.stageDatabaseNames[0], journal.stageDatabaseNames[0]],
+      stageOwnership: [journal.stageOwnership[0], journal.stageOwnership[0]]
+    })]
   ];
   for (const [label, mutate] of mutations) {
     await withPage(async page => {
