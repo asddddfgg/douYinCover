@@ -104,14 +104,21 @@ const HARNESS = String.raw`
 async function seedJournal(page, overrides = {}, category = 'effects') {
   return page.evaluate(({ o, categoryName }) => {
     const H = window.__bd177;
+    const operationId = '11111111-1111-4111-8111-111111111111';
+    const stageNames = Array.isArray(o.stageDatabaseNames) ? o.stageDatabaseNames : [];
     const journal = {
-      version: 1, category: categoryName, operationId: 'bd177-ui-test-op', phase: 'applying',
+      version: 1, category: categoryName, operationId, phase: 'applying',
       targetBackupId: H.T_ID,
       targetFileName: H.fileName(categoryName, H.T_ID),
       protectionBackupId: H.P_ID,
       protectionFileName: H.fileName(categoryName, H.P_ID, '100000'),
       protectionDescription: '恢复前保护点 · ' + H.CATEGORY_LABEL[categoryName],
       stageDatabaseNames: [],
+      stageOwnership: stageNames.map((name, index) => ({
+        name, operationId,
+        ownerToken: '22222222-2222-4222-8222-' + String(index + 1).padStart(12, '0'),
+        schemaSha256: 'a'.repeat(64)
+      })),
       ...(categoryName === 'effects' ? {
         fingerprintAlgorithm: 'sha256:v1',
         dataFingerprint: 'sha256:' + '0'.repeat(64),
@@ -665,20 +672,22 @@ test('BD-178 UI: ordinary completed journal is removed but malformed finalized j
   });
 });
 
-test('BD-178 UI: legacy completed journal with remaining stages is retained as cleanup-only', { timeout: 60000 }, async () => {
+test('BD-178 UI: legacy completed journal without ownership proofs is blocked and preserved', { timeout: 60000 }, async () => {
   await withPage(async page => {
     await page.addScriptTag({ content: HARNESS });
     await seedSidecars(page, 'style_packs');
     const stagedName = '__phase0_restore__styles__00000000-0000-4000-8000-00000000000c';
     await seedJournal(page, {
       phase: 'completed',
-      stageDatabaseNames: [stagedName]
+      stageDatabaseNames: [stagedName],
+      stageOwnership: undefined
     }, 'style_packs');
     const raw = await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
     const panel = await openPanel(page, 'style_packs');
-    assert.match(await panel.innerText(), /恢复的数据部分已完成，仅剩临时隔离库清理/);
+    assert.match(await panel.innerText(), /发现格式异常的恢复操作记录/);
     assert.equal(await page.evaluate(() => localStorage.getItem('douyin_local_backup_center_pending_restore_v1')), raw,
-      'legacy completed journal with staged databases must not be deleted before cleanup');
+      'legacy journal without proofs must remain untouched');
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
   });
 });
 
