@@ -28,7 +28,7 @@ on:
 # Keep only the newest validation for this branch; every run still tests both
 # Linux and Windows jobs, while superseded queued runs cannot starve the latest.
 concurrency:
-  group: native-renderer-${{ github.head_ref || github.ref }}
+  group: native-renderer-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
