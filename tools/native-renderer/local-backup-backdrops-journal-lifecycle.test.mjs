@@ -119,7 +119,26 @@ async function resume(page, setup, opts = {}) {
       removeItem(k) { if (k === KEY) throw new Error('synthetic journal removal failure'); localStorage.removeItem(k); }
     } : localStorage;
     const originalDelete = IDBFactory.prototype.deleteDatabase;
+    const originalDatabases = IDBFactory.prototype.databases;
     let deleteCalls = 0;
+    if (opts.hideStageEnumerationAndRemoveRegistry) {
+      const registry = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('__phase0_restore_ownership_registry_v1', 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = registry.transaction('owners', 'readwrite');
+        const store = tx.objectStore('owners');
+        for (const name of setup.stagedNames) store.delete(name);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('remove synthetic ownership records failed'));
+      });
+      registry.close();
+      IDBFactory.prototype.databases = async function () {
+        return (await originalDatabases.call(this)).filter(item => !setup.stagedNames.includes(item.name));
+      };
+    }
     if (opts.failDeleteAtIndex !== undefined) {
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name)) {
@@ -138,7 +157,10 @@ async function resume(page, setup, opts = {}) {
         isJournalRecovery: true
       });
     } catch (error) { message = error.message || String(error); }
-    finally { IDBFactory.prototype.deleteDatabase = originalDelete; }
+    finally {
+      IDBFactory.prototype.deleteDatabase = originalDelete;
+      IDBFactory.prototype.databases = originalDatabases;
+    }
     const journalRaw = localStorage.getItem(KEY);
     const stageDbs = (await indexedDB.databases()).map(i => i.name).filter(n => n.startsWith('__phase0_restore__')).sort();
     const db = await new Promise((resolve, reject) => {
@@ -155,6 +177,7 @@ async function resume(page, setup, opts = {}) {
       result: result ? { resumedCleanup: result.resumedCleanup, pendingCleanup: result.pendingCleanup, journalWarning: result.journalWarning, cleanupWarnings: result.cleanupWarnings } : null,
       journal: journalRaw ? JSON.parse(journalRaw) : null,
       stageDbs,
+      exactStageExists: await Promise.all(setup.stagedNames.map(name => BackdropPhase0Quarantine.existsExact(name))),
       userEditPresent: rows.some(item => item.id === 99)
     };
   }, { setup, opts });
@@ -337,6 +360,19 @@ test('BD-RISK-178 stage1 backdrops: partial staged deletion failure keeps resuma
     assert.ok(result.journal && result.journal.dataFinalized === true);
     assert.equal(result.journal.phase, 'completed', 'retained journal keeps terminal phase');
     assert.ok(result.stageDbs.length >= 1, 'failed staged DB remains');
+  });
+});
+
+test('BD-RISK-178 backdrops: omitted enumeration plus missing registry keeps live stage names in finalized journal', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const setup = await page.evaluate(SETUP);
+    const result = await resume(page, setup, { hideStageEnumerationAndRemoveRegistry: true });
+    assert.equal(result.message, '');
+    assert.ok(result.result && result.result.pendingCleanup === true, 'cleanup must remain pending');
+    assert.ok(result.journal && result.journal.dataFinalized === true, 'finalized journal must be retained');
+    assert.deepEqual(result.journal.stageDatabaseNames, setup.stagedNames, 'all uncertain names remain in the journal');
+    assert.deepEqual(result.exactStageExists, setup.stagedNames.map(() => true), 'exact open sees the databases hidden from enumeration');
+    assert.deepEqual(result.stageDbs, [], 'fixture intentionally hides the stages from namespace enumeration');
   });
 });
 
