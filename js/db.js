@@ -262,16 +262,26 @@ const CustomBackdropStyleDB = (function () {
             tx.onabort = () => reject(tx.error || new Error('底衬更新已取消'));
         });
     }
-    async function deleteItem(id) {
+    async function markDeleted(id) {
         assertBackdropRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
-            tx.objectStore(STORE).delete(id);
-            tx.oncomplete = resolve;
-            tx.onerror = () => reject(tx.error);
+            const store = tx.objectStore(STORE);
+            const req = store.get(id);
+            req.onsuccess = () => {
+                const item = req.result;
+                if (!item) { resolve(false); return; }
+                item.deletedAt = Date.now();
+                item.updatedAt = item.deletedAt;
+                store.put(item);
+            };
+            req.onerror = () => reject(req.error || new Error('底衬删除标记读取失败'));
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => reject(tx.error || new Error('底衬删除标记写入失败'));
+            tx.onabort = () => reject(tx.error || new Error('底衬删除操作已取消'));
         });
     }
-    return { getAll, put, update, delete: deleteItem };
+    return { getAll, put, update, delete: deleteItem, markDeleted };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;

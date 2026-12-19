@@ -6,11 +6,13 @@ const source = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8')
 const images = [
   { id: 7, name: '测试图片', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAmUlEQVR4nO3QQRHAIADAMEANOtCMvyEjjzUKep3fPnf82NIBWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDdABWgN0gNYAHaA1QAdoDxuDAp3XUQCuAAAAAElFTkSuQmCC', isMask: false },
   { id: 8, name: '测试蒙版', dataUrl: 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgdmlld0JveD0iMCAwIDY0IDY0Ij48cGF0aCBkPSJNMzIgMyBMNjEgNTggSDMgWiIgZmlsbD0id2hpdGUiLz48L3N2Zz4=', isMask: true },
-  { id: 9, name: '坏记录', dataUrl: 'not-a-data-url', isMask: false }
+  { id: 9, name: '坏记录', dataUrl: 'not-a-data-url', isMask: false },
+  { id: 10, name: '已删除图片', dataUrl: 'data:image/png;base64,AA==', deletedAt: 123, isMask: false }
 ];
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
-  { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true }
+  { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true },
+  { id: 'bcs-deleted01', name: '已删除 CSS', css: 'background:green', deletedAt: 123 }
 ];
 const window = {
   BackdropDB: {
@@ -33,6 +35,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(await api.getBackdropById('image:7').then(x => x.kind), 'image');
   assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css');
   assert.equal(await api.getBackdropById('image:404'), null);
+  assert.equal(await api.getBackdropById('image:10'), null, 'soft-deleted image cannot be newly selected');
+  assert.equal(await api.getBackdropById('css:bcs-deleted01'), null, 'soft-deleted CSS cannot be newly selected');
   assert.equal(await api.getBackdropById('image:07'), null);
   assert.equal(await api.getBackdropById('7'), null);
   assert.equal(await api.getBackdropById('css:bcs-87654321'), null);
@@ -87,5 +91,18 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   aiWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue unavailable'); };
   await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
   assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
-  console.log('PASS backdrop-library + AI catalogue: 32 checks / scenarios');
+
+  const dbSource = fs.readFileSync(__dirname + '/../js/db.js', 'utf8');
+  const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
+  assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
+  assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
+  assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
+  assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
+  assert.doesNotMatch(panelSource, /BackdropDB\.deleteBackdrop\(item\.id\)/);
+  assert.match(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
+  assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
+  assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
+  assert.match(workshopSource, /if \(item\.backupArchived \|\| item\.deletedAt\) return/);
+  console.log('PASS backdrop-library + AI + soft-delete protections: 43 checks / scenarios');
 })().catch(error => { console.error(error); process.exitCode = 1; });

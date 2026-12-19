@@ -22,7 +22,7 @@
         return { kind, sourceId };
     }
     function publicImage(item) {
-        if (!item || item.backupArchived === true || !Number.isSafeInteger(item.id) || item.id < 0 ||
+        if (!item || item.backupArchived === true || item.deletedAt || !Number.isSafeInteger(item.id) || item.id < 0 ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
             !/^data:image\//i.test(item.dataUrl)) return null;
         return {
@@ -34,7 +34,7 @@
     function publicCss(item) {
         if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
-            item.backupArchived === true) return null;
+            item.backupArchived === true || item.deletedAt) return null;
         return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name };
     }
     async function ensureWorkshopReady() {

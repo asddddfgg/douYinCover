@@ -174,18 +174,12 @@ async function renderCustomBackdropGrid(grid) {
             del.addEventListener('click', async (e) => {
                 e.stopPropagation();
                 if (!confirm(`确定删除底衬 "${item.name}" 吗？`)) return;
-                try {
-                    const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
-                    const assetId = map[item.id];
-                    if (assetId && window.AssetRegistry) {
-                        await AssetRegistry.remove(assetId);
-                    }
-                    delete map[item.id];
-                    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify(map));
-                } catch (err) {
-                    if (window.Utils && Utils.log) Utils.log.warn('[BackdropPanel] 删除底衬时清理资产失败', item && item.id, err);
+                if (typeof BackdropDB.markBackdropDeleted !== 'function') {
+                    alert('安全删除接口尚未就绪，未删除任何素材。');
+                    return;
                 }
-                await BackdropDB.deleteBackdrop(item.id);
+                // 只从新素材目录隐藏；保留 IndexedDB 记录及 AssetRegistry 资产供历史作品解析。
+                await BackdropDB.markBackdropDeleted(item.id);
                 delete backdropCache[item.id];
                 renderBackdropGrid();
             });

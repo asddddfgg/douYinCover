@@ -183,6 +183,7 @@
                 updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now()
             };
             if (item.backupArchived === true) normalized.backupArchived = true;
+            if (item.deletedAt) normalized.deletedAt = Number(item.deletedAt) || Date.now();
             return normalized;
         } catch (e) {
             console.warn('[BackdropWorkshop] 已隔离无效的本地底衬记录', item && item.id, e.message);
@@ -241,33 +242,16 @@
         history.stack.forEach(snapshot => detachStyleFromPages(snapshot && snapshot.pages, id));
     }
     async function remove(id) {
-        const item = records.find(x => x.id === id);
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
         if (!item) return;
-        if (!confirm('确定删除自定义底衬「' + item.name + '」吗？所有已保存项目中使用它的文字将恢复为无底衬；文字及其他样式不会改变。')) return;
-        if (typeof ProjectDB === 'undefined' || typeof ProjectDB.detachBackdropStyle !== 'function') {
-            throw new Error('项目数据安全清理接口尚未就绪，未删除底衬。');
+        if (!confirm('确定从底衬列表删除「' + item.name + '」吗？已有作品仍保留原底衬效果；不会改写任何历史项目。')) return;
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.markDeleted !== 'function') {
+            throw new Error('底衬安全删除接口尚未就绪，未删除任何数据。');
         }
-        // 先在单个 IndexedDB 事务中清理所有已保存项目；失败时不会删除底衬库记录。
-        const savedCount = await ProjectDB.detachBackdropStyle(id);
-        const currentCount = w.state ? detachStyleFromPages(state.pages, id) : 0;
-        detachStyleFromHistory(id);
-        if (currentCount && w.state) {
-            state.saveState();
-            if (typeof renderCanvas === 'function') renderCanvas();
-            const layer = state.getSelectedLayer && state.getSelectedLayer();
-            if (layer && typeof syncBackdropPanelToLayer === 'function') syncBackdropPanelToLayer(layer);
-        }
-        if (w.ProjectManager && typeof ProjectManager.markDirty === 'function' && currentCount) {
-            ProjectManager.markDirty();
-            if (typeof ProjectManager.save === 'function') await ProjectManager.save(true);
-        }
-        await CustomBackdropStyleDB.delete(id);
-        records = records.filter(x => x.id !== id);
+        await CustomBackdropStyleDB.markDeleted(id);
+        item.deletedAt = Date.now();
         ensureStyleTag();
         renderCards();
-        if (savedCount || currentCount) {
-            alert('底衬已删除。已清除 ' + (savedCount + currentCount) + ' 个已保存/当前图层引用，相关文字已恢复为无底衬。');
-        }
     }
     async function apply(id) {
         const layer = w.state && state.getSelectedLayer ? state.getSelectedLayer() : null;
@@ -294,7 +278,7 @@
         if (!grid || currentBackdropCategory !== 'custom') return;
         grid.querySelectorAll('.custom-css-backdrop-card').forEach(el => el.remove());
         records.forEach(item => {
-            if (item.backupArchived) return;
+            if (item.backupArchived || item.deletedAt) return;
             const card = document.createElement('div');
             card.className = 'backdrop-card custom-css-backdrop-card';
             card.dataset.backdropType = 'custom-css';
@@ -535,6 +519,7 @@
     }
     w.CustomBackdropWorkshop = {
         init, load, renderCards, getAll: () => records.slice(),
+        // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
         getSample: () => JSON.stringify(makeSample(), null, 2),
         getAiPrompt: makeAiPrompt,
