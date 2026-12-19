@@ -1714,6 +1714,9 @@ test('QA-06 auto-recovered orphan shows filename and provenance and deletes only
       return {
         status: panelNode.querySelector('[role="status"]').textContent,
         deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        buttonTexts: Array.from(panelNode.querySelectorAll('button')).map(button => button.textContent),
+        rows: Array.from(panelNode.querySelectorAll('div[data-file-name]')).map(row => ({ fileName: row.getAttribute('data-file-name'), category: row.getAttribute('data-category') })),
+        orphanSidecarText: dir._files.has(q.orphanName + '.meta.json') ? H.dec.decode(dir._files.get(q.orphanName + '.meta.json')) : null,
         fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
       };
     });
@@ -2290,7 +2293,7 @@ test('QA-06 delete failures leave a consistent history after automatic refresh a
     assert.equal(archiveFailure.originalSame, true);
     assert.equal(archiveFailure.originalSidecarSame, true);
     assert.equal(archiveFailure.keepSame, true);
-    assert.equal(archiveFailure.deleteButtons, 2);
+    assert.equal(archiveFailure.deleteButtons, 2, JSON.stringify({ status: archiveFailure.status, deleteButtons: archiveFailure.deleteButtons, buttonTexts: archiveFailure.buttonTexts, rows: archiveFailure.rows, fileLines: archiveFailure.fileLines, orphanSidecarText: archiveFailure.orphanSidecarText, removeCalls: archiveFailure.removeCalls }));
     assert.equal(archiveFailure.fileLines.filter(name => name === q.orphanName).length, 1);
     assert.equal(archiveFailure.fileLines.filter(name => name === q.originalName).length, 1);
     assert.deepEqual(archiveFailure.removeCalls, [q.orphanName + '.meta.json', q.orphanName + '.meta.json', q.orphanName]);
