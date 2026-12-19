@@ -732,6 +732,12 @@ function enterTextEditMode(layerId) {
 
 function syncBackdropElementGeometry(layer, backdropEl, backdropOverride) {
     if (!layer || !backdropEl) return false;
+    // Callers may pass either the .layer-backdrop node or its owning .canvas-layer.
+    // Resolve the actual backdrop node so resize/auto-height updates never mutate the text layer box.
+    const backdropNode = backdropEl.classList && backdropEl.classList.contains('layer-backdrop')
+        ? backdropEl
+        : (typeof backdropEl.querySelector === 'function' ? backdropEl.querySelector('.layer-backdrop') : null);
+    if (!backdropNode) return false;
     const bd = backdropOverride || layer.backdrop;
     if (!bd || (bd.type !== 'custom' && bd.type !== 'custom-css')) return false;
     const pad = (bd.padding !== undefined ? bd.padding : 12);
@@ -745,20 +751,20 @@ function syncBackdropElementGeometry(layer, backdropEl, backdropOverride) {
         const baseSide = Math.max(w, h) || 1;
         const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
         const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
-        backdropEl.style.width = maskW + 'px';
-        backdropEl.style.height = maskH + 'px';
-        backdropEl.style.left = ((w - maskW) / 2 + 15) + 'px';
-        backdropEl.style.top = ((h - maskH) / 2) + 'px';
-        backdropEl.style.right = 'auto';
-        backdropEl.style.bottom = 'auto';
+        backdropNode.style.width = maskW + 'px';
+        backdropNode.style.height = maskH + 'px';
+        backdropNode.style.left = ((w - maskW) / 2 + 15) + 'px';
+        backdropNode.style.top = ((h - maskH) / 2) + 'px';
+        backdropNode.style.right = 'auto';
+        backdropNode.style.bottom = 'auto';
     } else {
         // Clear any previous mask's fixed pixel dimensions before using inset geometry.
-        backdropEl.style.width = '';
-        backdropEl.style.height = '';
-        backdropEl.style.left = (-pad) + 'px';
-        backdropEl.style.top = (-pad) + 'px';
-        backdropEl.style.right = (-pad) + 'px';
-        backdropEl.style.bottom = (-pad) + 'px';
+        backdropNode.style.width = '';
+        backdropNode.style.height = '';
+        backdropNode.style.left = (-pad) + 'px';
+        backdropNode.style.top = (-pad) + 'px';
+        backdropNode.style.right = (-pad) + 'px';
+        backdropNode.style.bottom = (-pad) + 'px';
     }
     return true;
 }
