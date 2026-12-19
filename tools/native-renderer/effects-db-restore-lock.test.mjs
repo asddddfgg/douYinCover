@@ -18,6 +18,14 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
 
     const result = await page.evaluate(async () => {
       await EffectsDB.putEffect({ id: 'existing', name: 'Existing', template: 'color:red;' });
+      let atomicBatchRejected = false;
+      try {
+        await EffectsDB.putEffectsBatch([
+          { id: 'batch-valid', name: 'Must roll back', template: 'color:green;' },
+          { id: 'batch-invalid', name: 'Cannot clone', template: 'color:blue;', invalidValue() {} }
+        ]);
+      } catch (_) { atomicBatchRejected = true; }
+      const afterFailedBatch = (await EffectsDB.getAllEffects()).map(item => item.id).sort();
       const pending = {
         version: 1, category: 'effects', phase: 'applying',
         protectionBackupId: 'protection-id', protectionFileName: 'protection.dycbak'
@@ -76,11 +84,17 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
         version: 1, category: 'effects', phase: 'completed'
       }));
       let terminalJournalAllowed = true;
-      try { await EffectsDB.putEffect({ id: 'after-restore', name: 'After restore' }); }
-      catch (_) { terminalJournalAllowed = false; }
+      try {
+        await EffectsDB.putEffectsBatch([
+          { id: 'after-restore', name: 'After restore' },
+          { id: 'after-restore-2', name: 'After restore 2' }
+        ]);
+      } catch (_) { terminalJournalAllowed = false; }
 
       return {
         failures,
+        atomicBatchRejected,
+        afterFailedBatch,
         whilePending: whilePending.map(item => item.id).sort(),
         malformedRejected,
         storageFailureRejected,
@@ -93,6 +107,8 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
     });
 
     assert.equal(result.failures.length, 3);
+    assert.equal(result.atomicBatchRejected, true, 'a non-cloneable row must abort the whole batch');
+    assert.deepEqual(result.afterFailedBatch, ['existing'], 'failed batch must not leave earlier rows committed');
     assert.ok(result.failures.every(message => /特效恢复尚未完成/.test(message)));
     assert.deepEqual(result.whilePending, ['existing'], 'pending restore must not change live effect rows');
     assert.equal(result.malformedRejected, true, 'corrupt journal must fail closed');
@@ -103,7 +119,7 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
     });
     assert.equal(result.unrelatedCategoryAllowed, true, 'backdrop restore must not block independent effect edits');
     assert.equal(result.terminalJournalAllowed, true, 'a terminal effects journal must not block later edits');
-    assert.deepEqual(result.finalIds, ['after-restore', 'backdrop-restore-safe', 'existing']);
+    assert.deepEqual(result.finalIds, ['after-restore', 'after-restore-2', 'backdrop-restore-safe', 'existing']);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
