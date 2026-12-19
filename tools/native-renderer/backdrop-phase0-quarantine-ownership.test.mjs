@@ -342,10 +342,10 @@ test('quarantine ownership: registered orphan cannot be manually deleted when an
     await register(page, name);
     await page.evaluate(() => {
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
-        version: 1, category: 'backdrops', phase: 'completed',
-        stageDatabaseNames: []
-        // Deliberately omit operationId and stageOwnership. The readable name
-        // list alone cannot prove that this registered DB is unrelated.
+        version: 1, category: 'backdrops', operationId: '00000000-0000-4000-8000-000000000017',
+        phase: 'completed', stageDatabaseNames: []
+        // Deliberately omit stageOwnership. The readable name list alone cannot
+        // prove that this registered DB is unrelated.
       }));
     });
     await assert.rejects(page.evaluate(name =>
