@@ -47,7 +47,7 @@ test('one-click launcher preserves the file origin and passes credentials in the
   assert.ok(openLauncher.includes('$npmCommand.Source install --no-audit --no-fund'));
   assert.ok(openLauncher.includes('$npmCommand.Source exec -- playwright install chromium'));
   assert.ok(openLauncher.includes("node -p \"require('playwright').chromium.executablePath()\""));
-  assert.ok(openLauncher.includes('Chromium 已存在，跳过安装'));
+  assert.ok(openLauncher.includes('已找到当前 Playwright 版本对应的 Chromium，跳过安装'));
   assert.ok(openLauncher.includes("'headless_shell.exe'"));
   assert.ok(openLauncher.includes('Chromium 安装命令已结束，但未找到可用浏览器文件'));
   assert.ok(openLauncher.includes('playwright-install-'));
