@@ -847,7 +847,7 @@
       : (isPendingProtection ? '恢复保护点' : (meta.isProtection ? '撤销恢复' : '恢复'));
     deleteButton.textContent = active && operation.type === 'delete' ? '删除中…' : '删除备份';
     verifyButton.disabled = !meta.exists || state.historyStale || busy;
-    restoreButton.disabled = !meta.exists || meta.currentVerified !== true || !canRestore || state.historyStale || busy;
+    restoreButton.disabled = !meta.exists || meta.currentVerified === false || meta.identityMismatch === true || !canRestore || state.historyStale || busy;
     deleteButton.disabled = Boolean(state.pendingJournal) || meta.identityMismatch === true || state.historyStale || busy;
   }
 
@@ -929,7 +929,6 @@
     const indexedArchives = new Set();
     let recoveredOrphans = 0;
     let unreadableSidecars = 0;
-    let damagedIndexedArchives = 0;
     let incompleteArchives = 0;
     let invalidArchives = 0;
     const unrecognizedArchives = new Set();
@@ -957,35 +956,17 @@
           }
           let exists = false;
           let size = 0;
-          let currentVerified = false;
           try {
             const archiveHandle = await directory.getFileHandle(meta.fileName);
             const archiveFile = await archiveHandle.getFile();
             exists = archiveFile.size > 0;
             size = archiveFile.size;
-            if (exists) {
-              const archiveRestore = globalThis.BackdropPhase0ArchiveRestore;
-              const verifier = archiveRestore && archiveRestore.verify;
-              if (typeof verifier === 'function') {
-                try {
-                  const verified = await verifier.call(archiveRestore, archiveFile, { purpose: 'history-scan' });
-                  if (verified && verified.header && verified.header.categoryBackup &&
-                      !isIndexedArchiveIdentityMatch(meta, verified)) {
-                    unrecognizedArchives.add(meta.fileName);
-                    continue;
-                  }
-                  currentVerified = isIndexedArchiveVerificationMatch(archiveFile, meta, verified);
-                } catch (_) {
-                  currentVerified = false;
-                }
-              }
-            }
-          } catch (_) {
-            currentVerified = false;
-          }
-          if (exists && !currentVerified) damagedIndexedArchives++;
+          } catch (_) {}
+          // Listing history is intentionally lightweight. The sidecar's verified flag describes
+          // verification at backup time only; the current file is not claimed to be re-verified
+          // until the user explicitly verifies it or starts a restore (which verifies before writes).
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, currentVerified, actualByteLength: size, metaFileName: name });
+          items.push({ ...meta, exists, currentVerified: null, actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1055,7 +1036,6 @@
     if (incompleteArchives) scanWarnings.push('有' + incompleteArchives + '个未完成或空归档文件无法验证，未将其当作可恢复备份。');
     if (invalidArchives) scanWarnings.push('有' + invalidArchives + '个无法验证的归档文件，未将其当作可恢复备份。');
     if (unreadableSidecars) scanWarnings.push('有' + unreadableSidecars + '个索引文件无法读取，未将其当作可恢复备份。');
-    if (damagedIndexedArchives) scanWarnings.push('有' + damagedIndexedArchives + '份带索引的备份当前未通过完整性校验，已禁用恢复；原文件未被修改。');
     if (state.unrecognizedBackups.length) {
       scanWarnings.push('发现' + state.unrecognizedBackups.length + '个无法识别的备份文件，未将它们加入历史记录。这些文件没有被修改或删除。请核对文件后再处理。');
     }
@@ -1153,8 +1133,10 @@
           : (meta.identityMismatch === true
             ? '归档与历史索引身份不一致，已禁用恢复和删除；原文件未被修改'
             : (meta.currentVerified === true
-              ? '本次扫描完整性验证通过；恢复时仍会再次完整校验'
-              : '当前文件未通过或无法确认完整性，已禁用恢复；原文件未被修改')))),
+              ? '本次完整性验证通过；恢复时仍会再次校验'
+              : (meta.currentVerified === false
+                ? '本次验证未通过，已禁用恢复；原文件未被修改'
+                : '尚未在本次历史刷新中重新验证；恢复前会再次完整校验')))),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
       if (meta.byteLength) detailBody.append(el('div', {}, '文件大小：' + (meta.byteLength / (1024 * 1024)).toFixed(2) + ' MB'));
@@ -1184,8 +1166,22 @@
         if (!isIndexedArchiveVerificationMatch(file, meta, result)) {
           throw new Error('归档内容与历史索引不一致或完整性验证失败。');
         }
-        const next = { ...meta, byteLength: file.size, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
+        const { exists, currentVerified, actualByteLength, metaFileName, identityMismatch, ...sidecarMeta } = meta;
+        const verifiedAt = new Date().toISOString();
+        const next = { ...sidecarMeta, byteLength: file.size, verified: true, verifiedAt, recordCount: result.recordCount, chunkCount: result.chunkCount };
         await writeJsonFile(directory, meta.metaFileName, next);
+        const current = state.history.find(item => item.fileName === meta.fileName);
+        if (current) {
+          current.currentVerified = true;
+          current.identityMismatch = false;
+          current.verified = true;
+          current.verifiedAt = verifiedAt;
+          current.byteLength = file.size;
+          current.recordCount = result.recordCount;
+          current.chunkCount = result.chunkCount;
+          renderHistory();
+          setButtons();
+        }
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
         const current = state.history.find(item => item.fileName === meta.fileName);
@@ -1207,6 +1203,12 @@
       let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
+        const refreshed = state.history.find(item => item.fileName === meta.fileName);
+        if (refreshed) {
+          refreshed.currentVerified = true;
+          renderHistory();
+          setButtons();
+        }
       } catch (error) {
         refreshError = error;
       }
@@ -1382,6 +1384,12 @@
       let refreshError = null;
       try {
         await refreshHistoryWithPermission(directory, true);
+        const refreshed = state.history.find(item => item.fileName === meta.fileName);
+        if (refreshed) {
+          refreshed.currentVerified = true;
+          renderHistory();
+          setButtons();
+        }
       } catch (error) {
         refreshError = error;
       }
@@ -1397,6 +1405,12 @@
         } catch (refreshError) {
           historyRefreshError = refreshError;
         }
+      }
+      const current = state.history.find(item => item.fileName === meta.fileName);
+      if (current) {
+        current.currentVerified = false;
+        renderHistory();
+        setButtons();
       }
       status.textContent = userFacingOperationFailure('restore', categoryLabel, error) +
         (historyRefreshError
