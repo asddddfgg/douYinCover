@@ -167,6 +167,25 @@ test('quarantine ownership: corrupted registry schema digest fails closed', { ti
   });
 });
 
+test('quarantine ownership: valid empty-string IndexedDB key paths remain compatible with archive schemas', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const name = '__phase0_restore__emptykey__00000000-0000-4000-8000-000000000007';
+    const schema = {
+      version: 1,
+      stores: [{
+        name: 'records', keyPath: '', autoIncrement: false,
+        indexes: [{ name: 'byEmptyPath', keyPath: '', unique: false, multiEntry: false }]
+      }]
+    };
+    await seedStage(page, name, schema);
+    const proof = await register(page, name, schema);
+    const result = await page.evaluate(({ name, proof }) =>
+      BackdropPhase0Quarantine.deleteOwned(name, name, proof), { name, proof });
+    assert.equal(result.deleted, true);
+    assert.equal(await exists(page, name), false);
+  });
+});
+
 test('quarantine ownership: explicit manual deletion remains available for legacy unregistered stages', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const name = '__phase0_restore__legacy__00000000-0000-4000-8000-000000000006';
