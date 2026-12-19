@@ -138,6 +138,32 @@ const BackdropDB = (function () {
 // ============================================================
 // 特效库 IndexedDB 存储（替代 localStorage 的 douyin_custom_effects_v3）
 // ============================================================
+function assertEffectsRestoreUnlocked() {
+    const key = 'douyin_local_backup_center_pending_restore_v1';
+    let raw;
+    try { raw = localStorage.getItem(key); }
+    catch (_) {
+        throw new Error('无法确认特效恢复状态，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    if (raw === null) return;
+    let journal;
+    try { journal = JSON.parse(raw); }
+    catch (_) {
+        throw new Error('特效恢复状态记录异常，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    const categories = ['effects', 'backdrops', 'style_packs'];
+    const phases = ['applying', 'rollback-required', 'completed', 'rolled-back'];
+    if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+        journal.version !== 1 || !categories.includes(journal.category) ||
+        !phases.includes(journal.phase)) {
+        throw new Error('无法确认特效恢复状态，暂时禁止修改特效。请打开本地备份中心检查。');
+    }
+    if (journal.category === 'effects' &&
+        (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
+        throw new Error('特效恢复尚未完成，暂时禁止修改特效。请先在本地备份中心完成恢复或恢复保护版本。');
+    }
+}
+
 const EffectsDB = (function () {
     const DB_NAME = 'douyin_effects_db';
     const STORE = 'effects';
@@ -170,6 +196,7 @@ const EffectsDB = (function () {
     }
 
     async function putEffect(effect) {
+        assertEffectsRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
@@ -180,6 +207,7 @@ const EffectsDB = (function () {
     }
 
     async function deleteEffect(id) {
+        assertEffectsRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
@@ -190,6 +218,7 @@ const EffectsDB = (function () {
     }
 
     async function clearAll() {
+        assertEffectsRestoreUnlocked();
         const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
