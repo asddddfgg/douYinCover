@@ -15,7 +15,12 @@ test('底衬素材删除不提供改写项目历史引用的接口', async () =>
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body></body></html>');
+    await page.route('http://127.0.0.1:4173/**', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+    await page.goto('http://127.0.0.1:4173/test.html');
     await page.addScriptTag({ content: projectSource });
     const result = await page.evaluate(async () => {
       const makeProject = (id, content, styleId) => ({
