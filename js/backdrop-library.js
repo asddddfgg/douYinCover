@@ -1,0 +1,103 @@
+/* Unified user-created backdrop catalogue. Does not own rendering or persistence. */
+(function (w) {
+    'use strict';
+
+    const APPLY_GENERATIONS = new WeakMap();
+    const GENERIC_KEYS = ['color', 'opacity', 'padding', 'rotate', 'sizeMode', 'overlayColor'];
+
+    function fail(message) { throw new Error(message); }
+    function parseId(id) {
+        if (typeof id !== 'string' || id.length > 256) return null;
+        const split = id.indexOf(':');
+        if (split <= 0 || split === id.length - 1) return null;
+        const kind = id.slice(0, split);
+        const sourceId = id.slice(split + 1);
+        if (kind === 'image') {
+            // BackdropDB uses autoIncrement numeric keys. Preserve IndexedDB key type.
+            if (!/^(?:0|[1-9]\\d*)$/.test(sourceId)) return null;
+            return { kind, sourceId: Number(sourceId) };
+        }
+        if (kind !== 'css') return null;
+        return { kind, sourceId };
+    }
+    function publicImage(item) {
+        if (!item || item.backupArchived === true || item.id == null ||
+            typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
+            !/^data:image\\//i.test(item.dataUrl)) return null;
+        return {
+            id: 'image:' + String(item.id), sourceId: item.id,
+            kind: item.isMask ? 'mask' : 'image', name: item.name,
+            isMask: !!item.isMask
+        };
+    }
+    function publicCss(item) {
+        if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' ||
+            typeof item.css !== 'string' || item.backupArchived === true) return null;
+        return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name };
+    }
+    async function getAllBackdropsMaster() {
+        if (!w.BackdropDB || typeof w.BackdropDB.getAllBackdrops !== 'function') fail('图片底衬库尚未就绪');
+        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.getAll !== 'function') fail('CSS 底衬库尚未就绪');
+        const results = await Promise.all([
+            w.BackdropDB.getAllBackdrops(),
+            Promise.resolve(w.CustomBackdropWorkshop.getAll())
+        ]);
+        const images = (Array.isArray(results[0]) ? results[0] : []).map(publicImage).filter(Boolean);
+        const css = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
+        const seen = new Set();
+        return images.concat(css).filter(item => {
+            if (seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+        });
+    }
+    async function getBackdropById(id) {
+        const parsed = parseId(id);
+        if (!parsed) return null;
+        if (parsed.kind === 'image') {
+            if (!w.BackdropDB || typeof w.BackdropDB.getBackdropById !== 'function') fail('图片底衬库尚未就绪');
+            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId));
+        }
+        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.getAll !== 'function') fail('CSS 底衬库尚未就绪');
+        const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
+        return publicCss(item);
+    }
+    function nextGeneration(layer) {
+        const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
+        APPLY_GENERATIONS.set(layer, next);
+        return next;
+    }
+    async function applyBackdropToLayer(layer, id) {
+        if (!layer || layer.type !== 'text') fail('底衬只能应用到文字图层');
+        const generation = nextGeneration(layer);
+        if (id === 'none') {
+            if (APPLY_GENERATIONS.get(layer) !== generation) return false;
+            delete layer.backdrop;
+            return true;
+        }
+        const item = await getBackdropById(id);
+        if (!item) fail('找不到这款自定义底衬，可能已被删除或 ID 无效');
+        if (APPLY_GENERATIONS.get(layer) !== generation) return false;
+        const previous = layer.backdrop && typeof layer.backdrop === 'object' ? layer.backdrop : {};
+        const next = {};
+        GENERIC_KEYS.forEach(key => { if (previous[key] !== undefined) next[key] = previous[key]; });
+        if (next.opacity === undefined) next.opacity = 1;
+        if (next.padding === undefined) next.padding = 12;
+        if (next.rotate === undefined) next.rotate = 0;
+        if (item.kind === 'css') {
+            next.type = 'custom-css';
+            next.customStyleId = item.sourceId;
+        } else {
+            next.type = 'custom';
+            next.customId = item.sourceId;
+            next.sizeMode = next.sizeMode || 'cover';
+            next.isMask = item.kind === 'mask';
+            if (item.kind === 'mask' && !next.color) next.color = '#FFFFFF';
+        }
+        if (APPLY_GENERATIONS.get(layer) !== generation) return false;
+        layer.backdrop = next;
+        return true;
+    }
+
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer };
+})(window);
