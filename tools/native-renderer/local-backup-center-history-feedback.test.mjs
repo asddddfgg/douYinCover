@@ -173,11 +173,12 @@ async function preparePage(page, items, options = {}) {
     // the real module's rollback/retention failure message when __restoreFail is set.
     window.__restoreCalls = 0;
     window.__restoreFail = false;
+    window.__restoreFailMessage = null;
     window.LocalBackupCenterStylePacksRestore = {
       async restoreStylePacksFrom() {
         window.__restoreCalls++;
         if (window.__restoreFail) {
-          throw new Error('系统已停止本次操作。请保留备份和保护点，核对后再重试。');
+          throw new Error(window.__restoreFailMessage || '系统已停止本次操作。请保留备份和保护点，核对后再重试。');
         }
         return {
           restored: true,
@@ -547,6 +548,20 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     assert.equal(afterSecond.entriesCalls - afterFirst.entriesCalls, 1, '失败分支的刷新尝试失败一次即止');
     assert.deepEqual(afterSecond.removeCalls, []);
     assert.equal(afterSecond.files.length, items.length * 2, '恢复失败不得删除任何备份或保护点文件');
+
+    // Permission text must not hide a journal/rollback failure that may have
+    // happened after recovery began. The protection-preservation guidance wins.
+    await page.evaluate(() => {
+      window.__restoreFailMessage = 'NotAllowedError: permission denied; rollback-required; __phase0_restore__synthetic';
+    });
+    await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
+    const mixed = await waitForStatus(page, panel, '样式包恢复未完成：恢复现场和保护备份已保留');
+    assert.equal(mixed,
+      '样式包恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。');
+    assert.equal(/NotAllowedError|rollback-required|__phase0_restore__/.test(mixed), false);
+    const afterThird = await snapshot(page);
+    assert.equal(afterThird.restoreCalls, 3);
+    assert.deepEqual(afterThird.removeCalls, []);
   });
 });
 

@@ -706,10 +706,12 @@
       return '删除备份未完成：系统无法确认所有相关文件均已删除。请刷新历史记录核对；仍存在的文件会继续保留，不会误报为已删除。';
     }
     if (operation === 'restore') {
-      if (permissionDenied) return label + '恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复。请重新授权后重试。';
+      // A rollback/uncertain-journal diagnostic takes precedence over a permission
+      // substring: permission can fail after recovery has already started.
       if (/回滚.*未完成|rollback-required|隔离暂存库|__phase0_restore__|保护版本恢复尚未完成/i.test(detail)) {
         return label + '恢复未完成：恢复现场和保护备份已保留。请暂停编辑，不要删除保护备份，并先恢复对应保护点。';
       }
+      if (permissionDenied) return label + '恢复未完成：没有获得备份文件夹访问权限，尚未开始恢复。请重新授权后重试。';
       if (/已恢复.*保护版本|已自动回滚|已回滚到恢复前|当前数据已回滚/.test(detail)) {
         return label + '恢复未完成：系统已回到恢复前状态，保护备份仍保留。请检查后再重试。';
       }
