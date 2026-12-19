@@ -233,7 +233,7 @@ test('UI-04: backup creation follows category -> folder -> optional note -> 立�
 
     // 2) Only the two supported categories are selectable with plain labels and update the action button.
     const expectations = [
-      ['特效', '立即备份特效', /自定义的特效/, /不包含作品、底衬、贴纸或样式包/],
+      ['特效', '立即备份特效', /自定义的特效/, /不包含作品、底衬或其他类别数据/],
       ['底衬', '立即备份底衬', /图片底衬、形状遮罩和自定义 CSS 底衬/, /不包含作品和其他类别数据/],
     ];
     for (const [tabName, buttonName, descRe, extraRe] of expectations) {
