@@ -168,7 +168,7 @@ async function flush() {
   // Catalogue failures are visible and never mutate the original layer.
   const failed = createHarness({ catalogError: true });
   await flush();
-  assert.match(failed.status.textContent, /目录读取失败/);
+  assert.match(failed.status.textContent, /读取底衬目录失败/);
   assert.equal(failed.layer.backdrop.color, '#123456');
   assert.equal(failed.state.saveCount, 0);
 
