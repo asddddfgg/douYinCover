@@ -1672,8 +1672,32 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
       });
       live.close();
 
-      const originalDelete = IDBFactory.prototype.deleteDatabase;
       const failedName = names[0];
+      const originalOpen = IDBFactory.prototype.open;
+      const originalDatabases = IDBFactory.prototype.databases;
+      IDBFactory.prototype.open = function (name, ...args) {
+        if (name === failedName) throw new Error('synthetic exact stage probe failure');
+        return originalOpen.call(this, name, ...args);
+      };
+      IDBFactory.prototype.databases = function (...args) {
+        return originalDatabases.apply(this, args).then(items => items.filter(item => item.name !== failedName));
+      };
+      let probeError = '';
+      try {
+        await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, {
+          storage: localStorage, expectedBackupId: meta.backupId,
+          expectedDescription: meta.description, expectedFileName: fileName,
+          isJournalRecovery: true
+        });
+      } catch (error) { probeError = error && error.message ? error.message : String(error); }
+      finally {
+        IDBFactory.prototype.open = originalOpen;
+        IDBFactory.prototype.databases = originalDatabases;
+      }
+      const probeJournalRetained = localStorage.getItem(KEY) === JSON.stringify(journal);
+      const probeStageExists = await BackdropPhase0Quarantine.existsExact(failedName);
+
+      const originalDelete = IDBFactory.prototype.deleteDatabase;
       let injected = false;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (name === failedName && !injected) {
@@ -1717,6 +1741,7 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
       });
       current.close();
       return {
+        probeError, probeJournalRetained, probeStageExists,
         firstPending: first.pendingCleanup,
         firstJournalNames: firstJournal && firstJournal.stageDatabaseNames,
         firstJournalFinalized: firstJournal && firstJournal.dataFinalized === true,
@@ -1727,6 +1752,9 @@ test('BD-RISK-178 style packs: finalized cleanup survives partial deletion failu
         userEdit
       };
     });
+    assert.match(result.probeError, /synthetic exact stage probe failure/, 'exact-probe failure must abort cleanup');
+    assert.equal(result.probeJournalRetained, true, 'probe failure must preserve the exact finalized journal');
+    assert.equal(result.probeStageExists, true, 'probe failure must not delete the live staged database');
     assert.equal(result.firstPending, true, 'failed staged deletion must remain resumable');
     assert.equal(result.firstJournalFinalized, true, 'the durable terminal journal must remain finalized');
     assert.ok(result.firstJournalNames.length > 0, 'failed stage name must remain in the journal');
