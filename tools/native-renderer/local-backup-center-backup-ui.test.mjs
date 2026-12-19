@@ -436,10 +436,14 @@ test('UI-04: denied folder permission shows clear guidance, never writes, and al
     assert.equal(/备份成功/.test(failedStatus), false, '权限失败不得显示任何成功字样');
     assert.deepEqual(await dirFiles(page), []);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), true,
+      '授权失效后必须先刷新历史记录，不能继续使用旧目录状态');
 
-    // Re-grant -> retry succeeds.
+    // Re-grant -> refresh history -> retry succeeds.
     await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效', exact: true }).isDisabled(), false);
     await panel.getByRole('button', { name: '立即备份特效', exact: true }).click();
     const retried = await waitForStatus(page, '特效备份成功');
     assert.match(retried, /^特效备份成功。/);
@@ -540,7 +544,7 @@ test('UI-04: backup saved but history refresh failed still reports the backup as
     await panel.getByRole('button', { name: '立即备份特效', exact: true }).click();
     const status = await waitForStatus(page, '历史列表刷新失败');
     assert.match(status, /^特效备份成功。/);
-    assert.match(status, /备份已保存，但历史列表刷新失败：synthetic directory scan failure。请点击“刷新历史记录”查看。/);
+    assert.match(status, /历史列表刷新失败。请点击“刷新历史记录”核对最新状态。/);
     assert.equal(/特效备份失败|本次备份没有完成/.test(status), false, '备份已写入时不得误报为失败');
     assert.equal((await dirFiles(page)).length, 2, '备份文件与索引必须已经写入');
     assert.equal(await panel.locator('textarea').inputValue(), '', '备份成功时说明已随备份保存');

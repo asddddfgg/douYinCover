@@ -12,6 +12,8 @@ on:
       - fix/bd-risk-177-f2-rollback-required-fingerprint
       - fix/bd-risk-178-style-pack-journal-fallback
       - fix/bd-risk-179-user-facing-restore-errors
+      - fix/bd-risk-180-permission-stale-history
+      - fix/bd-risk-181-verify-indexed-archives
       - feat/local-backup-center
   pull_request:
     branches:
@@ -24,6 +26,9 @@ on:
       - fix/bd-risk-177-r7-atomic-compare-write
       - fix/bd-risk-177-f2-rollback-required-fingerprint
       - fix/bd-risk-178-style-pack-journal-fallback
+      - fix/bd-risk-179-user-facing-restore-errors
+      - fix/bd-risk-180-permission-stale-history
+      - fix/bd-risk-181-verify-indexed-archives
 jobs:
   renderer:
     runs-on: ubuntu-24.04
