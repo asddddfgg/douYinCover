@@ -89,7 +89,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
   ]);
   const aiMarkdown = await aiWindow.generateAiSpecMarkdown();
-  assert.equal(aiMarkdown.includes('image:11'), true);
+  assert.equal(aiMarkdown.includes('image:7'), true);
   assert.equal(aiMarkdown.includes('css:bcs-12345678'), true);
   assert.equal(aiMarkdown.includes('backdrop: null'), true);
   assert.equal(aiMarkdown.includes('paper / grid / sticky'), false);
