@@ -298,10 +298,22 @@ test('quarantine ownership: manual legacy delete cannot bypass an existing owner
     const name = '__phase0_restore__manualowned__00000000-0000-4000-8000-000000000014';
     await seedStage(page, name);
     const proof = await register(page, name);
+    await page.evaluate(({ name, proof }) => {
+      localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
+        version: 1, category: 'backdrops', operationId: proof.operationId, phase: 'applying',
+        stageDatabaseNames: [name], stageOwnership: [proof]
+      }));
+    }, { name, proof });
     await assert.rejects(page.evaluate(name =>
-      BackdropPhase0Quarantine.deleteOne(name, name), name), /已有恢复操作所有权登记/);
+      BackdropPhase0Quarantine.deleteOne(name, name), name), /待处理的恢复操作记录/);
     assert.equal(await exists(page, name), true);
     const record = await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name);
     assert.equal(record.ownerToken, proof.ownerToken);
+    await page.evaluate(() => localStorage.removeItem('douyin_local_backup_center_pending_restore_v1'));
+    const result = await page.evaluate(name =>
+      BackdropPhase0Quarantine.deleteOne(name, name), name);
+    assert.equal(result.deleted, true, 'registered orphan without a pending journal is removable only through its ownership proof');
+    assert.equal(await exists(page, name), false);
+    assert.equal(await page.evaluate(name => BackdropPhase0Quarantine.readOwnershipRecord(name), name), null);
   });
 });
