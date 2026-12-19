@@ -12,7 +12,7 @@
   const MAX_RECORD_BYTES = 16 * 1024 * 1024;
   const SETTINGS_KEYS = globalThis.LocalBackupCenterCore?.effectSettingKeys || [];
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
-  const RESTORE_LOCK_NAME = 'local-backup-center-effects-restore-v1';
+  const RESTORE_LOCK_NAME = 'local-backup-center-restore-v1';
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const KNOWN_CATEGORIES = ['effects', 'backdrops', 'style_packs'];
   const JOURNAL_PHASES = ['applying', 'rollback-required', 'completed', 'rolled-back'];
@@ -352,6 +352,35 @@
     const current = await readCurrentEffects(storage);
     const version = journal.dataFingerprintVersion === undefined ? 1 : journal.dataFingerprintVersion;
     const actual = await dataFingerprint(current, version);
+    // A failed initial restore may leave the exact target snapshot live. That
+    // digest is not a completion marker: the matching state is still eligible
+    // for protection recovery. Preserve F2's ambiguity guard for any unknown edit.
+    if (journal.phase === 'rollback-required' && journal.recoveryAttemptedAt === undefined) {
+      if (typeof journal.preRestoreDataFingerprint === 'string' &&
+          Array.isArray(journal.intermediateDataFingerprints)) {
+        if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+        if (actual === journal.dataFingerprint || journal.intermediateDataFingerprints.includes(actual)) {
+          return 'partially-applied';
+        }
+      }
+      return 'ambiguous';
+    }
+    // A protection-recovery attempt writes its attempt marker before preparing
+    // replacement fingerprints. No live data write is allowed until the second
+    // journal write (recoveryFingerprintsPrepared=true) is durable. Therefore,
+    // after a crash in this narrow window, the ORIGINAL rollback-required
+    // fingerprints remain authoritative and can safely classify the unchanged
+    // live snapshot; treating it as ambiguous would permanently strand recovery.
+    if (journal.recoveryAttemptedAt !== undefined && journal.recoveryFingerprintsPrepared !== true) {
+      if (typeof journal.preRestoreDataFingerprint === 'string' &&
+          Array.isArray(journal.intermediateDataFingerprints)) {
+        if (actual === journal.preRestoreDataFingerprint) return 'not-restored';
+        if (actual === journal.dataFingerprint || journal.intermediateDataFingerprints.includes(actual)) {
+          return 'partially-applied';
+        }
+      }
+      return 'ambiguous';
+    }
     if (actual === journal.dataFingerprint) return 'restored';
     // Once a completion state was durably recorded, a later mismatch is a
     // subsequent user edit: cleanup only, never reapply the old protection.
@@ -436,6 +465,11 @@
           (journal.restoreCompleted !== undefined && typeof journal.restoreCompleted !== 'boolean') ||
           (journal.rollbackCompleted !== undefined && typeof journal.rollbackCompleted !== 'boolean') ||
           (journal.restoreNotApplied !== undefined && typeof journal.restoreNotApplied !== 'boolean') ||
+          (journal.recoveryAttemptedAt !== undefined &&
+            (typeof journal.recoveryAttemptedAt !== 'string' || !Number.isFinite(Date.parse(journal.recoveryAttemptedAt)))) ||
+          (journal.recoveryFingerprintsPrepared !== undefined &&
+            (typeof journal.recoveryFingerprintsPrepared !== 'boolean' || journal.recoveryAttemptedAt === undefined ||
+             (journal.recoveryFingerprintsPrepared === true && journal.preRestoreDataFingerprint === undefined))) ||
           ((journal.preRestoreDataFingerprint === undefined) !==
             (journal.intermediateDataFingerprints === undefined)) ||
           (journal.preRestoreDataFingerprint !== undefined &&
@@ -1461,6 +1495,7 @@
     const ownership = Array.isArray(pendingJournal.stageOwnership)
       ? pendingJournal.stageOwnership.map(item => ({ ...item })) : [];
     let recoveryJournal = null;
+    let recoveryLiveWriteStarted = false;
     try {
       const presentOwnership = await retainPresentStageEntries(ownership);
       ownership.splice(0, ownership.length, ...presentOwnership);
@@ -1485,13 +1520,20 @@
         phase: 'applying',
         stageDatabaseNames: stageNamesOf(recoveryStage, tracked),
         stageOwnership: ownership,
-        recoveryAttemptedAt: new Date().toISOString()
+        recoveryAttemptedAt: new Date().toISOString(),
+        recoveryFingerprintsPrepared: false
       };
       writeOwnedJournal(storage, recoveryJournal);
       const liveBefore = await readCurrentEffects(storage);
+      // F2 has already proved that the live snapshot is exactly the failed
+      // restore's pre-write/target/legal intermediate state. Rows introduced by
+      // that failed target restore are not user-created "current-only" effects.
+      // Protection recovery must therefore restore the protection archive exactly,
+      // rather than applying the ordinary restore policy that preserves current-only
+      // rows as hidden effects.
       const plan = makeRestorePlan(
         { effects: recoveryData.effects, settings: recoveryData.settings },
-        { rows: liveBefore.rows, settings: liveBefore.settings }
+        { rows: recoveryData.effects, settings: recoveryData.settings }
       );
       // Protection recovery is a new write attempt. Replace the previous
       // operation's F2 fingerprints with this attempt's exact pre-write snapshot
@@ -1504,10 +1546,15 @@
         preRestoreDataFingerprint: await dataFingerprint(liveBefore, 2),
         intermediateDataFingerprints: await expectedApplyIntermediateFingerprints(
           liveBefore, expectedRecoveryData, plan.nextSettings
-        )
+        ),
+        recoveryFingerprintsPrepared: true
       };
       writeOwnedJournal(storage, recoveryJournal);
       if (guard) guard.assert();
+      // From this point onward, the live write transaction may commit or fail
+      // after a partial cross-store change. Keep the prepared fingerprint set
+      // authoritative in the failure journal once this boundary is crossed.
+      recoveryLiveWriteStarted = true;
       if (liveBefore.databasePresent || recoveryData.effects.length > 0) {
         await writeEffectsRows(plan.mergedRows, liveBefore);
       }
@@ -1547,13 +1594,29 @@
       });
     } catch (error) {
       const names = stageNamesOf(null, tracked);
+      // A staging/ownership failure can happen before recoveryJournal is built.
+      // Only journal entries whose ownership fingerprint was actually established;
+      // keep any unowned staging databases as visible orphan evidence, never delete
+      // them or write a structurally invalid journal that blocks future recovery.
+      const ownedEntries = ownership.filter(entry => entry &&
+        names.includes(entry.name) && typeof entry.fingerprint === 'string' &&
+        FINGERPRINT_RE.test(entry.fingerprint)).map(entry => ({ ...entry }));
+      const ownedNames = ownedEntries.map(entry => entry.name);
       const failureJournal = {
         ...(recoveryJournal || pendingJournal),
         phase: 'rollback-required',
-        stageDatabaseNames: names,
+        stageDatabaseNames: ownedNames,
+        stageOwnership: ownedEntries,
         lastError: messageOf(error),
         failedAt: new Date().toISOString()
       };
+      // Before the first live write, a failed preparation attempt is safe to
+      // retry using the unchanged snapshot. Do not persist an in-memory true
+      // whose journal write failed. After the write boundary, retain true so
+      // recovery is classified against this attempt's fingerprints.
+      if (recoveryJournal && !recoveryLiveWriteStarted) {
+        failureJournal.recoveryFingerprintsPrepared = false;
+      }
       try { writeOwnedJournal(storage, failureJournal); } catch (_) {}
       throw new Error('特效保护版本恢复尚未完成，请不要编辑特效，可再次选择同一保护点重试。原因：' +
         messageOf(error) + (names.length ? '；隔离暂存库：' + names.join('、') : ''));
