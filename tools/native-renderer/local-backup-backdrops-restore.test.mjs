@@ -401,7 +401,7 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
         category: 'backdrops',
-        operationId: 'synthetic-interrupted-operation',
+        operationId: '66666666-6666-4666-8666-666666666666',
         phase: 'applying',
         targetBackupId: 'synthetic-target-backup',
         targetFileName: 'target.dycbak',
@@ -409,6 +409,7 @@ test('interrupted backdrop restore can be recovered from its persisted protectio
         protectionFileName: protection.fileName,
         protectionDescription: protection.description,
         stageDatabaseNames: [],
+        stageOwnership: [],
         startedAt: new Date().toISOString()
       }));
       let imageWriteBlocked = false;
