@@ -809,7 +809,7 @@ test('BD-RISK-181 non-empty corrupted archive with a valid sidecar is marked dam
     assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
 
     await row.getByRole('button', { name: '验证', exact: true }).click();
-    await waitForRestoreStatus(page, '备份验证失败');
+    await waitForRestoreStatus(page, '备份验证未通过');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     const after = await page.evaluate(({ fileName, sidecarName }) => ({
       archive: Array.from(window.__dir._files.get(fileName)),
@@ -844,6 +844,41 @@ test('BD-RISK-181 missing or non-SHA256 verifier fails closed for indexed archiv
     await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
     assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true,
       'a missing verifier must not leave a previously verified row usable');
+  });
+});
+
+test('BD-RISK-181 archive and sidecar identity mismatch disables restore without rewriting either file', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelAndChooseFolder(page);
+    const before = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir).metas.find(item => item.category === 'style_packs');
+      const archive = window.__dir._files.get(meta.fileName);
+      const sidecarName = meta.fileName + '.meta.json';
+      const sidecar = JSON.parse(new TextDecoder().decode(window.__dir._files.get(sidecarName)));
+      sidecar.backupId = 'synthetic-mismatched-backup-id';
+      const changedSidecar = new TextEncoder().encode(JSON.stringify(sidecar, null, 2));
+      window.__dir._files.set(sidecarName, changedSidecar);
+      return {
+        fileName: meta.fileName,
+        sidecarName,
+        archive: Array.from(archive),
+        sidecar: Array.from(changedSidecar)
+      };
+    });
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForRestoreStatus(page, '带索引的备份当前未通过完整性校验');
+    const row = panel.locator('div[data-file-name="' + before.fileName + '"]');
+    assert.equal(await row.count(), 1, 'identity mismatch remains visible for inspection');
+    assert.equal(await row.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.equal(await row.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+    const after = await page.evaluate(({ fileName, sidecarName }) => ({
+      archive: Array.from(window.__dir._files.get(fileName)),
+      sidecar: Array.from(window.__dir._files.get(sidecarName))
+    }), { fileName: before.fileName, sidecarName: before.sidecarName });
+    assert.deepEqual(after.archive, before.archive, 'history verification must not rewrite the archive');
+    assert.deepEqual(after.sidecar, before.sidecar, 'history verification must not repair or rewrite a mismatched sidecar');
   });
 });
 

@@ -1036,7 +1036,7 @@
         await writeJsonFile(directory, metaFileName, meta);
         indexedArchives.add(name);
         recoveredOrphans++;
-        items.push({ ...meta, exists: true, actualByteLength: file.size, metaFileName });
+        items.push({ ...meta, exists: true, currentVerified: true, actualByteLength: file.size, metaFileName });
       } catch (_) {
         if (file && file.size === 0) incompleteArchives++;
         else invalidArchives++;
@@ -1182,6 +1182,12 @@
         await writeJsonFile(directory, meta.metaFileName, next);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
+        const current = state.history.find(item => item.fileName === meta.fileName);
+        if (current) {
+          current.currentVerified = false;
+          renderHistory();
+          setButtons();
+        }
         status.textContent = userFacingOperationFailure('verify', journalCategoryLabel(meta.category), error);
         return;
       }
