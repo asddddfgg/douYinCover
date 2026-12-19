@@ -1,4 +1,4 @@
-/* Local Backup Center UI — currently exposes the verified effects category. */
+/* Local Backup Center UI — new backups expose effects/backdrops only; old style-pack history and pending recovery remain compatibility-only. */
 (() => {
   'use strict';
 
@@ -119,11 +119,9 @@
   const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
   const effectsTab = button('特效', () => selectCategory('effects'), true);
   const backdropsTab = button('底衬', () => selectCategory('backdrops'));
-  const stylePackTab = button('样式包', () => selectCategory('style_packs'));
   effectsTab.setAttribute('aria-pressed', 'true');
   backdropsTab.setAttribute('aria-pressed', 'false');
-  stylePackTab.setAttribute('aria-pressed', 'false');
-  categoryTabs.append(effectsTab, backdropsTab, stylePackTab);
+  categoryTabs.append(effectsTab, backdropsTab);
   const category = el('div', {
     style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
   });
@@ -168,7 +166,6 @@
     el('option', { value: 'all' }, '全部'),
     el('option', { value: 'effects' }, '特效'),
     el('option', { value: 'backdrops' }, '底衬'),
-    el('option', { value: 'style_packs' }, '样式包')
   );
   historyFilterLabel.append(historyFilter);
   const historySearch = el('input', {
@@ -191,7 +188,7 @@
   historySortLabel.append(historySort);
   historyControls.append(historyFilterLabel, historySearch, historySortLabel);
   historyFilter.addEventListener('change', () => {
-    state.historyFilter = ['effects', 'backdrops', 'style_packs'].includes(historyFilter.value) ? historyFilter.value : 'all';
+    state.historyFilter = ['effects', 'backdrops'].includes(historyFilter.value) ? historyFilter.value : 'all';
     renderHistory();
   });
   historySearch.addEventListener('input', () => {
@@ -523,23 +520,20 @@
   }
 
   function selectCategory(categoryName) {
-    if (state.busy || !['effects', 'backdrops', 'style_packs'].includes(categoryName)) return;
+    if (state.busy || !['effects', 'backdrops'].includes(categoryName)) return;
     state.category = categoryName;
     const isEffects = categoryName === 'effects';
     const isBackdrops = categoryName === 'backdrops';
-    const isStylePacks = categoryName === 'style_packs';
-    const categoryLabel = isEffects ? '特效' : (isBackdrops ? '底衬' : '样式包');
+    const categoryLabel = isEffects ? '特效' : '底衬';
     const description = isEffects
-      ? '将备份：你自定义的特效，以及隐藏、置顶、排序和分类偏好。不包含作品、底衬、贴纸或样式包。'
-      : (isBackdrops
-        ? '将备份：你上传的图片底衬、形状遮罩和自定义 CSS 底衬。不包含作品和其他类别数据。'
-        : '将备份：风格包、分类和相关设置。恢复时会一并补齐样式包用到的特效、底衬和背景图片，不会覆盖你现有的资源。');
+      ? '将备份：你自定义的特效，以及隐藏、置顶、排序和分类偏好。不包含作品、底衬或其他类别数据。'
+      : '将备份：你上传的图片底衬、形状遮罩和自定义 CSS 底衬。不包含作品和其他类别数据。';
     category.replaceChildren(el('p', { style: 'margin:0;color:#475569;' }, description));
     backupButton.textContent = '立即备份' + categoryLabel;
     note.placeholder = isEffects
       ? '例如：新增20款金色描边特效，调整文字发光效果'
-      : (isBackdrops ? '例如：新增5款渐变底衬，修改遮罩和CSS材质' : '例如：新增装修暖色风格包，调整分类和进化参数');
-    for (const [tab, active] of [[effectsTab,isEffects],[backdropsTab,isBackdrops],[stylePackTab,isStylePacks]]) {
+      : '例如：新增5款渐变底衬，修改遮罩和CSS材质';
+    for (const [tab, active] of [[effectsTab,isEffects],[backdropsTab,isBackdrops]]) {
       tab.style.background = active ? '#1d4ed8' : '#fff';
       tab.style.color = active ? '#fff' : '#172033';
       tab.setAttribute('aria-pressed', active ? 'true' : 'false');
@@ -548,7 +542,6 @@
 
   function backupSelectedCategory() {
     if (state.category === 'backdrops') return backupBackdrops();
-    if (state.category === 'style_packs') return backupStylePacks();
     return backupEffects();
   }
 
@@ -689,172 +682,6 @@
     }
   }
 
-  async function createStylePacksBackup(directory, description, isProtection = false, options = {}) {
-    const fileToken = crypto.randomUUID();
-    const fileName = localTimestamp() + '-style-packs-' + fileToken + '.dycbak';
-    const metaName = fileName + '.meta.json';
-    let createdByThisRun = false;
-    try {
-      for (const name of [fileName, metaName]) {
-        try {
-          await directory.getFileHandle(name);
-          throw new Error('检测到同名样式包备份文件，拒绝覆盖。请重新点击备份。');
-        } catch (error) {
-          if (error && error.name !== 'NotFoundError') throw error;
-        }
-      }
-      const fileHandle = await directory.getFileHandle(fileName, { create: true });
-      createdByThisRun = true;
-      const writable = await fileHandle.createWritable();
-      const exportOptions = {
-        storage: localStorage,
-        description,
-        isProtection
-      };
-      if (options && options.dependencyFallback) {
-        exportOptions.dependencyFallback = options.dependencyFallback;
-      }
-      const written = await LocalBackupCenterCore.exportStylePacksTo(writable, exportOptions);
-      if (written.category !== 'style_packs' || written.written !== true) {
-        throw new Error('样式包备份写入结果与本次任务不一致。');
-      }
-      const file = await fileHandle.getFile();
-      const verified = await BackdropPhase0ArchiveRestore.verify(file);
-      if (!verified.valid || verified.headerIntegrity !== 'sha256' ||
-          verified.header.formatVersion !== 3 ||
-          verified.header.categoryBackup?.category !== 'style_packs' ||
-          verified.header.categoryBackup?.backupId !== written.backupId) {
-        throw new Error('样式包备份文件写入后完整性验证失败。');
-      }
-      const meta = {
-        version: 1,
-        category: 'style_packs',
-        backupId: written.backupId,
-        createdAt: written.createdAt,
-        description: written.description,
-        fileName,
-        byteLength: file.size,
-        recordCount: verified.recordCount,
-        chunkCount: verified.chunkCount,
-        verified: true,
-        verifiedAt: new Date().toISOString(),
-        isProtection: Boolean(isProtection)
-      };
-      await writeJsonFile(directory, metaName, meta);
-      return { meta, file };
-    } catch (error) {
-      if (createdByThisRun) {
-        try { await directory.removeEntry(fileName); } catch (_) {}
-        try { await directory.removeEntry(metaName); } catch (_) {}
-      }
-      throw error;
-    }
-  }
-
-  function pendingBackupBlockMessage() {
-    if (state.pendingJournal && !state.pendingJournal.invalid) {
-      const label = journalCategoryLabel(state.pendingJournal.category);
-      if (state.pendingJournal.category === 'effects') {
-        return '特效恢复尚未完成，请先恢复对应保护版本，再备份。';
-      }
-      return '存在未完成的' + label + '恢复，请先恢复对应保护版本，再备份。';
-    }
-    return '存在异常的恢复操作记录，请先处理后再备份。';
-  }
-
-  function backupFailureMessage(label, error) {
-    const reason = error && error.message ? error.message : String(error);
-    const permissionHint = /权限|授权/.test(reason) ? '\n请重新点击“选择备份文件夹”并允许访问该文件夹。' : '';
-    return label + '备份失败：' + reason + permissionHint + '\n本次备份没有完成。';
-  }
-
-  function backupSuccessMessage(label, meta) {
-    return label + '备份成功。\n时间：' + new Date(meta.createdAt).toLocaleString() +
-      '\n说明：' + (meta.description || '（未填写）');
-  }
-
-  async function finishBackup(directory, successMessage) {
-    try {
-      await refreshHistoryWithPermission(directory, true);
-      status.textContent = successMessage;
-    } catch (error) {
-      const reason = error && error.message ? error.message : String(error);
-      status.textContent = successMessage + '\n备份已保存，但历史列表刷新失败：' + reason + '。请点击“刷新历史记录”查看。';
-    }
-  }
-
-  async function backupEffects() {
-    if (state.busy) return;
-    if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
-    if (!state.directory) {
-      status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
-      return;
-    }
-    const permissionRequest = requestDirectoryPermission(state.directory);
-    state.busy = true;
-    setButtons();
-    try {
-      const directory = await permissionRequest;
-      status.textContent = '正在备份特效……请暂时不要在其他设计器窗口修改特效。';
-      const created = await createEffectsBackup(directory, note.value, false);
-      note.value = '';
-      await finishBackup(directory, backupSuccessMessage('特效', created.meta));
-    } catch (error) {
-      status.textContent = backupFailureMessage('特效', error);
-    } finally {
-      state.busy = false;
-      setButtons();
-    }
-  }
-
-  async function backupBackdrops() {
-    if (state.busy) return;
-    if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
-    if (!state.directory) {
-      status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
-      return;
-    }
-    const permissionRequest = requestDirectoryPermission(state.directory);
-    state.busy = true;
-    setButtons();
-    try {
-      const directory = await permissionRequest;
-      status.textContent = '正在备份底衬图片、形状遮罩和 CSS 材质……请暂时不要在其他设计器窗口修改底衬。';
-      const created = await createBackdropsBackup(directory, note.value, false);
-      note.value = '';
-      await finishBackup(directory, backupSuccessMessage('底衬', created.meta));
-    } catch (error) {
-      status.textContent = backupFailureMessage('底衬', error);
-    } finally {
-      state.busy = false;
-      setButtons();
-    }
-  }
-
-  async function backupStylePacks() {
-    if (state.busy) return;
-    if (state.pendingJournal) { status.textContent = pendingBackupBlockMessage(); return; }
-    if (!state.directory) {
-      status.textContent = '请先点击“选择备份文件夹”，选好保存位置后再备份。';
-      return;
-    }
-    const permissionRequest = requestDirectoryPermission(state.directory);
-    state.busy = true;
-    setButtons();
-    try {
-      const directory = await permissionRequest;
-      status.textContent = '正在备份样式包、分类和配置……请暂时不要在其他设计器窗口修改样式包。';
-      const created = await createStylePacksBackup(directory, note.value, false);
-      note.value = '';
-      await finishBackup(directory, backupSuccessMessage('样式包', created.meta));
-    } catch (error) {
-      status.textContent = backupFailureMessage('样式包', error);
-    } finally {
-      state.busy = false;
-      setButtons();
-    }
-  }
-
   // UI-06: row buttons follow the existing global state.busy mutex and the pending-journal gate.
   // The in-progress label is bound to the stable archive fileName, never to a list index, so
   // filtering, searching or sorting cannot move the busy state onto another record.
@@ -865,7 +692,7 @@
     const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
-    const canRestore = !state.pendingJournal || isPendingProtection;
+    const canRestore = ((!state.pendingJournal && meta.category !== 'style_packs') || isPendingProtection);
     verifyButton.textContent = active && operation.type === 'verify' ? '验证中…' : '验证';
     restoreButton.textContent = active && operation.type === 'restore'
       ? '恢复中…'
@@ -1085,7 +912,7 @@
         'data-file-name': meta.fileName,
         'data-category': meta.category
       });
-      const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '样式包');
+      const categoryLabel = meta.category === 'effects' ? '特效' : (meta.category === 'backdrops' ? '底衬' : '旧样式包备份');
       const title = el('strong', {}, formatHistoryTime(meta.createdAt) + ' · ' + categoryLabel);
       const description = el('div', { style: 'color:#334155;overflow-wrap:anywhere;' },
         meta.description || '（未填写备份说明）');
@@ -1183,9 +1010,12 @@
       status.textContent = '存在未完成的' + pendingLabel + '恢复。只能先恢复对应的保护版本，其他备份和删除操作暂时停用。';
       return;
     }
+    if (meta.category === 'style_packs' && !isJournalRecovery) {
+      status.textContent = '这份旧样式包备份仍保留在历史记录中；当前版本不再提供普通样式包恢复。只有未完成旧恢复操作对应的保护点可以用于安全续办。';
+      return;
+    }
     const isEffects = meta.category === 'effects';
     const isBackdrops = meta.category === 'backdrops';
-    const isStylePacks = meta.category === 'style_packs';
     const categoryLabel = isEffects ? '特效' : (isBackdrops ? '底衬' : '样式包');
     const protectHint = '保护机制：恢复前系统会再次完整校验这份备份并建立保护版本；如果恢复失败，系统会自动尝试恢复到恢复前的状态，但无法保证在所有情况下都能完全还原。';
     const confirmMessage = isCleanupOnly
@@ -1254,21 +1084,14 @@
         }
         restored = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(file, restoreOptions);
       } else {
+        // Legacy compatibility only: style-pack restore is allowed solely to resume an
+        // already-pending operation through its exact protection point. No new restore path.
+        if (!isJournalRecovery) throw new Error('当前版本不再提供普通旧类别恢复。');
         const restoreOptions = {
           storage: localStorage, expectedBackupId: meta.backupId,
-          expectedDescription: meta.description, expectedFileName: meta.fileName, isJournalRecovery
+          expectedDescription: meta.description, expectedFileName: meta.fileName,
+          isJournalRecovery: true
         };
-        if (!isJournalRecovery) {
-          restoreOptions.createProtection = async (protectionOptions = {}) => {
-            const protection = await createStylePacksBackup(
-              directory, '恢复前保护点 · 样式包', true,
-              protectionOptions && protectionOptions.dependencyFallback
-                ? { dependencyFallback: protectionOptions.dependencyFallback } : {}
-            );
-            state.lastProtection = protection.meta;
-            return { ...protection.meta, file: protection.file, verified: true, category: 'style_packs' };
-          };
-        }
         restored = await LocalBackupCenterStylePacksRestore.restoreStylePacksFrom(file, restoreOptions);
       }
       refreshPendingJournal();

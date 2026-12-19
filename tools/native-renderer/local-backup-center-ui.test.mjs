@@ -26,11 +26,12 @@ test('local backup center UI is manual-only and does not create a category backu
     await panel.getByRole('button', { name: '底衬' }).click();
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).count(), 1);
     assert.match(await panel.locator('textarea').getAttribute('placeholder'), /底衬/);
-    await panel.getByRole('button', { name: '样式包' }).click();
-    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).count(), 1);
-    assert.match(await panel.locator('textarea').getAttribute('placeholder'), /风格包/);
-    assert.match(await panel.locator('div').filter({ hasText: /恢复时会一并补齐样式包用到的特效/ }).last().innerText(), /不会覆盖你现有的资源/);
-    assert.equal(/策略基线|ID冲突|改写引用|自定义依赖/.test(await panel.innerText()), false, '备份创建区不得出现内部实现术语');
+    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0,
+      'new backup UI must expose only effects and custom backdrops');
+    const historyFilterValues = await panel.locator('select[aria-label="按备份类别筛选历史版本"] option')
+      .evaluateAll(options => options.map(option => option.value));
+    assert.deepEqual(historyFilterValues, ['all', 'effects', 'backdrops']);
+    assert.equal(/策略基线|ID冲突|改写引用|自定义依赖/.test(await panel.innerText()), false, 'backup creation UI must not expose internal implementation terms');
     await panel.getByRole('button', { name: '特效' }).click();
     await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent === '立即备份特效' && button.disabled));
 
@@ -50,26 +51,23 @@ test('local backup center UI is manual-only and does not create a category backu
 });
 
 
-test('style-pack restore confirmation explains dependency closure and cancel performs no restore', { timeout: 30000 }, async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-confirm-'));
+test('legacy style-pack backups remain visible but ordinary restore is disabled', { timeout: 30000 }, async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-legacy-'));
   const html = path.join(root, 'fixture.html');
   const browser = await chromium.launch({ headless: true });
   try {
-    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center restore confirmation</title>');
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>legacy backup compatibility</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const meta = {
-        version: 1,
-        category: 'style_packs',
+        version: 1, category: 'style_packs',
         backupId: 'synthetic-style-pack-ui-confirm',
         createdAt: '2026-12-17T00:00:00.000Z',
-        description: '合成UI确认测试',
+        description: '旧样式包历史记录',
         fileName: 'synthetic-style-packs-ui.dycbak',
-        byteLength: 8,
-        recordCount: 1,
-        verified: true,
-        isProtection: false
+        byteLength: 8, recordCount: 1, verified: true,
+        verifiedAt: '2026-12-17T00:01:00.000Z', isProtection: false
       };
       const sidecarName = meta.fileName + '.meta.json';
       const sidecarFile = new File([JSON.stringify(meta)], sidecarName, { type: 'application/json' });
@@ -81,7 +79,7 @@ test('style-pack restore confirmation explains dependency closure and cancel per
       class FakeDirectoryHandle {
         constructor() {
           this.kind = 'directory';
-          this.name = 'Synthetic backup folder';
+          this.name = 'Synthetic legacy backup folder';
           this.sidecarHandle = new FakeFileHandle(sidecarFile);
           this.archiveHandle = new FakeFileHandle(archiveFile);
         }
@@ -105,30 +103,20 @@ test('style-pack restore confirmation explains dependency closure and cancel per
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByRole('button', { name: '恢复' }).waitFor();
-    await panel.getByRole('button', { name: '恢复' }).click();
-
+    const legacyRow = panel.locator('[data-category="style_packs"]');
+    await legacyRow.waitFor();
+    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0);
+    assert.equal(await legacyRow.getByRole('button', { name: '验证' }).isDisabled(), false);
+    assert.equal(await legacyRow.getByRole('button', { name: '删除备份' }).isDisabled(), false);
+    assert.equal(await legacyRow.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     const result = await page.evaluate(async () => ({
       confirmMessage: window.__confirmMessage,
       restoreCalls: window.__stylePackRestoreCalls,
       databaseNames: (await indexedDB.databases()).map(item => item.name)
     }));
-    assert.match(result.confirmMessage, /自定义特效/);
-    assert.match(result.confirmMessage, /图片\/形状底衬/);
-    assert.match(result.confirmMessage, /CSS底衬/);
-    assert.match(result.confirmMessage, /背景图片/);
-    assert.match(result.confirmMessage, /同内容资源优先复用/);
-    assert.match(result.confirmMessage, /作为新资源补齐并自动更新样式包引用/);
-    assert.match(result.confirmMessage, /恢复版本：.+合成UI确认测试/);
-    assert.match(result.confirmMessage, /不会影响：其他类别和作品数据不会被改动；当前独有的风格包和分类会保留/);
-    assert.match(result.confirmMessage, /恢复前系统会再次完整校验这份备份并建立保护版本/);
-    assert.match(result.confirmMessage, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
-    assert.equal(/synthetic-style-packs-ui\.dycbak|journal|sidecar|隔离暂存库|manifest|SHA-256|重映射/.test(result.confirmMessage), false, '恢复确认不得展示内部文件名或内部术语');
+    assert.equal(result.confirmMessage, '', 'ordinary legacy restore must stop before confirmation');
     assert.equal(result.restoreCalls, 0);
     assert.ok(!result.databaseNames.includes('douyin_style_packs_db'));
-    assert.ok(!result.databaseNames.includes('douyin_effects_db'));
-    assert.ok(!result.databaseNames.includes('douyin_backdrops_db'));
-    assert.ok(!result.databaseNames.includes('douyin_assets_db'));
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -215,7 +203,7 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await step('open panel', page.getByRole('button', { name: '本地备份中心' }).click());
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await step('choose backup folder', panel.getByRole('button', { name: '选择备份文件夹' }).click());
-    await step('select style-pack category', panel.getByRole('button', { name: '样式包' }).click());
+    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0);
     await step('wait for history row', panel.getByText('普通历史版本').waitFor({ timeout: 5000 }));
     await step('wait for matching protection button', panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }));
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
@@ -224,7 +212,7 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     assert.equal(await deleteButtons.nth(0).isDisabled(), true);
     assert.equal(await deleteButtons.nth(1).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份样式包' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
     await step('click matching protection button', panel.getByRole('button', { name: '恢复保护点' }).click());
     const result = await step('read confirmation result', page.evaluate(() => ({
       confirmMessage: window.__confirmMessage,
