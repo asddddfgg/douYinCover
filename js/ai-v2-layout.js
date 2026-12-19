@@ -200,7 +200,7 @@
             x: l.geometry.x, y: l.geometry.y,
             width: l.geometry.width, height: l.geometry.height,
             fontSize: l.style.fontSize, content: l.content,
-            rotation: l.geometry.rotation, backdrop: null
+            rotation: l.geometry.rotation, backdrop: l.backdrop || null, id: l.id
           });
         });
         var spacing = w.LayoutSpacing.resolveLayers(spacingItems, {
@@ -208,6 +208,14 @@
           measure: function (tmp) { return estimate(tmp._src).estimatedHeight; }
         });
         spacingItems.forEach(function (tmp) { tmp._src.geometry.y = tmp.y; });
+        (spacing.geometryWarnings || []).forEach(function (warning) {
+          issues.push({
+            pageIndex: pageIndex, layerId: warning.layerId,
+            code: 'BACKDROP_GEOMETRY_UNKNOWN',
+            message: '底衬的完整外扩尺寸无法自动计算；已按基础留白进行间距估算，请人工检查预览。' +
+              (warning.reason ? ' ' + warning.reason : '')
+          });
+        });
         if (spacing.fixed > 0) {
           issues.push({
             pageIndex: pageIndex,
