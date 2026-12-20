@@ -97,6 +97,31 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length
     }));
     assert.deepEqual(afterTamper, beforeTamper, 'tampered archive must not partially change either library');
+
+    const quotaFailure = await page.evaluate(async text => {
+      const originalSetItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === 'douyin_backdrop_portable_import_v1') {
+          throw new DOMException('simulated storage quota exceeded', 'QuotaExceededError');
+        }
+        return originalSetItem.call(this, key, value);
+      };
+      try {
+        await window.BackdropPortableJson.importJson(text);
+        return false;
+      } catch (error) {
+        return /保护记录/.test(error.message);
+      } finally {
+        Storage.prototype.setItem = originalSetItem;
+      }
+    }, archiveText);
+    assert.equal(quotaFailure, true, 'localStorage quota failure must stop before either IndexedDB library is modified');
+    const afterQuotaFailure = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).filter(item =>
+        ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版'].includes(item.name)).length,
+      css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length
+    }));
+    assert.deepEqual(afterQuotaFailure, beforeTamper, 'quota failure must leave both libraries unchanged');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
     assert.ok(Math.max(...state.css.map(item => item.revision)) >= 5,
       'repeated CSS imports must advance the visible revision rather than disappear behind the original name');
