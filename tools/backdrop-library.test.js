@@ -42,8 +42,16 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
   assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css', 'older CSS version remains resolvable by its stable ID');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
-  assert.equal(await api.getBackdropById('image:7').then(x => x.kind), 'image');
-  assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css');
+  const imageDetail = await api.getBackdropById('image:7');
+  assert.equal(imageDetail.kind, 'image');
+  assert.equal(imageDetail.dataUrl, images.find(x => x.id === 7).dataUrl, 'ID lookup must return the full image payload');
+  assert.equal(imageDetail.isMask, false);
+  const cssDetail = await api.getBackdropById('css:bcs-12345678');
+  assert.equal(cssDetail.kind, 'css');
+  assert.equal(cssDetail.css, 'background:red', 'ID lookup must return the CSS definition');
+  assert.equal(cssDetail.before, '');
+  assert.equal(cssDetail.after, '');
+  assert.equal('css' in all.find(x => x.kind === 'css'), false, 'catalogue must not expose CSS source');
   assert.equal(await api.getBackdropById('image:404'), null);
   assert.equal(await api.getBackdropById('image:10'), null, 'soft-deleted image cannot be newly selected');
   assert.equal(await api.getBackdropById('css:bcs-deleted01'), null, 'soft-deleted CSS cannot be newly selected');
