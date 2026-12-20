@@ -115,6 +115,37 @@
       });
     } catch (e) { return []; }
   }
+  // Apply every effect in stack order. A background-box effect must not suppress
+  // the other effects attached to the same layer.
+  function applyToElement(element, layer) {
+    if (!element || !layer) return [];
+    var applied = [];
+    var ids = idsOf(layer);
+    var params = layer.effectParams || {};
+    ids.forEach(function (id) {
+      var cssText = (typeof w.renderEffectCss === 'function')
+        ? w.renderEffectCss(id, params[id] || {}) : '';
+      if (!cssText) return;
+      var isBox = (typeof w.isEffectBgBox === 'function')
+        ? w.isEffectBgBox(id, params[id] || {}) : false;
+      if (!w.Utils || !w.Utils.dom || typeof w.Utils.dom.applyCssText !== 'function') {
+        throw new Error('特效渲染工具尚未就绪');
+      }
+      if (isBox) {
+        element.style.textAlign = layer.align;
+        element.style.display = 'block';
+        w.Utils.dom.applyCssText(element, cssText, [
+          'background', 'background-color', 'padding', 'border-radius',
+          'border', 'color', 'font-weight', 'font-style'
+        ]);
+      } else {
+        w.Utils.dom.applyCssText(element, cssText);
+      }
+      applied.push(id);
+    });
+    return applied;
+  }
+
   function label(item) {
     if (!item) return '';
     return (item.name || item.id) + ' · ' + (item.family || '') + (item.preset ? ' / ' + item.preset : '');
@@ -129,6 +160,7 @@
     move: move,
     listPresets: listPresets,
     label: label,
+    applyToElement: applyToElement,
     idsOf: idsOf
   });
 })(window);
