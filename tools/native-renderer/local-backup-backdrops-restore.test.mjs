@@ -621,3 +621,94 @@ test('failed automatic rollback leaves a journal and the protection point can fi
     assert.equal(result.pendingJournal, null);
   });
 });
+
+
+test('journal quota failure is rejected before any isolated database is created', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const makeArchive = async (description, isProtection = false) => {
+        const parts = [];
+        const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, {
+          storage: localStorage, description, isProtection
+        });
+        const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        const fileName = 'quota-' + (isProtection ? 'protection' : 'target') + '.dycbak';
+        return { ...meta, fileName, file: new File([bytes], fileName, { type: 'application/octet-stream' }) };
+      };
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: 'quota-original', dataUrl: 'data:image/png;base64,ORIGINAL', isMask: false, createdAt: 1 }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, []);
+      localStorage.setItem('douyin_backdrop_asset_map', '{}');
+      const target = await makeArchive('quota-target');
+      const beforeNames = (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__'));
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { return localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === 'douyin_local_backup_center_pending_restore_v1') {
+            throw new DOMException('synthetic quota exceeded', 'QuotaExceededError');
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let protectionCreated = false;
+      let error = '';
+      try {
+        await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+          storage,
+          expectedBackupId: target.backupId,
+          expectedDescription: target.description,
+          async createProtection() {
+            protectionCreated = true;
+            const protection = await makeArchive('quota-protection', true);
+            const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+            return { ...protection, verified: verified.valid && verified.headerIntegrity === 'sha256', category: 'backdrops' };
+          }
+        });
+      } catch (caught) { error = caught.message; }
+      const afterNames = (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__'));
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const live = await new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readonly');
+        const request = tx.objectStore('backdrops').get(1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return {
+        protectionCreated, error, beforeNames, afterNames,
+        liveName: live.name, liveData: live.dataUrl,
+        journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
+      };
+    });
+    assert.equal(result.protectionCreated, true);
+    assert.match(result.error, /synthetic quota exceeded/);
+    assert.deepEqual(result.afterNames, result.beforeNames);
+    assert.equal(result.liveName, 'quota-original');
+    assert.equal(result.liveData, 'data:image/png;base64,ORIGINAL');
+    assert.equal(result.journal, null);
+  });
+});

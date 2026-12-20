@@ -931,7 +931,16 @@
   }
 
   function writePendingJournal(storage, journal) {
-    storage.setItem(JOURNAL_KEY, JSON.stringify(journal));
+    const serialized = JSON.stringify(journal);
+    storage.setItem(JOURNAL_KEY, serialized);
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) fail('底衬恢复操作记录写入后未能读回，已停止恢复。');
+    let readBack;
+    try { readBack = JSON.parse(raw); }
+    catch (_) { fail('底衬恢复操作记录读回后无法解析，已停止恢复。'); }
+    if (stable(readBack) !== stable(journal)) {
+      fail('底衬恢复操作记录读回与预期不一致，已停止恢复。');
+    }
   }
 
   function terminalPhaseOf(outcome) {
@@ -1166,22 +1175,12 @@
     let targetStage = null;
     let liveChanged = false;
     let journal = null;
+    let journalPersisted = false;
     const operationId = crypto.randomUUID();
     try {
-      protectionStage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
-        operationId,
-        confirm: header => header.categoryBackup?.category === 'backdrops' &&
-          header.categoryBackup?.backupId === protection.backupId &&
-          header.categoryBackup?.description === protection.description
-      });
-      targetStage = await BackdropPhase0ArchiveRestore.restore(file, {
-        operationId,
-        confirm: header => header.categoryBackup?.category === 'backdrops' &&
-          header.categoryBackup?.backupId === headerMeta.backupId &&
-          header.categoryBackup?.description === headerMeta.description
-      });
-      await assertLiveMatchesStage(protectionStage, storage);
-      const assetRepairPlan = await planAssetRepair(targetStage);
+      // Persist and read back a minimal, valid recovery record BEFORE creating
+      // any isolated IndexedDB database. If localStorage is full or unavailable,
+      // the operation stops here and cannot leave unjournaled staging databases.
       journal = {
         version: 1,
         category: 'backdrops',
@@ -1192,14 +1191,46 @@
         protectionBackupId: protection.backupId,
         protectionFileName: protection.fileName,
         protectionDescription: protection.description,
-        stageDatabaseNames: [
-          ...targetStage.databases.map(item => item.name),
-          ...protectionStage.databases.map(item => item.name)
-        ],
-        stageOwnership: [
-          ...stageOwnershipOf(targetStage, operationId),
-          ...stageOwnershipOf(protectionStage, operationId)
-        ],
+        stageDatabaseNames: [],
+        stageOwnership: [],
+        assetRepair: { version: ASSET_REPAIR_VERSION, creates: [] },
+        startedAt: new Date().toISOString()
+      };
+      writePendingJournal(storage, journal);
+      journalPersisted = true;
+
+      protectionStage = await BackdropPhase0ArchiveRestore.restore(protection.file, {
+        operationId,
+        confirm: header => header.categoryBackup?.category === 'backdrops' &&
+          header.categoryBackup?.backupId === protection.backupId &&
+          header.categoryBackup?.description === protection.description
+      });
+      const protectionEntries = stageOwnershipOf(protectionStage, operationId);
+      journal = {
+        ...journal,
+        stageDatabaseNames: protectionEntries.map(item => item.name),
+        stageOwnership: protectionEntries
+      };
+      writePendingJournal(storage, journal);
+
+      targetStage = await BackdropPhase0ArchiveRestore.restore(file, {
+        operationId,
+        confirm: header => header.categoryBackup?.category === 'backdrops' &&
+          header.categoryBackup?.backupId === headerMeta.backupId &&
+          header.categoryBackup?.description === headerMeta.description
+      });
+      const targetEntries = stageOwnershipOf(targetStage, operationId);
+      journal = {
+        ...journal,
+        stageDatabaseNames: [...journal.stageDatabaseNames, ...targetEntries.map(item => item.name)],
+        stageOwnership: [...journal.stageOwnership, ...targetEntries]
+      };
+      writePendingJournal(storage, journal);
+
+      await assertLiveMatchesStage(protectionStage, storage);
+      const assetRepairPlan = await planAssetRepair(targetStage);
+      journal = {
+        ...journal,
         assetRepair: {
           version: ASSET_REPAIR_VERSION,
           creates: assetRepairPlan.creates.map(item => ({
@@ -1208,8 +1239,7 @@
             dataSha256: item.dataSha256,
             createdAt: item.createdAt
           }))
-        },
-        startedAt: new Date().toISOString()
+        }
       };
       writePendingJournal(storage, journal);
       await assertLiveMatchesStage(protectionStage, storage);
@@ -1274,20 +1304,32 @@
           '原因：' + error.message);
       }
       if (!liveChanged) {
-        if (journal) {
-          const noChangeJournal = Array.isArray(journal.stageDatabaseNames) && journal.stageDatabaseNames.length
-            ? journal
-            : { ...journal, stageDatabaseNames: [
-                ...(targetStage && targetStage.databases ? targetStage.databases.map(item => item.name) : []),
-                ...(protectionStage && protectionStage.databases ? protectionStage.databases.map(item => item.name) : [])
-              ], stageOwnership: [
-                ...(targetStage ? stageOwnershipOf(targetStage, operationId) : []),
-                ...(protectionStage ? stageOwnershipOf(protectionStage, operationId) : [])
-              ], operationId };
-          await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
-        } else {
-          try { await cleanupStagesAndRestoreError([targetStage, protectionStage], error, operationId); }
-          catch (_) { /* preserve every uncertain stage as recovery evidence */ }
+        if (journal && journalPersisted) {
+          const knownStages = [
+            ...(targetStage ? stageOwnershipOf(targetStage, operationId) : []),
+            ...(protectionStage ? stageOwnershipOf(protectionStage, operationId) : [])
+          ];
+          const knownNames = new Set(journal.stageDatabaseNames);
+          const missing = knownStages.filter(item => !knownNames.has(item.name));
+          const noChangeJournal = missing.length
+            ? {
+                ...journal,
+                stageDatabaseNames: [...journal.stageDatabaseNames, ...missing.map(item => item.name)],
+                stageOwnership: [...journal.stageOwnership, ...missing]
+              }
+            : journal;
+          try {
+            await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
+          } catch (journalError) {
+            // Do not delete any stage when a terminal journal cannot be confirmed.
+            throw new Error(error.message + '；恢复操作记录未能完成终态确认，保护备份和隔离现场均已保留。原因：' + journalError.message);
+          }
+        } else if (!journalPersisted) {
+          // The preflight record failed before staging began. There should be no
+          // owned stage to clean; if one unexpectedly exists, preserve it.
+          if (targetStage || protectionStage || (error.restoreDatabases && error.restoreDatabases.length)) {
+            throw new Error(error.message + '；恢复操作记录未能预先写入，隔离现场已保留，实时数据未修改。');
+          }
         }
       }
       if (rollbackError) {
