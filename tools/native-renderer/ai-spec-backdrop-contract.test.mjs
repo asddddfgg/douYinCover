@@ -187,9 +187,12 @@ async function loadMultiCandidatePreviewHarness(candidates) {
     state,
     splitRawSpecs: () => candidates.map(item => item.spec),
     rankSpecsLocal: () => candidates,
-    runValidate: spec => spec.valid
-      ? { ok: true, errors: [], warnings: [] }
-      : { ok: false, errors: ['品牌色校验失败'], warnings: [] },
+    runValidate: spec => {
+      events.push('schema:' + spec.id);
+      return spec.valid
+        ? { ok: true, errors: [], warnings: [] }
+        : { ok: false, errors: ['品牌色校验失败'], warnings: [] };
+    },
     validateCustomBackdropRefs: async spec => {
       events.push('validate:' + spec.id);
       return spec.backdropValid === false ? ['底衬素材不存在'] : [];
@@ -215,8 +218,8 @@ async function loadMultiCandidatePreviewHarness(candidates) {
         state.currentPageId === snapshot.currentPageId &&
         JSON.stringify(state.background) === snapshot.backgroundJson;
     },
-    autoFitToSafeArea: () => ({ fixed: 0 }),
-    syncHeights: () => {},
+    autoFitToSafeArea: spec => { events.push('layout:' + spec.id); return { fixed: 0 }; },
+    syncHeights: spec => { events.push('sync:' + spec.id); },
     normalizeSpecPage: page => ({
       id: page.id, title: page.title, layers: page.layers || [],
       backdropApplyFails: page.backdropApplyFails,
@@ -271,7 +274,11 @@ test('AI V1 multi-candidate preview rejects candidates whose local backdrop IDs 
   assert.equal(harness.context.window.__aiApplied, undefined);
   assert.equal(harness.messages.at(-1).kind, 'error');
   assert.match(harness.messages.at(-1).message, /底衬完整校验/);
-  assert.deepEqual(harness.events, ['snapshot', 'validate:missing-a', 'validate:missing-b']);
+  assert.deepEqual(harness.events, [
+    'snapshot',
+    'layout:missing-a', 'sync:missing-a', 'schema:missing-a', 'validate:missing-a',
+    'layout:missing-b', 'sync:missing-b', 'schema:missing-b', 'validate:missing-b'
+  ]);
 });
 
 test('AI V1 multi-candidate preview rejects failed unified backdrop applications before plan switching', async () => {
@@ -284,7 +291,9 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
   assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
   assert.deepEqual(harness.events, [
     'snapshot',
+    'layout:apply-fails-a', 'sync:apply-fails-a', 'schema:apply-fails-a',
     'validate:apply-fails-a', 'apply:apply-fails-a-page',
+    'layout:works-b', 'sync:works-b', 'schema:works-b',
     'validate:works-b', 'apply:works-b-page',
     'guard', 'inject'
   ]);
