@@ -144,26 +144,37 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         { ...existing, params: { color: { type: 'color', default: '#000' } } }
       ];
       const prepared = prepareCustomEffectsImportBatch(incoming, await EffectsDB.getAllEffects(), false);
-      await EffectsDB.putEffectsBatch(prepared.pending);
+      await EffectsDB.addEffectsBatch(prepared.pending);
       const afterImport = await EffectsDB.getAllEffects();
       const original = afterImport.find(item => item.id === 'custom-glow');
       const versions = afterImport.filter(item => item.id.startsWith('custom-glow_v')).map(item => item.id).sort();
       const paramConflictRetained = afterImport.find(item => item.id === 'custom-glow_v4')?.params?.color?.default === '#000';
       const importedOutline = afterImport.find(item => item.id === 'custom-outline');
-      const beforeFailureIds = afterImport.map(item => item.id).sort();
-      const originalPut = IDBObjectStore.prototype.put;
+      const racePrepared = prepareCustomEffectsImportBatch([
+        { id: 'race-effect', name: 'Raced import', template: 'color:red;' },
+        { id: 'race-sidecar', name: 'Must rollback with race', template: 'color:blue;' }
+      ], afterImport, false);
+      await EffectsDB.putEffect({ id: 'race-effect', name: 'Concurrent writer', template: 'color:green;' });
+      let raceRejected = false;
+      try { await EffectsDB.addEffectsBatch(racePrepared.pending); }
+      catch (_) { raceRejected = true; }
+      const afterRace = await EffectsDB.getAllEffects();
+      const raceSafe = afterRace.find(item => item.id === 'race-effect')?.template === 'color:green;' &&
+        !afterRace.some(item => item.id === 'race-sidecar');
+      const beforeFailureIds = afterRace.map(item => item.id).sort();
+      const originalAdd = IDBObjectStore.prototype.add;
       let transactionRejected = false;
-      IDBObjectStore.prototype.put = function (value, key) {
+      IDBObjectStore.prototype.add = function (value, key) {
         if (value && value.id === 'abort-import') throw new DOMException('simulated write failure', 'QuotaExceededError');
-        return originalPut.call(this, value, key);
+        return originalAdd.call(this, value, key);
       };
       try {
-        await EffectsDB.putEffectsBatch([
+        await EffectsDB.addEffectsBatch([
           { id: 'must-rollback', name: 'Must rollback', template: 'x:{};' },
           { id: 'abort-import', name: 'Abort', template: 'x:{};' }
         ]);
       } catch (_) { transactionRejected = true; }
-      finally { IDBObjectStore.prototype.put = originalPut; }
+      finally { IDBObjectStore.prototype.add = originalAdd; }
       const afterFailure = await EffectsDB.getAllEffects();
       return {
         prepared: { added: prepared.countAdded, renamed: prepared.countRenamed, skipped: prepared.countSkipped, pending: prepared.pending.length },
@@ -171,6 +182,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         versions, importedOutline: !!importedOutline && importedOutline.compatibility.renderer === 2,
         extensionPreserved: afterImport.find(item => item.id === 'custom-glow_v2')?.extension?.source === 'portable',
         paramConflictRetained,
+        raceRejected, raceSafe,
         transactionRejected,
         rollbackClean: beforeFailureIds.join('|') === afterFailure.map(item => item.id).sort().join('|')
       };
@@ -181,6 +193,8 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(persisted.importedOutline, true, 'new effect and compatibility metadata must persist');
     assert.equal(persisted.extensionPreserved, true, 'future extension fields must persist');
     assert.equal(persisted.paramConflictRetained, true, 'same template with changed parameter metadata must not be mistaken for a duplicate');
+    assert.equal(persisted.raceRejected, true, 'a concurrent ID collision after preflight must reject instead of overwriting');
+    assert.equal(persisted.raceSafe, true, 'a raced import must preserve the concurrent effect and roll back every sibling insert');
     assert.equal(persisted.transactionRejected, true, 'a failed IndexedDB write must reject the whole batch');
     assert.equal(persisted.rollbackClean, true, 'failed batch must leave no partial effect records');
   } finally {
