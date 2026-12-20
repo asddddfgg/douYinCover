@@ -43,7 +43,8 @@
       colors: colors,
       bgPresets: brand.bgPresets || [],
       fonts: brand.fonts || [],
-      brandName: brand.brandName || ''
+      brandName: brand.brandName || '',
+      strictColors: brand.strictColors !== false
     };
   }
   function withLocal(result, input) {
