@@ -347,6 +347,7 @@ async function renderBundle(bundle, scale) {
       })));
       // Verify the complete visual layer contract before taking the PNG screenshots.
       const textMarks = [];
+      const effectStacks = [];
       // assetId-backed sticker layers must reach the actual editor DOM as decoded images.
       for (const p of data.pages) {
         for (const layer of (p.layers || [])) {
@@ -371,14 +372,38 @@ async function renderBundle(bundle, scale) {
               throw new Error('自定义 CSS 底衬未进入实际画布：' + layer.id);
             }
           }
-          if (layer.effectClass && typeof renderEffectCss === 'function') {
-            const effectCss = renderEffectCss(layer.effectClass, (layer.effectParams || {})[layer.effectClass] || {});
-            if (/text-shadow\\s*:/.test(effectCss)) {
-              const text = layerEl && layerEl.querySelector('.text-content-editable');
-              if (!text || getComputedStyle(text).textShadow === 'none') {
-                throw new Error('自定义文字特效未应用：' + layer.effectClass);
+          const effectIds = window.EffectStack && typeof EffectStack.idsOf === 'function'
+            ? EffectStack.idsOf(layer)
+            : (Array.isArray(layer.effectClasses) && layer.effectClasses.length
+              ? layer.effectClasses.slice() : (layer.effectClass ? [layer.effectClass] : []));
+          if (effectIds.length) {
+            const text = layerEl && layerEl.querySelector('.text-content-editable');
+            if (!text) throw new Error('特效图层没有生成文字节点：' + layer.id);
+            const computedText = getComputedStyle(text);
+            const verified = [];
+            for (const effectId of effectIds) {
+              const effectCss = typeof renderEffectCss === 'function'
+                ? renderEffectCss(effectId, (layer.effectParams || {})[effectId] || {}) : '';
+              if (!effectCss) throw new Error('特效定义缺失或未应用：' + effectId);
+              const isBox = typeof isEffectBgBox === 'function' &&
+                isEffectBgBox(effectId, (layer.effectParams || {})[effectId] || {});
+              const boxAllowed = new Set([
+                'background', 'background-color', 'padding', 'border-radius',
+                'border', 'color', 'font-weight', 'font-style'
+              ]);
+              const properties = Array.from(effectCss.matchAll(/(?:^|;)\\s*([a-z-]+)\\s*:/gi))
+                .map(match => match[1].toLowerCase())
+                .filter((property, index, all) => all.indexOf(property) === index)
+                .filter(property => !isBox || boxAllowed.has(property));
+              if (!properties.length) throw new Error('特效没有可验证的渲染属性：' + effectId);
+              const missingProperties = properties.filter(property =>
+                !text.style.getPropertyValue(property) && !computedText.getPropertyValue(property));
+              if (missingProperties.length) {
+                throw new Error('特效栈中的特效属性未进入画布：' + effectId + ' / ' + missingProperties.join(','));
               }
+              verified.push({ id: effectId, properties });
             }
+            effectStacks.push({ layerId: layer.id, ids: effectIds.slice(), verified });
           }
           if (layer.textMark) {
             const markEl = layerEl && layerEl.querySelector('.layer-text-mark');
@@ -460,7 +485,7 @@ async function renderBundle(bundle, scale) {
         }
         output.push({ pageId: p.id, selector: '.canvas-page-wrapper[data-page-id="' + CSS.escape(p.id) + '"] .cover-canvas' });
       }
-      return { pages: output, width: 360, height: 640, hydratedAssetCount, textMarks };
+      return { pages: output, width: 360, height: 640, hydratedAssetCount, textMarks, effectStacks };
     }, bundle);
     if (blockedExternalRequests.length) {
       throw new Error('为保护本地项目隐私，渲染过程禁止访问外网；检测到外部资源请求：' + [...new Set(blockedExternalRequests)].join(', '));
