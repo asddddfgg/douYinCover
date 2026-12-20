@@ -13,7 +13,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
   const start = source.indexOf('// 版本化自定义特效备份：');
   const end = source.indexOf('function showCopyableFormatModal()', start);
   const migrationStart = source.indexOf('function autoExtractParamsFromCss(');
-  const migrationEnd = source.indexOf('\\nfunction getPinnedEffectsList()', migrationStart);
+  const migrationEnd = source.indexOf('\nfunction getPinnedEffectsList()', migrationStart);
   assert.ok(start >= 0 && end > start && migrationStart >= 0 && migrationEnd > migrationStart,
     'backup and CSS migration helpers must remain present in effects.js');
   const helpers = source.slice(migrationStart, migrationEnd) + source.slice(start, end);
