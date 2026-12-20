@@ -980,7 +980,23 @@
   }
 
   function writeFinalizedJournal(storage, finalized) {
-    writePendingJournal(storage, finalized);
+    if (Object.prototype.hasOwnProperty.call(finalized, 'capacityReserve')) {
+      writePendingJournal(storage, finalized);
+      return;
+    }
+    // Legacy journals created before fixed-capacity reservation retain their
+    // original shape and bytes; do not rewrite forensic evidence merely to add
+    // the new reservation field during a cleanup-only recovery.
+    const serialized = JSON.stringify(finalized);
+    storage.setItem(JOURNAL_KEY, serialized);
+    const raw = storage.getItem(JOURNAL_KEY);
+    if (raw === null) fail('完成终态恢复记录写入后未能读回，已停止暂存库清理。');
+    let readBack;
+    try { readBack = JSON.parse(raw); }
+    catch (_) { fail('完成终态恢复记录读回后无法解析，已停止暂存库清理。'); }
+    if (stable(readBack) !== stable(finalized)) {
+      fail('完成终态恢复记录读回与预期不一致，已停止暂存库清理。');
+    }
   }
 
   async function stageNameExists(name) {
@@ -1315,13 +1331,19 @@
           ];
           const knownNames = new Set(journal.stageDatabaseNames);
           const missing = knownStages.filter(item => !knownNames.has(item.name));
-          const noChangeJournal = missing.length
-            ? {
-                ...journal,
-                stageDatabaseNames: [...journal.stageDatabaseNames, ...missing.map(item => item.name)],
-                stageOwnership: [...journal.stageOwnership, ...missing]
-              }
-            : journal;
+          const noChangeJournal = {
+            ...journal,
+            stageDatabaseNames: missing.length
+              ? [...journal.stageDatabaseNames, ...missing.map(item => item.name)]
+              : journal.stageDatabaseNames,
+            stageOwnership: missing.length
+              ? [...journal.stageOwnership, ...missing]
+              : journal.stageOwnership,
+            // No live writes have occurred on this branch, so no asset repair
+            // compensation is needed. Drop the potentially large unapplied plan
+            // before writing the terminal Journal and cleaning owned stages.
+            assetRepair: { version: ASSET_REPAIR_VERSION, creates: [] }
+          };
           try {
             await finalizeTerminal(storage, noChangeJournal, 'restore-not-applied');
           } catch (journalError) {

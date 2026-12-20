@@ -725,3 +725,90 @@ test('journal quota failure is rejected before any isolated database is created'
     assert.equal(result.journal, null);
   });
 });
+
+
+test('oversized asset-repair journal aborts before live writes and safely cleans owned stages', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows) => {
+        const request = indexedDB.open(name, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+        const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const makeArchive = async (description, isProtection = false) => {
+        const chunks = [];
+        const sink = { async write(bytes) { chunks.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description, isProtection });
+        const bytes = new Uint8Array(chunks.reduce((sum, item) => sum + item.byteLength, 0));
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+        const fileName = 'capacity-' + (isProtection ? 'protection' : 'target') + '.dycbak';
+        return { ...meta, fileName, file: new File([bytes], fileName, { type: 'application/octet-stream' }) };
+      };
+      const targetRows = Array.from({ length: 250 }, (_, index) => ({
+        id: index + 1, name: 'capacity-target-' + (index + 1),
+        dataUrl: 'data:image/png;base64,AA==', isMask: false, createdAt: 100 + index
+      }));
+      const targetMap = {};
+      targetRows.forEach(row => { targetMap[String(row.id)] = 'backdrop-1700000000000-' + (row.id + 100); });
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, targetRows);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, []);
+      localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify(targetMap));
+      const target = await makeArchive('capacity-target');
+
+      await seed('douyin_backdrops_db', 'backdrops', 'id', true, [
+        { id: 1, name: 'capacity-live-original', dataUrl: 'data:image/png;base64,ORIGINAL', isMask: false, createdAt: 1 }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false, []);
+      await seed('douyin_assets_db', 'assets', 'id', false, []);
+      localStorage.setItem('douyin_backdrop_asset_map', '{}');
+      const storage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { return localStorage.removeItem(key); },
+        setItem(key, value) { localStorage.setItem(key, value); }
+      };
+      let error = '';
+      try {
+        await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+          storage, expectedBackupId: target.backupId, expectedDescription: target.description,
+          async createProtection() {
+            const protection = await makeArchive('capacity-protection', true);
+            const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+            return { ...protection, verified: verified.valid && verified.headerIntegrity === 'sha256', category: 'backdrops' };
+          }
+        });
+      } catch (caught) { error = caught.message; }
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const live = await new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readonly');
+        const request = tx.objectStore('backdrops').get(1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      db.close();
+      return {
+        error, liveName: live.name, liveData: live.dataUrl,
+        map: localStorage.getItem('douyin_backdrop_asset_map'),
+        stages: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+        journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
+      };
+    });
+    assert.match(result.error, /超过安全容量上限/);
+    assert.equal(result.liveName, 'capacity-live-original');
+    assert.equal(result.liveData, 'data:image/png;base64,ORIGINAL');
+    assert.equal(result.map, '{}');
+    assert.deepEqual(result.stages, []);
+    assert.equal(result.journal, null);
+  });
+});
