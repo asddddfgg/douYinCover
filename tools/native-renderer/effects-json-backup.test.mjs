@@ -26,7 +26,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>effects JSON backup</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
-    await page.addScriptTag({ content: 'async function withEffectsWriteLock(task) { return task(); }\\n' + effectsDbModule });
+    await page.addScriptTag({ content: 'async function withEffectsWriteLock(task) { return task(); }\n' + effectsDbModule });
     await page.addScriptTag({ content: helpers });
     const result = await page.evaluate(async () => {
       const effects = [{
