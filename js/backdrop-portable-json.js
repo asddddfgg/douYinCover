@@ -293,11 +293,13 @@
         if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== committedRaw)
           fail('底衬导入完成状态未能确认，导入现场已保留待恢复。');
         await recoverPendingImportLocked();
+        committed = true;
         if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.load === 'function')
           await w.CustomBackdropWorkshop.load();
         if (typeof w.renderBackdropLibrary === 'function') await w.renderBackdropLibrary();
-        return { images: insertedImageIds.length, css: css.length, count: insertedImageIds.length + css.length };
+        return { images: images.length, css: css.length, count: images.length + css.length };
       } catch (error) {
+        if (committed) fail('底衬已写入并完成完整性确认，但目录刷新失败；请刷新页面重新读取素材。原因：' + error.message);
         try { await recoverPendingImportLocked(); }
         catch (recoveryError) {
           fail('底衬导入未完成，保护现场已保留；下次打开底衬功能会继续恢复。原始错误：' +
