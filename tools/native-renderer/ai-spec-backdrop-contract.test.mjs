@@ -177,6 +177,7 @@ async function loadMultiCandidatePreviewHarness(candidates) {
   const window = { state, PageNumbers: null };
   const messages = [];
   const injected = [];
+  const events = [];
   const document = {
     getElementById: id => id === 'ai-spec-input' ? { value: 'multi-candidate-json' } : null
   };
@@ -189,17 +190,28 @@ async function loadMultiCandidatePreviewHarness(candidates) {
     runValidate: spec => spec.valid
       ? { ok: true, errors: [], warnings: [] }
       : { ok: false, errors: ['品牌色校验失败'], warnings: [] },
+    validateCustomBackdropRefs: async spec => {
+      events.push('validate:' + spec.id);
+      return spec.backdropValid === false ? ['底衬素材不存在'] : [];
+    },
+    applySpecBackdropRefsThroughLibrary: async pages => {
+      events.push('apply:' + pages[0].id);
+      return pages.some(page => page.backdropApplyFails) ? ['统一底衬应用失败'] : [];
+    },
     autoFitToSafeArea: () => ({ fixed: 0 }),
     syncHeights: () => {},
-    normalizeSpecPage: page => ({ id: page.id, title: page.title, layers: page.layers || [] }),
-    injectPlanSwitcher: (meta, plans) => injected.push({ meta, plans }),
+    normalizeSpecPage: page => ({
+      id: page.id, title: page.title, layers: page.layers || [],
+      backdropApplyFails: page.backdropApplyFails
+    }),
+    injectPlanSwitcher: (meta, plans) => { events.push('inject'); injected.push({ meta, plans }); },
     refreshHistorySelect: () => {},
     showResult: (message, kind) => messages.push({ message, kind }),
     showBgToast: () => {}
   });
   vm.runInContext(fnSource, context, { filename: 'ai-import-ui-do-preview.js' });
   await context.doPreview();
-  return { context, state, messages, injected };
+  return { context, state, messages, injected, events };
 }
 
 test('AI V1 multi-candidate preview rejects all invalid plans without touching the canvas', async () => {
@@ -228,4 +240,34 @@ test('AI V1 multi-candidate preview exposes only validated plans and preserves o
   assert.equal(harness.context.window.__aiApplied, true);
   assert.equal(harness.messages.at(-1).kind, 'warn');
   assert.match(harness.messages.at(-1).message, /排除 2 套/);
+});
+
+
+test('AI V1 multi-candidate preview rejects candidates whose local backdrop IDs do not resolve', async () => {
+  const harness = await loadMultiCandidatePreviewHarness([
+    { quality: 95, spec: { id: 'missing-a', valid: true, backdropValid: false, pages: [{ id: 'missing-a-page', layers: [] }] } },
+    { quality: 90, spec: { id: 'missing-b', valid: true, backdropValid: false, pages: [{ id: 'missing-b-page', layers: [] }] } }
+  ]);
+  assert.equal(harness.injected.length, 0);
+  assert.equal(harness.state.pages[0].id, 'existing-page');
+  assert.equal(harness.context.window.__aiApplied, undefined);
+  assert.equal(harness.messages.at(-1).kind, 'error');
+  assert.match(harness.messages.at(-1).message, /底衬完整校验/);
+  assert.deepEqual(harness.events, ['validate:missing-a', 'validate:missing-b']);
+});
+
+test('AI V1 multi-candidate preview rejects failed unified backdrop applications before plan switching', async () => {
+  const harness = await loadMultiCandidatePreviewHarness([
+    { quality: 95, spec: { id: 'apply-fails-a', valid: true, pages: [{ id: 'apply-fails-a-page', backdropApplyFails: true, layers: [] }] } },
+    { quality: 90, spec: { id: 'works-b', valid: true, pages: [{ id: 'works-b-page', layers: [] }] } }
+  ]);
+  assert.equal(harness.injected.length, 1);
+  assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
+  assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
+  assert.deepEqual(harness.events, [
+    'validate:apply-fails-a', 'apply:apply-fails-a-page',
+    'validate:works-b', 'apply:works-b-page', 'inject'
+  ]);
+  assert.equal(harness.messages.at(-1).kind, 'warn');
+  assert.match(harness.messages.at(-1).message, /排除 1 套/);
 });
