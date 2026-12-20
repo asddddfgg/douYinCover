@@ -32,6 +32,7 @@ const window = {
 vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error });
 (async () => {
   assert.doesNotMatch(dbSource, /deleteBackdrop\s*\(/, 'custom image backdrops must not expose physical deletion');
+  assert.match(dbSource, /window\.BackdropDB\s*=\s*BackdropDB/, 'unified library must access the real image DB through window.BackdropDB');
   assert.doesNotMatch(dbSource, /delete:\s*deleteItem/, 'CSS backdrop DB must not expose an undefined or destructive delete API');
   assert.doesNotMatch(dbSource, /async function update\(item\)/, 'CSS backdrop records must remain immutable');
   assert.match(workshopSourceForVersionTest(), /item\.revision = sameName\.reduce/, 'CSS imports must append a new immutable version');
