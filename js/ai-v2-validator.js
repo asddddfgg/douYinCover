@@ -170,6 +170,40 @@
             add(lp + '.order', 'E_ORDER', 'order 必须为数字');
           }
 
+          // 底衬只允许语义明确的标题文字层引用本机候选；模型无权提交素材载荷。
+          if (layer.backdrop !== undefined) {
+            var br = layer.backdrop;
+            if (layer.type !== 'text' || ['headline', 'subheadline'].indexOf(layer.role) < 0) {
+              add(lp + '.backdrop', 'E_BACKDROP_TARGET', '只有 headline/subheadline 文字层可以使用底衬');
+            }
+            if (!obj(br)) {
+              add(lp + '.backdrop', 'E_BACKDROP_REF', '底衬引用必须为对象');
+            } else if (br.type === 'none') {
+              if (Object.keys(br).some(function (k) { return k !== 'type'; })) {
+                add(lp + '.backdrop', 'E_BACKDROP_NONE', 'none 不得携带素材字段');
+              }
+            } else if (br.type === 'custom') {
+              var idOk = typeof br.id === 'string' &&
+                (/^image:(?:0|[1-9]\\d*)$/.test(br.id) || /^css:bcs-[a-z0-9-]{8,80}$/i.test(br.id));
+              var kindOk = ['image', 'mask', 'css'].indexOf(br.kind) >= 0;
+              if (!idOk || !kindOk || (br.id.indexOf('css:') === 0) !== (br.kind === 'css')) {
+                add(lp + '.backdrop', 'E_BACKDROP_ID', '底衬必须提供格式正确的真实素材 ID 和类型');
+              } else {
+                var allowedKeys = ['type', 'id', 'kind'];
+                if (Object.keys(br).some(function (k) { return allowedKeys.indexOf(k) < 0; })) {
+                  add(lp + '.backdrop', 'E_BACKDROP_PAYLOAD', '底衬引用不得包含路径、URL、CSS 或其他素材载荷');
+                }
+                var localCandidates = Array.isArray(options.backdropCandidates) ? options.backdropCandidates : [];
+                var owned = localCandidates.some(function (candidate) {
+                  return candidate && candidate.id === br.id && candidate.kind === br.kind;
+                });
+                if (!owned) add(lp + '.backdrop.id', 'E_BACKDROP_UNKNOWN', '底衬 ID 不属于本次本机候选目录');
+              }
+            } else {
+              add(lp + '.backdrop.type', 'E_BACKDROP_TYPE', '底衬类型只能是 none 或 custom');
+            }
+          }
+
           var g = layer.geometry;
           if (!obj(g)) {
             add(lp + '.geometry', 'E_GEOMETRY', '缺少 geometry');
