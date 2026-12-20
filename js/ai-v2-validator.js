@@ -185,7 +185,7 @@
                 add(lp + '.backdrop', 'E_BACKDROP_TARGET', '只有 headline/subheadline 文字层可以应用底衬');
               }
               var idOk = typeof br.id === 'string' &&
-                (/^image:(?:0|[1-9]\\d*)$/.test(br.id) || /^css:bcs-[a-z0-9-]{8,80}$/i.test(br.id));
+                (/^image:(?:0|[1-9]\d*)$/.test(br.id) || /^css:bcs-[a-z0-9-]{8,80}$/i.test(br.id));
               var kindOk = ['image', 'mask', 'css'].indexOf(br.kind) >= 0;
               if (!idOk || !kindOk || (br.id.indexOf('css:') === 0) !== (br.kind === 'css')) {
                 add(lp + '.backdrop', 'E_BACKDROP_ID', '底衬必须提供格式正确的真实素材 ID 和类型');
