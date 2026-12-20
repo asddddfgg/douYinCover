@@ -1305,7 +1305,7 @@
         (Array.isArray(items) ? items : []).forEach(function (item) {
             if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim()) return;
             var kind = item.kind;
-            var validImage = /^image:(?:0|[1-9]\\d*)$/.test(item.id) && (kind === 'image' || kind === 'mask');
+            var validImage = /^image:(?:0|[1-9]\d*)$/.test(item.id) && (kind === 'image' || kind === 'mask');
             var validCss = /^css:bcs-[a-z0-9-]{8,80}$/i.test(item.id) && kind === 'css';
             if (!validImage && !validCss) return;
             if (seen[item.id]) return;
