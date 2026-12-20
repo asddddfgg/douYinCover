@@ -18,6 +18,26 @@ function assertBackdropRestoreUnlocked() {
     }
 }
 
+async function withBackdropWriteLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+        // Backdrop restore itself requires Web Locks; without it, only the
+        // journal guard remains relevant because a restore cannot start.
+        assertBackdropRestoreUnlocked();
+        return task();
+    }
+    return locks.request('local-backup-center-restore-v1', {
+        mode: 'exclusive',
+        ifAvailable: true
+    }, async lock => {
+        if (!lock) {
+            throw new Error('另一个窗口正在执行底衬恢复或续清理，请等待完成后重试。');
+        }
+        assertBackdropRestoreUnlocked();
+        return task();
+    });
+}
+
 
 // ============================================================
 // 底衬自定义上传存储（IndexedDB，永久保存）
@@ -41,8 +61,7 @@ const BackdropDB = (function () {
     }
 
             async function addBackdrop(name, dataUrl, isMask = false) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
+        return withBackdropWriteLock(async () => {const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readwrite');
             const store = tx.objectStore('backdrops');
@@ -59,6 +78,7 @@ const BackdropDB = (function () {
             tx.oncomplete = () => resolve(insertedId);
             tx.onerror = () => reject(tx.error || new Error('图片底衬保存失败'));
             tx.onabort = () => reject(tx.error || new Error('图片底衬保存已取消'));
+        });
         });
     }
 
@@ -83,9 +103,8 @@ const BackdropDB = (function () {
     }
 
     async function upsertBackdropByName(name, dataUrl, isMask = true) {
-        // 兼容旧调用名：现在只追加新版本，绝不原地覆盖任何已被项目引用的记录。
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
+        return withBackdropWriteLock(async () => {
+        // 兼容旧调用名：现在只追加新版本，绝不原地覆盖任何已被项目引用的记录。const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readwrite');
             const store = tx.objectStore('backdrops');
@@ -103,11 +122,11 @@ const BackdropDB = (function () {
             tx.onerror = () => reject(tx.error || new Error('图片底衬版本保存失败'));
             tx.onabort = () => reject(tx.error || new Error('图片底衬版本保存已取消'));
         });
+        });
     }
 
     async function markBackdropDeleted(id) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
+        return withBackdropWriteLock(async () => {const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readwrite');
             const store = tx.objectStore('backdrops');
@@ -126,6 +145,7 @@ const BackdropDB = (function () {
             tx.oncomplete = () => resolve(found);
             tx.onerror = () => reject(tx.error || new Error('图片底衬删除标记失败'));
             tx.onabort = () => reject(tx.error || new Error('图片底衬删除操作已取消'));
+        });
         });
     }
 
@@ -329,8 +349,7 @@ const CustomBackdropStyleDB = (function () {
         });
     }
     async function put(item) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
+        return withBackdropWriteLock(async () => {const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
             tx.objectStore(STORE).add(item);
@@ -338,10 +357,10 @@ const CustomBackdropStyleDB = (function () {
             tx.onerror = () => reject(tx.error || new Error('底衬保存失败'));
             tx.onabort = () => reject(tx.error || new Error('底衬保存已取消'));
         });
+        });
     }
     async function markDeleted(id) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
+        return withBackdropWriteLock(async () => {const db = await openDB();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
             const store = tx.objectStore(STORE);
@@ -357,6 +376,7 @@ const CustomBackdropStyleDB = (function () {
             tx.oncomplete = () => resolve(true);
             tx.onerror = () => reject(tx.error || new Error('底衬删除标记写入失败'));
             tx.onabort = () => reject(tx.error || new Error('底衬删除操作已取消'));
+        });
         });
     }
     return { getAll, put, markDeleted };
