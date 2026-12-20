@@ -1066,59 +1066,11 @@ function initEffectsManagerPanel() {
                 throw new Error('当前版本不支持安全的批量保存，请刷新页面后重试。');
             }
             const customList = await EffectsDB.getAllEffects();
-            const knownById = new Map(customList.map(effect => [effect.id, effect]));
-            const pending = [];
-            let countAdded = 0, countRenamed = 0, countSkipped = 0;
-
-            newItems.forEach(item => {
-                if (!item || typeof item !== 'object' || Array.isArray(item) ||
-                    typeof item.id !== 'string' || !item.id.trim() ||
-                    typeof item.name !== 'string' || !item.name.trim()) {
-                    countSkipped++;
-                    return;
-                }
-                // 保留语义、标签、兼容性和未来扩展字段，避免导入时静默丢失完整定义。
-                let normalized = { ...item, id: item.id.trim(), name: item.name.trim(), hidden: false, deleted: false };
-                if (typeof item.template === 'string' && item.template.trim()) {
-                    normalized.params = item.params && typeof item.params === 'object' && !Array.isArray(item.params)
-                        ? item.params : {};
-                    normalized.template = item.template;
-                    delete normalized.css;
-                } else if (typeof item.css === 'string' && item.css.trim()) {
-                    const migrated = autoExtractParamsFromCss(item.css);
-                    normalized.params = migrated.params;
-                    normalized.template = migrated.template;
-                    normalized.legacyCss = item.css;
-                    normalized.migratedFrom = item.migratedFrom || 'v1-upload';
-                } else {
-                    countSkipped++;
-                    return;
-                }
-
-                const existing = knownById.get(normalized.id);
-                if (existing) {
-                    const existingTemplate = String(existing.template || existing.css || '').trim();
-                    const incomingTemplate = String(normalized.template || normalized.css || '').trim();
-                    if (existingTemplate === incomingTemplate) {
-                        countSkipped++;
-                        return;
-                    }
-                    const baseId = normalized.id;
-                    let version = 2;
-                    let nextId = baseId + '_v' + version;
-                    while (knownById.has(nextId)) {
-                        version++;
-                        nextId = baseId + '_v' + version;
-                    }
-                    normalized.id = nextId;
-                    normalized.name = normalized.name + ' (v' + version + ')';
-                    countRenamed++;
-                } else {
-                    countAdded++;
-                }
-                knownById.set(normalized.id, normalized);
-                pending.push(normalized);
-            });
+            const prepared = prepareCustomEffectsImportBatch(newItems, customList, importData.legacy);
+            const pending = prepared.pending;
+            const countAdded = prepared.countAdded;
+            const countRenamed = prepared.countRenamed;
+            const countSkipped = prepared.countSkipped;
 
             if (pending.length) await EffectsDB.putEffectsBatch(pending);
             window.__effectsCustomListCache = customList.concat(pending);
@@ -1212,6 +1164,61 @@ function validateCustomEffectsBackupRecords(effects) {
         }
     });
     return effects;
+}
+
+function prepareCustomEffectsImportBatch(newItems, customList, legacy) {
+    if (!Array.isArray(newItems) || !Array.isArray(customList)) {
+        throw new Error('特效导入数据或当前特效库格式无效。');
+    }
+    const knownById = new Map(customList.map(effect => [effect.id, effect]));
+    const pending = [];
+    let countAdded = 0, countRenamed = 0, countSkipped = 0;
+    newItems.forEach(item => {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.id !== 'string' || !item.id.trim() ||
+            typeof item.name !== 'string' || !item.name.trim()) {
+            if (legacy) { countSkipped++; return; }
+            throw new Error('完整特效备份中存在无效记录；整个备份已拒绝。');
+        }
+        let normalized = { ...item, id: item.id.trim(), name: item.name.trim(), hidden: false, deleted: false };
+        if (typeof item.template === 'string' && item.template.trim()) {
+            normalized.params = item.params && typeof item.params === 'object' && !Array.isArray(item.params)
+                ? item.params : {};
+            normalized.template = item.template;
+            delete normalized.css;
+        } else if (typeof item.css === 'string' && item.css.trim()) {
+            if (!legacy) throw new Error('完整特效备份缺少已迁移的模板定义；整个备份已拒绝。');
+            const migrated = autoExtractParamsFromCss(item.css);
+            normalized.params = migrated.params;
+            normalized.template = migrated.template;
+            normalized.legacyCss = item.css;
+            normalized.migratedFrom = item.migratedFrom || 'v1-upload';
+        } else {
+            if (legacy) { countSkipped++; return; }
+            throw new Error('完整特效备份缺少模板定义；整个备份已拒绝。');
+        }
+        const existing = knownById.get(normalized.id);
+        if (existing) {
+            const existingTemplate = String(existing.template || existing.css || '').trim();
+            const incomingTemplate = String(normalized.template || normalized.css || '').trim();
+            if (existingTemplate === incomingTemplate) { countSkipped++; return; }
+            const baseId = normalized.id;
+            let version = 2;
+            let nextId = baseId + '_v' + version;
+            while (knownById.has(nextId)) {
+                version++;
+                nextId = baseId + '_v' + version;
+            }
+            normalized.id = nextId;
+            normalized.name = normalized.name + ' (v' + version + ')';
+            countRenamed++;
+        } else {
+            countAdded++;
+        }
+        knownById.set(normalized.id, normalized);
+        pending.push(normalized);
+    });
+    return { pending, countAdded, countRenamed, countSkipped };
 }
 
 async function parseCustomEffectsImport(text) {
