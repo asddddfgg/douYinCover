@@ -78,6 +78,9 @@ test('soft-deleted image and CSS backdrops remain resolvable through undo/redo h
   images.get(7).deletedAt = 123;
   styles[0].deletedAt = 456;
 
+  const availableCatalogue = await library.getAllBackdropsMaster();
+  assert.deepEqual(Array.from(availableCatalogue, item => item.id), [],
+    'soft-deleted image and CSS records must both be absent from the selectable catalogue');
   assert.equal(await library.getBackdropById('image:7'), null,
     'deleted image must not be offered for a new selection');
   assert.equal(await library.getBackdropById('css:bcs-12345678'), null,
