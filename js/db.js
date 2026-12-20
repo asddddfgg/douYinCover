@@ -92,7 +92,7 @@ const BackdropDB = (function () {
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
-            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt));
+            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt && !item.portableImportId));
             req.onerror = (e) => reject(e);
         });
     }
