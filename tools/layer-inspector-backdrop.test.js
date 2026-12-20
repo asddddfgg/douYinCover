@@ -107,7 +107,7 @@ function createHarness(options = {}) {
           delete draft.backdrop;
         }
         return Promise.resolve(applyImpl(draft, id)).then(applied => {
-          if (applied !== true || !state.pages.includes(page) || !page.layers.includes(targetLayer)) return false;
+          if (applied !== true || !state.pages.includes(page) || !page.layers.includes(targetLayer) || state.currentPageId !== page.id) return false;
           const current = targetLayer.backdrop && typeof targetLayer.backdrop === 'object'
             ? JSON.stringify(targetLayer.backdrop) : null;
           if (current !== before) return false;
@@ -152,7 +152,7 @@ async function flush() {
   assert.equal(normal.layer.backdrop.color, '#123456');
   assert.equal(normal.state.saveCount, 1);
 
-  // A page switch during async resolution still writes only to the originally captured page/layer.
+  // A page switch during async resolution cancels the pending apply without writing to either page.
   let resolveApply;
   const switched = createHarness({
     applyImpl: (draft, id) => new Promise(resolve => {
@@ -166,9 +166,10 @@ async function flush() {
   switched.state.currentPageId = 'page-2';
   resolveApply();
   await pending;
-  assert.equal(switched.layer.backdrop.customId, 7);
+  assert.equal(switched.layer.backdrop.color, '#123456');
+  assert.equal(switched.layer.backdrop.customId, undefined);
   assert.equal(switched.other.backdrop, undefined);
-  assert.equal(switched.state.saveCount, 1);
+  assert.equal(switched.state.saveCount, 0);
 
   // If the captured layer was removed while resolving, the detached draft is discarded.
   let resolveRemoved;
