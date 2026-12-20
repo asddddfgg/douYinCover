@@ -59,6 +59,15 @@
       request.onblocked = () => reject(new Error('底衬数据库正被其他页面占用：' + name));
     });
   }
+  async function ensureStoresReady() {
+    if (!w.BackdropDB || typeof w.BackdropDB.getAllBackdrops !== 'function' ||
+        !w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.load !== 'function')
+      fail('底衬素材库尚未就绪，无法导出或导入。');
+    await Promise.all([
+      w.BackdropDB.getAllBackdrops(),
+      w.CustomBackdropWorkshop.load()
+    ]);
+  }
   function readAll(db, storeName) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(storeName, 'readonly'), req = tx.objectStore(storeName).getAll();
@@ -220,6 +229,7 @@
   }
   async function exportJson() {
     return withLock(async () => {
+      await ensureStoresReady();
       const [imageDb, cssDb] = await Promise.all([
         openExisting(IMAGE_DB, IMAGE_STORE), openExisting(CSS_DB, CSS_STORE)
       ]);
@@ -292,6 +302,7 @@
     css.forEach(item => { total += new TextEncoder().encode(canonical(item)).byteLength; });
     if (total > MAX_TOTAL_BYTES) fail('解码前载荷总量超过导入限制。');
     return withLock(async () => {
+      await ensureStoresReady();
       const [imageDb, cssDb] = await Promise.all([
         openExisting(IMAGE_DB, IMAGE_STORE), openExisting(CSS_DB, CSS_STORE)
       ]);
