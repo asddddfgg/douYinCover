@@ -113,7 +113,7 @@ test('AI V2 keeps strict brand-role validation as the default for legacy callers
   assert.equal(result.ok, true, JSON.stringify(result.errors));
 });
 
-test('AI V2 prompt changes its color contract with the strictColors setting', () => {
+test('AI V2 rejects malformed CSS-like color values when strictColors is off', () => {\n  const context = loadAiV2();\n  const spec = freeColorSpec(context);\n  spec.plans[0].pages[0].layers.find(layer => layer.type === 'text').style.color = 'red; background:url(javascript:alert(1))';\n  const result = context.AiV2Validator.validate(spec, { palette: palette(), strictColors: false });\n  assert.equal(result.ok, false);\n  assert.ok(result.errors.some(error => error.code === 'E_COLOR_VALUE'));\n});\n\ntest('AI V2 prompt changes its color contract with the strictColors setting', () => {
   const context = loadAiV2();
   const common = {
     text: '测试文案',
