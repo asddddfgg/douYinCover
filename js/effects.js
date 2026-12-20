@@ -1037,18 +1037,14 @@ function initEffectsManagerPanel() {
             alert('特效 JSON 文件超过 64 MiB 导入上限，未读取或写入。');
             return;
         }
-        const importButton = document.getElementById('btn-batch-upload');
-        const previousText = importButton.textContent;
-        importButton.disabled = true;
         try {
-            document.getElementById('ce-batch-json').value = await file.text();
+            const rawText = await file.text();
+            if (!rawText.trim()) throw new Error('文件内容为空。');
+            document.getElementById('ce-batch-json').value = rawText;
+            document.getElementById('btn-batch-upload').click();
         } catch (error) {
             alert('读取特效 JSON 文件失败：' + (error && error.message ? error.message : String(error)));
-        } finally {
-            importButton.disabled = false;
-            importButton.textContent = previousText;
         }
-        if (document.getElementById('ce-batch-json').value) importButton.click();
     });
 
     document.getElementById('btn-export-custom-effects').addEventListener('click', async (event) => {
