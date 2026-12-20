@@ -172,7 +172,7 @@
 
     var validationOptions = {
       palette: paletteOf(input.brand), original: text, checkSafeArea: false,
-      backdropCandidates: backdropCandidates
+      backdropCandidates: backdropCandidates, effectCandidates: candidates
     };
     if (Array.isArray(input.fonts) && input.fonts.length) validationOptions.fonts = input.fonts;
     var checked = w.AiV2Validator.validate(obj, validationOptions);

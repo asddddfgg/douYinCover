@@ -64,7 +64,7 @@ async function load(options = {}) {
       contrast: () => 7,
       escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     },
-    VisualRegistry: { getSnapshot: () => ({ presets: [], version: 'test' }) },
+    VisualRegistry: { getSnapshot: () => ({ presets: options.presets || [], version: 'test' }) },
     AIV2Layout: { layoutPlan: plan => ({ plan, report: { issues: [], adjusted: 0 } }) },
     BackdropLibrary: {
       async getAllBackdropsMaster() {
@@ -330,4 +330,49 @@ test('AI V2 cache invalidates when a real backdrop candidate name changes and re
   assert.equal(unchanged.cached, true);
   assert.equal(unchanged.backdropCandidates[0].name, '已改名图片底衬');
   assert.equal(providerCalls, 2);
+});
+
+
+test('AI V2 rejects a real effect preset that was not included in the prompt candidate list', async () => {
+  const presets = [
+    { id: 'effect-allowed-a', family: 'shadow', category: 'glyph', status: 'renderable', brandSafe: true, params: {} },
+    { id: 'effect-not-offered-z', family: 'glow', category: 'glyph', status: 'renderable', brandSafe: true, params: {} }
+  ];
+  const { window } = await load({ presets });
+  const spec = makeSpec({ type: 'none' });
+  spec.plans[0].pages[0].layers[0].effects = [{ presetId: 'effect-not-offered-z', params: {} }];
+  let sentPrompt = '';
+  const result = await window.AiV2Orchestrator.run({
+    text: '只允许本次候选特效',
+    brand: { brandId: 'brand-test', palette: {
+      background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
+      primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'
+    } },
+    provider: { generate: async prompt => { sentPrompt = prompt; return JSON.stringify(spec); } },
+    candidateLimit: 1,
+    repair: false,
+    cache: false,
+    localFallback: false
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, 'validation');
+  assert.ok(result.errors.some(error => error.code === 'E_FX_NOT_CANDIDATE'));
+  assert.ok(sentPrompt.includes('effect-allowed-a'));
+  assert.equal(sentPrompt.includes('effect-not-offered-z'), false);
+});
+
+test('AI V2 adapter fails closed when effect candidates are omitted by the caller', async () => {
+  const presets = [
+    { id: 'effect-known', family: 'shadow', category: 'glyph', status: 'renderable', brandSafe: true, params: {} }
+  ];
+  const { window, palette, candidates, live } = await load({ presets });
+  const spec = makeSpec({ type: 'none' });
+  spec.plans[0].pages[0].layers[0].effects = [{ presetId: 'effect-known', params: {} }];
+  await assert.rejects(window.AiV2Adapter.apply(spec, 'A', {
+    palette,
+    backdropCandidates: candidates,
+    effectCandidates: []
+  }), /AI JSON 校验失败/);
+  assert.equal(live.history.pointer, 0);
+  assert.equal(live.pages.length, 1);
 });

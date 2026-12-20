@@ -1619,7 +1619,8 @@ const AiImportUI = (function () {
                         palette: brand,
                         original: original,
                         fonts: brand.fonts || [],
-                        backdropCandidates: result.backdropCandidates || []
+                        backdropCandidates: result.backdropCandidates || [],
+                        effectCandidates: result.candidates || []
                     });
                     modal.remove();
                     showResult('✅ AI V2 ' + id + ' 方案已应用；底衬已通过本机统一目录验证。', 'ok');

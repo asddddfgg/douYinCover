@@ -299,3 +299,28 @@ test('auto-design concurrency snapshot includes selection and undo history', () 
   assert.match(source, /historyStackJson: target\.history && Array\.isArray\(target\.history\.stack\)/);
   assert.match(source, /target\.selectedLayerId == null \? null : target\.selectedLayerId\) === snapshot\.selectedLayerId/);
 });
+
+
+function loadAutoDesignEffectPool(presets, backgroundBoxIds = []) {
+  const start = source.indexOf('    function getEffectPool() {');
+  const end = source.indexOf('    /* ============================================================\\n       3. 样式', start);
+  assert.ok(start >= 0 && end > start, 'auto-design effect-pool helper must remain present');
+  const w = {
+    VisualRegistry: { getSnapshot: () => ({ presets, version: 'test' }) },
+    isEffectBgBox: id => backgroundBoxIds.includes(id)
+  };
+  const context = vm.createContext({ w, console });
+  vm.runInContext(source.slice(start, end), context, { filename: sourcePath });
+  return context.getEffectPool();
+}
+
+test('auto-design only offers renderable brand-safe glyph effects', () => {
+  const pool = loadAutoDesignEffectPool([
+    { id: 'safe-glyph', family: 'shadow', category: 'glyph', status: 'renderable', renderable: true, brandSafe: true },
+    { id: 'unsafe-glyph', family: 'glow', category: 'glyph', status: 'renderable', renderable: true, brandSafe: false },
+    { id: 'safe-container', family: 'panel', category: 'container', status: 'renderable', renderable: true, brandSafe: true },
+    { id: 'defined-only', family: 'stroke', category: 'glyph', status: 'defined-only', renderable: false, brandSafe: true },
+    { id: 'background-box', family: 'panel', category: 'glyph', status: 'renderable', renderable: true, brandSafe: true }
+  ], ['background-box']);
+  assert.deepEqual(pool.map(item => item.id), ['safe-glyph']);
+});

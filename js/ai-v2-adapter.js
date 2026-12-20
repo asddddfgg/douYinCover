@@ -262,6 +262,9 @@
     var validationOptions = Object.assign({}, options.validation || {});
     validationOptions.palette = palette;
     validationOptions.backdropCandidates = options.backdropCandidates || [];
+    validationOptions.effectCandidates = Array.isArray(options.effectCandidates)
+      ? options.effectCandidates
+      : (Array.isArray(validationOptions.effectCandidates) ? validationOptions.effectCandidates : []);
     if (validationOptions.checkSafeArea === undefined) validationOptions.checkSafeArea = false;
     if (options.original) validationOptions.original = options.original;
     if (Array.isArray(options.fonts) && options.fonts.length) validationOptions.fonts = options.fonts;

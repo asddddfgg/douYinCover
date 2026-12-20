@@ -102,6 +102,9 @@
       ? w.VisualRegistry.getSnapshot()
       : { presets: [] };
     var presetMap = new Map((registry.presets || []).map(function (p) { return [p.id, p]; }));
+    var effectCandidateIds = Array.isArray(options.effectCandidates)
+      ? new Set(options.effectCandidates.map(function (p) { return p && p.id; }).filter(Boolean))
+      : null;
     var planIds = {};
     var budget = budgetFor(spec.analysis && spec.analysis.intensity);
     var safe = safeBox(spec.constraints && spec.constraints.safeArea);
@@ -380,6 +383,10 @@
               if (!str(f.presetId)) { add(fp + '.presetId', 'E_FX_PRESET', '必须提供 presetId'); return; }
               var preset = presetMap.get(f.presetId);
               if (!preset) { add(fp + '.presetId', 'E_FX_UNKNOWN', '当前特效库中不存在该 preset：' + f.presetId); return; }
+              if (effectCandidateIds && !effectCandidateIds.has(f.presetId)) {
+                add(fp + '.presetId', 'E_FX_NOT_CANDIDATE', '该特效不在本次提供给 AI 的候选列表中：' + f.presetId);
+                return;
+              }
               if (preset.status !== 'renderable') {
                 add(fp + '.presetId', 'E_FX_NOT_RENDERABLE', '该 preset 尚未完成渲染，不能使用：' + f.presetId);
                 return;
