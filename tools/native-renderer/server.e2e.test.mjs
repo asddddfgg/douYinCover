@@ -104,6 +104,11 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
+              effectClasses: ['e2e-custom-glow', 'e2e-custom-stroke'],
+              effectParams: {
+                'e2e-custom-glow': { color: '#ffcc55' },
+                'e2e-custom-stroke': { width: 2, color: '#123456' }
+              },
               backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
               textMark: { kind: 'circle', color: '#123456', width: 4, padding: 12, opacity: 1, rotate: 0 },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
@@ -154,7 +159,10 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
             }]
           }],
           fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], customBackdropStyles: [{ id: 'bcs-e2e-fixture-01', name: 'E2E CSS backdrop', css: 'background:linear-gradient(90deg,#ff2442,#ffcc55);border-radius:12px;box-shadow:0 2px 6px rgba(0,0,0,.2)', before: 'inset:0;background:repeating-linear-gradient(45deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 2px,transparent 5px)', after: '' }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
-          effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
+          effects: [
+            { id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } },
+            { id: 'e2e-custom-stroke', name: 'E2E stroke', template: '-webkit-text-stroke: {width}px {color}', params: { width: { default: 2 }, color: { default: '#123456' } } }
+          ],
           missing: [], warnings: []
         }
       };
@@ -174,6 +182,11 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
       'custom image backdrop and whole-layer mark must coexist in export');
     assert.ok(result.textMarks.some(item => item.layerId === 'e2e-css-backdrop-layer' && item.kind === 'box'),
       'custom CSS backdrop and whole-layer mark must coexist in export');
+    const stackedEffects = result.effectStacks.find(item => item.layerId === 'e2e-text-1');
+    assert.ok(stackedEffects, 'the native Chromium export must verify the complete effect stack');
+    assert.deepEqual(stackedEffects.ids, ['e2e-custom-glow', 'e2e-custom-stroke']);
+    assert.ok(stackedEffects.verified.some(item => item.id === 'e2e-custom-glow' && item.properties.includes('text-shadow')));
+    assert.ok(stackedEffects.verified.some(item => item.id === 'e2e-custom-stroke' && item.properties.includes('-webkit-text-stroke')));
 
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
     assert.equal(result.pages[1].pageId, 'e2e-page-2');
