@@ -52,19 +52,20 @@ test('AI V1 prompt documents independent whole-layer textMark contract', async (
 });
 
 
-test('AI V1 prompt follows the strict color toggle for effect and inline colors', async () => {
+test('AI V1 prompt keeps strict color and strict font switches independent', async () => {
   const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
   const source = await readFile(sourcePath, 'utf8');
   const backdropLibrary = { getAllBackdropsMaster: async () => [] };
   const effectPrefs = { getNoStroke: () => false };
-  let strictColors = true;
+  let strictColors = false;
+  let strictFonts = false;
   const brandManager = {
     getActiveColors: () => ['#112233', '#445566'],
     getAllColors: () => ['#112233', '#445566'],
     getActiveBgPresets: () => [],
     isStrictColors: () => strictColors,
-    isStrictFonts: () => false,
-    data: { fonts: [] }
+    isStrictFonts: () => strictFonts,
+    data: { fonts: [{ name: 'Brand Sans' }] }
   };
   const window = {
     BackdropLibrary: backdropLibrary,
@@ -76,15 +77,45 @@ test('AI V1 prompt follows the strict color toggle for effect and inline colors'
   const context = { window, BackdropLibrary: backdropLibrary, EffectPrefs: effectPrefs, BrandManager: brandManager };
   vm.runInNewContext(source, context, { filename: sourcePath });
 
-  const strictPrompt = await window.generateAiSpecMarkdown();
-  assert.match(strictPrompt, /严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板/);
-  assert.match(strictPrompt, /严格色彩模式开启：锁定所有可见颜色/);
-  assert.match(strictPrompt, /素材可用性不受严格色彩模式影响/);
+  const cases = [
+    { colors: true, fonts: true, colorLocked: true, fontLocked: true },
+    { colors: true, fonts: false, colorLocked: true, fontLocked: false },
+    { colors: false, fonts: true, colorLocked: false, fontLocked: true },
+    { colors: false, fonts: false, colorLocked: false, fontLocked: false }
+  ];
 
-  strictColors = false;
-  const relaxedPrompt = await window.generateAiSpecMarkdown();
-  assert.match(relaxedPrompt, /严格色彩模式关闭时，保留 effectParams、行内 span、文字和底衬颜色原值/);
-  assert.doesNotMatch(relaxedPrompt, /严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板/);
-  assert.doesNotMatch(relaxedPrompt, /锁定所有可见颜色/);
-  assert.match(relaxedPrompt, /素材可用性不受严格色彩模式影响/);
+  for (const item of cases) {
+    strictColors = item.colors;
+    strictFonts = item.fonts;
+    const prompt = await window.generateAiSpecMarkdown();
+    const label = `strictColors=${item.colors}, strictFonts=${item.fonts}`;
+
+    if (item.colorLocked) {
+      assert.match(prompt, /严格色彩模式已开启：所有颜色值必须从以下品牌色中选/ , label);
+      assert.match(prompt, /严格色彩模式开启：effectParams、行内 span 和所有可见颜色必须来自品牌色板/ , label);
+      assert.match(prompt, /严格色彩模式开启：bgColor 必须从当前品牌色板里选/ , label);
+      assert.doesNotMatch(prompt, /严格色彩模式未开启：不得把品牌色板当作颜色白名单/ , label);
+    } else {
+      assert.match(prompt, /严格色彩模式未开启：不得把品牌色板当作颜色白名单/ , label);
+      assert.match(prompt, /严格色彩模式关闭：不得对白名单之外的颜色进行替换或归一化/ , label);
+      assert.match(prompt, /严格色彩模式关闭：bgColor 不受品牌色板白名单限制/ , label);
+      assert.doesNotMatch(prompt, /严格色彩模式开启：effectParams、行内 span 和所有可见颜色必须来自品牌色板/ , label);
+      assert.doesNotMatch(prompt, /严格色彩模式开启：bgColor 必须从当前品牌色板里选/ , label);
+    }
+
+    if (item.fontLocked) {
+      assert.match(prompt, /严格字体模式已开启：所有 fontFamily 必须从以下品牌字体中选/ , label);
+      assert.match(prompt, /严格字体模式开启：所有文字图层使用品牌字体列表中的字体/ , label);
+      assert.doesNotMatch(prompt, /严格字体模式未开启：字体不受品牌字体白名单限制/ , label);
+    } else {
+      assert.match(prompt, /严格字体模式未开启：字体不受品牌字体白名单限制/ , label);
+      assert.match(prompt, /严格字体模式关闭：不限制字体白名单/ , label);
+      assert.doesNotMatch(prompt, /严格字体模式已开启：所有 fontFamily 必须从以下品牌字体中选/ , label);
+      assert.doesNotMatch(prompt, /严格字体模式开启：所有文字图层使用品牌字体列表中的字体/ , label);
+    }
+
+    assert.match(prompt, /画布安全区（重要）/ , label);
+    assert.match(prompt, /特效 id \/ 底衬 \/ 贴纸可以自由选/ , label);
+    assert.match(prompt, /素材可用性不受严格色彩模式影响/ , label);
+  }
 });
