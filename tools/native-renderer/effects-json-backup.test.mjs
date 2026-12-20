@@ -44,13 +44,43 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       try { await parseCustomEffectsImport(JSON.stringify(wrongCount)); }
       catch (_) { countRejected = true; }
       const legacy = await parseCustomEffectsImport(JSON.stringify(effects));
+      async function rejectsRecord(record) {
+        const records = [record];
+        const candidate = {
+          format: 'douyin-custom-effects-backup', version: 1,
+          exportedAt: new Date().toISOString(), count: records.length,
+          effects: records, sha256: await digestEffectsBackup(records)
+        };
+        try { await parseCustomEffectsImport(JSON.stringify(candidate)); return false; }
+        catch (_) { return true; }
+      }
+      const missingTemplateRejected = await rejectsRecord({
+        ...effects[0], template: '', css: ''
+      });
+      const invalidParamsRejected = await rejectsRecord({
+        ...effects[0], params: ['not', 'an', 'object']
+      });
+      const invalidTagsRejected = await rejectsRecord({
+        ...effects[0], tags: 'not-an-array'
+      });
+      const duplicateIdRecords = [
+        effects[0],
+        { ...effects[0], name: 'Glow duplicate', template: 'color:{color}; opacity:0.5;' }
+      ];
+      const duplicateIdEnvelope = {
+        format: 'douyin-custom-effects-backup', version: 1,
+        exportedAt: new Date().toISOString(), count: duplicateIdRecords.length,
+        effects: duplicateIdRecords, sha256: await digestEffectsBackup(duplicateIdRecords)
+      };
+      const duplicateIdsValidated = (await parseCustomEffectsImport(JSON.stringify(duplicateIdEnvelope))).effects.length;
       return {
         validLegacy: valid.legacy,
         validCount: valid.effects.length,
         preservedFields: !!valid.effects[0].semantics && !!valid.effects[0].tags &&
           !!valid.effects[0].compatibility && valid.effects[0].extension.preserved,
         digestLength: sha256.length,
-        tamperRejected, countRejected, legacyAccepted: legacy.legacy
+        tamperRejected, countRejected, legacyAccepted: legacy.legacy,
+        missingTemplateRejected, invalidParamsRejected, invalidTagsRejected, duplicateIdsValidated
       };
     });
     assert.equal(result.validLegacy, false);
@@ -60,6 +90,10 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(result.tamperRejected, true, 'modified backup must fail SHA-256 verification');
     assert.equal(result.countRejected, true, 'incorrect envelope count must be rejected');
     assert.equal(result.legacyAccepted, true, 'legacy AI array imports remain compatible');
+    assert.equal(result.missingTemplateRejected, true, 'versioned backups must reject incomplete definitions instead of silently skipping them');
+    assert.equal(result.invalidParamsRejected, true, 'versioned backups must reject malformed parameter metadata');
+    assert.equal(result.invalidTagsRejected, true, 'versioned backups must reject malformed tags');
+    assert.equal(result.duplicateIdsValidated, 2, 'duplicate source IDs remain available for deterministic conflict versioning during import');
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
