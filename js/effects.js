@@ -1117,13 +1117,20 @@ async function exportCustomEffectsJson() {
     const records = await EffectsDB.getAllEffects();
     // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
     const effects = JSON.parse(JSON.stringify(records));
-    const envelope = {
+    const unsignedEnvelope = {
         format: 'douyin-custom-effects-backup',
-        version: 1,
-        exportedAt: new Date().toISOString(),
+        version: 2,
+        category: 'effects',
+        createdAt: new Date().toISOString(),
+        description: '',
         count: effects.length,
-        effects,
-        sha256: await digestEffectsBackup(effects)
+        manifest: { effects: effects.length, dependencies: 0 },
+        dependencies: [],
+        effects
+    };
+    const envelope = {
+        ...unsignedEnvelope,
+        sha256: await digestEffectsBackup(unsignedEnvelope)
     };
     const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -1238,16 +1245,34 @@ async function parseCustomEffectsImport(text) {
         return { effects: parsed, legacy: true };
     }
     if (!parsed || typeof parsed !== 'object' ||
-        parsed.format !== 'douyin-custom-effects-backup' || parsed.version !== 1 ||
+        parsed.format !== 'douyin-custom-effects-backup' ||
+        ![1, 2].includes(parsed.version) ||
         !Array.isArray(parsed.effects) || !Number.isInteger(parsed.count) ||
         parsed.count !== parsed.effects.length || typeof parsed.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(parsed.sha256)) {
         throw new Error('文件格式或版本不受支持，未写入任何特效。');
     }
-    const actual = await digestEffectsBackup(parsed.effects);
+    let actual;
+    if (parsed.version === 1) {
+        // 兼容此前已导出的 v1 文件；v1 的摘要只覆盖 effects 数组。
+        actual = await digestEffectsBackup(parsed.effects);
+    } else {
+        if (parsed.category !== 'effects' ||
+            typeof parsed.createdAt !== 'string' || !Number.isFinite(Date.parse(parsed.createdAt)) ||
+            typeof parsed.description !== 'string' || parsed.description.length > 500 ||
+            !parsed.manifest || parsed.manifest.effects !== parsed.effects.length ||
+            !Array.isArray(parsed.dependencies) ||
+            parsed.manifest.dependencies !== parsed.dependencies.length ||
+            parsed.dependencies.some(item => !item || typeof item !== 'object' || Array.isArray(item))) {
+            throw new Error('特效备份类别、说明、清单或依赖闭包无效；未写入任何特效。');
+        }
+        const unsignedEnvelope = { ...parsed };
+        delete unsignedEnvelope.sha256;
+        actual = await digestEffectsBackup(unsignedEnvelope);
+    }
     if (actual !== parsed.sha256) throw new Error('SHA-256 校验失败，文件可能已损坏或被修改；未写入任何特效。');
     validateCustomEffectsBackupRecords(parsed.effects);
-    return { effects: parsed.effects, legacy: false };
+    return { effects: parsed.effects, legacy: false, schemaVersion: parsed.version };
 }
 
 function showCopyableFormatModal() {
