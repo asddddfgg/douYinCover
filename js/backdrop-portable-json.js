@@ -277,7 +277,7 @@
         });
         imageRows.forEach(row => {
           const req = imageStore.add(row);
-          req.onsuccess = () => insertedImageIds.push(req.result);
+          req.onerror = () => { /* transaction aborts; journal recovery removes any committed sibling-store rows */ };
         });
         await imageDone;
         const cssTx = cssDb.transaction(CSS_STORE, 'readwrite'), cssStore = cssTx.objectStore(CSS_STORE);
