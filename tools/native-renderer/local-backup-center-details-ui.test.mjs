@@ -544,7 +544,7 @@ test('UI-03: restore success messages only state category, version, completion a
     const backdropsProtectionFileName = '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
     await rowByFileName(panel, items[3].fileName).getByRole('button', { name: '恢复' }).click();
     const backdropStatus = await waitForStatus('底衬恢复成功');
-    assert.equal(backdropStatus.startsWith('底衬恢复成功。\\n恢复版本：'), true);
+    assert.equal(backdropStatus.startsWith('底衬恢复成功。\n恢复版本：'), true);
     assert.match(backdropStatus, /恢复版本：.+旧版无来源记录备份/);
     assert.equal(backdropStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + backdropsProtectionFileName + '”的记录，点击“撤销恢复”。'), true,
       '撤销指引必须绑定本次恢复生成的保护点文件名');
