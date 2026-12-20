@@ -230,18 +230,56 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
 });
 
 
-test('AI V2 re-reads the current brand and strict-color setting when a generated plan is applied', async () => {
+test('AI V2 applies a generated plan using the live brand and strict-color setting at click time', async () => {
   const uiSource = await readFile(fileURLToPath(new URL('../../js/ai-import-ui.js', import.meta.url)), 'utf8');
   const start = uiSource.indexOf('function openAiV2PlanPicker(');
   const end = uiSource.indexOf('\n    async function generateViaV2()', start);
   assert.ok(start >= 0 && end > start, 'AI V2 plan picker must exist');
   const picker = uiSource.slice(start, end);
-  assert.match(picker, /const liveBrand = window\.AIV2Brand[\s\S]{0,220}getSnapshot\(\)/);
-  assert.match(picker, /palette:\s*liveBrand/);
-  assert.match(picker, /strictColors:\s*liveBrand\.strictColors !== false/);
-  assert.match(picker, /fonts:\s*liveBrand\.fonts \|\| \[\]/);
-  assert.doesNotMatch(picker, /palette:\s*brand\s*,/);
-  assert.doesNotMatch(picker, /strictColors:\s*brand\.strictColors/);
+
+  class FakeElement {
+    constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.style = {}; this.disabled = false; }
+    appendChild(child) { this.children.push(child); return child; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    remove() { this.removed = true; }
+  }
+  const created = [];
+  const document = {
+    body: { appendChild: element => created.push(element) },
+    createElement: tag => { const element = new FakeElement(tag); created.push(element); return element; },
+    getElementById: id => id === 'ai-append-mode' ? { checked: false } : null
+  };
+  const generatedBrand = { brandId: 'brand-at-generation', strictColors: true, fonts: ['Old Font'], palette: { primary: '#112233' } };
+  const liveBrand = { brandId: 'brand-at-click', strictColors: false, fonts: ['New Font'], palette: { primary: '#ABCDEF' } };
+  const applied = [];
+  const window = { AIV2Brand: { getSnapshot: () => liveBrand } };
+  const context = vm.createContext({
+    window, document,
+    AiV2Adapter: { apply: async (...args) => { applied.push(args); return { addedPageIds: ['new-page'] }; } },
+    showResult: () => {}, showBgToast: () => {}
+  });
+  vm.runInContext(picker, context, { filename: 'ai-v2-plan-picker.js' });
+  context.result = { spec: { plans: [{ id: 'A', name: '测试方案', pages: [{ layers: [{ id: 'layer-1' }] }] }] }, candidates: [], backdropCandidates: [] };
+  context.generatedBrand = generatedBrand;
+  vm.runInContext("openAiV2PlanPicker(result, generatedBrand, '原文');", context);
+
+  // The user changes brand and turns strict colors off after generation but before clicking Apply.
+  liveBrand.brandId = 'brand-at-click';
+  liveBrand.strictColors = false;
+  const modal = created.find(element => element.tag === 'div' && element.children.some(child => child.tag === 'div'));
+  assert.ok(modal, 'plan picker modal must be rendered');
+  const panel = modal.children[0];
+  const applyButton = panel.children.find(element => element.tag === 'button' && element.textContent.startsWith('A ·'));
+  assert.ok(applyButton, 'A plan apply button must exist');
+  await applyButton.listeners.click();
+
+  assert.equal(applied.length, 1);
+  assert.equal(applied[0][0], context.result.spec);
+  assert.equal(applied[0][1], 'A');
+  assert.equal(applied[0][2].palette, liveBrand);
+  assert.equal(applied[0][2].strictColors, false);
+  assert.deepEqual(applied[0][2].fonts, ['New Font']);
+  assert.equal(window.__aiV2LastApplied.planId, 'A');
 });
 
 
