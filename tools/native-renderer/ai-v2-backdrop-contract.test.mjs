@@ -262,7 +262,7 @@ test('AI V2 orchestrator passes only minimal real backdrop candidates to the mod
   assert.ok(sentPrompt.includes('图片底衬'));
   assert.equal(sentPrompt.includes(sentinel), false);
   assert.equal(sentPrompt.includes('PRIVATE_IMAGE_BYTES'), false);
-  assert.deepEqual(result.backdropCandidates, candidates);
+  assert.equal(JSON.stringify(result.backdropCandidates), JSON.stringify(candidates));
 });
 
 test('AI V2 orchestrator fails before calling the model when backdrop catalogue is unavailable', async () => {
@@ -277,4 +277,13 @@ test('AI V2 orchestrator fails before calling the model when backdrop catalogue 
   assert.equal(result.ok, false);
   assert.equal(result.stage, 'backdrop-catalogue');
   assert.equal(providerCalls, 0);
+});
+
+test('AI V2 none application succeeds even when the backdrop library is unavailable', async () => {
+  const { window, live, palette, candidates } = await load();
+  window.BackdropLibrary = null;
+  const result = await window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'A',
+    { palette, backdropCandidates: candidates });
+  assert.equal(result.ok, true);
+  assert.equal(live.pages.some(page => page._planLabel === 'A'), true);
 });
