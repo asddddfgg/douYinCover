@@ -8,7 +8,7 @@ async function loadBackdropHelpers(library) {
   const sourcePath = fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url));
   const source = await readFile(sourcePath, 'utf8');
   const start = source.indexOf('function resolveCustomBackdropReference(');
-  const end = source.indexOf('\\nasync function applyCoverSpec(spec, options) {', start);
+  const end = source.indexOf('\nasync function applyCoverSpec(spec, options) {', start);
   assert.ok(start >= 0 && end > start, 'AI V1 backdrop helper block must exist');
   const window = { BackdropLibrary: library };
   const context = vm.createContext({ window, BackdropLibrary: library });
