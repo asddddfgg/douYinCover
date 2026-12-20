@@ -101,34 +101,29 @@ function sanitizeSpecBrand(spec, options) {
                 bg.color2 = preset.color2 || preset.color1 || bg.color2 || bg.color1;
             }
             const normalizeBackgroundColor = (key, value, fromPreset) => {
-                if (value == null || value === '') return;
+                if (value == null || value === '') return value;
                 const parsed = EffectBrandGuard.parseColor(value);
                 if (!parsed) {
                     out.errors.push(where + '：背景 ' + key + ' 不是有效颜色');
-                    return;
+                    return value;
                 }
-                if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) {
-                    bg[key] = parsed.hex;
-                    return;
-                }
+                if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) return parsed.hex;
                 const near = EffectBrandGuard.nearest(parsed.hex, out.palette);
                 if (!near) {
                     out.errors.push(where + '：背景 ' + key + ' 无法映射到品牌色');
-                    return;
+                    return value;
                 }
-                bg[key] = near.hex;
                 if (fromPreset) presetColorsChanged = true;
                 out.warnings.push(where + '：背景 ' + key + ' ' + value + ' 不在品牌色板；已替换为 ' + near.hex);
+                return near.hex;
             };
-            normalizeBackgroundColor('color1', bg.color1, !!preset);
-            normalizeBackgroundColor('color2', bg.color2, !!preset);
-            normalizeBackgroundColor('overlayColor', bg.overlayColor, false);
+            bg.color1 = normalizeBackgroundColor('color1', bg.color1, !!preset);
+            bg.color2 = normalizeBackgroundColor('color2', bg.color2, !!preset);
+            if (bg.overlayColor) bg.overlayColor = normalizeBackgroundColor('overlayColor', bg.overlayColor, false);
             if (Array.isArray(bg.overlayStops)) {
                 bg.overlayStops.forEach((stop, index) => {
-                    if (stop && typeof stop === 'object') {
-                        const before = stop.color;
-                        normalizeBackgroundColor('overlayStops[' + index + '].color', before, false);
-                        stop.color = bg['overlayStops[' + index + '].color'] || stop.color;
+                    if (stop && typeof stop === 'object' && stop.color) {
+                        stop.color = normalizeBackgroundColor('overlayStops[' + index + '].color', stop.color, false);
                     }
                 });
             }
@@ -533,10 +528,10 @@ function validateSpec(spec) {
                 if (page.bg) {
                     if (strictColors && brandColors.size) {
                         const bgColors = [page.bg.color1, page.bg.color2, page.bg.overlayColor]
-                            .concat((page.bg.overlayStops || []).map(stop => stop && stop.color));
+                            .concat((Array.isArray(page.bg.overlayStops) ? page.bg.overlayStops : []).map(stop => stop && stop.color));
                         bgColors.filter(Boolean).forEach(value => {
-                            const parsed = EffectBrandGuard && EffectBrandGuard.parseColor
-                                ? EffectBrandGuard.parseColor(value) : null;
+                            const parsed = window.EffectBrandGuard && window.EffectBrandGuard.parseColor
+                                ? window.EffectBrandGuard.parseColor(value) : null;
                             if (!parsed || !brandColors.has(String(parsed.hex).toUpperCase())) {
                                 errors.push(where + '：背景颜色 ' + value + ' 未能归一化到当前品牌色板');
                             }
