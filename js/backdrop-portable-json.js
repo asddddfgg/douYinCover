@@ -321,12 +321,22 @@
     const portableIds = [...verifiedImages, ...verifiedCss].map(item => item.portableId);
     if (new Set(portableIds).size !== portableIds.length)
       fail('底衬归档包含重复的可移植素材标识，未写入素材库。');
-    let total = 0;
-    const images = await Promise.all(verifiedImages.map((item, index) => validateImage(item, index)));
+    // Reject oversized archives before any image decoder can allocate pixel buffers.
+    // Count the encoded payload representation, matching the exporter limit.
+    let encodedPayloadBytes = 0;
+    for (const item of verifiedImages) {
+      encodedPayloadBytes += new TextEncoder().encode(item.dataUrl).byteLength;
+      if (encodedPayloadBytes > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
+    }
+    for (const item of verifiedCss) {
+      encodedPayloadBytes += new TextEncoder().encode(canonical(item)).byteLength;
+      if (encodedPayloadBytes > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
+    }
+    const images = [];
+    for (let index = 0; index < verifiedImages.length; index++) {
+      images.push(await validateImage(verifiedImages[index], index));
+    }
     const css = verifiedCss.map(validateCss);
-    images.forEach(item => { total += new TextEncoder().encode(item.dataUrl).byteLength; });
-    css.forEach(item => { total += new TextEncoder().encode(canonical(item)).byteLength; });
-    if (total > MAX_TOTAL_BYTES) fail('解码前载荷总量超过导入限制。');
     return withLock(async () => {
       await ensureStoresReady();
       const [imageDb, cssDb] = await Promise.all([

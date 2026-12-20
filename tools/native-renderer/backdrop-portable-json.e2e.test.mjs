@@ -76,6 +76,33 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.ok(downloadPath, 'export must produce a real JSON download');
     const { readFile: readDownloadedFile } = await import('node:fs/promises');
     const archiveText = await readDownloadedFile(downloadPath, 'utf8');
+    const oversizedArchiveStopsBeforeDecode = await page.evaluate(async text => {
+      const originalEncode = TextEncoder.prototype.encode;
+      const originalDecode = Image.prototype.decode;
+      let decodeCalls = 0;
+      TextEncoder.prototype.encode = function (value) {
+        if (typeof value === 'string' && value.startsWith('data:image/png;base64,')) {
+          return { byteLength: 256 * 1024 * 1024 + 1 };
+        }
+        return originalEncode.call(this, value);
+      };
+      Image.prototype.decode = function (...args) {
+        decodeCalls++;
+        return originalDecode.apply(this, args);
+      };
+      try {
+        await window.BackdropPortableJson.importJson(text);
+        return { rejected: false, decodeCalls };
+      } catch (error) {
+        return { rejected: /总载荷大小限制/.test(error.message), decodeCalls };
+      } finally {
+        TextEncoder.prototype.encode = originalEncode;
+        Image.prototype.decode = originalDecode;
+      }
+    }, archiveText);
+    assert.deepEqual(oversizedArchiveStopsBeforeDecode, { rejected: true, decodeCalls: 0 },
+      'aggregate payload limits must reject before any image decode or pixel-buffer allocation');
+
     const archive = JSON.parse(archiveText);
     assert.equal(archive.format, 'douyin-custom-backdrops-portable');
     assert.equal(archive.category, 'backdrops');
