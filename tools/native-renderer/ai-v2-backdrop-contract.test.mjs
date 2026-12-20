@@ -1,0 +1,224 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+import vm from 'node:vm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = path => readFile(resolve(here, '../../', path), 'utf8');
+
+function makeSpec(backdrop, role = 'headline') {
+  return {
+    format: 'douyin-ai-design',
+    version: '2.0',
+    requestId: 'req-test',
+    analysis: { intensity: 3, keywords: [], tone: [], contentLength: 'short' },
+    brand: { brandId: 'brand-test' },
+    plans: ['A', 'B', 'C'].map(id => ({
+      id,
+      name: id,
+      strategy: 'editorial-center',
+      canvas: { width: 360, height: 640, backgroundRole: 'background' },
+      pages: [{
+        id: id + '-1',
+        title: '测试',
+        backgroundRole: 'background',
+        layers: [{
+          id: id + '-title',
+          type: 'text',
+          role,
+          content: '测试文案',
+          geometry: { x: 28, y: 100, width: 304, height: 60, rotation: 0 },
+          style: { fontSize: 24, fontFamily: 'sans-serif', bold: true, align: 'left',
+            colorRole: 'text', lineHeight: 1.2, opacity: 1, letterSpacing: 0 },
+          effects: [],
+          backdrop: backdrop === undefined ? { type: 'none' } : structuredClone(backdrop),
+          order: 10,
+          visible: true
+        }]
+      }]
+    })),
+    constraints: { safeArea: { left: 28, right: 28, top: 46, bottom: 62 }, maxPages: 8, allowHtml: false }
+  };
+}
+
+async function load(options = {}) {
+  const candidates = options.candidates || [
+    { id: 'image:12', kind: 'image', name: '图片底衬' },
+    { id: 'image:13', kind: 'mask', name: '透明蒙版' },
+    { id: 'css:bcs-12345678', kind: 'css', name: 'CSS 底衬' }
+  ];
+  const calls = { lookups: 0, applies: [], renders: 0, saves: 0 };
+  const window = {
+    DesignConstants: {
+      CANVAS: { width: 360, height: 640 },
+      SAFE: { left: 28, right: 28, top: 46, bottom: 62 },
+      COLOR_ROLES: ['primary', 'secondary', 'accent', 'background', 'surface', 'text', 'textInverse', 'border'],
+      LAYER_ROLES: ['headline', 'subheadline', 'body', 'keyword', 'number', 'label', 'source', 'decoration'],
+      LAYER_TYPES: ['text', 'shape'],
+      LAYOUT_STRATEGIES: ['editorial-center', 'impact-block', 'brand-minimal'],
+      FONT_TOKENS: {},
+      budgetFor: () => ({ glyph: 1, container: 1, annotation: 2, decoration: 2, colorRoles: 8, fontSizes: 8, maxEffectsPerLayer: 1 }),
+      resolveColorRole: (palette, role) => palette && palette[role] || null,
+      contrast: () => 7,
+      escapeHtml: s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    },
+    VisualRegistry: { getSnapshot: () => ({ presets: [], version: 'test' }) },
+    AIV2Layout: { layoutPlan: plan => ({ plan, report: { issues: [], adjusted: 0 } }) },
+    BackdropLibrary: {
+      async getAllBackdropsMaster() {
+        calls.lookups++;
+        return options.getCandidates ? options.getCandidates(calls.lookups) : candidates;
+      },
+      async applyBackdropToLayer(layer, id) {
+        calls.applies.push(id);
+        if (options.applyBackdrop) return options.applyBackdrop(layer, id);
+        if (id === 'none') delete layer.backdrop;
+        else if (id.startsWith('css:')) layer.backdrop = { type: 'custom-css', customStyleId: id.slice(4), opacity: 1, padding: 12, rotate: 0 };
+        else layer.backdrop = { type: 'custom', customId: Number(id.slice(6)), isMask: id.startsWith('image:13'), sizeMode: 'cover', opacity: 1, padding: 12, rotate: 0 };
+        return true;
+      }
+    }
+  };
+  const live = {
+    pages: [{ id: 'existing', layers: [{ id: 'existing-layer', type: 'text', content: 'original' }] }],
+    currentPageId: 'existing',
+    background: { color: '#ffffff' },
+    selectedLayerId: 'existing-layer',
+    selectedLayerIds: ['existing-layer'],
+    editingLayerId: null,
+    history: { stack: [{ id: 'initial' }], pointer: 0 },
+    saveState() { calls.saves++; this.history.stack.push({ id: 'saved' }); this.history.pointer++; }
+  };
+  window.state = live;
+  window.renderAll = () => { calls.renders++; if (options.renderError) throw options.renderError; };
+  const context = vm.createContext({ window, Map, Set, Promise, JSON, Object, Array, Number, String, Math, Date, RegExp, Error });
+  vm.runInContext(await read('js/ai-v2-schema.js'), context);
+  vm.runInContext(await read('js/ai-v2-validator.js'), context);
+  vm.runInContext(await read('js/ai-v2-adapter.js'), context);
+  const palette = { background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
+    primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222' };
+  return { window, context, live, calls, candidates, palette };
+}
+
+test('AI V2 validator accepts only real image, mask and CSS candidate IDs plus none', async () => {
+  const { window } = await load();
+  for (const ref of [
+    { type: 'none' },
+    { type: 'custom', id: 'image:12', kind: 'image' },
+    { type: 'custom', id: 'image:13', kind: 'mask' },
+    { type: 'custom', id: 'css:bcs-12345678', kind: 'css' }
+  ]) {
+    const result = window.AiV2Validator.validate(makeSpec(ref), { backdropCandidates: [
+      { id: 'image:12', kind: 'image' }, { id: 'image:13', kind: 'mask' },
+      { id: 'css:bcs-12345678', kind: 'css' }
+    ] });
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+  }
+});
+
+test('AI V2 validator rejects forged IDs, wrong kind, payloads and non-title targets', async () => {
+  const { window } = await load();
+  const invalid = [
+    makeSpec({ type: 'custom', id: 'image:999', kind: 'image' }),
+    makeSpec({ type: 'custom', id: 'image:12', kind: 'css' }),
+    makeSpec({ type: 'custom', id: 'image:12', kind: 'image', css: 'body{}' }),
+    makeSpec({ type: 'custom', id: 'javascript:alert(1)', kind: 'image' }),
+    makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }, 'body')
+  ];
+  for (const spec of invalid) {
+    const result = window.AiV2Validator.validate(spec, { backdropCandidates: [
+      { id: 'image:12', kind: 'image' }
+    ] });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some(e => String(e.code).startsWith('E_BACKDROP')));
+  }
+});
+
+test('AI V2 adapter resolves a real backdrop before committing and preserves one-step undo', async () => {
+  const { window, live, calls, candidates, palette } = await load();
+  const result = await window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }),
+    'A', { palette, backdropCandidates: candidates, mode: 'append' });
+  assert.equal(result.ok, true);
+  const applied = live.pages.find(p => p._planLabel === 'A');
+  assert.ok(applied);
+  assert.equal(applied.layers[0].backdrop.customId, 12);
+  assert.deepEqual(calls.applies, ['image:12']);
+  assert.equal(calls.saves, 1);
+  assert.equal(live.history.pointer, 1);
+});
+
+test('AI V2 none is a valid explicit choice and removes a backdrop without fallback', async () => {
+  const { window, live, calls, candidates, palette } = await load();
+  const result = await window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'B',
+    { palette, backdropCandidates: candidates });
+  assert.equal(result.ok, true);
+  const applied = live.pages.find(p => p._planLabel === 'B');
+  assert.ok(applied);
+  assert.equal(Object.hasOwn(applied.layers[0], 'backdrop'), false);
+  assert.deepEqual(calls.applies, ['none']);
+});
+
+test('AI V2 fails closed when a selected backdrop disappears before application', async () => {
+  const { window, live, candidates, palette } = await load({ getCandidates: () => [] });
+  await assert.rejects(window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }),
+    'A', { palette, backdropCandidates: candidates }), /失效|候选目录/);
+  assert.equal(live.pages[0].id, 'existing');
+  assert.equal(live.history.pointer, 0);
+});
+
+test('AI V2 preserves user edits made while backdrop lookup is pending', async () => {
+  let release;
+  let started;
+  const startedPromise = new Promise(resolve => { started = resolve; });
+  const pending = new Promise(resolve => { release = resolve; });
+  const { window, live, candidates, palette, calls } = await load({
+    getCandidates: async () => { started(); await pending; return candidates; }
+  });
+  const applying = window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }),
+    'A', { palette, backdropCandidates: candidates });
+  await startedPromise;
+  live.pages[0].layers[0].content = 'user edit while awaiting';
+  release();
+  await assert.rejects(applying, /作品已变化/);
+  assert.equal(live.pages[0].layers[0].content, 'user edit while awaiting');
+  assert.equal(live.history.pointer, 0);
+  assert.equal(calls.saves, 0);
+});
+
+test('AI V2 stale apply cannot overwrite a newer completed request', async () => {
+  let releaseFirst;
+  let firstStarted;
+  const firstStartedPromise = new Promise(resolve => { firstStarted = resolve; });
+  const firstPending = new Promise(resolve => { releaseFirst = resolve; });
+  const { window, live, candidates, palette } = await load({
+    getCandidates: async n => {
+      if (n === 1) { firstStarted(); await firstPending; }
+      return candidates;
+    }
+  });
+  const first = window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'A',
+    { palette, backdropCandidates: candidates });
+  await firstStartedPromise;
+  const second = await window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'B',
+    { palette, backdropCandidates: candidates });
+  assert.equal(second.ok, true);
+  const committedPage = live.pages[live.pages.length - 1];
+  releaseFirst();
+  await assert.rejects(first, /作品已变化/);
+  assert.equal(live.pages[live.pages.length - 1], committedPage);
+  assert.equal(live.pages[live.pages.length - 1]._planLabel, 'B');
+});
+
+test('AI V2 render failure rolls back page reference, history and current selection', async () => {
+  const { window, live, candidates, palette } = await load({ renderError: new Error('render failed') });
+  const originalPages = live.pages;
+  await assert.rejects(window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'C',
+    { palette, backdropCandidates: candidates }), /render failed/);
+  assert.equal(live.pages, originalPages);
+  assert.equal(live.currentPageId, 'existing');
+  assert.equal(live.selectedLayerId, 'existing-layer');
+  assert.deepEqual(live.history.stack, [{ id: 'initial' }]);
+  assert.equal(live.history.pointer, 0);
+});
