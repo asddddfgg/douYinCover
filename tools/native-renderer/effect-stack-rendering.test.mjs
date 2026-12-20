@@ -105,11 +105,12 @@ test('redo keyboard shortcuts are available outside text inputs', async () => {
 
 test('exporter inspects every effect id for background boxes and rasterization requirements', async () => {
   const source = await readProjectFile('js/exporter.js');
-  const window = { isEffectBgBox: (id) => id === 'box-secondary' };
+  const window = { isEffectBgBox: (id, params) => id === 'box-secondary' && params && params.boxEnabled === true };
   const state = {
     findLayerById: () => ({
       effectClass: 'plain-primary',
-      effectClasses: ['plain-primary', 'box-secondary', 'risky-tertiary']
+      effectClasses: ['plain-primary', 'box-secondary', 'risky-tertiary'],
+      effectParams: { 'box-secondary': { boxEnabled: true } }
     })
   };
   const context = {
@@ -120,12 +121,14 @@ test('exporter inspects every effect id for background boxes and rasterization r
       { id: 'risky-tertiary', css: 'text-shadow: 0 0 4px red;' }
     ]
   };
-  vm.runInNewContext(source + '\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport, _needsRasterize, isBgBoxLayer };', context);
+  vm.runInNewContext(source + '\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport, _needsRasterize, _isBgBoxEffectClass, isBgBoxLayer };', context);
 
   const helpers = window.__exportEffectHelpers;
   const ids = helpers._getLayerEffectIdsForExport(state.findLayerById());
   assert.deepEqual(Array.from(ids), ['plain-primary', 'box-secondary', 'risky-tertiary']);
   assert.equal(ids.find((id) => helpers._needsRasterize(id)), 'risky-tertiary');
+  assert.equal(helpers._isBgBoxEffectClass('box-secondary', { boxEnabled: true }), true);
+  assert.equal(helpers._isBgBoxEffectClass('box-secondary', { boxEnabled: false }), false);
   const node = {
     closest: () => ({ dataset: { id: 'layer-1' } })
   };
