@@ -38,6 +38,74 @@ test('effect stack applies every effect in order, including effects beside multi
   assert.equal(element.style.display, 'block');
 });
 
+test('live effect refresh removes stale effect styles and preserves later external edits', async () => {
+  const source = await readProjectFile('js/effect-stack.js');
+  const properties = new Map([
+    ['color', { value: 'blue', priority: 'important' }],
+    ['background-color', { value: 'transparent', priority: '' }],
+    ['padding', { value: '0px', priority: '' }],
+    ['border-radius', { value: '0px', priority: '' }],
+    ['text-align', { value: 'left', priority: '' }],
+    ['display', { value: 'inline', priority: '' }]
+  ]);
+  const style = {
+    getPropertyValue: (name) => (properties.get(name) || { value: '' }).value,
+    getPropertyPriority: (name) => (properties.get(name) || { priority: '' }).priority,
+    setProperty: (name, value, priority) => properties.set(name, { value: String(value), priority: priority || '' }),
+    removeProperty: (name) => {
+      const previous = properties.get(name);
+      properties.delete(name);
+      return previous ? previous.value : '';
+    }
+  };
+  Object.defineProperties(style, {
+    textAlign: { get() { return this.getPropertyValue('text-align'); }, set(value) { this.setProperty('text-align', value); } },
+    display: { get() { return this.getPropertyValue('display'); }, set(value) { this.setProperty('display', value); } }
+  });
+  const cssById = {
+    'box-old': 'background: red; padding: 12px; border-radius: 8px; color: white;',
+    glow: 'text-shadow: 0 0 6px cyan;'
+  };
+  const window = {
+    renderEffectCss: (id) => cssById[id] || '',
+    isEffectBgBox: (id) => id === 'box-old',
+    Utils: { dom: { applyCssText: (element, cssText, allow) => {
+      cssText.split(';').forEach(rule => {
+        const i = rule.indexOf(':');
+        if (i < 0) return;
+        const name = rule.slice(0, i).trim().toLowerCase();
+        const value = rule.slice(i + 1).trim();
+        if (!name || !value || (allow && !allow.includes(name))) return;
+        element.style.setProperty(name, value);
+      });
+    } } }
+  };
+  vm.runInNewContext(source, { window, console });
+  const element = { style };
+  window.EffectStack.applyToElement(element, { effectClasses: ['box-old'], align: 'center' });
+  assert.equal(style.getPropertyValue('background'), 'red');
+  assert.equal(style.getPropertyValue('padding'), '12px');
+  assert.equal(style.getPropertyValue('border-radius'), '8px');
+  assert.equal(style.getPropertyValue('color'), 'white');
+
+  window.EffectStack.applyToElement(element, { effectClasses: ['glow'], align: 'right' });
+  assert.equal(style.getPropertyValue('background'), '');
+  assert.equal(style.getPropertyValue('background-color'), 'transparent');
+  assert.equal(style.getPropertyValue('padding'), '0px');
+  assert.equal(style.getPropertyValue('border-radius'), '0px');
+  assert.equal(style.getPropertyValue('color'), 'blue');
+  assert.equal(style.getPropertyPriority('color'), 'important');
+  assert.equal(style.getPropertyValue('display'), 'inline');
+  assert.equal(style.getPropertyValue('text-align'), 'left');
+  assert.equal(style.getPropertyValue('text-shadow'), '0 0 6px cyan');
+
+  // A non-effect edit made after preview is retained when the effect stack changes.
+  style.setProperty('color', 'purple');
+  window.EffectStack.applyToElement(element, { effectClasses: [], align: 'left' });
+  assert.equal(style.getPropertyValue('color'), 'purple');
+  assert.equal(style.getPropertyValue('text-shadow'), '');
+});
+
 test('canvas rendering and live parameter preview both delegate to the same effect-stack applier', async () => {
   const app = await readProjectFile('js/app.js');
   const panel = await readProjectFile('js/effect-params-panel.js');
