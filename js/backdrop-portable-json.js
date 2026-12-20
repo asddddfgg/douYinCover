@@ -195,7 +195,8 @@
         decoded.naturalWidth > 32768 || decoded.naturalHeight > 32768 ||
         decoded.naturalWidth * decoded.naturalHeight > 100000000)
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬尺寸无效或超过安全限制。');
-    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived; delete metadata.portableImportId;
+    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.portableImportId;
+    if (metadata.backupArchived !== true) delete metadata.backupArchived;
     return {
       ...metadata,
       name: item.name.slice(0, 200), dataUrl: item.dataUrl, isMask: item.isMask === true,
@@ -215,7 +216,8 @@
       format: 'douyin-custom-backdrop', version: 1, name: item.name,
       css: item.css, before: item.before || '', after: item.after || ''
     }))[0];
-    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
+    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256;
+    if (metadata.backupArchived !== true) delete metadata.backupArchived;
     return {
       ...metadata,
       id: 'bcs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12),
@@ -237,11 +239,11 @@
         const [imagesRaw, cssRaw] = await Promise.all([
           readAll(imageDb, IMAGE_STORE), readAll(cssDb, CSS_STORE)
         ]);
-        const images = imagesRaw.filter(x => x && x.backupArchived !== true).map(x => {
-          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.backupArchived; return copy;
+        const images = imagesRaw.filter(x => x && !x.portableImportId).map(x => {
+          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.portableImportId; return copy;
         });
-        const css = cssRaw.filter(x => x && x.backupArchived !== true).map(x => {
-          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.backupArchived; return copy;
+        const css = cssRaw.filter(x => x && !x.portableImportId).map(x => {
+          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.portableImportId; return copy;
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
         const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
