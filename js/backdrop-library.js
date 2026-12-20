@@ -29,6 +29,7 @@
             id: 'image:' + String(item.id), sourceId: item.id,
             kind: item.isMask ? 'mask' : 'image', name: item.name,
             isMask: !!item.isMask,
+            dataUrl: item.dataUrl,
             version: Number(item.version) || 1,
             createdAt: Number(item.createdAt) || 0
         };
@@ -38,6 +39,8 @@
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
             item.backupArchived === true || item.deletedAt) return null;
         return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
+            css: item.css, before: typeof item.before === 'string' ? item.before : '',
+            after: typeof item.after === 'string' ? item.after : '',
             revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0 };
     }
     async function ensureWorkshopReady() {
