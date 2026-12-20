@@ -18,7 +18,9 @@
   function num(x) { return typeof x === 'number' && Number.isFinite(x); }
   function str(x) { return typeof x === 'string' && x.trim().length > 0; }
   function arr(x) { return Array.isArray(x); }
-  function role(v) { return (DC.COLOR_ROLES || S.COLOR_ROLES || []).indexOf(v) >= 0; }\n  function hex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }\n  function colorValue(v, strictColors) { return role(v) || (!strictColors && hex(v)); }
+  function role(v) { return (DC.COLOR_ROLES || S.COLOR_ROLES || []).indexOf(v) >= 0; }
+  function hex(v) { return typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v); }
+  function colorValue(v, strictColors) { return role(v) || (!strictColors && hex(v)); }
   function familyCategory(f) {
     return (DC.FAMILY_CATEGORY && DC.FAMILY_CATEGORY[f]) || (S.FAMILY_CATEGORY && S.FAMILY_CATEGORY[f]) || 'unknown';
   }
@@ -55,6 +57,7 @@
   function validate(input, options) {
     options = options || {};
     var errors = [];
+    var strictColors = options.strictColors !== false;
     function add(path, code, message) { errors.push({ path: path, code: code, message: message }); }
 
     if (!obj(input)) {
@@ -257,7 +260,10 @@
               else if (options.fonts && arr(options.fonts) && options.fonts.indexOf(ts.fontFamily) < 0) {
                 add(lp + '.style.fontFamily', 'E_FONT_NOT_LOCAL', '字体不在本地清单：' + ts.fontFamily);
               }
-              if (!role(ts.colorRole)) add(lp + '.style.colorRole', 'E_COLOR_ROLE', '颜色必须引用品牌角色');
+              if (ts.color !== undefined) {
+                if (strictColors || !hex(ts.color)) add(lp + '.style.color', 'E_COLOR_VALUE', strictColors ? '严格色彩模式只能使用品牌颜色角色' : '颜色必须是 #RRGGBB');
+                if (ts.colorRole !== undefined) add(lp + '.style.colorRole', 'E_COLOR_CONFLICT', 'color 与 colorRole 不能同时提供');
+              } else if (!role(ts.colorRole)) add(lp + '.style.colorRole', 'E_COLOR_ROLE', '颜色必须引用品牌角色');
               else usedRoles[ts.colorRole] = true;
               if (['left', 'center', 'right'].indexOf(ts.align) < 0) add(lp + '.style.align', 'E_ALIGN', '对齐值无效');
               if (ts.lineHeight !== undefined && (!num(ts.lineHeight) || ts.lineHeight < 0.8 || ts.lineHeight > 2.5)) {
@@ -280,7 +286,10 @@
                   if (!cdef) add(lp + '.style.container.preset', 'E_CONTAINER_PRESET', '未知容器预设：' + cp);
                   else if (cp !== 'none') {
                     var cfill = ts.container.fillRole || 'accent';
-                    if (!role(cfill)) add(lp + '.style.container.fillRole', 'E_COLOR_ROLE', '容器填充必须引用品牌角色');
+                    if (ts.container.fillColor !== undefined) {
+                      if (strictColors || !hex(ts.container.fillColor)) add(lp + '.style.container.fillColor', 'E_COLOR_VALUE', strictColors ? '严格色彩模式只能使用品牌颜色角色' : '容器颜色必须是 #RRGGBB');
+                      if (ts.container.fillRole !== undefined) add(lp + '.style.container', 'E_COLOR_CONFLICT', 'fillColor 与 fillRole 不能同时提供');
+                    } else if (!role(cfill)) add(lp + '.style.container.fillRole', 'E_COLOR_ROLE', '容器填充必须引用品牌角色');
                     else usedRoles[cfill] = true;
                     counts.container++;
                     var cRadius = num(ts.container.radius) ? ts.container.radius : cdef.radius;
@@ -316,7 +325,10 @@
                     if ((DC.ANNOTATION_STYLES || []).indexOf(e.style) < 0) {
                       add(ep + '.style', 'E_EMPHASIS_STYLE', '强调样式必须为 color/highlight/underline');
                     }
-                    if (!role(e.colorRole)) add(ep + '.colorRole', 'E_COLOR_ROLE', '强调色必须引用品牌角色');
+                    if (e.color !== undefined) {
+                      if (strictColors || !hex(e.color)) add(ep + '.color', 'E_COLOR_VALUE', strictColors ? '严格色彩模式只能使用品牌颜色角色' : '强调色必须是 #RRGGBB');
+                      if (e.colorRole !== undefined) add(ep, 'E_COLOR_CONFLICT', 'color 与 colorRole 不能同时提供');
+                    } else if (!role(e.colorRole)) add(ep + '.colorRole', 'E_COLOR_ROLE', '强调色必须引用品牌角色');
                     else usedRoles[e.colorRole] = true;
                     counts.annotation++;
                     if (Number.isInteger(e.start) && Number.isInteger(e.end)) ranges.push({ s: e.start, e: e.end });
@@ -344,9 +356,15 @@
               if (['rect', 'circle', 'ellipse', 'triangle', 'diamond', 'star', 'line'].indexOf(ss.shapeKind) < 0) {
                 add(lp + '.style.shapeKind', 'E_SHAPE_KIND', '形状类型尚未开放');
               }
-              if (ss.fillRole !== undefined && !role(ss.fillRole)) add(lp + '.style.fillRole', 'E_COLOR_ROLE', '填充必须引用品牌角色');
+              if (ss.fillColor !== undefined) {
+                if (strictColors || !hex(ss.fillColor)) add(lp + '.style.fillColor', 'E_COLOR_VALUE', strictColors ? '严格色彩模式只能使用品牌颜色角色' : '填充颜色必须是 #RRGGBB');
+                if (ss.fillRole !== undefined) add(lp + '.style', 'E_COLOR_CONFLICT', 'fillColor 与 fillRole 不能同时提供');
+              } else if (ss.fillRole !== undefined && !role(ss.fillRole)) add(lp + '.style.fillRole', 'E_COLOR_ROLE', '填充必须引用品牌角色');
               else if (ss.fillRole) usedRoles[ss.fillRole] = true;
-              if (ss.strokeRole !== undefined && ss.strokeRole !== null && !role(ss.strokeRole)) {
+              if (ss.strokeColor !== undefined) {
+                if (strictColors || !hex(ss.strokeColor)) add(lp + '.style.strokeColor', 'E_COLOR_VALUE', strictColors ? '严格色彩模式只能使用品牌颜色角色' : '描边颜色必须是 #RRGGBB');
+                if (ss.strokeRole !== undefined) add(lp + '.style', 'E_COLOR_CONFLICT', 'strokeColor 与 strokeRole 不能同时提供');
+              } else if (ss.strokeRole !== undefined && ss.strokeRole !== null && !role(ss.strokeRole)) {
                 add(lp + '.style.strokeRole', 'E_COLOR_ROLE', '描边必须引用品牌角色');
               } else if (ss.strokeRole) usedRoles[ss.strokeRole] = true;
               if (ss.strokeWidth !== undefined && (!num(ss.strokeWidth) || ss.strokeWidth < 0 || ss.strokeWidth > 20)) {
@@ -423,7 +441,7 @@
                       add(fp + '.params.' + k, 'E_FX_PARAM_TOKEN', '参数必须为 ' + (d.values || []).join('/'));
                     }
                   } else if (d.type === 'colorRole') {
-                    if (!role(v)) add(fp + '.params.' + k, 'E_FX_PARAM_COLOR', '必须引用品牌颜色角色');
+                    if (!colorValue(v, strictColors)) add(fp + '.params.' + k, 'E_FX_PARAM_COLOR', strictColors ? '必须引用品牌颜色角色' : '必须是品牌颜色角色或合法 #RRGGBB');
                   } else if (d.type === 'boolean') {
                     if (typeof v !== 'boolean') add(fp + '.params.' + k, 'E_FX_PARAM_TYPE', '必须为布尔值');
                   } else if (typeof v !== d.type) {
@@ -443,7 +461,7 @@
 
           // ---------- 对比度（需要调用方传入品牌色板） ----------
           if (layer.type === 'text' && options.palette && obj(layer.style)) {
-            var colorHex = resolveRole(options.palette, layer.style.colorRole);
+            var colorHex = layer.style.color !== undefined ? layer.style.color : resolveRole(options.palette, layer.style.colorRole);
             var bgRole = layer.style.surfaceRole
               || (layer.style.colorRole === 'textInverse' ? 'primary' : (page.backgroundRole || (plan.canvas && plan.canvas.backgroundRole) || 'background'));
             var bgHex = layer.style.surfaceColor !== undefined ? layer.style.surfaceColor : resolveRole(options.palette, bgRole);
