@@ -16,6 +16,59 @@ async function loadBackdropHelpers(library) {
   return context;
 }
 
+test('AI V1 canvas guard detects page edits during asynchronous backdrop work', async () => {
+  const context = await loadBackdropHelpers({
+    getBackdropById: async () => ({ id: 'exists' }),
+    applyBackdropToLayer: async () => true
+  });
+  const originalState = {
+    pages: [{ id: 'p1', layers: [{ id: 'l1', content: 'before' }] }],
+    currentPageId: 'p1',
+    background: { presetId: 'plain' }
+  };
+  context.window.state = originalState;
+  const snapshot = context.captureAiApplyCanvasState();
+  originalState.pages[0].layers[0].content = 'user edit';
+  assert.equal(context.isAiApplyCanvasStateUnchanged(snapshot), false);
+});
+
+test('AI V1 canvas guard detects state replacement and background/page changes', async () => {
+  const context = await loadBackdropHelpers({});
+  context.window.state = {
+    pages: [{ id: 'p1', layers: [] }],
+    currentPageId: 'p1',
+    background: { presetId: 'plain' }
+  };
+  const snapshot = context.captureAiApplyCanvasState();
+  context.window.state = {
+    pages: [{ id: 'p1', layers: [] }],
+    currentPageId: 'p1',
+    background: { presetId: 'plain' }
+  };
+  assert.equal(context.isAiApplyCanvasStateUnchanged(snapshot), false);
+
+  context.window.state = {
+    pages: [{ id: 'p1', layers: [] }],
+    currentPageId: 'p1',
+    background: { presetId: 'plain' }
+  };
+  const secondSnapshot = context.captureAiApplyCanvasState();
+  context.window.state.background.presetId = 'user-background-change';
+  assert.equal(context.isAiApplyCanvasStateUnchanged(secondSnapshot), false);
+});
+
+test('AI V1 canvas guard accepts an unchanged canvas and fails closed on missing snapshot', async () => {
+  const context = await loadBackdropHelpers({});
+  context.window.state = {
+    pages: [{ id: 'p1', layers: [{ id: 'l1', content: 'stable' }] }],
+    currentPageId: 'p1',
+    background: null
+  };
+  const snapshot = context.captureAiApplyCanvasState();
+  assert.equal(context.isAiApplyCanvasStateUnchanged(snapshot), true);
+  assert.equal(context.isAiApplyCanvasStateUnchanged(null), false);
+});
+
 test('AI V1 rejects malformed, legacy, and unknown backdrop references before lookup', async () => {
   let lookups = 0;
   const library = {
