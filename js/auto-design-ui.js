@@ -1045,6 +1045,11 @@
                 setStatus('版面复核期间画布已被修改，已停止后续自动调整；你的修改已保留。', 'warn');
                 return false;
             }
+            if (verified === true) {
+                // 真 DOM 复核可能调整字号/高度；同步方案缓存，避免下次切回旧版式。
+                try { state.appliedCache[planId] = JSON.parse(JSON.stringify(st.pages)); }
+                catch (cacheError) { delete state.appliedCache[planId]; }
+            }
             close();
             if (typeof w.showBgToast === 'function') {
                 w.showBgToast('已应用方案 ' + planId + '，可直接拖动微调', 2200);
