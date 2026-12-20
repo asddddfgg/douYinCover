@@ -451,3 +451,99 @@ test('AI V1 strict brand-audit errors stop the real apply path before live canva
   assert.equal(state.saveStateCalls, 0, 'failed strict audit must not persist a canvas mutation');
 });
 
+test('AI V1 real sanitizer and validator carry an audit exception through to the live apply rejection', async () => {
+  const sanitizerStart = aiSpecSource.indexOf('function sanitizeSpecBrand(spec, options) {');
+  const validatorStart = aiSpecSource.indexOf('function validateSpec(spec) {', sanitizerStart);
+  const validatorEnd = aiSpecSource.indexOf('\nwindow.validateSpec = validateSpec;', validatorStart);
+  const applyStart = aiSpecSource.indexOf('async function applyCoverSpec(spec, options) {');
+  const applyEnd = aiSpecSource.indexOf('\nwindow.applyCoverSpec = applyCoverSpec;', applyStart);
+  assert.ok(sanitizerStart >= 0 && validatorStart > sanitizerStart && validatorEnd > validatorStart);
+  assert.ok(applyStart >= 0 && applyEnd > applyStart);
+
+  const originalPages = [{ id: 'existing-page', layers: [{ id: 'existing-layer', content: 'keep me' }] }];
+  const originalBackground = { type: 'gradient', presetId: 'existing-preset', angle: 135, texture: 'noise' };
+  const state = {
+    pages: originalPages,
+    background: originalBackground,
+    currentPageId: 'existing-page',
+    saveStateCalls: 0,
+    saveState() { this.saveStateCalls++; }
+  };
+  const window = {
+    state,
+    __applyLogs: [],
+    BrandManager: {
+      getActiveColors: () => ['#00AAFF'],
+      getAllColors: () => ['#00AAFF'],
+      isStrictColors: () => true,
+      isStrictFonts: () => false,
+      data: { fonts: [] }
+    },
+    TextMarkModel: { migrateSpec() {} },
+    EffectPrefs: { getNoStroke: () => false },
+    getAllBgPresets: () => []
+  };
+  const context = vm.createContext({
+    window,
+    state,
+    BrandManager: window.BrandManager,
+    TextMarkModel: window.TextMarkModel,
+    EffectPrefs: window.EffectPrefs,
+    getAllEffectsMaster: () => [],
+    getEffectParamsDef: () => null,
+    console: { log() {}, warn() {}, error() {} },
+    captureAiApplyCanvasState: () => ({
+      pagesJson: JSON.stringify(originalPages),
+      currentPageId: 'existing-page',
+      backgroundJson: JSON.stringify(originalBackground)
+    }),
+    checkSafeAreaViolations: () => [],
+    validateCustomBackdropRefs: async () => []
+  });
+
+  vm.runInContext(guardSource, context, { filename: 'effect-brand-guard.js' });
+  window.EffectBrandGuard.auditContent = () => { throw new Error('simulated real audit backend failure'); };
+  context.EffectBrandGuard = window.EffectBrandGuard;
+  vm.runInContext(
+    aiSpecSource.slice(sanitizerStart, validatorStart) +
+    aiSpecSource.slice(validatorStart, validatorEnd) +
+    '\nwindow.validateSpec = validateSpec;',
+    context,
+    { filename: 'ai-spec-validation.js' }
+  );
+  vm.runInContext(
+    aiSpecSource.slice(applyStart, applyEnd) + '\nwindow.__applyCoverSpecUnderTest = applyCoverSpec;',
+    context,
+    { filename: 'ai-spec-apply.js' }
+  );
+
+  const spec = {
+    format: 'douyin-cover-spec',
+    version: 1,
+    pages: [{
+      layers: [{
+        type: 'text',
+        content: '<span style="color:#FF0000">测试</span>',
+        color: '#00AAFF',
+        x: 20,
+        y: 20,
+        width: 300,
+        height: 100,
+        fontSize: 48
+      }]
+    }]
+  };
+  const validation = window.validateSpec(spec);
+  assert.equal(validation.ok, false);
+  assert.ok(validation.errors.some(error => /品牌色校验失败，已停止导入/.test(error)));
+  const result = await window.__applyCoverSpecUnderTest(spec, { dryRun: false, append: false });
+
+  assert.equal(result.applied, false);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(error => /品牌色校验失败，已停止导入/.test(error)));
+  assert.equal(state.pages, originalPages, 'the real audit failure must not replace live pages');
+  assert.equal(state.pages[0].layers[0].content, 'keep me');
+  assert.equal(state.background, originalBackground, 'the real audit failure must not replace global background');
+  assert.equal(state.saveStateCalls, 0, 'the real audit failure must not persist canvas changes');
+});
+
