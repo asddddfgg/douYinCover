@@ -625,10 +625,9 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     if (doc.brand.strictColors) {
         const colorList = doc.brand.colors.length ? doc.brand.colors.join(', ') : '（当前色板为空，请在品牌面板添加）';
-        const bgList = doc.brand.bgPresets.length ? doc.brand.bgPresets.map(b => b.id).join(' / ') : '（当前色板未配置背景预设）';
         lines.push('- □ color / bgColor 字段是否在 [' + colorList + '] 里？');
         lines.push('- □ 如果不在 → 改！用当前品牌色板里的颜色');
-        lines.push('- □ 背景（bg.presetId）是否是 ' + bgList + ' 之一？');
+        lines.push('- □ bg.presetId 是否来自第 4 节可用背景列表？不因品牌背景预设名单限制；只检查实际颜色是否为品牌色或中性色。');
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
@@ -649,10 +648,9 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     if (doc.brand.strictColors) {
         const fallbackColor = doc.brand.colors[0] || '#292B27';
-        const fallbackBg = (doc.brand.bgPresets[0] && doc.brand.bgPresets[0].id) || 'brand-warm-cream';
         lines.push('**第 1 遍**：检查所有 color 字段 → 有非品牌色 → 改成 ' + fallbackColor);
         lines.push('**第 2 遍**：检查所有 bgColor 字段 → 有非品牌色 → 改成 transparent');
-        lines.push('**第 3 遍**：检查所有 bg.presetId → 有非品牌预设 → 改成 ' + fallbackBg);
+        lines.push('**第 3 遍**：检查背景实际颜色；非品牌色/中性色时只调整颜色，保留有效 presetId、背景类型、角度和纹理。');
     } else {
         lines.push('品牌严格色彩模式未开启，3 遍色彩自检可跳过；仍建议检查所有颜色为合法 #rrggbb。');
     }
@@ -662,7 +660,11 @@ async function generateAiSpecMarkdown() {
     lines.push('### 6l-9. 与 JSON 结构的兼容规则');
     lines.push('- 本节只规定视觉决策，不新增 JSON 字段，也不改变 `format`、`version`、`pages`、`layers` 等既有数据结构。');
     lines.push('- 继续使用第 4 节已列出的 `presetId`；不可以凭空创造诸如 `brand-cream`、`forest-green` 等未声明 ID。');
-    lines.push('- 如需使用精确品牌色自定义背景，必须遵守第 4 节现有自定义背景格式；`color1`、`color2` 必须是品牌色，`angle` 必须为数字，`texture` 仅在明确需要且实现兼容时填写。');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启时，自定义背景遵守第 4 节格式；`color1`、`color2` 使用品牌色或中性色，`angle` 必须为数字，`texture` 仅在明确需要且实现兼容时填写。');
+    } else {
+        lines.push('- 严格色彩模式关闭时，自定义背景遵守第 4 节格式；合法 `#RRGGBB` 的 `color1`、`color2` 保留原色，`angle` 必须为数字。');
+    }
     lines.push('- `bg` 的具体结构优先遵循第 1 节和现有模板；不要把视觉说明、注释或 Markdown 文本放入 JSON。');
     lines.push('- `notes` 可以用一句简短中文说明本页视觉意图，但不能替代有效的 JSON 字段，也不能包含未支持的功能指令。');
     lines.push('- 最终输出必须满足第 6b、6i 和第 7 节的 JSON 格式约束。');
