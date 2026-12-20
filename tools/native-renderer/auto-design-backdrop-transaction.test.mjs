@@ -73,6 +73,32 @@ test('auto-design allows none and rejects a deleted or non-candidate selection',
   assert.equal(calls, 0);
 });
 
+test('AutoDesignCore returns only validated lightweight custom backdrop candidates', async () => {
+  const corePath = fileURLToPath(new URL('../../js/auto-design-core.js', import.meta.url));
+  const coreSource = await readFile(corePath, 'utf8');
+  const module = { exports: {} };
+  vm.runInNewContext(coreSource, { module, exports: module.exports, globalThis: {} }, { filename: corePath });
+  const result = module.exports.buildAll('一段用于验证自动排版底衬候选的示例文案。', {
+    backdropCandidates: [
+      { id: 'image:12', kind: 'image', name: '图片底衬', dataUrl: 'data:image/png;base64,secret' },
+      { id: 'image:13', kind: 'mask', name: '透明蒙版' },
+      { id: 'css:bcs-12345678', kind: 'css', name: 'CSS 底衬', css: 'body{color:red}' },
+      { id: 'image:bad', kind: 'image', name: '伪造图片 ID' },
+      { id: 'css:bcs-short', kind: 'css', name: '无效 CSS ID' },
+      { id: 'image:12', kind: 'image', name: '重复 ID' },
+      { id: 'css:bcs-87654321', kind: 'image', name: '类型与 ID 不匹配' }
+    ]
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(result.backdropCandidates)), [
+    { id: 'image:12', kind: 'image', name: '图片底衬' },
+    { id: 'image:13', kind: 'mask', name: '透明蒙版' },
+    { id: 'css:bcs-12345678', kind: 'css', name: 'CSS 底衬' }
+  ]);
+  assert.equal(JSON.stringify(result.backdropCandidates).includes('dataUrl'), false);
+  assert.equal(JSON.stringify(result.backdropCandidates).includes('secret'), false);
+  assert.equal(JSON.stringify(result.backdropCandidates).includes('body{color:red}'), false);
+});
+
 test('auto-design derives only real image and CSS library IDs', () => {
   const { context } = loadTransactionHelpers({});
   assert.equal(context.getAutoDesignBackdropId({ type: 'text', backdrop: { type: 'custom', customId: 42 } }), 'image:42');
