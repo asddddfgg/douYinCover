@@ -167,6 +167,7 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
     family: 'gradient-fill',
     category: 'glyph',
     status: 'renderable',
+    template: 'background-image: linear-gradient(to right, {color1}, {color2});',
     params: {
       color1: { type: 'color', default: '#ff7e5f' },
       color2: { type: 'color', default: '#feb47b' },
