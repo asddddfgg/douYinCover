@@ -93,10 +93,48 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       /SHA-256/
     );
     const afterTamper = await page.evaluate(async () => ({
-      images: (await window.BackdropDB.getAllBackdrops()).filter(item => item.name === '可移植图片底衬' || item.name === '可移植透明蒙版').length,
+      images: (await window.BackdropDB.getAllBackdrops()).filter(item => ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版'].includes(item.name)).length,
       css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length
     }));
     assert.deepEqual(afterTamper, beforeTamper, 'tampered archive must not partially change either library');
+
+    const invalidImageRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      archive.payload.images[0].dataUrl = 'data:image/png;base64,AAAA';
+      const item = { ...archive.payload.images[0] };
+      delete item.integritySha256;
+      archive.payload.images[0].integritySha256 = await digest(item);
+      archive.sha256 = await digest({
+        format: archive.format, version: archive.version, category: archive.category,
+        count: archive.count, manifest: archive.manifest,
+        imageDigests: archive.payload.images.map(value => value.integritySha256),
+        cssDigests: archive.payload.css.map(value => value.integritySha256)
+      });
+      try {
+        await window.BackdropPortableJson.importJson(JSON.stringify(archive));
+        return false;
+      } catch (error) {
+        return /无法解码/.test(error.message);
+      }
+    }, archiveText);
+    assert.equal(invalidImageRejected, true,
+      'a correctly re-hashed archive containing undecodable image bytes must be rejected before writes');
+    const afterInvalidImage = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).filter(item =>
+        ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版'].includes(item.name)).length,
+      css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length
+    }));
+    assert.deepEqual(afterInvalidImage, beforeTamper,
+      'invalid decoded image payload must not pollute either backdrop library');
 
     const quotaFailure = await page.evaluate(async text => {
       const originalSetItem = Storage.prototype.setItem;
