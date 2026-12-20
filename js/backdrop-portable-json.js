@@ -33,7 +33,12 @@
       if (raw !== null) {
         let journal;
         try { journal = JSON.parse(raw); } catch (_) { fail('底衬恢复状态无法确认，已停止导入。'); }
-        if (!journal || journal.category === 'backdrops' &&
+        if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+            journal.version !== 1 ||
+            !['effects', 'backdrops', 'style_packs'].includes(journal.category) ||
+            !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase))
+          fail('底衬恢复状态无法识别，已停止导入。');
+        if ((journal.category === 'backdrops' || journal.category === 'style_packs') &&
             (journal.phase === 'applying' || journal.phase === 'rollback-required'))
           fail('底衬恢复尚未完成，已停止导入。');
       }
@@ -147,7 +152,7 @@
     }
     return source;
   }
-  function validateImage(item, index) {
+  async function validateImage(item, index) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.name !== 'string' || !item.name.trim() ||
         typeof item.dataUrl !== 'string' ||
@@ -174,6 +179,14 @@
       }
       decoded = null;
     }
+    const decoded = new w.Image();
+    decoded.src = item.dataUrl;
+    try { await decoded.decode(); }
+    catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬无法解码，未写入素材库。'); }
+    if (!decoded.naturalWidth || !decoded.naturalHeight ||
+        decoded.naturalWidth > 32768 || decoded.naturalHeight > 32768 ||
+        decoded.naturalWidth * decoded.naturalHeight > 100000000)
+      fail('第 ' + (index + 1) + ' 个图片/蒙版底衬尺寸无效或超过安全限制。');
     const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived; delete metadata.portableImportId;
     return {
       ...metadata,
@@ -274,7 +287,7 @@
     const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬');
     const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬');
     let total = 0;
-    const images = verifiedImages.map(validateImage);
+    const images = await Promise.all(verifiedImages.map((item, index) => validateImage(item, index)));
     const css = verifiedCss.map(validateCss);
     images.forEach(item => { total += new TextEncoder().encode(item.dataUrl).byteLength; });
     css.forEach(item => { total += new TextEncoder().encode(canonical(item)).byteLength; });
