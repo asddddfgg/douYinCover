@@ -7,12 +7,13 @@ const root = new URL('../../', import.meta.url);
 const readProjectFile = path => readFile(new URL(path, root), 'utf8');
 
 test('portable backdrop JSON round-trips full image/mask and CSS payloads with new IDs; tampering fails before writes', { timeout: 60000 }, async () => {
-  const [dbSource, projectSource, workshopSource, librarySource, portableSource] = await Promise.all([
+  const [dbSource, projectSource, workshopSource, librarySource, portableSource, nativeExportSource] = await Promise.all([
     readProjectFile('js/db.js'),
     readProjectFile('js/projects.js'),
     readProjectFile('js/backdrop-workshop.js'),
     readProjectFile('js/backdrop-library.js'),
-    readProjectFile('js/backdrop-portable-json.js')
+    readProjectFile('js/backdrop-portable-json.js'),
+    readProjectFile('js/native-export-bundle.js')
   ]);
   const browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ acceptDownloads: true });
@@ -305,6 +306,21 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     assert.equal(reopenedProject.cssColor, 'rgb(12, 34, 56)', 'saved project must resolve imported CSS after a full page reload');
     assert.equal(reopenedProject.imageRef, importedReferences.imageId);
     assert.equal(reopenedProject.cssRef, importedReferences.cssId);
+
+    await page.addScriptTag({ content: nativeExportSource });
+    const exportBundle = await page.evaluate(async projectId => {
+      const project = await window.ProjectDB.get(projectId);
+      window.state = { pages: project.data.pages, background: {} };
+      return window.buildNativeExportBundle();
+    }, 'portable-backdrop-roundtrip-project');
+    assert.equal(exportBundle.missing.length, 0, 'formal export bundle must resolve every imported backdrop reference');
+    assert.equal(exportBundle.backdrops.length, 1, 'formal export bundle must include the imported image backdrop payload');
+    assert.equal(exportBundle.backdrops[0].customId, importedReferences.imageId);
+    assert.equal(exportBundle.backdrops[0].dataUrl, 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=');
+    assert.equal(exportBundle.customBackdropStyles.length, 1, 'formal export bundle must include the imported CSS backdrop');
+    assert.equal(exportBundle.customBackdropStyles[0].id, importedReferences.cssId);
+    assert.ok(exportBundle.customBackdropStyles[0].before.includes('content'),
+      'formal export bundle must retain CSS pseudo-element declarations');
 
     // Simulate a page interruption after one or both IndexedDB writes, before commit confirmation.
     const interrupted = await page.evaluate(async () => {
