@@ -5,20 +5,21 @@ function assertBackdropRestoreUnlocked() {
     let raw;
     try { raw = localStorage.getItem(key); }
     catch (_) { throw new Error('无法确认底衬恢复状态，暂时禁止修改底衬。请打开本地备份中心检查。'); }
-    if (raw === null) return;
-    let journal;
-    try { journal = JSON.parse(raw); }
-    catch (_) { throw new Error('底衬恢复状态记录异常，暂时禁止修改底衬。请打开本地备份中心恢复保护版本。'); }
-    const validCategories = ['effects', 'backdrops', 'style_packs'];
-    const validPhases = ['applying', 'rollback-required', 'completed', 'rolled-back'];
-    if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
-        journal.version !== 1 || !validCategories.includes(journal.category) ||
-        !validPhases.includes(journal.phase)) {
-        throw new Error('底衬恢复状态记录无法识别，暂时禁止修改底衬。请打开本地备份中心检查。');
-    }
-    if ((journal.category === 'backdrops' || journal.category === 'style_packs') &&
-        (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
-        throw new Error('相关恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑底衬。');
+    if (raw !== null) {
+        let journal;
+        try { journal = JSON.parse(raw); }
+        catch (_) { throw new Error('底衬恢复状态记录异常，暂时禁止修改底衬。请打开本地备份中心恢复保护版本。'); }
+        const validCategories = ['effects', 'backdrops', 'style_packs'];
+        const validPhases = ['applying', 'rollback-required', 'completed', 'rolled-back'];
+        if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+            journal.version !== 1 || !validCategories.includes(journal.category) ||
+            !validPhases.includes(journal.phase)) {
+            throw new Error('底衬恢复状态记录无法识别，暂时禁止修改底衬。请打开本地备份中心检查。');
+        }
+        if ((journal.category === 'backdrops' || journal.category === 'style_packs') &&
+            (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
+            throw new Error('相关恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑底衬。');
+        }
     }
 
     // A portable JSON import spans two IndexedDB databases. Until its
