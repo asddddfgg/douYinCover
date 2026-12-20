@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+
+async function loadBackdropHelpers(library) {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const start = source.indexOf('function resolveCustomBackdropReference(');
+  const end = source.indexOf('\\nasync function applyCoverSpec(spec, options) {', start);
+  assert.ok(start >= 0 && end > start, 'AI V1 backdrop helper block must exist');
+  const window = { BackdropLibrary: library };
+  const context = vm.createContext({ window, BackdropLibrary: library });
+  vm.runInContext(source.slice(start, end), context, { filename: sourcePath });
+  return context;
+}
+
+test('AI V1 rejects malformed, legacy, and unknown backdrop references before lookup', async () => {
+  let lookups = 0;
+  const library = {
+    getBackdropById: async () => { lookups++; return { id: 'found' }; },
+    applyBackdropToLayer: async () => true
+  };
+  const context = await loadBackdropHelpers(library);
+  const invalid = [
+    'image:12',
+    [],
+    {},
+    { type: 'legacy-preset', presetId: 'old' },
+    { type: 'custom', customId: '12' },
+    { type: 'custom', customId: -1 },
+    { type: 'custom-css', customStyleId: 'not-a-real-id' },
+    { type: 'none', customId: 1 }
+  ];
+  for (const backdrop of invalid) {
+    const errors = await context.validateCustomBackdropRefs({
+      pages: [{ layers: [{ type: 'text', backdrop }] }]
+    });
+    assert.ok(errors.length > 0, 'invalid backdrop should be rejected: ' + JSON.stringify(backdrop));
+  }
+  assert.equal(lookups, 0, 'invalid IDs must not reach the local library lookup');
+});
+
+test('AI V1 accepts none and resolves only valid local image/CSS IDs', async () => {
+  const lookups = [];
+  const library = {
+    getBackdropById: async id => { lookups.push(id); return { id }; },
+    applyBackdropToLayer: async () => true
+  };
+  const context = await loadBackdropHelpers(library);
+  const errors = await context.validateCustomBackdropRefs({
+    pages: [{ layers: [
+      { type: 'text', backdrop: null },
+      { type: 'text', backdrop: { type: 'none' } },
+      { type: 'text', backdrop: { type: 'custom', customId: 12 } },
+      { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }
+    ] }]
+  });
+  assert.deepEqual(Array.from(errors), []);
+  assert.deepEqual(lookups, ['image:12', 'css:bcs-12345678']);
+});
+
+test('AI V1 application uses the same strict ID parser and refuses malformed refs', async () => {
+  const applied = [];
+  const library = {
+    getBackdropById: async () => ({ id: 'exists' }),
+    applyBackdropToLayer: async (layer, id) => { applied.push(id); layer.backdrop = { applied: id }; return true; }
+  };
+  const context = await loadBackdropHelpers(library);
+  const pages = [{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
+    { type: 'text', backdrop: { type: 'none' } },
+    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bad' } }
+  ] }];
+  const errors = await context.applySpecBackdropRefsThroughLibrary(pages);
+  assert.ok(errors.length > 0, 'malformed CSS reference must be reported');
+  assert.deepEqual(applied, ['image:7', 'none']);
+});
+
+test('AI V1 fails closed when the unified backdrop library is unavailable', async () => {
+  const context = await loadBackdropHelpers(null);
+  const errors = await context.validateCustomBackdropRefs({
+    pages: [{ layers: [{ type: 'text', backdrop: { type: 'custom', customId: 1 } }] }]
+  });
+  assert.ok(errors.length > 0);
+  assert.match(errors[0], /统一自定义底衬目录尚未就绪/);
+});
