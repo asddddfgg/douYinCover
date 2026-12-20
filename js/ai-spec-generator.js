@@ -615,9 +615,16 @@ async function generateAiSpecMarkdown() {
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
-    lines.push('- □ 特效 id（effectClass）、底衬、贴纸可以自由选；但 effectParams 的颜色与行内 span 颜色必须来自品牌色板');
-    lines.push('');
-    lines.push('**锁所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
+    lines.push('- □ 特效 id（effectClass）、底衬、贴纸可以自由选；素材可用性不受严格色彩模式影响');
+    if (doc.brand.strictColors) {
+        lines.push('- □ 严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板');
+        lines.push('');
+        lines.push('**严格色彩模式开启：锁定所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
+    } else {
+        lines.push('- □ 严格色彩模式关闭时，保留 effectParams、行内 span、文字和底衬颜色原值，不执行品牌色白名单约束');
+        lines.push('');
+        lines.push('**严格色彩模式关闭：不锁定颜色值；只要求颜色格式合法，不限制特效 id、底衬或贴纸选择。**');
+    }
     lines.push('');
     lines.push('### 6l-11. AI 自检流程（生成前跑 3 遍）');
     lines.push('');
