@@ -101,7 +101,7 @@ function sanitizeSpecBrand(spec, options) {
                 bg.color2 = preset.color2 || preset.color1 || bg.color2 || bg.color1;
             }
             const normalizeBackgroundColor = (key, value, fromPreset) => {
-                if (value == null || value === '') return value;
+                if (value == null || value === '' || String(value).toLowerCase() === 'transparent') return value;
                 const parsed = EffectBrandGuard.parseColor(value);
                 if (!parsed) {
                     out.errors.push(where + '：背景 ' + key + ' 不是有效颜色');
@@ -529,7 +529,7 @@ function validateSpec(spec) {
                     if (strictColors && brandColors.size) {
                         const bgColors = [page.bg.color1, page.bg.color2, page.bg.overlayColor]
                             .concat((Array.isArray(page.bg.overlayStops) ? page.bg.overlayStops : []).map(stop => stop && stop.color));
-                        bgColors.filter(Boolean).forEach(value => {
+                        bgColors.filter(value => value && String(value).toLowerCase() !== 'transparent').forEach(value => {
                             const parsed = window.EffectBrandGuard && window.EffectBrandGuard.parseColor
                                 ? window.EffectBrandGuard.parseColor(value) : null;
                             if (!parsed || !brandColors.has(String(parsed.hex).toUpperCase())) {
