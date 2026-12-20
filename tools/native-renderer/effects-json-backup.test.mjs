@@ -113,13 +113,15 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         { ...existing, name: 'Glow changed', template: 'color:{color}; opacity:0.5;', extension: { source: 'portable' } },
         { ...existing, name: 'Glow changed again', template: 'color:{color}; filter:blur(2px);' },
         { id: 'custom-outline', name: 'Outline', template: 'outline:{width};', params: { width: { type: 'number', default: 2 } }, compatibility: { renderer: 2 } },
-        { ...existing, name: 'Existing Glow duplicate' }
+        { ...existing },
+        { ...existing, params: { color: { type: 'color', default: '#000' } } }
       ];
       const prepared = prepareCustomEffectsImportBatch(incoming, await EffectsDB.getAllEffects(), false);
       await EffectsDB.putEffectsBatch(prepared.pending);
       const afterImport = await EffectsDB.getAllEffects();
       const original = afterImport.find(item => item.id === 'custom-glow');
       const versions = afterImport.filter(item => item.id.startsWith('custom-glow_v')).map(item => item.id).sort();
+      const paramConflictRetained = afterImport.find(item => item.id === 'custom-glow_v4')?.params?.color?.default === '#000';
       const importedOutline = afterImport.find(item => item.id === 'custom-outline');
       const beforeFailureIds = afterImport.map(item => item.id).sort();
       const originalPut = IDBObjectStore.prototype.put;
@@ -141,15 +143,17 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         originalUnchanged: original.template === existing.template && original.name === existing.name,
         versions, importedOutline: !!importedOutline && importedOutline.compatibility.renderer === 2,
         extensionPreserved: afterImport.find(item => item.id === 'custom-glow_v2')?.extension?.source === 'portable',
+        paramConflictRetained,
         transactionRejected,
         rollbackClean: beforeFailureIds.join('|') === afterFailure.map(item => item.id).sort().join('|')
       };
     });
-    assert.deepEqual(persisted.prepared, { added: 1, renamed: 2, skipped: 1, pending: 3 });
+    assert.deepEqual(persisted.prepared, { added: 1, renamed: 3, skipped: 1, pending: 4 });
     assert.equal(persisted.originalUnchanged, true, 'conflicting imports must never overwrite existing effects');
-    assert.deepEqual(persisted.versions, ['custom-glow_v2', 'custom-glow_v3']);
+    assert.deepEqual(persisted.versions, ['custom-glow_v2', 'custom-glow_v3', 'custom-glow_v4']);
     assert.equal(persisted.importedOutline, true, 'new effect and compatibility metadata must persist');
     assert.equal(persisted.extensionPreserved, true, 'future extension fields must persist');
+    assert.equal(persisted.paramConflictRetained, true, 'same template with changed parameter metadata must not be mistaken for a duplicate');
     assert.equal(persisted.transactionRejected, true, 'a failed IndexedDB write must reject the whole batch');
     assert.equal(persisted.rollbackClean, true, 'failed batch must leave no partial effect records');
   } finally {
