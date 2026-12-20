@@ -141,7 +141,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(appSource, /BackdropLibrary\.getBackdropById\('image:' \+ String\(cid\), \{ includeHidden: true \}\)/,
     'editor rendering must resolve historical references through the unified resolver');
   const safeWorkshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
-  assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
+  // item.id from getBackdropById is already the canonical "image:N" id; the panel
+  // must pass it as-is. Prepending 'image:' produced "image:image:N" and made every
+  // uploaded backdrop impossible to apply from the real panel UI.
+  assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, item\.id\)/);
+  assert.doesNotMatch(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
   assert.match(safeWorkshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
   assert.doesNotMatch(safePanelSource, /applyBackdropToLayer\(layer, 'image:'/);
   assert.doesNotMatch(safeWorkshopSource, /applyBackdropToLayer\(layer, 'css:'/);
@@ -194,7 +198,10 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
-  assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
+  // Soft-delete must target the raw numeric DB id (item.sourceId / rawId), not the
+  // canonical "image:N" string, or the delete silently hits a nonexistent key.
+  assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(rawId\)/);
+  assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
   assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
   const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
