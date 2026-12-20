@@ -312,7 +312,7 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
     }
   });
   assert.equal(harness.injected.length, 1);
-  assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
+  assert.deepEqual(Array.from(harness.injected[0].meta, item => item.label), ['B']);
   assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
   assert.deepEqual(harness.events, [
     'snapshot',
