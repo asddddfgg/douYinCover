@@ -383,6 +383,14 @@ const AiImportUI = (function () {
         if (specs.length >= 2) {
             const list = rankSpecsLocal(specs);
             if (list.length >= 2) {
+                // 多方案底衬查询/应用包含异步等待；先捕获画布，避免等待期间覆盖用户编辑。
+                const previewCanvasSnapshot = typeof captureAiApplyCanvasState === 'function'
+                    ? captureAiApplyCanvasState()
+                    : null;
+                if (!previewCanvasSnapshot || typeof isAiApplyCanvasStateUnchanged !== 'function') {
+                    showResult('❌ 画布保护校验未就绪，已取消多方案预览应用；当前画布未修改。', 'error');
+                    return;
+                }
                 const planMeta = [];
                 const plansByLabel = {};
                 const validCandidates = [];
@@ -463,6 +471,10 @@ const AiImportUI = (function () {
                 const totalPages = Object.keys(plansByLabel).reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
                 if (!planMeta.length || totalPages === 0) {
                     showResult('❌ 候选方案均未通过品牌/底衬完整校验，未切换方案、未修改当前画布。请修正错误后重新导入。', 'error');
+                    return;
+                }
+                if (!isAiApplyCanvasStateUnchanged(previewCanvasSnapshot)) {
+                    showResult('⚠️ 方案准备期间画布内容已变化，已取消本次多方案应用；你的当前修改已保留，请重新预览。', 'warn');
                     return;
                 }
                 try {
