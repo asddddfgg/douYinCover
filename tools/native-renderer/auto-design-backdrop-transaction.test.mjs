@@ -206,6 +206,8 @@ test('auto-design apply and A/B/C switching both use the shared async transactio
   const tabsEnd = source.indexOf('    function renderThumbs()', tabsStart);
   const tabsSource = source.slice(tabsStart, tabsEnd);
   assert.match(applySource, /await prepareAndCommitAutoDesignPages\(pages, planId, snapshot, sequence\)/);
+  assert.match(applySource, /if \(verified === true\)[\s\S]*state\.appliedCache\[planId\] = JSON\.parse\(JSON\.stringify\(st\.pages\)\)/,
+    'post-verification font/height adjustments must update the cached applied plan');
   assert.match(tabsSource, /await prepareAndCommitAutoDesignPages\(pages, id, snapshot, sequence\)/);
   assert.doesNotMatch(tabsSource, /saveState\(\)/, 'A/B/C switching must not record a duplicate undo step');
   const verifyStart = source.indexOf('    async function verifyAndFix(expectedSnapshot) {');
