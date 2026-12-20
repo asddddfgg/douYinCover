@@ -1188,7 +1188,36 @@ async function exportCustomEffectsJson() {
     return { count: effects.length, fileName: 'douyin-custom-effects.json' };
 }
 
+function validateCustomEffectsBackupRecords(effects) {
+    if (!Array.isArray(effects) || effects.length > 1000) {
+        throw new Error('特效备份数量无效或超过 1000 项限制；未写入任何特效。');
+    }
+    effects.forEach((item, index) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            typeof item.id !== 'string' || !item.id.trim() || item.id.length > 200 ||
+            typeof item.name !== 'string' || !item.name.trim() || item.name.length > 200 ||
+            !(typeof item.template === 'string' && item.template.trim()) &&
+            !(typeof item.css === 'string' && item.css.trim())) {
+            throw new Error('第 ' + (index + 1) + ' 项不是完整的自定义特效定义；整个备份已拒绝，未写入任何特效。');
+        }
+        if (item.params !== undefined && (!item.params || typeof item.params !== 'object' || Array.isArray(item.params))) {
+            throw new Error('第 ' + (index + 1) + ' 项参数元数据格式无效；整个备份已拒绝。');
+        }
+        if (item.tags !== undefined && (!Array.isArray(item.tags) || item.tags.some(tag => typeof tag !== 'string'))) {
+            throw new Error('第 ' + (index + 1) + ' 项标签格式无效；整个备份已拒绝。');
+        }
+        if (item.compatibility !== undefined &&
+            (!item.compatibility || typeof item.compatibility !== 'object' || Array.isArray(item.compatibility))) {
+            throw new Error('第 ' + (index + 1) + ' 项兼容性元数据格式无效；整个备份已拒绝。');
+        }
+    });
+    return effects;
+}
+
 async function parseCustomEffectsImport(text) {
+    if (typeof text !== 'string' || !text.trim()) {
+        throw new Error('请选择有效的特效 JSON 内容。');
+    }
     const parsed = JSON.parse(text);
     if (Array.isArray(parsed)) {
         // 兼容旧版 AI 批量导入数组；它不是备份文件，不宣称具备完整性校验。
@@ -1203,6 +1232,7 @@ async function parseCustomEffectsImport(text) {
     }
     const actual = await digestEffectsBackup(parsed.effects);
     if (actual !== parsed.sha256) throw new Error('SHA-256 校验失败，文件可能已损坏或被修改；未写入任何特效。');
+    validateCustomEffectsBackupRecords(parsed.effects);
     return { effects: parsed.effects, legacy: false };
 }
 
