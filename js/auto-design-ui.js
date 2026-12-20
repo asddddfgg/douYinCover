@@ -141,7 +141,8 @@
         } catch (error) {
             setStatus('暂时无法读取自定义底衬目录：' + (error && error.message || error), 'warn');
         }
-        if (request !== state.backdropRefreshSeq) return Array.isArray(items) ? items : [];
+        // 过期目录响应不能作为本次生成的候选依据；调用方应失败关闭或重新读取。
+        if (request !== state.backdropRefreshSeq) return [];
         selected = dom.backdrop.value || selected;
         if (!Array.isArray(items)) items = [];
         dom.backdrop.innerHTML = '';
@@ -355,6 +356,9 @@
         dom.richness = overlay.querySelector('#ad-richness');
         dom.backdrop = overlay.querySelector('#ad-backdrop');
         refreshBackdropOptions();
+        // 用户在目录刷新/底衬准备期间更改选择时，启动新一代生成请求，
+        // 让旧请求只能丢弃自己的临时方案，不能用旧选择覆盖新选择。
+        dom.backdrop.addEventListener('change', function () { generate(); });
         if (dom.noStroke && w.EffectPrefs) dom.noStroke.checked = w.EffectPrefs.getNoStroke();
         if (dom.noStroke) dom.noStroke.addEventListener('change', function () {
             if (w.EffectPrefs) w.EffectPrefs.setNoStroke(!!dom.noStroke.checked);
@@ -863,13 +867,38 @@
         try {
             return {
                 stateRef: target,
+                // 保留旧引用用于提交失败时精确回滚；JSON 用于异步期间并发检测。
+                pagesRef: target.pages,
                 pagesJson: JSON.stringify(target.pages),
+                backgroundRef: target.background,
+                backgroundJson: JSON.stringify(target.background == null ? null : target.background),
                 currentPageId: target.currentPageId == null ? null : target.currentPageId,
-                backgroundJson: JSON.stringify(target.background == null ? null : target.background)
+                selectedLayerId: target.selectedLayerId,
+                selectedLayerIds: Array.isArray(target.selectedLayerIds) ? target.selectedLayerIds.slice() : target.selectedLayerIds,
+                editingLayerId: target.editingLayerId,
+                historyStack: target.history && Array.isArray(target.history.stack) ? target.history.stack.slice() : null,
+                historyPointer: target.history ? target.history.pointer : null
             };
         } catch (error) {
             return null;
         }
+    }
+
+    function restoreAutoDesignCanvasState(snapshot) {
+        if (!snapshot || !snapshot.stateRef || w.state !== snapshot.stateRef) return false;
+        var st = snapshot.stateRef;
+        st.pages = snapshot.pagesRef;
+        st.background = snapshot.backgroundRef;
+        st.currentPageId = snapshot.currentPageId;
+        st.selectedLayerId = snapshot.selectedLayerId;
+        st.selectedLayerIds = Array.isArray(snapshot.selectedLayerIds)
+            ? snapshot.selectedLayerIds.slice() : snapshot.selectedLayerIds;
+        st.editingLayerId = snapshot.editingLayerId;
+        if (snapshot.historyStack && st.history) {
+            st.history.stack = snapshot.historyStack.slice();
+            st.history.pointer = snapshot.historyPointer;
+        }
+        return true;
     }
 
     function isAutoDesignCanvasUnchanged(snapshot) {
@@ -917,22 +946,40 @@
     }
 
     async function prepareAndCommitAutoDesignPages(pages, planId, snapshot, sequence) {
+        // 所有素材查找/应用先在新页面副本上完成，未通过前绝不触碰实时画布。
         await prepareAutoDesignBackdrops(pages);
         if (sequence !== state.transitionSeq || !isAutoDesignCanvasUnchanged(snapshot)) {
             return false;
         }
         var st = w.state;
-        st.pages = pages;
-        if (pages.length > 0) st.currentPageId = pages[0].id;
-        st.selectedLayerId = null;
-        st.selectedLayerIds = [];
-        st.editingLayerId = null;
-        state.currentPlanId = planId;
-        state.appliedCache[planId] = JSON.parse(JSON.stringify(pages));
-        if (typeof w.renderAll === 'function') w.renderAll();
-        else if (typeof w.renderCanvas === 'function') w.renderCanvas();
-        if (typeof st.saveState === 'function') st.saveState();
-        return true;
+        if (!st || st !== snapshot.stateRef) return false;
+
+        // 先完成可能失败的序列化，避免提交后缓存复制失败留下半状态。
+        var cacheCopy = JSON.parse(JSON.stringify(pages));
+        try {
+            st.pages = pages;
+            if (pages.length > 0) st.currentPageId = pages[0].id;
+            st.selectedLayerId = null;
+            st.selectedLayerIds = [];
+            st.editingLayerId = null;
+
+            if (typeof w.renderAll === 'function') w.renderAll();
+            else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+            if (typeof st.saveState === 'function') st.saveState();
+
+            // 只有画布渲染与历史记录写入均成功后，才公布方案缓存/当前方案。
+            state.currentPlanId = planId;
+            state.appliedCache[planId] = cacheCopy;
+            return true;
+        } catch (error) {
+            // render/save 任一阶段失败，恢复原对象引用、选择态与撤销栈。
+            restoreAutoDesignCanvasState(snapshot);
+            try {
+                if (typeof w.renderAll === 'function') w.renderAll();
+                else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+            } catch (rollbackError) { }
+            throw error;
+        }
     }
 
     async function apply() {
