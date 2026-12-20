@@ -51,7 +51,8 @@
       try {
         result.local = w.AutoDesignCore.buildAll(input.text, {
           brand: coreBrand(input.brand),
-          richness: input.richness || 'subtle'
+          richness: input.richness || 'subtle',
+          backdropCandidates: input.backdropCandidates || []
         });
       } catch (e) {
         result.localError = String(e && e.message ? e.message : e);
@@ -64,7 +65,8 @@
     if (!w.AutoDesignCore || typeof w.AutoDesignCore.buildAll !== 'function') return null;
     return w.AutoDesignCore.buildAll(input.text, {
       brand: coreBrand(input.brand),
-      richness: input.richness || 'subtle'
+      richness: input.richness || 'subtle',
+      backdropCandidates: input.backdropCandidates || []
     });
   }
 
@@ -99,6 +101,24 @@
 
     var analysis = input.analysis
       || (w.AiV2Analyzer ? w.AiV2Analyzer.analyze(text, { title: input.title || '' }) : defaultAnalysis());
+    var backdropCandidates = [];
+    try {
+      if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function') {
+        throw new Error('统一自定义底衬目录尚未就绪');
+      }
+      var localBackdrops = await w.BackdropLibrary.getAllBackdropsMaster();
+      backdropCandidates = (Array.isArray(localBackdrops) ? localBackdrops : [])
+        .filter(function (item) {
+          return item && typeof item.id === 'string' && typeof item.kind === 'string' &&
+            typeof item.name === 'string' && item.name.trim();
+        })
+        .map(function (item) { return { id: item.id, kind: item.kind, name: item.name.trim() }; });
+    } catch (error) {
+      return {
+        ok: false, stage: 'backdrop-catalogue',
+        errors: [{ path: 'backdropCandidates', code: 'E_BACKDROP_CATALOGUE', message: String(error && error.message ? error.message : error) }]
+      };
+    }
     var registry = (w.VisualRegistry && w.VisualRegistry.getSnapshot)
       ? w.VisualRegistry.getSnapshot() : { presets: [], version: '0' };
     var candidates = w.AiV2Prompt.selectCandidates(
@@ -106,13 +126,15 @@
     );
     var budgets = DC.budgetFor ? DC.budgetFor(analysis.intensity) : { glyph: 1, container: 1, annotation: 2, decoration: 2, colorRoles: 4, fontSizes: 3, maxEffectsPerLayer: 1 };
     var prompt = w.AiV2Prompt.buildPlanPrompt({
-      text: text, brand: input.brand || {}, analysis: analysis, candidates: candidates, budgets: budgets
+      text: text, brand: input.brand || {}, analysis: analysis, candidates: candidates,
+      backdropCandidates: backdropCandidates, budgets: budgets
     });
     var seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : 0;
     var brandId = (input.brand && input.brand.brandId) || '';
-    var key = hash([text, brandId, registry.version || '', w.AiV2Prompt.PROMPT_VERSION, seed].join('|'));
+    var backdropKey = backdropCandidates.map(function (item) { return item.id + ':' + item.kind; }).sort().join(',');
+    var key = hash([text, brandId, registry.version || '', backdropKey, w.AiV2Prompt.PROMPT_VERSION, seed].join('|'));
     var base = {
-      analysis: analysis, candidates: candidates, budgets: budgets,
+      analysis: analysis, candidates: candidates, backdropCandidates: backdropCandidates, budgets: budgets,
       prompt: prompt, cacheKey: key, seed: seed
     };
 
@@ -129,7 +151,8 @@
     var raw, obj, repaired = false;
     try {
       raw = await input.provider.generate(prompt, {
-        text: text, analysis: analysis, candidates: candidates, budgets: budgets, brand: input.brand
+        text: text, analysis: analysis, candidates: candidates, backdropCandidates: backdropCandidates,
+        budgets: budgets, brand: input.brand
       });
     } catch (e) {
       return withLocal(Object.assign(base, {
@@ -147,14 +170,18 @@
       }), input);
     }
 
-    var validationOptions = { palette: paletteOf(input.brand), original: text, checkSafeArea: false };
+    var validationOptions = {
+      palette: paletteOf(input.brand), original: text, checkSafeArea: false,
+      backdropCandidates: backdropCandidates
+    };
     if (input.fonts) validationOptions.fonts = input.fonts;
     var checked = w.AiV2Validator.validate(obj, validationOptions);
 
     if (!checked.ok && typeof input.provider.repair === 'function' && input.repair !== false) {
       try {
         var fixed = await input.provider.repair(obj, checked.errors, {
-          text: text, analysis: analysis, candidates: candidates, budgets: budgets, brand: input.brand
+          text: text, analysis: analysis, candidates: candidates, backdropCandidates: backdropCandidates,
+          budgets: budgets, brand: input.brand
         });
         obj = parseJsonLoose(fixed);
         checked = w.AiV2Validator.validate(obj, validationOptions);
