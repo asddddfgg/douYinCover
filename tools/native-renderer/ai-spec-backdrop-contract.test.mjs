@@ -161,7 +161,7 @@ test('AI V1 fails closed when the unified backdrop library is unavailable', asyn
 });
 
 
-async function loadMultiCandidatePreviewHarness(candidates) {
+async function loadMultiCandidatePreviewHarness(candidates, libraryOptions = {}) {
   const uiPath = fileURLToPath(new URL('../../js/ai-import-ui.js', import.meta.url));
   const uiSource = await readFile(uiPath, 'utf8');
   const start = uiSource.indexOf('    async function doPreview() {');
@@ -178,6 +178,23 @@ async function loadMultiCandidatePreviewHarness(candidates) {
   const messages = [];
   const injected = [];
   const events = [];
+  const library = {
+    getBackdropById: async id => {
+      events.push('lookup:' + id);
+      return typeof libraryOptions.getBackdropById === 'function'
+        ? libraryOptions.getBackdropById(id, state)
+        : { id };
+    },
+    applyBackdropToLayer: async (layer, id) => {
+      events.push('libraryApply:' + id);
+      if (typeof libraryOptions.applyBackdropToLayer === 'function') {
+        return libraryOptions.applyBackdropToLayer(layer, id, state);
+      }
+      layer.backdrop = id === 'none' ? { type: 'none' } : { appliedId: id };
+      return true;
+    }
+  };
+  const backdropContext = await loadBackdropHelpers(library);
   const document = {
     getElementById: id => id === 'ai-spec-input' ? { value: 'multi-candidate-json' } : null
   };
@@ -195,14 +212,14 @@ async function loadMultiCandidatePreviewHarness(candidates) {
     },
     validateCustomBackdropRefs: async spec => {
       events.push('validate:' + spec.id);
-      return spec.backdropValid === false ? ['底衬素材不存在'] : [];
+      return backdropContext.validateCustomBackdropRefs(spec);
     },
     applySpecBackdropRefsThroughLibrary: async pages => {
       events.push('apply:' + pages[0].id);
-      if (pages.some(page => page.mutateCanvasDuringBackdrop)) {
-        state.pages[0].id = 'user-edited-during-backdrop';
+      if (typeof libraryOptions.beforeBackdropApply === 'function') {
+        libraryOptions.beforeBackdropApply(pages, state);
       }
-      return pages.some(page => page.backdropApplyFails) ? ['统一底衬应用失败'] : [];
+      return backdropContext.applySpecBackdropRefsThroughLibrary(pages);
     },
     captureAiApplyCanvasState: () => {
       events.push('snapshot');
@@ -221,9 +238,7 @@ async function loadMultiCandidatePreviewHarness(candidates) {
     autoFitToSafeArea: spec => { events.push('layout:' + spec.id); return { fixed: 0 }; },
     syncHeights: spec => { events.push('sync:' + spec.id); },
     normalizeSpecPage: page => ({
-      id: page.id, title: page.title, layers: page.layers || [],
-      backdropApplyFails: page.backdropApplyFails,
-      mutateCanvasDuringBackdrop: page.mutateCanvasDuringBackdrop
+      id: page.id, title: page.title, layers: page.layers || []
     }),
     injectPlanSwitcher: (meta, plans) => { events.push('inject'); injected.push({ meta, plans }); },
     refreshHistorySelect: () => {},
@@ -255,7 +270,7 @@ test('AI V1 multi-candidate preview exposes only validated plans and preserves o
     { quality: 85, spec: { valid: false, pages: [{ id: 'invalid-c', layers: [] }] } }
   ]);
   assert.equal(harness.injected.length, 1);
-  assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
+  assert.deepEqual(Array.from(harness.injected[0].meta, item => item.label), ['B']);
   assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
   assert.equal(harness.injected[0].plans.B[0].id, 'valid-b');
   assert.equal(harness.context.window.__aiApplied, true);
@@ -266,9 +281,11 @@ test('AI V1 multi-candidate preview exposes only validated plans and preserves o
 
 test('AI V1 multi-candidate preview rejects candidates whose local backdrop IDs do not resolve', async () => {
   const harness = await loadMultiCandidatePreviewHarness([
-    { quality: 95, spec: { id: 'missing-a', valid: true, backdropValid: false, pages: [{ id: 'missing-a-page', layers: [] }] } },
-    { quality: 90, spec: { id: 'missing-b', valid: true, backdropValid: false, pages: [{ id: 'missing-b-page', layers: [] }] } }
-  ]);
+    { quality: 95, spec: { id: 'missing-a', valid: true, pages: [{ id: 'missing-a-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 11 } }] }] } },
+    { quality: 90, spec: { id: 'missing-b', valid: true, pages: [{ id: 'missing-b-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 12 } }] }] } }
+  ], {
+    getBackdropById: () => null
+  });
   assert.equal(harness.injected.length, 0);
   assert.equal(harness.state.pages[0].id, 'existing-page');
   assert.equal(harness.context.window.__aiApplied, undefined);
@@ -276,25 +293,35 @@ test('AI V1 multi-candidate preview rejects candidates whose local backdrop IDs 
   assert.match(harness.messages.at(-1).message, /底衬完整校验/);
   assert.deepEqual(harness.events, [
     'snapshot',
-    'layout:missing-a', 'sync:missing-a', 'schema:missing-a', 'validate:missing-a',
-    'layout:missing-b', 'sync:missing-b', 'schema:missing-b', 'validate:missing-b'
+    'layout:missing-a', 'sync:missing-a', 'schema:missing-a',
+    'layout:missing-b', 'sync:missing-b', 'schema:missing-b',
+    'validate:missing-a', 'lookup:image:11',
+    'validate:missing-b', 'lookup:image:12'
   ]);
 });
 
 test('AI V1 multi-candidate preview rejects failed unified backdrop applications before plan switching', async () => {
   const harness = await loadMultiCandidatePreviewHarness([
-    { quality: 95, spec: { id: 'apply-fails-a', valid: true, pages: [{ id: 'apply-fails-a-page', backdropApplyFails: true, layers: [] }] } },
-    { quality: 90, spec: { id: 'works-b', valid: true, pages: [{ id: 'works-b-page', layers: [] }] } }
-  ]);
+    { quality: 95, spec: { id: 'apply-fails-a', valid: true, pages: [{ id: 'apply-fails-a-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 7 } }] }] } },
+    { quality: 90, spec: { id: 'works-b', valid: true, pages: [{ id: 'works-b-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 8 } }] }] } }
+  ], {
+    applyBackdropToLayer: (layer, id) => {
+      if (id === 'image:7') return false;
+      layer.backdrop = { appliedId: id };
+      return true;
+    }
+  });
   assert.equal(harness.injected.length, 1);
   assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
   assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
   assert.deepEqual(harness.events, [
     'snapshot',
     'layout:apply-fails-a', 'sync:apply-fails-a', 'schema:apply-fails-a',
-    'validate:apply-fails-a', 'apply:apply-fails-a-page',
     'layout:works-b', 'sync:works-b', 'schema:works-b',
-    'validate:works-b', 'apply:works-b-page',
+    'validate:apply-fails-a', 'lookup:image:7',
+    'validate:works-b', 'lookup:image:8',
+    'apply:apply-fails-a-page', 'libraryApply:image:7',
+    'apply:works-b-page', 'libraryApply:image:8',
     'guard', 'inject'
   ]);
   assert.equal(harness.messages.at(-1).kind, 'warn');
@@ -304,9 +331,13 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
 
 test('AI V1 multi-candidate preview cancels when the canvas changes during asynchronous backdrop preparation', async () => {
   const harness = await loadMultiCandidatePreviewHarness([
-    { quality: 95, spec: { id: 'race-a', valid: true, pages: [{ id: 'race-a-page', mutateCanvasDuringBackdrop: true, layers: [] }] } },
-    { quality: 90, spec: { id: 'race-b', valid: true, pages: [{ id: 'race-b-page', layers: [] }] } }
-  ]);
+    { quality: 95, spec: { id: 'race-a', valid: true, pages: [{ id: 'race-a-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 21 } }] }] } },
+    { quality: 90, spec: { id: 'race-b', valid: true, pages: [{ id: 'race-b-page', layers: [{ type: 'text', backdrop: { type: 'custom', customId: 22 } }] }] } }
+  ], {
+    beforeBackdropApply: (pages, state) => {
+      if (pages[0].id === 'race-a-page') state.pages[0].id = 'user-edited-during-backdrop';
+    }
+  });
   assert.equal(harness.injected.length, 0, 'a stale preview must not overwrite the edited canvas');
   assert.equal(harness.state.pages[0].id, 'user-edited-during-backdrop');
   assert.equal(harness.context.window.__aiApplied, undefined);
