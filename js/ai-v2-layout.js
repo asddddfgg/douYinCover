@@ -185,7 +185,7 @@
       if (ref.kind === 'css' && /^css:bcs-[a-z0-9-]{8,80}$/i.test(ref.id)) {
         return { type: 'custom-css', customStyleId: ref.id.slice(4), padding: 12, rotate: 0 };
       }
-      if ((ref.kind === 'image' || ref.kind === 'mask') && /^image:(?:0|[1-9]\\d*)$/.test(ref.id)) {
+      if ((ref.kind === 'image' || ref.kind === 'mask') && /^image:(?:0|[1-9]\d*)$/.test(ref.id)) {
         return {
           type: 'custom',
           customId: Number(ref.id.slice(6)),
