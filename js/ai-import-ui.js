@@ -481,7 +481,7 @@ const AiImportUI = (function () {
                 try { refreshHistorySelect(); } catch (e) {}
                 if (rejectedCandidates.length) {
                     showResult('⚠️ 已排除 ' + rejectedCandidates.length +
-                        ' 套未通过校验的候选；当前只提供通过校验的方案切换。', 'warn');
+                        ' 套未通过完整校验（含本机底衬检查）的候选；当前只提供通过校验的方案切换。', 'warn');
                 } else {
                     showResult('✅ 已应用通过校验的 A/B/C 方案。顶部切换方案，画布整页替换为对应方案。', 'ok');
                 }
