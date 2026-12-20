@@ -397,3 +397,57 @@ test('AI V1 strict color audit failures are fatal and cannot degrade to warnings
   assert.ok(result.errors.some(error => /品牌色校验失败，已停止导入/.test(error)));
   assert.deepEqual(JSON.parse(JSON.stringify(result.warnings)), []);
 });
+
+test('AI V1 strict brand-audit errors stop the real apply path before live canvas mutation', async () => {
+  const start = aiSpecSource.indexOf('async function applyCoverSpec(spec, options) {');
+  const end = aiSpecSource.indexOf('\nwindow.applyCoverSpec = applyCoverSpec;', start);
+  assert.ok(start >= 0 && end > start, 'the real AI V1 apply function must remain available');
+
+  const originalPages = [{ id: 'existing-page', layers: [{ id: 'existing-layer', content: 'keep me' }] }];
+  const originalBackground = { type: 'gradient', presetId: 'existing-preset', angle: 135, texture: 'noise' };
+  const state = {
+    pages: originalPages,
+    background: originalBackground,
+    currentPageId: 'existing-page',
+    saveStateCalls: 0,
+    saveState() { this.saveStateCalls++; }
+  };
+  const window = { state, __applyLogs: [] };
+  const context = vm.createContext({
+    window,
+    state,
+    console: { log() {}, warn() {}, error() {} },
+    captureAiApplyCanvasState: () => ({
+      pagesJson: JSON.stringify(originalPages),
+      currentPageId: 'existing-page',
+      backgroundJson: JSON.stringify(originalBackground)
+    }),
+    checkSafeAreaViolations: () => [],
+    validateSpec: () => ({
+      ok: false,
+      errors: ['品牌色校验失败，已停止导入：模拟审计异常'],
+      warnings: []
+    }),
+    validateCustomBackdropRefs: async () => []
+  });
+
+  vm.runInContext(
+    aiSpecSource.slice(start, end) + '\nwindow.__applyCoverSpecUnderTest = applyCoverSpec;',
+    context,
+    { filename: 'ai-spec-apply-gate.js' }
+  );
+
+  const result = await window.__applyCoverSpecUnderTest(
+    { format: 'douyin-cover-spec', version: 1, pages: [{ layers: [] }] },
+    { dryRun: false, append: false }
+  );
+
+  assert.equal(result.applied, false);
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(error => /品牌色校验失败/.test(error)));
+  assert.equal(state.pages, originalPages, 'failed strict audit must not replace the live pages array');
+  assert.equal(state.pages[0].layers[0].content, 'keep me');
+  assert.equal(state.background, originalBackground, 'failed strict audit must not change the live background');
+  assert.equal(state.saveStateCalls, 0, 'failed strict audit must not persist a canvas mutation');
+});
+
