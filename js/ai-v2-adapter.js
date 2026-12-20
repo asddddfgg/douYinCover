@@ -16,6 +16,7 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   };
   var runSeq = 0;
+  var applySeq = 0;
 
   function clone(v) {
     try { return JSON.parse(JSON.stringify(v)); } catch (e) { return null; }
@@ -139,6 +140,7 @@
       locked: false, groupId: null,
       _aiRole: layer.role || 'body',
       _aiOrder: num(layer.order, index),
+      _aiBackdropRef: layer.backdrop ? clone(layer.backdrop) : null,
       _role: (layer.role === 'headline' || layer.role === 'subheadline') ? 'title'
         : (layer.role === 'body' ? 'body' : (layer.role || 'body'))
     };
@@ -177,19 +179,38 @@
   function snapshotState(st) {
     return {
       pages: clone(st.pages || []),
+      pagesRef: st.pages,
+      pagesJson: JSON.stringify(st.pages || []),
       background: clone(st.background || null),
+      backgroundRef: st.background,
+      backgroundJson: JSON.stringify(st.background || null),
       currentPageId: st.currentPageId,
       selectedLayerId: st.selectedLayerId,
       selectedLayerIds: (st.selectedLayerIds || []).slice(),
       editingLayerId: st.editingLayerId,
-      history: st.history ? { stack: st.history.stack.slice(), pointer: st.history.pointer } : null
+      history: st.history ? { stack: st.history.stack.slice(), pointer: st.history.pointer } : null,
+      historyJson: st.history ? JSON.stringify(st.history.stack || []) : null
     };
+  }
+
+  function stateUnchanged(st, snap) {
+    if (!st || w.state !== st || !snap || st.pages !== snap.pagesRef) return false;
+    try {
+      return JSON.stringify(st.pages || []) === snap.pagesJson &&
+        JSON.stringify(st.background || null) === snap.backgroundJson &&
+        st.currentPageId === snap.currentPageId &&
+        st.selectedLayerId === snap.selectedLayerId &&
+        JSON.stringify(st.selectedLayerIds || []) === JSON.stringify(snap.selectedLayerIds || []) &&
+        st.editingLayerId === snap.editingLayerId &&
+        (st.history ? st.history.pointer : null) === (snap.history ? snap.history.pointer : null) &&
+        (st.history ? JSON.stringify(st.history.stack || []) : null) === snap.historyJson;
+    } catch (e) { return false; }
   }
 
   function restoreState(st, snap) {
     if (!snap) return;
-    st.pages = snap.pages;
-    st.background = snap.background;
+    st.pages = snap.pagesRef;
+    st.background = snap.backgroundRef;
     st.currentPageId = snap.currentPageId;
     st.selectedLayerId = snap.selectedLayerId;
     st.selectedLayerIds = snap.selectedLayerIds;
@@ -214,7 +235,7 @@
    *          fonts?:string[], layout?:boolean, runId?:string,
    *          validation?:object}} [options]
    */
-  function apply(spec, planId, options) {
+  async function apply(spec, planId, options) {
     options = options || {};
     var st = w.state;
     if (!st || !Array.isArray(st.pages)) {
@@ -240,6 +261,7 @@
 
     var validationOptions = Object.assign({}, options.validation || {});
     validationOptions.palette = palette;
+    validationOptions.backdropCandidates = options.backdropCandidates || [];
     if (validationOptions.checkSafeArea === undefined) validationOptions.checkSafeArea = false;
     if (options.original) validationOptions.original = options.original;
     if (options.fonts) validationOptions.fonts = options.fonts;
@@ -279,17 +301,27 @@
       throw e6;
     }
     var mode = options.mode === 'replace' ? 'replace' : 'append';
+    // 撤销快照必须取自第一次异步素材准备之前。
     var snap = snapshotState(st);
+    var request = ++applySeq;
+    var liveCommitStarted = false;
 
     try {
+      await prepareBackdropRefs(newPages, options.backdropCandidates || []);
+      if (request !== applySeq || w.state !== st || !stateUnchanged(st, snap)) {
+        var conflict = new Error('底衬准备期间作品已变化，已取消应用并保留当前作品');
+        conflict.code = 'E_V2_CONFLICT';
+        throw conflict;
+      }
+
+      liveCommitStarted = true;
       st.pages = mode === 'replace' ? newPages : (st.pages || []).concat(newPages);
       st.currentPageId = newPages[0].id;
-      // 应用后不预选图层：先给用户一个干净的成品视图
       st.selectedLayerId = null;
       st.selectedLayerIds = [];
       st.editingLayerId = null;
-      if (typeof st.saveState === 'function') st.saveState();
       renderAllSafe();
+      if (typeof st.saveState === 'function') st.saveState();
       return {
         ok: true,
         planId: planId,
@@ -303,10 +335,59 @@
         adjusted: layout.report.adjusted || 0
       };
     } catch (err) {
-      restoreState(st, snap);
-      try { renderAllSafe(); } catch (e2) { }
+      // 异步冲突发生在提交前时绝不回写快照，避免覆盖用户刚刚完成的编辑。
+      if (liveCommitStarted && w.state === st) {
+        restoreState(st, snap);
+        try { renderAllSafe(); } catch (e2) { }
+      }
       if (!err.code) err.code = 'E_V2_APPLY';
       throw err;
+    }
+  }
+
+  async function prepareBackdropRefs(pages, candidates) {
+    var refs = [];
+    (pages || []).forEach(function (page) {
+      (page.layers || []).forEach(function (layer) {
+        if (layer && layer.type === 'text' && layer._aiBackdropRef) refs.push(layer);
+      });
+    });
+    if (!refs.length) return;
+    var library = w.BackdropLibrary;
+    if (!library || typeof library.getAllBackdropsMaster !== 'function' ||
+        typeof library.applyBackdropToLayer !== 'function') {
+      var unavailable = new Error('统一自定义底衬目录尚未就绪');
+      unavailable.code = 'E_V2_BACKDROP_LIBRARY';
+      throw unavailable;
+    }
+    // 重新读取当前目录，不能只信任模型响应时的旧候选快照。
+    var current = await library.getAllBackdropsMaster();
+    for (var i = 0; i < refs.length; i++) {
+      var layer = refs[i];
+      var ref = layer._aiBackdropRef;
+      if (!ref || ref.type === 'none') {
+        var cleared = await library.applyBackdropToLayer(layer, 'none');
+        if (cleared !== true) throw new Error('清除 AI 底衬失败');
+      } else {
+        var owned = Array.isArray(candidates) && candidates.some(function (item) {
+          return item && item.id === ref.id && item.kind === ref.kind;
+        });
+        var live = Array.isArray(current) && current.some(function (item) {
+          return item && item.id === ref.id && item.kind === ref.kind;
+        });
+        if (!owned || !live) {
+          var missing = new Error('AI 选择的自定义底衬已失效或不属于本次候选目录');
+          missing.code = 'E_V2_BACKDROP_MISSING';
+          throw missing;
+        }
+        var applied = await library.applyBackdropToLayer(layer, ref.id);
+        if (applied !== true) {
+          var stale = new Error('AI 自定义底衬应用请求已过期');
+          stale.code = 'E_V2_BACKDROP_STALE';
+          throw stale;
+        }
+      }
+      delete layer._aiBackdropRef;
     }
   }
 
