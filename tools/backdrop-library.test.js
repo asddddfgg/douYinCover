@@ -54,7 +54,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal('css' in all.find(x => x.kind === 'css'), false, 'catalogue must not expose CSS source');
   assert.equal(await api.getBackdropById('image:404'), null);
   assert.equal(await api.getBackdropById('image:10'), null, 'soft-deleted image cannot be newly selected');
+  assert.equal((await api.getBackdropById('image:10', { includeHidden: true })).dataUrl,
+    images.find(x => x.id === 10).dataUrl, 'historical projects can still resolve a soft-deleted image');
   assert.equal(await api.getBackdropById('css:bcs-deleted01'), null, 'soft-deleted CSS cannot be newly selected');
+  assert.equal((await api.getBackdropById('css:bcs-deleted01', { includeHidden: true })).css,
+    'background:green', 'historical projects can still resolve a soft-deleted CSS definition');
   assert.equal(await api.getBackdropById('css:bcs-87654321').then(x => x.revision), 2);
   assert.equal(await api.getBackdropById('image:07'), null);
   assert.equal(await api.getBackdropById('7'), null);
