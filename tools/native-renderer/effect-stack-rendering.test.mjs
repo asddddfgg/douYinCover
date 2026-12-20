@@ -61,6 +61,9 @@ test('history redo restores effect data and a new edit after undo invalidates th
       id: 'layer-1',
       effectClasses: ['effect-a'],
       effectParams: { 'effect-a': { blur: 2 } }
+    }, {
+      id: 'layer-2',
+      backdrop: { type: 'custom', id: 'backdrop-before', kind: 'image' }
     }] }],
     currentPageId: 'page-1',
     selectedLayerId: 'layer-1',
@@ -69,15 +72,21 @@ test('history redo restores effect data and a new edit after undo invalidates th
   const history = new HistoryManager(state);
   history.record();
 
+  state.selectedLayerIds = ['layer-1'];
+  state.pages[0].layers[1].backdrop = { type: 'custom', id: 'backdrop-after', kind: 'css' };
   state.pages[0].layers[0].effectClasses.push('effect-b');
   state.pages[0].layers[0].effectParams['effect-b'] = { color: '#ff0000' };
   history.record();
 
   assert.equal(history.undo(), true);
   assert.deepEqual(Array.from(state.pages[0].layers[0].effectClasses), ['effect-a']);
+  assert.deepEqual(Array.from(state.selectedLayerIds), ['layer-1', 'layer-2'], 'undo restores the multi-layer selection snapshot');
+  assert.equal(state.pages[0].layers[1].backdrop.id, 'backdrop-before');
   assert.equal(history.redo(), true);
   assert.deepEqual(Array.from(state.pages[0].layers[0].effectClasses), ['effect-a', 'effect-b']);
   assert.equal(state.pages[0].layers[0].effectParams['effect-b'].color, '#ff0000');
+  assert.deepEqual(Array.from(state.selectedLayerIds), ['layer-1'], 'redo restores the later single-layer selection');
+  assert.equal(state.pages[0].layers[1].backdrop.id, 'backdrop-after');
 
   assert.equal(history.undo(), true);
   state.pages[0].layers[0].effectClasses = ['effect-c'];
