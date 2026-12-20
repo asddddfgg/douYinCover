@@ -159,3 +159,73 @@ test('AI V1 fails closed when the unified backdrop library is unavailable', asyn
   assert.ok(errors.length > 0);
   assert.match(errors[0], /统一自定义底衬目录尚未就绪/);
 });
+
+
+async function loadMultiCandidatePreviewHarness(candidates) {
+  const uiPath = fileURLToPath(new URL('../../js/ai-import-ui.js', import.meta.url));
+  const uiSource = await readFile(uiPath, 'utf8');
+  const start = uiSource.indexOf('    async function doPreview() {');
+  const end = uiSource.indexOf('\n    // ✅ 悬浮胶囊条', start);
+  assert.ok(start >= 0 && end > start, 'AI V1 multi-candidate preview function must exist');
+  const fnSource = uiSource.slice(start, end);
+
+  const state = {
+    pages: [{ id: 'existing-page', layers: [] }],
+    currentPageId: 'existing-page',
+    background: null
+  };
+  const window = { state, PageNumbers: null };
+  const messages = [];
+  const injected = [];
+  const document = {
+    getElementById: id => id === 'ai-spec-input' ? { value: 'multi-candidate-json' } : null
+  };
+  const context = vm.createContext({
+    window,
+    document,
+    state,
+    splitRawSpecs: () => candidates.map(item => item.spec),
+    rankSpecsLocal: () => candidates,
+    runValidate: spec => spec.valid
+      ? { ok: true, errors: [], warnings: [] }
+      : { ok: false, errors: ['品牌色校验失败'], warnings: [] },
+    autoFitToSafeArea: () => ({ fixed: 0 }),
+    syncHeights: () => {},
+    normalizeSpecPage: page => ({ id: page.id, title: page.title, layers: page.layers || [] }),
+    injectPlanSwitcher: (meta, plans) => injected.push({ meta, plans }),
+    refreshHistorySelect: () => {},
+    showResult: (message, kind) => messages.push({ message, kind }),
+    showBgToast: () => {}
+  });
+  vm.runInContext(fnSource, context, { filename: 'ai-import-ui-do-preview.js' });
+  await context.doPreview();
+  return { context, state, messages, injected };
+}
+
+test('AI V1 multi-candidate preview rejects all invalid plans without touching the canvas', async () => {
+  const harness = await loadMultiCandidatePreviewHarness([
+    { quality: 90, spec: { valid: false, pages: [{ id: 'invalid-a', layers: [] }] } },
+    { quality: 80, spec: { valid: false, pages: [{ id: 'invalid-b', layers: [] }] } },
+    { quality: 70, spec: { valid: false, pages: [{ id: 'invalid-c', layers: [] }] } }
+  ]);
+  assert.equal(harness.injected.length, 0, 'invalid candidates must not create a live plan switcher');
+  assert.equal(harness.state.pages[0].id, 'existing-page');
+  assert.equal(harness.context.window.__aiApplied, undefined);
+  assert.equal(harness.messages.at(-1).kind, 'error');
+  assert.match(harness.messages.at(-1).message, /均未通过校验/);
+});
+
+test('AI V1 multi-candidate preview exposes only validated plans and preserves original labels', async () => {
+  const harness = await loadMultiCandidatePreviewHarness([
+    { quality: 95, spec: { valid: false, pages: [{ id: 'invalid-a', layers: [] }] } },
+    { quality: 90, spec: { valid: true, pages: [{ id: 'valid-b', title: 'B', layers: [] }] } },
+    { quality: 85, spec: { valid: false, pages: [{ id: 'invalid-c', layers: [] }] } }
+  ]);
+  assert.equal(harness.injected.length, 1);
+  assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
+  assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
+  assert.equal(harness.injected[0].plans.B[0].id, 'valid-b');
+  assert.equal(harness.context.window.__aiApplied, true);
+  assert.equal(harness.messages.at(-1).kind, 'warn');
+  assert.match(harness.messages.at(-1).message, /排除 2 套/);
+});

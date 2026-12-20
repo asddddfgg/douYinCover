@@ -385,8 +385,28 @@ const AiImportUI = (function () {
             if (list.length >= 2) {
                 const planMeta = [];
                 const plansByLabel = {};
-                list.forEach((item, gi) => {
-                    const label = String.fromCharCode(65 + gi);
+                const validCandidates = [];
+                const rejectedCandidates = [];
+                list.forEach((item, index) => {
+                    const label = String.fromCharCode(65 + index);
+                    const validation = runValidate(item.spec);
+                    if (!validation || validation.ok !== true) {
+                        rejectedCandidates.push({
+                            label,
+                            errors: validation && Array.isArray(validation.errors) ? validation.errors : ['方案校验未通过']
+                        });
+                        return;
+                    }
+                    validCandidates.push({ item, index });
+                });
+                if (!validCandidates.length) {
+                    const rejectedCount = rejectedCandidates.length;
+                    showResult('❌ A/B/C 候选方案均未通过校验（' + rejectedCount +
+                        ' 套），未切换方案、未修改当前画布。请修正错误后重新导入。', 'error');
+                    return;
+                }
+                validCandidates.forEach(({ item, index }) => {
+                    const label = String.fromCharCode(65 + index);
                     let normalized = [];
                     try {
                         if (typeof autoFitToSafeArea === 'function') {
@@ -421,8 +441,13 @@ const AiImportUI = (function () {
                 window.__aiApplied = true;
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 try { refreshHistorySelect(); } catch (e) {}
-                showResult('✅ 已应用 A 方案（默认）。顶部切换 A/B/C，画布整页替换为对应方案。', 'ok');
-                if (typeof showBgToast === 'function') showBgToast('AI 三方案已就绪，可切换 A/B/C');
+                if (rejectedCandidates.length) {
+                    showResult('⚠️ 已排除 ' + rejectedCandidates.length +
+                        ' 套未通过校验的候选；当前只提供通过校验的方案切换。', 'warn');
+                } else {
+                    showResult('✅ 已应用通过校验的 A/B/C 方案。顶部切换方案，画布整页替换为对应方案。', 'ok');
+                }
+                if (typeof showBgToast === 'function') showBgToast('AI 有效方案已就绪，可切换');
                 return;
             }
         }
