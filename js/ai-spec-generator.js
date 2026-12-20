@@ -61,7 +61,7 @@ async function generateAiSpecDoc() {
         id: item.id, kind: item.kind, name: item.name
     }));
 
-    let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: false, strictFonts: false };
+    let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: true, strictFonts: false };
     try {
         if (window.BrandManager) {
             const activeColors = (BrandManager.getActiveColors && BrandManager.getActiveColors()) || [];
