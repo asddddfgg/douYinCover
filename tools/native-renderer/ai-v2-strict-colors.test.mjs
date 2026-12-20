@@ -34,7 +34,7 @@ function loadAiV2() {
   const end = effectsSource.indexOf('window.renderTemplate = renderTemplate;', start);
   assert.ok(start >= 0 && end > start, 'effect renderer functions must remain present');
   vm.runInContext(
-    effectsSource.slice(start, end) + '\\nwindow.renderEffectCss = renderEffectCss;',
+    effectsSource.slice(start, end) + '\nwindow.renderEffectCss = renderEffectCss;',
     context,
     { filename: 'effects-renderer.js' }
   );
