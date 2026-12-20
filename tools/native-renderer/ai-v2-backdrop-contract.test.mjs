@@ -141,7 +141,7 @@ test('AI V2 validator rejects forged IDs, wrong kind, payloads and non-title tar
 test('AI V2 adapter resolves a real backdrop before committing and preserves one-step undo', async () => {
   const { window, live, calls, candidates, palette } = await load();
   const result = await window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }),
-    'A', { palette, backdropCandidates: candidates, mode: 'append' });
+    'A', { palette, backdropCandidates: candidates, fonts: [], mode: 'append' });
   assert.equal(result.ok, true);
   const applied = live.pages.find(p => p._planLabel === 'A');
   assert.ok(applied);
