@@ -223,7 +223,7 @@ function validateSpec(spec) {
     let brandColors = new Set();
     let brandFonts = new Set();
     let brandBgPresetIds = new Set();
-    let strictColors = false;
+    let strictColors = true;
     let strictFonts = false;
     try {
         if (window.BrandManager) {
