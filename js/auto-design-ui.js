@@ -27,7 +27,8 @@
         inited: false,
         busy: false,
         appliedCache: {},       // ✅ 方案 ID → 修改后的 pages 快照
-        currentPlanId: null     // ✅ 记录当前画布正在展示哪个方案
+        currentPlanId: null,    // 记录当前画布正在展示哪个方案
+        transitionSeq: 0      // 防止过期的异步方案切换覆盖较新的选择
     };
 
     // ✅ 新增：随时把画布当前状态存入“当前正处于激活状态”的方案缓存中
@@ -553,44 +554,59 @@
             btn.className = 'ad-tab' + (state.activePlan === id ? ' on' : '');
             btn.innerHTML = '<b>' + id + ' · ' + plan.name + '</b><span>' +
                 plan._stats.pageCount + ' 页 · ' + plan._stats.layerCount + ' 个图层</span>';
-            btn.addEventListener('click', function () {
-                if (state.activePlan === id) return;
+            btn.disabled = !!state.busy;
+            btn.addEventListener('click', async function () {
+                if (state.busy || state.activePlan === id) return;
+                var st = w.state;
+                if (!st || !Array.isArray(st.pages)) {
+                    setStatus('编辑器状态未就绪，请刷新后重试。', 'err');
+                    return;
+                }
 
-                // 1. 【核心修复】切走前，先无条件把当前画布上被用户改动过的内容存进缓存！
                 saveCurrentCanvasToCache();
-
-                // 2. 更新当前激活的方案标示
-                state.activePlan = id;
-                renderTabs();
-                renderThumbs();
-                renderMeta();
-
-                // 3. 切回时：检查该方案是否有历史修改存档
-                if (state.appliedCache[state.activePlan]) {
-                    // 有存档，直接恢复用户之前修改过的内容
-                    window.state.pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
-                } else {
-                    // 无存档，从原始模板生成
-                    var plan = state.result.plans[state.activePlan];
-                    var pages = JSON.parse(JSON.stringify(plan.pages));
-                    var stamp = Date.now().toString(36);
-                    pages.forEach(function (pg, i) {
-                        pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
-                        pg.title = '第 ' + (i + 1) + ' 页';
-                        (pg.layers || []).forEach(function (l) {
-                            l.id = l.id + '-' + stamp;
+                var snapshot = captureAutoDesignCanvasState();
+                if (!snapshot) {
+                    setStatus('无法确认当前画布状态，已取消方案切换。', 'err');
+                    return;
+                }
+                var pages;
+                try {
+                    if (state.appliedCache[id]) {
+                        pages = JSON.parse(JSON.stringify(state.appliedCache[id]));
+                    } else {
+                        pages = JSON.parse(JSON.stringify(state.result.plans[id].pages));
+                        var stamp = Date.now().toString(36);
+                        pages.forEach(function (pg, i) {
+                            pg.id = 'ad-' + id.toLowerCase() + '-' + stamp + '-' + (i + 1);
+                            pg.title = '第 ' + (i + 1) + ' 页';
+                            (pg.layers || []).forEach(function (layer) { layer.id = layer.id + '-' + stamp; });
                         });
-                    });
-                    window.state.pages = pages;
+                    }
+                } catch (error) {
+                    setStatus('方案数据异常：' + (error && error.message || error), 'err');
+                    return;
                 }
 
-                // 4. 更新记录并刷新
-                state.currentPlanId = state.activePlan;
-                if (window.state.currentPageId && !window.state.pages.some(function(p){ return p.id === window.state.currentPageId; })) {
-                    window.state.currentPageId = window.state.pages[0].id;
+                var sequence = ++state.transitionSeq;
+                state.busy = true;
+                renderTabs();
+                try {
+                    var committed = await prepareAndCommitAutoDesignPages(pages, id, snapshot, sequence);
+                    if (!committed) {
+                        setStatus('切换期间画布或方案选择已变化，已取消切换；当前作品修改未被覆盖。', 'warn');
+                        return;
+                    }
+                    state.activePlan = id;
+                    renderTabs();
+                    renderThumbs();
+                    renderMeta();
+                    if (typeof st.saveState === 'function') st.saveState();
+                } catch (error) {
+                    setStatus('方案切换失败：' + (error && error.message || error), 'err');
+                } finally {
+                    state.busy = false;
+                    renderTabs();
                 }
-                if (typeof window.renderAll === 'function') window.renderAll();
-                if (typeof window.state.saveState === 'function') window.state.saveState();
             });
             dom.tabs.appendChild(btn);
         });
@@ -746,6 +762,84 @@
         return fixed;
     }
 
+    function captureAutoDesignCanvasState() {
+        var target = w.state;
+        if (!target || !Array.isArray(target.pages)) return null;
+        try {
+            return {
+                stateRef: target,
+                pagesJson: JSON.stringify(target.pages),
+                currentPageId: target.currentPageId == null ? null : target.currentPageId,
+                backgroundJson: JSON.stringify(target.background == null ? null : target.background)
+            };
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function isAutoDesignCanvasUnchanged(snapshot) {
+        if (!snapshot || !w.state || w.state !== snapshot.stateRef) return false;
+        try {
+            var target = w.state;
+            return JSON.stringify(target.pages || []) === snapshot.pagesJson &&
+                (target.currentPageId == null ? null : target.currentPageId) === snapshot.currentPageId &&
+                JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson;
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function getAutoDesignBackdropId(layer) {
+        var backdrop = layer && layer.backdrop;
+        if (!backdrop) return null;
+        if (backdrop.type === 'custom' && backdrop.customId != null) {
+            var imageId = String(backdrop.customId);
+            return imageId.indexOf('image:') === 0 ? imageId : 'image:' + imageId;
+        }
+        if (backdrop.type === 'custom-css' && backdrop.customStyleId) {
+            var cssId = String(backdrop.customStyleId);
+            return cssId.indexOf('css:') === 0 ? cssId : 'css:' + cssId;
+        }
+        throw new Error('方案包含无法识别的自定义底衬引用，已停止应用');
+    }
+
+    async function prepareAutoDesignBackdrops(pages) {
+        var library = w.BackdropLibrary;
+        for (var pi = 0; pi < (pages || []).length; pi++) {
+            var layers = Array.isArray(pages[pi] && pages[pi].layers) ? pages[pi].layers : [];
+            for (var li = 0; li < layers.length; li++) {
+                var layer = layers[li];
+                if (!layer || layer.type !== 'text' || !layer.backdrop) continue;
+                var id = getAutoDesignBackdropId(layer);
+                if (!id) continue;
+                if (!library || typeof library.applyBackdropToLayer !== 'function') {
+                    throw new Error('统一自定义底衬接口尚未就绪，无法安全应用方案');
+                }
+                var applied = await library.applyBackdropToLayer(layer, id);
+                if (applied !== true) throw new Error('方案中的自定义底衬已失效或应用请求过期');
+            }
+        }
+    }
+
+    async function prepareAndCommitAutoDesignPages(pages, planId, snapshot, sequence) {
+        await prepareAutoDesignBackdrops(pages);
+        if (sequence !== state.transitionSeq || !isAutoDesignCanvasUnchanged(snapshot)) {
+            return false;
+        }
+        var st = w.state;
+        st.pages = pages;
+        if (pages.length > 0) st.currentPageId = pages[0].id;
+        st.selectedLayerId = null;
+        st.selectedLayerIds = [];
+        st.editingLayerId = null;
+        state.currentPlanId = planId;
+        state.appliedCache[planId] = JSON.parse(JSON.stringify(pages));
+        if (typeof w.renderAll === 'function') w.renderAll();
+        else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+        if (typeof st.saveState === 'function') st.saveState();
+        return true;
+    }
+
     async function apply() {
         if (state.busy) return false;
         if (!state.result) {
@@ -758,17 +852,13 @@
             return false;
         }
 
-        // 如果在点击应用前，画布上有其他方案的未保存修改，先存一下
         saveCurrentCanvasToCache();
-
-        var plan = state.result.plans[state.activePlan];
+        var planId = state.activePlan;
+        var plan = state.result.plans[planId];
         var pages;
-        
-        // ✅ 核心：优先读取该方案的专属修改缓存
-        if (state.appliedCache[state.activePlan]) {
-            pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
+        if (state.appliedCache[planId]) {
+            pages = JSON.parse(JSON.stringify(state.appliedCache[planId]));
         } else {
-            // 首次应用，从模板生成
             try {
                 pages = JSON.parse(JSON.stringify(plan.pages));
             } catch (e) {
@@ -777,37 +867,30 @@
             }
             var stamp = Date.now().toString(36);
             pages.forEach(function (pg, i) {
-                pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
+                pg.id = 'ad-' + planId.toLowerCase() + '-' + stamp + '-' + (i + 1);
                 pg.title = '第 ' + (i + 1) + ' 页';
-                (pg.layers || []).forEach(function (l) {
-                    l.id = l.id + '-' + stamp;
-                });
+                (pg.layers || []).forEach(function (l) { l.id = l.id + '-' + stamp; });
             });
         }
 
+        var snapshot = captureAutoDesignCanvasState();
+        if (!snapshot) {
+            setStatus('无法确认当前画布状态，已取消应用。', 'err');
+            return false;
+        }
+        var sequence = ++state.transitionSeq;
         state.busy = true;
         try {
-            st.pages = pages;
-            if (pages.length > 0) {
-                st.currentPageId = pages[0].id;
+            var committed = await prepareAndCommitAutoDesignPages(pages, planId, snapshot, sequence);
+            if (!committed) {
+                setStatus('应用期间画布或方案选择已变化，已取消本次应用；当前作品修改未被覆盖。', 'warn');
+                return false;
             }
-            // 应用后不预选图层：让画布呈现干净的成品视图，点击即可编辑
-            st.selectedLayerId = null;
-            st.selectedLayerIds = [];
-            st.editingLayerId = null;
-            if (st.saveState) st.saveState();
-            
-            // 记录当前生效的方案 ID，并立刻初始化一份缓存
-            state.currentPlanId = state.activePlan;
-            state.appliedCache[state.activePlan] = JSON.parse(JSON.stringify(st.pages));
-            
-            if (typeof w.renderAll === 'function') w.renderAll();
-            else if (typeof w.renderCanvas === 'function') w.renderCanvas();
-
-            await verifyAndFix();
+            var committedSnapshot = captureAutoDesignCanvasState();
+            await verifyAndFix(committedSnapshot);
             close();
             if (typeof w.showBgToast === 'function') {
-                w.showBgToast('已应用方案 ' + state.activePlan + '，可直接拖动微调', 2200);
+                w.showBgToast('已应用方案 ' + planId + '，可直接拖动微调', 2200);
             }
             return true;
         } catch (e) {
