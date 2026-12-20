@@ -66,7 +66,7 @@
             w.BackdropDB.getAllBackdrops(),
             Promise.resolve(w.CustomBackdropWorkshop.getAll())
         ]);
-        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(publicImage).filter(Boolean);
+        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(item => publicImage(item)).filter(Boolean);
         // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
         const latestByName = new Map();
         imageVersions.forEach(item => {
@@ -78,7 +78,7 @@
             if (newer) latestByName.set(key, item);
         });
         const images = Array.from(latestByName.values());
-        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
+        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(item => publicCss(item)).filter(Boolean);
         const latestCssByName = new Map();
         cssVersions.forEach(item => {
             const key = item.name.trim().toLocaleLowerCase();
