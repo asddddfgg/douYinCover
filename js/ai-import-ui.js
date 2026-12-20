@@ -2015,6 +2015,9 @@ const AiImportUI = (function () {
             if (openBtn) openBtn.disabled = false;
             const apiBtn = document.getElementById('ai-api-generate');
             if (apiBtn) apiBtn.disabled = !hasRaw || !(window.AiSources && AiSources.hasApiKey());
+            const v2Btn = document.getElementById('ai-v2-generate');
+            if (v2Btn) v2Btn.disabled = !hasRaw || !(window.AiSources && AiSources.hasApiKey()) ||
+                !(window.AiV2Orchestrator && window.AiV2Adapter && window.AIV2Brand && window.BackdropLibrary);
             const specTaEl = document.getElementById('ai-spec-input');
             if (specTaEl) specTaEl.disabled = !hasRaw;
 
