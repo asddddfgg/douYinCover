@@ -1226,11 +1226,13 @@
                         if (!(fs >= 9 && fs <= 96)) {
                             errors.push({ code: 'E_FONT_SIZE', at: at, message: '字号超出 9–96 范围：' + l.fontSize });
                         }
-                        if (!allowed[normHex(l.color)]) {
-                            errors.push({ code: 'E_COLOR_NOT_IN_PALETTE', at: at, message: '文字色不在品牌色板：' + l.color });
-                        }
-                        if (l.bgColor && l.bgColor !== 'transparent' && !allowed[normHex(l.bgColor)]) {
-                            errors.push({ code: 'E_BG_COLOR_NOT_IN_PALETTE', at: at, message: '底色不在品牌色板：' + l.bgColor });
+                        if (ref.strictColors !== false) {
+                            if (!allowed[normHex(l.color)]) {
+                                errors.push({ code: 'E_COLOR_NOT_IN_PALETTE', at: at, message: '文字色不在品牌色板：' + l.color });
+                            }
+                            if (l.bgColor && l.bgColor !== 'transparent' && !allowed[normHex(l.bgColor)]) {
+                                errors.push({ code: 'E_BG_COLOR_NOT_IN_PALETTE', at: at, message: '底色不在品牌色板：' + l.bgColor });
+                            }
                         }
                         texts.push(l);
                         // 只有 title / body 参与"内容保真"比对；
@@ -1240,7 +1242,7 @@
                             planText += ' ' + stripHtml(l.content);
                         }
                     } else if (l.type === 'shape') {
-                        if (l.fill && l.fill !== 'transparent' && !allowed[normHex(l.fill)]) {
+                        if (ref.strictColors !== false && l.fill && l.fill !== 'transparent' && !allowed[normHex(l.fill)]) {
                             errors.push({ code: 'E_SHAPE_FILL_NOT_IN_PALETTE', at: at, message: '形状填充不在品牌色板：' + l.fill });
                         }
                     } else {
@@ -1339,6 +1341,7 @@
         var backdropCandidates = normalizeBackdropCandidates(opts.backdropCandidates);
         var validation = validatePlans(plans, {
             colors: theme.colors,
+            strictColors: brand.strictColors !== false,
             sentences: analysis.sentences,
             original: analysis.plain
         });
