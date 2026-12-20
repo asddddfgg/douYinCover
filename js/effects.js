@@ -1019,11 +1019,37 @@ function initEffectsManagerPanel() {
             <button id="btn-show-format" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-circle-info"></i> 查看特效格式</button>
             <button id="btn-show-hidden-bin" class="btn" style="flex:1; font-size:10px; justify-content:center;"><i class="fa-solid fa-eye-slash"></i> 已隐藏特效</button>
         </div>
-        <textarea id="ce-batch-json" rows="3" placeholder="在此粘贴 JSON 代码批量上传（智能防误覆盖，自动生成新版本）..."></textarea>
+        <button id="btn-import-custom-effects-file" class="btn" style="justify-content:center; font-size:11px; padding:5px;"><i class="fa-solid fa-file-import"></i> 从 JSON 文件导入</button>
+        <input id="ce-effects-json-file" type="file" accept=".json,application/json" hidden>
+        <textarea id="ce-batch-json" rows="3" placeholder="也可以在此粘贴 JSON 代码批量上传..."></textarea>
         <button id="btn-batch-upload" class="btn btn-primary" style="justify-content:center; font-size:11px; padding:5px;"><i class="fa-solid fa-cloud-arrow-up"></i> 批量上传特效</button>
         <div id="hidden-bin-container" style="display:none;" class="sub-panel-box"></div>
     `;
     sidebar.appendChild(panelDiv);
+
+    const effectsJsonFileInput = document.getElementById('ce-effects-json-file');
+    document.getElementById('btn-import-custom-effects-file').addEventListener('click', () => effectsJsonFileInput.click());
+    effectsJsonFileInput.addEventListener('change', async () => {
+        const file = effectsJsonFileInput.files && effectsJsonFileInput.files[0];
+        effectsJsonFileInput.value = '';
+        if (!file) return;
+        if (file.size > 64 * 1024 * 1024) {
+            alert('特效 JSON 文件超过 64 MiB 导入上限，未读取或写入。');
+            return;
+        }
+        const importButton = document.getElementById('btn-batch-upload');
+        const previousText = importButton.textContent;
+        importButton.disabled = true;
+        try {
+            document.getElementById('ce-batch-json').value = await file.text();
+        } catch (error) {
+            alert('读取特效 JSON 文件失败：' + (error && error.message ? error.message : String(error)));
+        } finally {
+            importButton.disabled = false;
+            importButton.textContent = previousText;
+        }
+        if (document.getElementById('ce-batch-json').value) importButton.click();
+    });
 
     document.getElementById('btn-export-custom-effects').addEventListener('click', async (event) => {
         const btn = event.currentTarget;
@@ -1031,7 +1057,9 @@ function initEffectsManagerPanel() {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> 校验并导出…';
         try {
-            const result = await exportCustomEffectsJson();
+            const description = prompt('备份说明（可留空，最多 500 个字符）', '');
+            if (description === null) return;
+            const result = await exportCustomEffectsJson(description);
             if (typeof showBgToast === 'function') showBgToast('已导出 ' + result.count + ' 款自定义特效 JSON');
             else alert('已导出 ' + result.count + ' 款自定义特效 JSON 文件。');
         } catch (error) {
@@ -1112,26 +1140,30 @@ async function digestEffectsBackup(effects) {
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function exportCustomEffectsJson() {
-    if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
-    const records = await EffectsDB.getAllEffects();
-    // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
-    const effects = JSON.parse(JSON.stringify(records));
+async function buildCustomEffectsBackupEnvelope(effects, description) {
+    validateCustomEffectsBackupRecords(effects);
+    const note = description === undefined || description === null ? '' : String(description).trim();
+    if (note.length > 500) throw new Error('备份说明不能超过 500 个字符。');
     const unsignedEnvelope = {
         format: 'douyin-custom-effects-backup',
         version: 2,
         category: 'effects',
         createdAt: new Date().toISOString(),
-        description: '',
+        description: note,
         count: effects.length,
         manifest: { effects: effects.length, dependencies: 0 },
         dependencies: [],
         effects
     };
-    const envelope = {
-        ...unsignedEnvelope,
-        sha256: await digestEffectsBackup(unsignedEnvelope)
-    };
+    return { ...unsignedEnvelope, sha256: await digestEffectsBackup(unsignedEnvelope) };
+}
+
+async function exportCustomEffectsJson(description) {
+    if (!window.EffectsDB) throw new Error('特效数据库尚未就绪');
+    const records = await EffectsDB.getAllEffects();
+    // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
+    const effects = JSON.parse(JSON.stringify(records));
+    const envelope = await buildCustomEffectsBackupEnvelope(effects, description);
     const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
