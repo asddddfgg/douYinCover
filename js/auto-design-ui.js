@@ -667,7 +667,7 @@
                     renderTabs();
                     renderThumbs();
                     renderMeta();
-                    if (typeof st.saveState === 'function') st.saveState();
+                    // prepareAndCommitAutoDesignPages 已记录本次方案切换的唯一撤销快照。
                 } catch (error) {
                     setStatus('方案切换失败：' + (error && error.message || error), 'err');
                 } finally {
@@ -822,7 +822,7 @@
             });
         });
         if (fixed) {
-            if (st.saveState) st.saveState();
+            // 方案提交时已经记录一次撤销快照；自动复核修正属于同一操作，不再制造第二个撤销步。
             if (typeof w.renderAll === 'function') w.renderAll();
             else if (typeof w.renderCanvas === 'function') w.renderCanvas();
             await nextFrame();
