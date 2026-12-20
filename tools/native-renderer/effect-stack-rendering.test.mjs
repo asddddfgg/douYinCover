@@ -17,7 +17,18 @@ test('effect stack applies every effect in order, including effects beside multi
   };
   vm.runInNewContext(source, { window, console });
 
-  const element = { style: {} };
+  const styleValues = new Map();
+  const style = {
+    getPropertyValue: (name) => (styleValues.get(name) || { value: '' }).value,
+    getPropertyPriority: (name) => (styleValues.get(name) || { priority: '' }).priority,
+    setProperty: (name, value, priority) => styleValues.set(name, { value: String(value), priority: priority || '' }),
+    removeProperty: (name) => { const old = styleValues.get(name); styleValues.delete(name); return old ? old.value : ''; }
+  };
+  Object.defineProperties(style, {
+    textAlign: { get() { return this.getPropertyValue('text-align'); }, set(value) { this.setProperty('text-align', value); } },
+    display: { get() { return this.getPropertyValue('display'); }, set(value) { this.setProperty('display', value); } }
+  });
+  const element = { style };
   const layer = {
     effectClasses: ['box-a', 'glow', 'box-b'],
     effectParams: { 'box-a': { pad: 2 }, glow: { blur: 8 }, 'box-b': { radius: 4 } },
