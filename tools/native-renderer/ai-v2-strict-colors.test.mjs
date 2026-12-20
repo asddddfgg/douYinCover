@@ -181,7 +181,8 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
   assert.equal(freeLayer.effectParams['effect-gradient'].color1, '#123456');
   assert.equal(freeLayer.effectParams['effect-gradient'].color2, '#654321');
 
-  const strictSpec = freeColorSpec(context);
+  const strictSpec = JSON.parse(JSON.stringify(context.AiV2Schema.EXAMPLE));
+  for (const plan of strictSpec.plans) for (const page of plan.pages) for (const layer of page.layers) layer.effects = [];
   const strictTitle = strictSpec.plans[0].pages[0].layers.find(layer => layer.role === 'headline');
   strictTitle.effects = [{
     presetId: 'effect-gradient',
