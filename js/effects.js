@@ -174,11 +174,11 @@ function normalizeStrictEffectColors(css) {
         if (guard && typeof guard.replaceColorTokens === 'function') {
             return guard.replaceColorTokens(css, Array.isArray(palette) ? palette : [], 0).text;
         }
-        return String(css).replace(/#[0-9a-fA-F]{3,8}\\b/g, '#808080')
-            .replace(/rgba?\\([^)]*\\)/gi, 'rgb(128,128,128)');
+        return String(css).replace(/#[0-9a-fA-F]{3,8}\b/g, '#808080')
+            .replace(/rgba?\([^)]*\)/gi, 'rgb(128,128,128)');
     } catch (e) {
-        return String(css).replace(/#[0-9a-fA-F]{3,8}\\b/g, '#808080')
-            .replace(/rgba?\\([^)]*\\)/gi, 'rgb(128,128,128)');
+        return String(css).replace(/#[0-9a-fA-F]{3,8}\b/g, '#808080')
+            .replace(/rgba?\([^)]*\)/gi, 'rgb(128,128,128)');
     }
 }
 
