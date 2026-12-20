@@ -78,6 +78,62 @@ function sanitizeSpecBrand(spec, options) {
 
     spec.pages.forEach((page, pi) => {
         const where = '第 ' + (pi + 1) + ' 页';
+        // 页面背景预设是可选视觉素材，不是品牌色白名单。
+        // 严格模式只归一化预设实际使用的颜色；如颜色被改写，解除 presetId，
+        // 并保留类型/角度/纹理，避免 background-core 再用原预设色覆盖。
+        if (strict && page && page.bg && typeof page.bg === 'object') {
+            const bg = page.bg;
+            let preset = null;
+            if (bg.presetId) {
+                try {
+                    const all = typeof window.getAllBgPresets === 'function'
+                        ? window.getAllBgPresets()
+                        : (window.BG_PRESETS || []);
+                    preset = (all || []).find(item => item && item.id === bg.presetId) || null;
+                } catch (e) {}
+            }
+            let presetColorsChanged = false;
+            if (preset) {
+                bg.type = bg.type || preset.type || 'gradient';
+                if (bg.angle == null && preset.angle != null) bg.angle = preset.angle;
+                if (!bg.texture && preset.texture) bg.texture = preset.texture;
+                bg.color1 = preset.color1 || bg.color1;
+                bg.color2 = preset.color2 || preset.color1 || bg.color2 || bg.color1;
+            }
+            const normalizeBackgroundColor = (key, value, fromPreset) => {
+                if (value == null || value === '') return;
+                const parsed = EffectBrandGuard.parseColor(value);
+                if (!parsed) {
+                    out.errors.push(where + '：背景 ' + key + ' 不是有效颜色');
+                    return;
+                }
+                if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) {
+                    bg[key] = parsed.hex;
+                    return;
+                }
+                const near = EffectBrandGuard.nearest(parsed.hex, out.palette);
+                if (!near) {
+                    out.errors.push(where + '：背景 ' + key + ' 无法映射到品牌色');
+                    return;
+                }
+                bg[key] = near.hex;
+                if (fromPreset) presetColorsChanged = true;
+                out.warnings.push(where + '：背景 ' + key + ' ' + value + ' 不在品牌色板；已替换为 ' + near.hex);
+            };
+            normalizeBackgroundColor('color1', bg.color1, !!preset);
+            normalizeBackgroundColor('color2', bg.color2, !!preset);
+            normalizeBackgroundColor('overlayColor', bg.overlayColor, false);
+            if (Array.isArray(bg.overlayStops)) {
+                bg.overlayStops.forEach((stop, index) => {
+                    if (stop && typeof stop === 'object') {
+                        const before = stop.color;
+                        normalizeBackgroundColor('overlayStops[' + index + '].color', before, false);
+                        stop.color = bg['overlayStops[' + index + '].color'] || stop.color;
+                    }
+                });
+            }
+            if (preset && presetColorsChanged) bg.presetId = null;
+        }
         (page && page.layers || []).forEach((layer, li) => {
             if (!layer || layer.type !== 'text') return;
             const lw = where + ' 图层 ' + (li + 1);
@@ -222,7 +278,6 @@ function validateSpec(spec) {
     const validBackdropTypes = new Set(['custom', 'custom-css', 'none']);
     let brandColors = new Set();
     let brandFonts = new Set();
-    let brandBgPresetIds = new Set();
     let strictColors = true;
     let strictFonts = false;
     try {
@@ -231,8 +286,7 @@ function validateSpec(spec) {
             const allColors = (BrandManager.getAllColors && BrandManager.getAllColors()) || [];
             brandColors = new Set((activeColors.length ? activeColors : allColors).map(c => String(c).toUpperCase()));
             brandFonts = new Set(((BrandManager.data && BrandManager.data.fonts) || []).map(f => f.name));
-            brandBgPresetIds = new Set((BrandManager.getActiveBgPresetIds && BrandManager.getActiveBgPresetIds()) || []);
-            strictColors = !!(BrandManager.isStrictColors && BrandManager.isStrictColors());
+            strictColors = BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true;
             strictFonts = !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts());
         }
     } catch (e) {
@@ -474,22 +528,25 @@ function validateSpec(spec) {
                 if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 安全区检查失败', e);
             }
 
-            // 2i. 品牌背景白名单（严格色彩模式下硬拦截；非严格模式只要求有 bg）
+            // 2i. 背景只校验颜色值，不限制 presetId/背景素材来源。
             try {
                 if (page.bg) {
-                    if (strictColors && brandBgPresetIds.size) {
-                        const allowedBgIds = Array.from(brandBgPresetIds);
-                        if (page.bg.presetId && !brandBgPresetIds.has(page.bg.presetId)) {
-                            errors.push(where + '：背景 presetId "' + page.bg.presetId + '" 不在当前品牌色板 [' + allowedBgIds.join(', ') + ']');
-                        } else if (!page.bg.presetId && (page.bg.color1 || page.bg.color2)) {
-                            errors.push(where + '：背景禁止自定义 color1/color2，必须使用品牌预设');
-                        }
+                    if (strictColors && brandColors.size) {
+                        const bgColors = [page.bg.color1, page.bg.color2, page.bg.overlayColor]
+                            .concat((page.bg.overlayStops || []).map(stop => stop && stop.color));
+                        bgColors.filter(Boolean).forEach(value => {
+                            const parsed = EffectBrandGuard && EffectBrandGuard.parseColor
+                                ? EffectBrandGuard.parseColor(value) : null;
+                            if (!parsed || !brandColors.has(String(parsed.hex).toUpperCase())) {
+                                errors.push(where + '：背景颜色 ' + value + ' 未能归一化到当前品牌色板');
+                            }
+                        });
                     }
                 } else {
-                    errors.push(where + '：缺少 bg.presetId');
+                    errors.push(where + '：缺少背景');
                 }
             } catch (e) {
-                if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 背景白名单检查失败', e);
+                if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 背景颜色检查失败', e);
             }
 
             // 2j. 品牌色白名单（严格色彩模式下硬拦截；非严格模式颜色自由）
