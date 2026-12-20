@@ -169,7 +169,7 @@
       }
       decoded = null;
     }
-    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
+    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived; delete metadata.portableImportId;
     return {
       ...metadata,
       name: item.name.slice(0, 200), dataUrl: item.dataUrl, isMask: item.isMask === true,
