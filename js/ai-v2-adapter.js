@@ -264,7 +264,7 @@
     validationOptions.backdropCandidates = options.backdropCandidates || [];
     if (validationOptions.checkSafeArea === undefined) validationOptions.checkSafeArea = false;
     if (options.original) validationOptions.original = options.original;
-    if (options.fonts) validationOptions.fonts = options.fonts;
+    if (Array.isArray(options.fonts) && options.fonts.length) validationOptions.fonts = options.fonts;
 
     var checked = w.AiV2Validator.validate(spec, validationOptions);
     if (!checked.ok) {
