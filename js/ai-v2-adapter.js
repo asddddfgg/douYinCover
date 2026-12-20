@@ -353,6 +353,17 @@
       });
     });
     if (!refs.length) return;
+    var customRefs = refs.filter(function (layer) {
+      return layer._aiBackdropRef && layer._aiBackdropRef.type === 'custom';
+    });
+    // none 是合法的纯本地状态，不依赖素材库，也不触发任何默认底衬。
+    refs.filter(function (layer) {
+      return !layer._aiBackdropRef || layer._aiBackdropRef.type === 'none';
+    }).forEach(function (layer) {
+      delete layer.backdrop;
+      delete layer._aiBackdropRef;
+    });
+    if (!customRefs.length) return;
     var library = w.BackdropLibrary;
     if (!library || typeof library.getAllBackdropsMaster !== 'function' ||
         typeof library.applyBackdropToLayer !== 'function') {
@@ -362,30 +373,25 @@
     }
     // 重新读取当前目录，不能只信任模型响应时的旧候选快照。
     var current = await library.getAllBackdropsMaster();
-    for (var i = 0; i < refs.length; i++) {
-      var layer = refs[i];
+    for (var i = 0; i < customRefs.length; i++) {
+      var layer = customRefs[i];
       var ref = layer._aiBackdropRef;
-      if (!ref || ref.type === 'none') {
-        var cleared = await library.applyBackdropToLayer(layer, 'none');
-        if (cleared !== true) throw new Error('清除 AI 底衬失败');
-      } else {
-        var owned = Array.isArray(candidates) && candidates.some(function (item) {
-          return item && item.id === ref.id && item.kind === ref.kind;
-        });
-        var live = Array.isArray(current) && current.some(function (item) {
-          return item && item.id === ref.id && item.kind === ref.kind;
-        });
-        if (!owned || !live) {
-          var missing = new Error('AI 选择的自定义底衬已失效或不属于本次候选目录');
-          missing.code = 'E_V2_BACKDROP_MISSING';
-          throw missing;
-        }
-        var applied = await library.applyBackdropToLayer(layer, ref.id);
-        if (applied !== true) {
-          var stale = new Error('AI 自定义底衬应用请求已过期');
-          stale.code = 'E_V2_BACKDROP_STALE';
-          throw stale;
-        }
+      var owned = Array.isArray(candidates) && candidates.some(function (item) {
+        return item && item.id === ref.id && item.kind === ref.kind;
+      });
+      var live = Array.isArray(current) && current.some(function (item) {
+        return item && item.id === ref.id && item.kind === ref.kind;
+      });
+      if (!owned || !live) {
+        var missing = new Error('AI 选择的自定义底衬已失效或不属于本次候选目录');
+        missing.code = 'E_V2_BACKDROP_MISSING';
+        throw missing;
+      }
+      var applied = await library.applyBackdropToLayer(layer, ref.id);
+      if (applied !== true) {
+        var stale = new Error('AI 自定义底衬应用请求已过期');
+        stale.code = 'E_V2_BACKDROP_STALE';
+        throw stale;
       }
       delete layer._aiBackdropRef;
     }
