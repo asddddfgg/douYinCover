@@ -111,7 +111,7 @@ test('exporter inspects every effect id for background boxes and rasterization r
       { id: 'risky-tertiary', css: 'text-shadow: 0 0 4px red;' }
     ]
   };
-  vm.runInNewContext(source + '\\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport, _needsRasterize, isBgBoxLayer };', context);
+  vm.runInNewContext(source + '\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport, _needsRasterize, isBgBoxLayer };', context);
 
   const helpers = window.__exportEffectHelpers;
   const ids = helpers._getLayerEffectIdsForExport(state.findLayerById());
@@ -128,6 +128,6 @@ test('exporter retains legacy single-effect layer compatibility', async () => {
   const window = { isEffectBgBox: () => false };
   const state = { findLayerById: () => ({ effectClass: 'legacy-effect' }) };
   const context = { window, state, console, getAllEffectsMaster: () => [] };
-  vm.runInNewContext(source + '\\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport };', context);
+  vm.runInNewContext(source + '\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport };', context);
   assert.deepEqual(Array.from(window.__exportEffectHelpers._getLayerEffectIdsForExport({ effectClass: 'legacy-effect' })), ['legacy-effect']);
 });
