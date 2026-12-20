@@ -333,9 +333,11 @@
           fail('底衬导入完成状态未能确认，导入现场已保留待恢复。');
         await recoverPendingImportLocked();
         committed = true;
-        if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.load === 'function')
+        if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.load === 'function') {
           await w.CustomBackdropWorkshop.load();
-        if (typeof w.renderBackdropLibrary === 'function') await w.renderBackdropLibrary();
+          if (typeof w.CustomBackdropWorkshop.renderCards === 'function') w.CustomBackdropWorkshop.renderCards();
+        }
+        if (typeof w.renderBackdropGrid === 'function') await w.renderBackdropGrid();
         return { images: images.length, css: css.length, count: images.length + css.length };
       } catch (error) {
         if (committed) fail('底衬已写入并完成完整性确认，但目录刷新失败；请刷新页面重新读取素材。原因：' + error.message);
