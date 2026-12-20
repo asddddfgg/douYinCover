@@ -50,3 +50,40 @@ test('AI V1 prompt documents independent whole-layer textMark contract', async (
   assert.match(markdown, /严格色彩模式开启时，textMark\.color 必须从当前品牌色板中选择/);
   assert.match(markdown, /严格模式只约束颜色，不限制上述六种 kind/);
 });
+
+
+test('AI V1 prompt follows the strict color toggle for effect and inline colors', async () => {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
+  const backdropLibrary = { getAllBackdropsMaster: async () => [] };
+  const effectPrefs = { getNoStroke: () => false };
+  let strictColors = true;
+  const brandManager = {
+    getActiveColors: () => ['#112233', '#445566'],
+    getAllColors: () => ['#112233', '#445566'],
+    getActiveBgPresets: () => [],
+    isStrictColors: () => strictColors,
+    isStrictFonts: () => false,
+    data: { fonts: [] }
+  };
+  const window = {
+    BackdropLibrary: backdropLibrary,
+    EffectPrefs: effectPrefs,
+    BrandManager: brandManager,
+    BG_PRESETS: [],
+    AppSelfTest: null
+  };
+  const context = { window, BackdropLibrary: backdropLibrary, EffectPrefs: effectPrefs, BrandManager: brandManager };
+  vm.runInNewContext(source, context, { filename: sourcePath });
+
+  const strictPrompt = await window.generateAiSpecMarkdown();
+  assert.match(strictPrompt, /严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板/);
+  assert.match(strictPrompt, /严格色彩模式开启：锁定所有可见颜色/);
+  assert.match(strictPrompt, /素材可用性不受严格色彩模式影响/);
+
+  strictColors = false;
+  const relaxedPrompt = await window.generateAiSpecMarkdown();
+  assert.match(relaxedPrompt, /严格色彩模式关闭时，保留 effectParams、行内 span、文字和底衬颜色原值/);
+  assert.doesNotMatch(relaxedPrompt, /严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板/);
+  assert.doesNotMatch(relaxedPrompt, /锁定所有可见颜色/);
+  assert.match(relaxedPrompt, /素材可用性不受严格色彩模式影响/);
+});
