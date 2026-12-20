@@ -47,6 +47,15 @@ class HistoryManager {
         return false;
     }
 
+    redo() {
+        if (this.pointer < this.stack.length - 1) {
+            this.pointer++;
+            this.restore(this.stack[this.pointer]);
+            return true;
+        }
+        return false;
+    }
+
     restore(snapshot) {
         this.state.background = JSON.parse(JSON.stringify(snapshot.background));
         this.state.pages = JSON.parse(JSON.stringify(snapshot.pages));
