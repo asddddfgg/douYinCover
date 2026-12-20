@@ -628,7 +628,7 @@ test('UI-05B-01: filtering and verification of valid backups still work with ano
     validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
     validBackupSpec('backdrops', VALID_BACKDROPS, '有效底衬备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
-  ]);
+  ], { protectionFileName: EFFECTS_PROTECTION_FILE });
   await withPage(spec, async page => {
     const panel = await openPanel(page);
     await chooseFolder(page, panel);
