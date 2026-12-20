@@ -122,7 +122,7 @@ test('Chromium persists a real multi-effect stack and parameters across save, re
       window.renderCanvas();
       await window.ProjectManager.save(true);
       const projectId = window.ProjectManager.getCurrentId();
-      const stored = await window.ProjectDB.get(projectId);
+      const stored = await ProjectDB.get(projectId);
       const storedLayer = stored && stored.data && stored.data.pages
         .flatMap(page => page.layers || []).find(item => item && item.id === layer.id);
       if (!storedLayer) throw new Error('saved project is missing the effect layer');
