@@ -164,20 +164,19 @@
     if (/^data:image\/svg\+xml;utf8,/i.test(item.dataUrl)) {
       validateSvgDataUrl(item.dataUrl, index);
     } else {
-      let decoded;
-      try { decoded = w.atob(item.dataUrl.slice(comma + 1)); }
-      catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 载荷无效。'); }
-      const binaryLength = decoded.length;
+      const encoded = item.dataUrl.slice(comma + 1);
+      const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+      const binaryLength = Math.floor(encoded.length * 3 / 4) - padding;
       if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
       if (/^data:image\/svg\+xml;base64,/i.test(item.dataUrl)) {
-        let svgText;
+        let decoded, svgText;
         try {
+          decoded = w.atob(encoded);
           const bytes = Uint8Array.from(decoded, character => character.charCodeAt(0));
           svgText = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
         } catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬不是有效 UTF-8。'); }
         validateSvgDataUrl('data:image/svg+xml;utf8,' + encodeURIComponent(svgText), index);
       }
-      decoded = null;
     }
     const decoded = new w.Image();
     decoded.src = item.dataUrl;
