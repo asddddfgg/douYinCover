@@ -580,7 +580,7 @@
                     return { id: item.id, kind: item.kind, name: item.name };
                 })
             });
-            await applySelectedBackdropToPlans(res.plans, selectedBackdropId, backdropCandidates);
+            await applySelectedBackdropToPlans(res.plans, selectedBackdropId, res.backdropCandidates);
         } catch (e) {
             console.error('[AutoDesign] 生成失败', e);
             setStatus('生成失败：' + (e && e.message ? e.message : e), 'err');
