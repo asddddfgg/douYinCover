@@ -1194,7 +1194,6 @@ function prepareCustomEffectsImportBatch(newItems, customList, legacy) {
             normalized.template = item.template;
             delete normalized.css;
         } else if (typeof item.css === 'string' && item.css.trim()) {
-            if (!legacy) throw new Error('完整特效备份缺少已迁移的模板定义；整个备份已拒绝。');
             const migrated = autoExtractParamsFromCss(item.css);
             normalized.params = migrated.params;
             normalized.template = migrated.template;
