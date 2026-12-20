@@ -14,6 +14,7 @@ on:
       - fix/bd-risk-179-user-facing-restore-errors
       - feat/local-backup-center
       - feat/custom-backdrops-only
+      - fix/layer-inspector-custom-backdrops
   pull_request:
     branches:
       - main
@@ -94,6 +95,14 @@ jobs:
           node --check js/features.js
           node --check js/projects.js
           node --check js/ai-spec.js
+          node --check js/ai-v2-prompt.js
+          node --check js/ai-v2-schema.js
+          node --check js/ai-v2-validator.js
+          node --check js/ai-v2-orchestrator.js
+          node --check js/ai-v2-adapter.js
+          node --check js/ai-v2-brand.js
+          node --check js/ai-import-ui.js
+          node --check tools/native-renderer/ai-v2-strict-colors.test.mjs
           node --check js/native-export-bundle.js
       - name: Run renderer tests
         working-directory: tools/native-renderer
