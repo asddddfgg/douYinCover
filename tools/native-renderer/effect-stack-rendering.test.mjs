@@ -93,3 +93,41 @@ test('redo keyboard shortcuts are available outside text inputs', async () => {
   assert.match(source, /key === 'z' && e\.shiftKey/);
   assert.match(source, /isRedo \? state\.history\.redo\(\) : state\.history\.undo\(\)/);
 });
+
+test('exporter inspects every effect id for background boxes and rasterization requirements', async () => {
+  const source = await readProjectFile('js/exporter.js');
+  const window = { isEffectBgBox: (id) => id === 'box-secondary' };
+  const state = {
+    findLayerById: () => ({
+      effectClass: 'plain-primary',
+      effectClasses: ['plain-primary', 'box-secondary', 'risky-tertiary']
+    })
+  };
+  const context = {
+    window, state, console,
+    getAllEffectsMaster: () => [
+      { id: 'plain-primary', css: 'color: #fff;' },
+      { id: 'box-secondary', css: 'padding: 4px;' },
+      { id: 'risky-tertiary', css: 'text-shadow: 0 0 4px red;' }
+    ]
+  };
+  vm.runInNewContext(source + '\\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport, _needsRasterize, isBgBoxLayer };', context);
+
+  const helpers = window.__exportEffectHelpers;
+  const ids = helpers._getLayerEffectIdsForExport(state.findLayerById());
+  assert.deepEqual(Array.from(ids), ['plain-primary', 'box-secondary', 'risky-tertiary']);
+  assert.equal(ids.find((id) => helpers._needsRasterize(id)), 'risky-tertiary');
+  const node = {
+    closest: () => ({ dataset: { id: 'layer-1' } })
+  };
+  assert.equal(helpers.isBgBoxLayer(node), true, 'a secondary background-box effect must trigger safe export handling');
+});
+
+test('exporter retains legacy single-effect layer compatibility', async () => {
+  const source = await readProjectFile('js/exporter.js');
+  const window = { isEffectBgBox: () => false };
+  const state = { findLayerById: () => ({ effectClass: 'legacy-effect' }) };
+  const context = { window, state, console, getAllEffectsMaster: () => [] };
+  vm.runInNewContext(source + '\\nwindow.__exportEffectHelpers = { _getLayerEffectIdsForExport };', context);
+  assert.deepEqual(Array.from(window.__exportEffectHelpers._getLayerEffectIdsForExport({ effectClass: 'legacy-effect' })), ['legacy-effect']);
+});
