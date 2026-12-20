@@ -133,12 +133,14 @@
     for (const item of items) result.push({ ...item, integritySha256: await sha256(item) });
     return result;
   }
-  async function verifyItemDigests(items, label) {
+  async function verifyItemDigests(items, label, expectedPrefix) {
     const clean = [];
+    const portableIdPattern = new RegExp('^' + expectedPrefix + '-[0-9]{6}$');
     for (let index = 0; index < items.length; index++) {
       const item = items[index];
-      if (!item || typeof item !== 'object' || !/^(?:image|css)-[0-9]{6}$/.test(item.portableId || '') || !/^[a-f0-9]{64}$/.test(item.integritySha256 || ''))
-        fail(label + '第 ' + (index + 1) + ' 项缺少有效 SHA-256。');
+      if (!item || typeof item !== 'object' || Array.isArray(item) ||
+          !portableIdPattern.test(item.portableId || '') || !/^[a-f0-9]{64}$/.test(item.integritySha256 || ''))
+        fail(label + '第 ' + (index + 1) + ' 项可移植标识或 SHA-256 无效。');
       const copy = { ...item }; delete copy.integritySha256;
       if (await sha256(copy) !== item.integritySha256) fail(label + '第 ' + (index + 1) + ' 项 SHA-256 校验失败。');
       clean.push(copy);
@@ -314,8 +316,8 @@
       cssDigests: payload.css.map(item => item && item.integritySha256)
     });
     if (expectedArchiveDigest !== parsed.sha256) fail('归档 SHA-256 校验失败，文件可能已损坏或被修改。');
-    const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬');
-    const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬');
+    const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬', 'image');
+    const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬', 'css');
     const portableIds = [...verifiedImages, ...verifiedCss].map(item => item.portableId);
     if (new Set(portableIds).size !== portableIds.length)
       fail('底衬归档包含重复的可移植素材标识，未写入素材库。');

@@ -229,6 +229,32 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.deepEqual(afterInvalidImage, beforeTamper,
       'invalid decoded image payload must not pollute either backdrop library');
 
+    const crossTypedIdRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      archive.payload.css[0].portableId = 'image-000001';
+      const cssItem = { ...archive.payload.css[0] }; delete cssItem.integritySha256;
+      archive.payload.css[0].integritySha256 = await digest(cssItem);
+      archive.sha256 = await digest({
+        format: archive.format, version: archive.version, category: archive.category,
+        count: archive.count, manifest: archive.manifest,
+        imageDigests: archive.payload.images.map(value => value.integritySha256),
+        cssDigests: archive.payload.css.map(value => value.integritySha256)
+      });
+      try { await window.BackdropPortableJson.importJson(JSON.stringify(archive)); return false; }
+      catch (error) { return /可移植标识/.test(error.message); }
+    }, archiveText);
+    assert.equal(crossTypedIdRejected, true,
+      'a validly re-hashed CSS item must not impersonate an image portable ID');
+
     const quotaFailure = await page.evaluate(async text => {
       const originalSetItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
