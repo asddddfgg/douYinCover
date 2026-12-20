@@ -327,3 +327,14 @@ test('AI V1 strict mode rejects malformed color tokens when the brand palette is
   const result = harness.window.__sanitizeSpecBrand(spec, { palette: [], strict: true });
   assert.ok(result.errors.some(error => /color 不是有效颜色/.test(error)));
 });
+
+
+test('strict color mode preserves explicit neutral custom backdrop colors alongside brand colors', () => {
+  const strict = loadBackdropBrand(true, ['#00AAFF']);
+  for (const color of ['#000000', '#808080', '#FFFFFF']) {
+    const layer = { color: '#112233', backdrop: { type: 'custom', color } };
+    const result = strict.resolve(layer, ['#00AAFF']);
+    assert.equal(result.backdrop.color, color);
+    assert.equal(result.changes.length, 0);
+  }
+});

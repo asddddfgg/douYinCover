@@ -126,7 +126,7 @@
       if (!obj(plan.canvas) || plan.canvas.width !== CW || plan.canvas.height !== CH) {
         add(pp + '.canvas', 'E_CANVAS', '画布必须为 360×640');
       }
-      if (plan.canvas && plan.canvas.backgroundRole !== undefined && !role(plan.canvas.backgroundRole)) {
+      if (plan.canvas && plan.canvas.backgroundRole !== undefined && !colorValue(plan.canvas.backgroundRole, strictColors)) {
         add(pp + '.canvas.backgroundRole', 'E_COLOR_ROLE', '背景颜色必须引用品牌角色');
       }
       // Renderer adapter currently consumes raw canvas.background/page.background objects.
@@ -150,7 +150,7 @@
         else if (pageIds[page.id]) add(ppp + '.id', 'E_PAGE_DUP', '页面 ID 重复');
         pageIds[page.id] = true;
         if (page.title !== undefined && typeof page.title !== 'string') add(ppp + '.title', 'E_PAGE_TITLE', '页面标题必须是字符串');
-        if (page.backgroundRole !== undefined && !role(page.backgroundRole)) {
+        if (page.backgroundRole !== undefined && !colorValue(page.backgroundRole, strictColors)) {
           add(ppp + '.backgroundRole', 'E_COLOR_ROLE', '背景颜色必须引用品牌角色');
         }
         if (Object.prototype.hasOwnProperty.call(page, 'background')) {
@@ -473,7 +473,7 @@
             var colorHex = layer.style.color !== undefined ? layer.style.color : resolveRole(options.palette, layer.style.colorRole);
             var bgRole = layer.style.surfaceRole
               || (layer.style.colorRole === 'textInverse' ? 'primary' : (page.backgroundRole || (plan.canvas && plan.canvas.backgroundRole) || 'background'));
-            var bgHex = resolveRole(options.palette, bgRole);
+            var bgHex = !strictColors && hex(bgRole) ? bgRole : resolveRole(options.palette, bgRole);
             if (!colorHex) add(lp + '.style.colorRole', 'E_PALETTE_MISSING', '品牌色板缺少颜色角色：' + layer.style.colorRole);
             else if (!bgHex) add(lp + '.style.surfaceRole', 'E_PALETTE_MISSING', '品牌色板缺少背景角色：' + bgRole);
             else {

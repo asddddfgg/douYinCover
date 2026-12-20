@@ -50,9 +50,20 @@
     return v;
   }
 
-  function pageBackground(plan, page) {
-    var bg = (page && page.background) || (plan && plan.canvas && plan.canvas.background);
-    return bg && typeof bg === 'object' ? clone(bg) : null;
+  function pageBackground(plan, page, palette, strictColors) {
+    var value = page && page.backgroundRole !== undefined
+      ? page.backgroundRole
+      : (plan && plan.canvas ? plan.canvas.backgroundRole : undefined);
+    if (value === undefined) return null;
+    var color = requiredColor(palette, value, 'page.backgroundRole', strictColors);
+    return {
+      type: 'solid',
+      color1: color,
+      color2: color,
+      angle: 0,
+      texture: 'none',
+      presetId: null
+    };
   }
 
   function annotationStyle(style, hex) {
@@ -435,7 +446,7 @@
     var planId = safeId(plan && plan.id);
     var outPages = (plan.pages || []).map(function (page, pi) {
       var pageId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1);
-      var bg = pageBackground(plan, page);
+      var bg = pageBackground(plan, page, pal, strictColors);
       var layers = (page.layers || []).filter(function (l) { return l && l.visible !== false; })
         .map(function (layer, li) {
           var layerId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1) + '-l' + (li + 1) + '-' + safeId(layer.id);

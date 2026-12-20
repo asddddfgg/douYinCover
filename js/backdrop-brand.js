@@ -105,6 +105,11 @@
   function isExactBrand(color, colors) {
     return !!color && colors.indexOf(String(color).toUpperCase()) >= 0;
   }
+  function isNeutral(color) {
+    if (!isValidHex(color)) return false;
+    var lum = luminance(color), sat = saturation(color);
+    return sat <= 0.12 || lum <= 0.10 || lum >= 0.93;
+  }
   function resolve(layer, explicitColors, strictOverride) {
     var bd = layer && layer.backdrop;
     var out = { backdrop: bd, changes: [] };
@@ -118,7 +123,7 @@
     // but constrain its color to an explicit neutral fallback.
     var colors = data.colors.length ? data.colors : ['#000000', '#808080', '#FFFFFF'];
     var next = Object.assign({}, bd);
-    if (!isExactBrand(next.color, colors)) {
+    if (!isExactBrand(next.color, colors) && !isNeutral(next.color)) {
       var fallback = defaultColor(next.type, layer, colors);
       if (fallback) {
         out.changes.push({ key: 'color', from: next.color || '缺省', to: fallback });

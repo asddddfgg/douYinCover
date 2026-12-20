@@ -283,3 +283,45 @@ test('AI V2 rejects raw canvas background payloads instead of passing unchecked 
     error.path === 'plans[1].canvas.background'
   ));
 });
+
+
+test('AI V2 applies page background roles and permits free HEX backgrounds only when strictColors is off', () => {
+  const context = loadAiV2();
+  const strictSpec = JSON.parse(JSON.stringify(context.AiV2Schema.EXAMPLE));
+  for (const plan of strictSpec.plans) {
+    for (const page of plan.pages) {
+      delete page.backgroundRole;
+      for (const layer of page.layers) layer.effects = [];
+    }
+  }
+  const strictResult = context.AiV2Validator.validate(strictSpec, {
+    palette: palette(),
+    strictColors: true
+  });
+  assert.equal(strictResult.ok, true, JSON.stringify(strictResult.errors));
+  const strictPages = context.AiV2Adapter.toAppPages(strictResult.spec.plans[0], palette(), {
+    strictColors: true
+  });
+  assert.equal(strictPages[0].bg.color1, '#FFFFFF');
+  assert.equal(strictPages[0].bg.color2, '#FFFFFF');
+
+  const freeSpec = JSON.parse(JSON.stringify(context.AiV2Schema.EXAMPLE));
+  for (const plan of freeSpec.plans) for (const page of plan.pages) for (const layer of page.layers) layer.effects = [];
+  freeSpec.plans[0].pages[0].backgroundRole = '#F0E0D0';
+  const freeResult = context.AiV2Validator.validate(freeSpec, {
+    palette: palette(),
+    strictColors: false
+  });
+  assert.equal(freeResult.ok, true, JSON.stringify(freeResult.errors));
+  const freePages = context.AiV2Adapter.toAppPages(freeResult.spec.plans[0], palette(), {
+    strictColors: false
+  });
+  assert.equal(freePages[0].bg.color1, '#F0E0D0');
+
+  const rejected = context.AiV2Validator.validate(freeSpec, {
+    palette: palette(),
+    strictColors: true
+  });
+  assert.equal(rejected.ok, false);
+  assert.ok(rejected.errors.some(error => error.code === 'E_COLOR_ROLE'));
+});
