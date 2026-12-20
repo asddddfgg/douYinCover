@@ -174,7 +174,7 @@
       palette: paletteOf(input.brand), original: text, checkSafeArea: false,
       backdropCandidates: backdropCandidates
     };
-    if (input.fonts) validationOptions.fonts = input.fonts;
+    if (Array.isArray(input.fonts) && input.fonts.length) validationOptions.fonts = input.fonts;
     var checked = w.AiV2Validator.validate(obj, validationOptions);
 
     if (!checked.ok && typeof input.provider.repair === 'function' && input.repair !== false) {
