@@ -24,6 +24,15 @@
     const digest = await w.crypto.subtle.digest('SHA-256', bytes);
     return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
   }
+  function portableStoredValue(row) {
+    const copy = { ...row };
+    delete copy.id;
+    delete copy.portableArchiveSha256;
+    delete copy.portableItemSha256;
+    delete copy.portableImportId;
+    delete copy.integritySha256;
+    return copy;
+  }
   function withLock(task) {
     const locks = w.navigator && w.navigator.locks;
     if (!locks || typeof locks.request !== 'function') fail('当前浏览器缺少安全写入锁，已停止导入。');
@@ -195,7 +204,9 @@
         decoded.naturalWidth > 32768 || decoded.naturalHeight > 32768 ||
         decoded.naturalWidth * decoded.naturalHeight > 100000000)
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬尺寸无效或超过安全限制。');
-    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.portableImportId;
+    const metadata = { ...item };
+    delete metadata.id; delete metadata.integritySha256; delete metadata.portableImportId;
+    delete metadata.portableArchiveSha256; delete metadata.portableItemSha256;
     if (metadata.backupArchived !== true) delete metadata.backupArchived;
     return {
       ...metadata,
@@ -216,7 +227,9 @@
       format: 'douyin-custom-backdrop', version: 1, name: item.name,
       css: item.css, before: item.before || '', after: item.after || ''
     }))[0];
-    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256;
+    const metadata = { ...item };
+    delete metadata.id; delete metadata.integritySha256; delete metadata.portableImportId;
+    delete metadata.portableArchiveSha256; delete metadata.portableItemSha256;
     if (metadata.backupArchived !== true) delete metadata.backupArchived;
     return {
       ...metadata,
@@ -240,11 +253,15 @@
           readAll(imageDb, IMAGE_STORE), readAll(cssDb, CSS_STORE)
         ]);
         const images = imagesRaw.filter(x => x && !x.portableImportId).map((x, index) => {
-          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.portableImportId;
+          const copy = JSON.parse(JSON.stringify(x));
+          delete copy.id; delete copy.portableId; delete copy.integritySha256;
+          delete copy.portableImportId; delete copy.portableArchiveSha256; delete copy.portableItemSha256;
           copy.portableId = 'image-' + String(index + 1).padStart(6, '0'); return copy;
         });
         const css = cssRaw.filter(x => x && !x.portableImportId).map((x, index) => {
-          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.portableImportId;
+          const copy = JSON.parse(JSON.stringify(x));
+          delete copy.id; delete copy.portableId; delete copy.integritySha256;
+          delete copy.portableImportId; delete copy.portableArchiveSha256; delete copy.portableItemSha256;
           copy.portableId = 'css-' + String(index + 1).padStart(6, '0'); return copy;
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
@@ -323,7 +340,11 @@
         catch (_) { fail('无法写入底衬导入保护记录，未修改素材库。'); }
         if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== journalRaw)
           fail('底衬导入保护记录读回不一致，未修改素材库。');
-        const existingImages = await readAll(imageDb, IMAGE_STORE);
+        const [existingImages, existingCss] = await Promise.all([
+          readAll(imageDb, IMAGE_STORE), readAll(cssDb, CSS_STORE)
+        ]);
+        const imageRows = [], cssRows = [];
+        const imageRuntimeIds = new Map(), cssRuntimeIds = new Map();
         const latestImageVersionByName = new Map();
         existingImages.forEach(item => {
           const key = String(item && item.name || '').trim().toLocaleLowerCase();
@@ -331,28 +352,47 @@
             latestImageVersionByName.get(key) || 0, Number(item && item.version) || 1
           ));
         });
-        images.forEach(item => {
-          const key = item.name.trim().toLocaleLowerCase();
-          item.version = Math.max(Number(item.version) || 1, (latestImageVersionByName.get(key) || 0) + 1);
-          item.updatedAt = Date.now();
-          latestImageVersionByName.set(key, item.version);
-        });
-        const imageRows = images.map(item => ({ ...item, portableImportId: importId }));
-        const existingCss = await readAll(cssDb, CSS_STORE);
-        const used = new Set(existingCss.map(item => item && item.id));
         const latestRevisionByName = new Map();
         existingCss.forEach(item => {
           const key = String(item && item.name || '').trim().toLocaleLowerCase();
-          latestRevisionByName.set(key, Math.max(latestRevisionByName.get(key) || 0, Number(item && item.revision) || 1));
+          latestRevisionByName.set(key, Math.max(
+            latestRevisionByName.get(key) || 0, Number(item && item.revision) || 1
+          ));
         });
-        css.forEach(item => {
-          while (used.has(item.id)) item.id = 'bcs-' + (w.crypto && typeof w.crypto.randomUUID === 'function' ? w.crypto.randomUUID() : fail('当前浏览器无法生成安全的底衬 ID。'));
-          used.add(item.id);
+        for (const item of images) {
+          const existing = existingImages.find(row => row &&
+            row.portableArchiveSha256 === parsed.sha256 && row.portableId === item.portableId);
+          if (existing) {
+            const actualDigest = await sha256(portableStoredValue(existing));
+            if (!existing.portableItemSha256 || actualDigest !== existing.portableItemSha256)
+              fail('已导入的图片/蒙版底衬内容发生变化，拒绝覆盖或复用。');
+            imageRuntimeIds.set(item.portableId, existing.id);
+            continue;
+          }
+          const key = item.name.trim().toLocaleLowerCase();
+          item.version = Math.max(Number(item.version) || 1, (latestImageVersionByName.get(key) || 0) + 1);
+          latestImageVersionByName.set(key, item.version);
+          const row = { ...item, portableArchiveSha256: parsed.sha256, portableImportId: importId };
+          row.portableItemSha256 = await sha256(portableStoredValue(row));
+          imageRows.push(row);
+        }
+        for (const item of css) {
+          const existing = existingCss.find(row => row &&
+            row.portableArchiveSha256 === parsed.sha256 && row.portableId === item.portableId);
+          if (existing) {
+            const actualDigest = await sha256(portableStoredValue(existing));
+            if (!existing.portableItemSha256 || actualDigest !== existing.portableItemSha256)
+              fail('已导入的 CSS 底衬内容发生变化，拒绝覆盖或复用。');
+            cssRuntimeIds.set(item.portableId, existing.id);
+            continue;
+          }
           const key = item.name.trim().toLocaleLowerCase();
           item.revision = Math.max(Number(item.revision) || 1, (latestRevisionByName.get(key) || 0) + 1);
-          item.updatedAt = Date.now();
           latestRevisionByName.set(key, item.revision);
-        });
+          const row = { ...item, portableArchiveSha256: parsed.sha256, portableImportId: importId };
+          row.portableItemSha256 = await sha256(portableStoredValue(row));
+          cssRows.push(row);
+        }
         const imageTx = imageDb.transaction(IMAGE_STORE, 'readwrite');
         const imageStore = imageTx.objectStore(IMAGE_STORE);
         const imageDone = new Promise((resolve, reject) => {
@@ -361,7 +401,10 @@
         });
         imageRows.forEach(row => {
           const req = imageStore.add(row);
-          req.onsuccess = () => { row.id = req.result; };
+          req.onsuccess = () => {
+            row.id = req.result;
+            imageRuntimeIds.set(row.portableId, row.id);
+          };
           req.onerror = () => { /* transaction aborts; journal recovery removes any committed sibling-store rows */ };
         });
         await imageDone;
@@ -370,7 +413,10 @@
           cssTx.oncomplete = resolve; cssTx.onerror = () => reject(cssTx.error);
           cssTx.onabort = () => reject(cssTx.error || new Error('CSS 底衬导入事务中止'));
         });
-        css.forEach(row => cssStore.add({ ...row, portableImportId: importId }));
+        cssRows.forEach(row => {
+          cssStore.add(row);
+          cssRuntimeIds.set(row.portableId, row.id);
+        });
         await cssDone;
         journal.phase = 'committed';
         const committedRaw = JSON.stringify(journal);
@@ -385,8 +431,8 @@
         }
         if (typeof w.renderBackdropGrid === 'function') await w.renderBackdropGrid();
         const idMap = {};
-        imageRows.forEach(row => { idMap[row.portableId] = 'image:' + row.id; });
-        css.forEach(row => { idMap[row.portableId] = 'css:' + row.id; });
+        imageRuntimeIds.forEach((id, portableId) => { idMap[portableId] = 'image:' + id; });
+        cssRuntimeIds.forEach((id, portableId) => { idMap[portableId] = 'css:' + id; });
         return { images: images.length, css: css.length, count: images.length + css.length, idMap };
       } catch (error) {
         if (committed) fail('底衬已写入并完成完整性确认，但目录刷新失败；请刷新页面重新读取素材。原因：' + error.message);

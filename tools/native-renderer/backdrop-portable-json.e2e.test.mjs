@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 const root = new URL('../../', import.meta.url);
 const readProjectFile = path => readFile(new URL(path, root), 'utf8');
 
-test('portable backdrop JSON round-trips full image/mask and CSS payloads with new IDs; tampering fails before writes', { timeout: 60000 }, async () => {
+test('portable backdrop JSON round-trips full payloads idempotently; edits and tampering fail closed', { timeout: 60000 }, async () => {
   const [dbSource, projectSource, workshopSource, librarySource, portableSource, nativeExportSource] = await Promise.all([
     readProjectFile('js/db.js'),
     readProjectFile('js/projects.js'),
@@ -85,15 +85,26 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     assert.ok(archive.payload.css.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
 
     const firstImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
+    const beforeSecondImport = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).length,
+      css: window.CustomBackdropWorkshop.getAll().length
+    }));
     const secondImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
+    const afterSecondImport = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).length,
+      css: window.CustomBackdropWorkshop.getAll().length
+    }));
+    assert.deepEqual(afterSecondImport, beforeSecondImport,
+      're-importing the same archive must not create duplicate image or CSS records');
     assert.equal(firstImport.images, 4);
     assert.equal(firstImport.css, 2);
     assert.equal(firstImport.count, 6);
-    assert.equal(Object.keys(firstImport.idMap).length, 6, 'every portable asset must map to a new local runtime ID');
+    assert.equal(Object.keys(firstImport.idMap).length, 6, 'every portable asset must map to a local runtime ID');
     assert.equal(secondImport.images, 4);
     assert.equal(secondImport.css, 2);
     assert.equal(secondImport.count, 6);
-    assert.notDeepEqual(firstImport.idMap, secondImport.idMap, 'repeated imports must receive independent local IDs');
+    assert.deepEqual(firstImport.idMap, secondImport.idMap,
+      're-importing the same archive must resolve to the same local runtime IDs');
 
     const state = await page.evaluate(async () => {
       const images = await window.BackdropDB.getAllBackdrops();
@@ -103,8 +114,8 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
         css: css.filter(item => item.name === '可移植 CSS 底衬')
       };
     });
-    assert.equal(state.images.length, 9, 'three source image/shape records plus two independent imports must coexist');
-    assert.equal(state.css.length, 3, 'source CSS plus two independent imports must coexist');
+    assert.equal(state.images.length, 6, 'three source image/shape records plus one import must coexist');
+    assert.equal(state.css.length, 2, 'source CSS plus one import must coexist');
     const archivedRows = await page.evaluate(async () => {
       const imageDb = await new Promise((resolve, reject) => {
         const request = indexedDB.open('douyin_backdrops_db');
@@ -121,22 +132,53 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
         css: css.filter(item => item.name === '可移植历史 CSS 底衬')
       };
     });
-    assert.equal(archivedRows.images.length, 3, 'archived image records must be included and independently imported');
+    assert.equal(archivedRows.images.length, 2, 'archived image records must be included once and reused on repeat import');
     assert.ok(archivedRows.images.every(item => item.backupArchived === true),
       'portable import must preserve archived image visibility state');
-    assert.equal(archivedRows.css.length, 3, 'archived CSS records must be included and independently imported');
+    assert.equal(archivedRows.css.length, 2, 'archived CSS records must be included once and reused on repeat import');
     assert.ok(archivedRows.css.every(item => item.backupArchived === true),
       'portable import must preserve archived CSS visibility state');
-    assert.equal(new Set(state.images.map(item => item.id)).size, 9, 'source and both imports must all retain distinct IndexedDB keys');
-    assert.equal(new Set(state.css.map(item => item.id)).size, 3, 'every imported CSS item must receive a fresh local ID');
+    assert.equal(new Set(state.images.map(item => item.id)).size, 6, 'source and one import must retain distinct IndexedDB keys');
+    assert.equal(new Set(state.css.map(item => item.id)).size, 2, 'the imported CSS item must receive one local ID');
     for (const name of ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版']) {
       assert.deepEqual(state.images.filter(item => item.name === name).map(item => item.version).sort((a, b) => a - b),
-        [1, 2, 3], name + ' must retain its source version and receive a new local version for each import');
+        [1, 2], name + ' must preserve the original and imported versions without duplicate versions');
     }
-    assert.ok(state.images.filter(item => item.isMask).length >= 6, 'transparent-mask and SVG-shape metadata must survive repeated imports');
+    assert.ok(state.images.filter(item => item.isMask).length >= 4, 'transparent-mask and SVG-shape metadata must survive import and reuse');
     assert.ok(state.images.some(item => item.dataUrl.startsWith('data:image/svg+xml;utf8,')), 'SVG shape payload must remain portable');
     assert.ok(state.images.filter(item => item.name !== '可移植 SVG 形状蒙版').every(item => item.dataUrl === 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII='));
 
+    const editedImportRejected = await page.evaluate(async ({ archiveText, idMap }) => {
+      const id = Number(idMap['image-000001'].slice('image:'.length));
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      const row = await new Promise((resolve, reject) => {
+        const request = db.transaction('backdrops', 'readonly').objectStore('backdrops').get(id);
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      const originalName = row.name;
+      row.name = originalName + '（用户编辑）';
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readwrite');
+        tx.objectStore('backdrops').put(row);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      let rejected = false;
+      try { await window.BackdropPortableJson.importJson(archiveText); }
+      catch (error) { rejected = /内容发生变化/.test(error.message); }
+      row.name = originalName;
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readwrite');
+        tx.objectStore('backdrops').put(row);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      return rejected;
+    }, { archiveText, idMap: firstImport.idMap });
+    assert.equal(editedImportRejected, true,
+      'a same-archive import must fail closed rather than overwrite or reuse a user-edited imported item');
     const beforeTamper = { images: state.images.length, css: state.css.length };
     archive.payload.images[0].dataUrl = archive.payload.images[0].dataUrl.replace('AAAA', 'BBBB');
     await assert.rejects(
@@ -212,6 +254,28 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     }));
     assert.deepEqual(afterQuotaFailure, beforeTamper, 'quota failure must leave both libraries unchanged');
 
+    const freshArchiveText = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      archive.payload.images[0].name += '（新归档）';
+      const image = { ...archive.payload.images[0] }; delete image.integritySha256;
+      archive.payload.images[0].integritySha256 = await digest(image);
+      archive.sha256 = await digest({
+        format: archive.format, version: archive.version, category: archive.category,
+        count: archive.count, manifest: archive.manifest,
+        imageDigests: archive.payload.images.map(item => item.integritySha256),
+        cssDigests: archive.payload.css.map(item => item.integritySha256)
+      });
+      return JSON.stringify(archive);
+    }, archiveText);
     const indexedDbWriteRollback = await page.evaluate(async text => {
       const originalAdd = IDBObjectStore.prototype.add;
       IDBObjectStore.prototype.add = function (value, key) {
@@ -226,7 +290,7 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       } finally {
         IDBObjectStore.prototype.add = originalAdd;
       }
-    }, archiveText);
+    }, freshArchiveText);
     assert.equal(indexedDbWriteRollback.failed, true, 'CSS IndexedDB failure after image commit must reject the import');
     const afterIndexedDbFailure = await page.evaluate(async () => ({
       images: (await window.BackdropDB.getAllBackdrops()).filter(item =>
