@@ -1224,59 +1224,30 @@ const effectList = (() => {
 })();
 const effectParams = layer.effectParams || {};
 
-// 判断这批特效里是否有"背景框类"（唯一实现：effects.js → isEffectBgBox）
-let bgBoxEffectId = null;
-for (const eid of effectList) {
-    const isBox = (typeof isEffectBgBox === 'function')
-        ? isEffectBgBox(eid, effectParams[eid])
-        : false;
-    if (isBox) {
-        bgBoxEffectId = eid;
-        break;
-    }
-}
-
-if (bgBoxEffectId) {
-    textInner.style.textAlign = layer.align;
-    textInner.style.display = 'block';
-
-    // 背景框类：只取这一个特效的 CSS 拆背景相关属性
-    try {
-        const cssText = (typeof renderEffectCss === 'function')
-            ? renderEffectCss(bgBoxEffectId, effectParams[bgBoxEffectId] || {})
-            : '';
-        Utils.dom.applyCssText(textInner, cssText, [
-            'background', 'background-color', 'padding', 'border-radius',
-            'border', 'color', 'font-weight', 'font-style'
-        ]);
-    } catch (e) {
-        if (window.Utils && Utils.log) Utils.log.warn('[App] 应用背景框特效 CSS 失败', bgBoxEffectId, e);
-    }
-
-    if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
-        textInner.classList.add('has-local-color');
-    }
+// 所有特效（包括背景框类）按图层栈顺序统一应用，避免背景框分支吞掉其他特效。
+if (window.EffectStack && typeof window.EffectStack.applyToElement === 'function') {
+    window.EffectStack.applyToElement(textInner, layer);
 } else {
-    /* ----------------------------------------------------------
-       普通文字特效：逐个套用，支持叠加
-       所有特效统一走 renderEffectCss(eid, params) 生成 CSS
-       （老特效没 params 时用 default，参数化特效用用户参数）
-       ---------------------------------------------------------- */
-    let mergedInlineStyle = '';
     effectList.forEach(eid => {
         const cssText = (typeof renderEffectCss === 'function')
-            ? renderEffectCss(eid, effectParams[eid] || {})
-            : '';
-        if (cssText) mergedInlineStyle += cssText + ';';
+            ? renderEffectCss(eid, effectParams[eid] || {}) : '';
+        if (!cssText) return;
+        const isBox = typeof isEffectBgBox === 'function' && isEffectBgBox(eid, effectParams[eid]);
+        if (isBox) {
+            textInner.style.textAlign = layer.align;
+            textInner.style.display = 'block';
+            Utils.dom.applyCssText(textInner, cssText, [
+                'background', 'background-color', 'padding', 'border-radius',
+                'border', 'color', 'font-weight', 'font-style'
+            ]);
+        } else {
+            Utils.dom.applyCssText(textInner, cssText);
+        }
     });
+}
 
-    if (mergedInlineStyle) {
-        Utils.dom.applyCssText(textInner, mergedInlineStyle);
-    }
-
-    if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
-        textInner.classList.add('has-local-color');
-    }
+if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
+    textInner.classList.add('has-local-color');
 }
 
                 // ✅ Auto 模式：内容变化时同步图层 height（避免末行下方留白）
