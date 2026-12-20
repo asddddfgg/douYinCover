@@ -91,3 +91,82 @@ test('Chromium removes stale effect declarations while preserving unrelated inli
     await browser.close();
   }
 });
+
+
+test('Chromium persists a real multi-effect stack and parameters across save, reload, and reopen', { timeout: 60000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
+    await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(() => window.state && window.ProjectManager && window.getAllEffectsMaster, null, { timeout: 30000 });
+
+    const saved = await page.evaluate(async () => {
+      const layer = window.state.pages.flatMap(page => page.layers || []).find(item => item && item.type === 'text');
+      if (!layer) throw new Error('fixture has no text layer');
+      const ids = ['effect-neon', 'effect-black-stroke'];
+      const master = window.getAllEffectsMaster();
+      for (const id of ids) {
+        if (!master.some(item => item && item.id === id) || !window.renderEffectCss(id, {})) {
+          throw new Error('required built-in effect is unavailable: ' + id);
+        }
+      }
+      layer.effectClasses = ids.slice();
+      layer.effectClass = ids[0];
+      layer.effectParams = {
+        [ids[0]]: { blur: 17, color: '#123456' },
+        [ids[1]]: { width: 5, color: '#654321' }
+      };
+      window.state.saveState();
+      window.renderCanvas();
+      await window.ProjectManager.save(true);
+      const projectId = window.ProjectManager.getCurrentId();
+      const stored = await window.ProjectDB.get(projectId);
+      const storedLayer = stored && stored.data && stored.data.pages
+        .flatMap(page => page.layers || []).find(item => item && item.id === layer.id);
+      if (!storedLayer) throw new Error('saved project is missing the effect layer');
+      return {
+        projectId,
+        layerId: layer.id,
+        ids: storedLayer.effectClasses,
+        params: storedLayer.effectParams
+      };
+    });
+
+    assert.deepEqual(saved.ids, ['effect-neon', 'effect-black-stroke']);
+    assert.equal(saved.params['effect-neon'].blur, 17);
+    assert.equal(saved.params['effect-neon'].color, '#123456');
+    assert.equal(saved.params['effect-black-stroke'].width, 5);
+    assert.equal(saved.params['effect-black-stroke'].color, '#654321');
+
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
+    await page.waitForFunction(({ layerId, ids }) => {
+      const layer = window.state && window.state.findLayerById(layerId);
+      return layer && Array.isArray(layer.effectClasses) &&
+        JSON.stringify(layer.effectClasses) === JSON.stringify(ids) &&
+        layer.effectParams && layer.effectParams['effect-neon'] &&
+        layer.effectParams['effect-black-stroke'];
+    }, { layerId: saved.layerId, ids: saved.ids }, { timeout: 20000 });
+
+    const reopened = await page.evaluate(({ layerId }) => {
+      const layer = window.state.findLayerById(layerId);
+      const text = document.querySelector('.canvas-layer[data-id="' + CSS.escape(layerId) + '"] .text-content-editable');
+      if (!text) throw new Error('reopened effect layer did not render');
+      return {
+        ids: window.EffectStack.idsOf(layer),
+        neonBlur: layer.effectParams['effect-neon'].blur,
+        strokeWidth: layer.effectParams['effect-black-stroke'].width,
+        renderedTextShadow: getComputedStyle(text).textShadow
+      };
+    }, { layerId: saved.layerId });
+
+    assert.deepEqual(reopened.ids, saved.ids);
+    assert.equal(reopened.neonBlur, 17);
+    assert.equal(reopened.strokeWidth, 5);
+    assert.notEqual(reopened.renderedTextShadow, 'none', 'saved effects must be applied to the reopened canvas');
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+});
