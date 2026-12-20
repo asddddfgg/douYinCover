@@ -1182,6 +1182,33 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
     return errors;
 }
 
+function captureAiApplyCanvasState() {
+    const target = window.state;
+    if (!target) return null;
+    try {
+        return {
+            stateRef: target,
+            pagesJson: JSON.stringify(target.pages || []),
+            currentPageId: target.currentPageId == null ? null : target.currentPageId,
+            backgroundJson: JSON.stringify(target.background == null ? null : target.background)
+        };
+    } catch (error) {
+        return null;
+    }
+}
+
+function isAiApplyCanvasStateUnchanged(snapshot) {
+    if (!snapshot || !window.state || window.state !== snapshot.stateRef) return false;
+    try {
+        const target = window.state;
+        return JSON.stringify(target.pages || []) === snapshot.pagesJson &&
+            (target.currentPageId == null ? null : target.currentPageId) === snapshot.currentPageId &&
+            JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson;
+    } catch (error) {
+        return false;
+    }
+}
+
 async function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====
     try {
@@ -1202,6 +1229,10 @@ async function applyCoverSpec(spec, options) {
     options = options || {};
     const dryRun = !!options.dryRun;
     const append = !!options.append;
+
+    // Capture the live canvas before the first asynchronous backdrop lookup/application.
+    // A later edit or state replacement must cancel this AI apply rather than overwrite it.
+    const applyCanvasSnapshot = dryRun ? null : captureAiApplyCanvasState();
 
     // ✅ 硬约束断言：无论走哪条路径，越界一律拒绝
     if (typeof checkSafeAreaViolations === 'function') {
@@ -1291,9 +1322,22 @@ async function applyCoverSpec(spec, options) {
         return { ok: false, errors: errors.concat(['state 未就绪']), warnings, applied: false, pages: null };
     }
 
-    const beforePages = JSON.parse(JSON.stringify(state.pages || []));
-    const beforePageId = state.currentPageId;
-    const beforeBg = state.background ? JSON.parse(JSON.stringify(state.background)) : null;
+    if (!isAiApplyCanvasStateUnchanged(applyCanvasSnapshot)) {
+        return {
+            ok: false,
+            errors: errors.concat(['应用期间画布内容已发生变化，已取消本次 AI 应用；你的当前修改未被覆盖，请重新应用方案。']),
+            warnings,
+            applied: false,
+            pages: null
+        };
+    }
+
+    // Use the pre-async snapshot as the true pre-apply state for undo/protection.
+    const beforePages = JSON.parse(applyCanvasSnapshot.pagesJson);
+    const beforePageId = applyCanvasSnapshot.currentPageId;
+    const beforeBg = applyCanvasSnapshot.backgroundJson === 'null'
+        ? null
+        : JSON.parse(applyCanvasSnapshot.backgroundJson);
 
     // 自动快照（应用前的画布）
     try {
