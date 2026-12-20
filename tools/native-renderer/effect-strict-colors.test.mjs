@@ -119,7 +119,7 @@ function loadAiSpecSanitizer() {
   let backdropCalls = 0;
   const guard = {
     parseColor: value => ({ hex: String(value).toUpperCase() }),
-    acceptable: (hex, palette) => palette.includes(hex),
+    acceptable: (hex, palette) => palette.includes(hex) || ['#000000', '#FFFFFF', '#808080'].includes(String(hex).toUpperCase()),
     nearest: () => ({ hex: '#00AAFF' }),
     auditEffect: () => ({ resolved: { retained: true }, changes: [], offenders: [] }),
     auditContent: () => {
@@ -257,4 +257,19 @@ test('AI V1 non-strict mode preserves background preset identity and original co
   assert.equal(spec.pages[0].bg.presetId, 'general-red');
   assert.equal(spec.pages[0].bg.color1, undefined);
   assert.equal(spec.pages[0].bg.color2, undefined);
+});
+
+test('AI V1 strict color mode accepts neutral colors alongside brand palette colors', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{
+    bg: { type: 'solid', color1: '#FFFFFF', color2: '#000000' },
+    layers: [{ type: 'text', color: '#FFFFFF', bgColor: '#000000', textMark: { color: '#808080' } }]
+  }] };
+  const result = harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(result.errors)), []);
+  assert.equal(spec.pages[0].bg.color1, '#FFFFFF');
+  assert.equal(spec.pages[0].bg.color2, '#000000');
+  assert.equal(spec.pages[0].layers[0].color, '#FFFFFF');
+  assert.equal(spec.pages[0].layers[0].bgColor, '#000000');
+  assert.equal(spec.pages[0].layers[0].textMark.color, '#808080');
 });
