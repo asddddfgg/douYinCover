@@ -114,7 +114,11 @@ test('AI V1 prompt keeps strict color and strict font switches independent', asy
       assert.doesNotMatch(prompt, /严格字体模式开启：所有文字图层使用品牌字体列表中的字体/ , label);
     }
 
-    assert.match(prompt, /画布安全区（重要）/ , label);
+    if (item.colors || item.fonts) {
+      assert.match(prompt, /画布安全区（重要）/ , label);
+    } else {
+      assert.doesNotMatch(prompt, /画布安全区（重要）/ , label);
+    }
     assert.match(prompt, /特效 id \/ 底衬 \/ 贴纸可以自由选/ , label);
     assert.match(prompt, /素材可用性不受严格色彩模式影响/ , label);
   }
