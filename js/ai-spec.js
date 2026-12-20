@@ -153,7 +153,10 @@ function sanitizeSpecBrand(spec, options) {
                     else val = layer[key];
                     if (!val || String(val).toLowerCase() === 'transparent') return;
                     const parsed = EffectBrandGuard.parseColor(val);
-                    if (!parsed) return;
+                    if (!parsed) {
+                        out.errors.push(lw + '：' + key + ' 不是有效颜色');
+                        return;
+                    }
                     if (isAllowedStrictColor(parsed)) return;
                     const near = out.palette.length ? EffectBrandGuard.nearest(parsed.hex, out.palette) : null;
                     if (!near) {
@@ -539,7 +542,7 @@ function validateSpec(spec) {
             // 2i. 背景只校验颜色值，不限制 presetId/背景素材来源。
             try {
                 if (page.bg) {
-                    if (strictColors && brandColors.size) {
+                    if (strictColors) {
                         const bgColors = [page.bg.color1, page.bg.color2, page.bg.overlayColor]
                             .concat((Array.isArray(page.bg.overlayStops) ? page.bg.overlayStops : []).map(stop => stop && stop.color));
                         bgColors.filter(value => value && String(value).toLowerCase() !== 'transparent').forEach(value => {
