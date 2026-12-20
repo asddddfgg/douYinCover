@@ -54,6 +54,7 @@ test('AI V1 prompt documents independent whole-layer textMark contract', async (
 
 test('AI V1 prompt follows the strict color toggle for effect and inline colors', async () => {
   const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
   const backdropLibrary = { getAllBackdropsMaster: async () => [] };
   const effectPrefs = { getNoStroke: () => false };
   let strictColors = true;
