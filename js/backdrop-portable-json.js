@@ -150,22 +150,23 @@
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.name !== 'string' || !item.name.trim() ||
         typeof item.dataUrl !== 'string' ||
-        !/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl))
+        !(/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl) ||
+          /^data:image\/svg\+xml;utf8,/i.test(item.dataUrl) ||
+          /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl)))
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
     const comma = item.dataUrl.indexOf(',');
-    if (/^data:image\\/svg\\+xml;utf8,/i.test(item.dataUrl)) {
+    if (/^data:image\/svg\+xml;utf8,/i.test(item.dataUrl)) {
       validateSvgDataUrl(item.dataUrl, index);
     } else {
       let decoded;
       try { decoded = w.atob(item.dataUrl.slice(comma + 1)); }
       catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 载荷无效。'); }
       const binaryLength = decoded.length;
-      decoded = null;
       if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
-      if (/^data:image\\/svg\\+xml;base64,/i.test(item.dataUrl)) {
-        const svg = w.atob(item.dataUrl.slice(comma + 1));
-        validateSvgDataUrl('data:image/svg+xml;utf8,' + encodeURIComponent(svg), index);
+      if (/^data:image\/svg\+xml;base64,/i.test(item.dataUrl)) {
+        validateSvgDataUrl('data:image/svg+xml;utf8,' + encodeURIComponent(decoded), index);
       }
+      decoded = null;
     }
     const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
     return {
