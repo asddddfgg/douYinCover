@@ -386,7 +386,10 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindUi);
   else bindUi();
-  Promise.resolve().then(() => withLock(async () => true)).catch(error => {
+  Promise.resolve().then(() => {
+    if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) === null) return null;
+    return withLock(async () => true);
+  }).catch(error => {
     console.error('[BackdropPortableJson] 导入现场恢复未完成', error);
   });
   w.BackdropPortableJson = Object.freeze({ exportJson, importJson, format: FORMAT, version: VERSION });
