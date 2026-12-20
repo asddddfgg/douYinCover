@@ -11,6 +11,10 @@
   const CSS_DB = 'douyin_custom_backdrop_styles_db', CSS_STORE = 'styles';
 
   function fail(message) { throw new Error(message); }
+  function hasOnlyKeys(value, allowed) {
+    return value && typeof value === 'object' && !Array.isArray(value) &&
+      Object.keys(value).every(key => allowed.includes(key));
+  }
   function canonical(value) {
     if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
     if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
@@ -302,10 +306,14 @@
     if (rawText.length > MAX_TOTAL_BYTES * 1.5) fail('JSON 文件超过大小限制。');
     let parsed;
     try { parsed = JSON.parse(rawText); } catch (error) { fail('JSON 解析失败：' + error.message); }
-    if (!parsed || parsed.format !== FORMAT || parsed.version !== VERSION ||
-        parsed.category !== 'backdrops' || !parsed.payload ||
+    if (!parsed || !hasOnlyKeys(parsed, ['format', 'version', 'category', 'exportedAt', 'count', 'manifest', 'payload', 'sha256']) ||
+        parsed.format !== FORMAT || parsed.version !== VERSION ||
+        parsed.category !== 'backdrops' || typeof parsed.exportedAt !== 'string' ||
+        !Number.isFinite(Date.parse(parsed.exportedAt)) ||
+        !hasOnlyKeys(parsed.payload, ['images', 'css']) ||
         !Array.isArray(parsed.payload.images) || !Array.isArray(parsed.payload.css) ||
-        !parsed.manifest || parsed.manifest.images !== parsed.payload.images.length ||
+        !hasOnlyKeys(parsed.manifest, ['images', 'css']) ||
+        parsed.manifest.images !== parsed.payload.images.length ||
         parsed.manifest.css !== parsed.payload.css.length ||
         parsed.count !== parsed.payload.images.length + parsed.payload.css.length ||
         !/^[a-f0-9]{64}$/.test(parsed.sha256 || ''))

@@ -163,6 +163,24 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.equal(unknownCssFieldRejected, true,
       'a correctly re-hashed archive must not inject arbitrary CSS metadata into IndexedDB');
 
+    const unknownEnvelopeFieldRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      archive.untrustedEnvelopeField = true;
+      try { await window.BackdropPortableJson.importJson(JSON.stringify(archive)); return false; }
+      catch (error) { return /归档格式、类别或清单无效/.test(error.message); }
+    }, archiveText);
+    assert.equal(unknownEnvelopeFieldRejected, true,
+      'unknown envelope fields must not be silently ignored');
+
+    const unknownPayloadFieldRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      archive.payload.untrustedPayloadField = true;
+      try { await window.BackdropPortableJson.importJson(JSON.stringify(archive)); return false; }
+      catch (error) { return /归档格式、类别或清单无效/.test(error.message); }
+    }, archiveText);
+    assert.equal(unknownPayloadFieldRejected, true,
+      'unknown payload container fields must be rejected before import');
+
     const firstImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
     const beforeSecondImport = await page.evaluate(async () => ({
       images: (await window.BackdropDB.getAllBackdrops()).length,
