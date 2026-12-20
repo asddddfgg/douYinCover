@@ -164,16 +164,37 @@
     try { doc = new w.DOMParser().parseFromString(source, 'image/svg+xml'); }
     catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬无法解析。'); }
     if (!doc.documentElement || doc.documentElement.localName !== 'svg' ||
-        doc.querySelector('parsererror,script,foreignObject,iframe,object,embed,image,use,animate,animateTransform,set,style'))
+        doc.querySelector('parsererror,script,foreignObject,iframe,object,embed,image,animate,animateTransform,set,style'))
       fail('第 ' + (index + 1) + ' 个 SVG 底衬包含不允许的内容。');
     const elements = Array.from(doc.querySelectorAll('*'));
+    const ids = new Set();
+    for (const element of elements) {
+      const id = element.getAttribute('id');
+      if (id !== null) {
+        if (!/^[A-Za-z_][A-Za-z0-9_.:-]*$/.test(id) || ids.has(id))
+          fail('第 ' + (index + 1) + ' 个 SVG 底衬包含无效或重复的内部标识。');
+        ids.add(id);
+      }
+    }
     for (const element of elements) {
       for (const attribute of Array.from(element.attributes || [])) {
-        const name = attribute.name.toLowerCase(), value = attribute.value;
+        const name = attribute.name.toLowerCase(), value = attribute.value.trim();
         if (name === 'xmlns' && value === 'http://www.w3.org/2000/svg') continue;
-        if (name.startsWith('on') || name === 'href' || name === 'xlink:href' ||
-            /javascript:|https?:|data:|@import|expression\s*\(/i.test(value) ||
-            /url\s*\((?!\s*#)/i.test(value))
+        if (name.startsWith('on') || /javascript:|https?:|data:|@import|expression\s*\(/i.test(value))
+          fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或脚本引用。');
+        if (name === 'href' || name === 'xlink:href') {
+          const match = /^#([A-Za-z_][A-Za-z0-9_.:-]*)$/.exec(value);
+          if (!match || !ids.has(match[1]))
+            fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或无效内部引用。');
+        }
+        const urlPattern = /url\s*\(\s*(['"]?)#([A-Za-z_][A-Za-z0-9_.:-]*)\1\s*\)/gi;
+        let urlMatch, matchedUrls = 0;
+        while ((urlMatch = urlPattern.exec(value)) !== null) {
+          matchedUrls++;
+          if (!ids.has(urlMatch[2]))
+            fail('第 ' + (index + 1) + ' 个 SVG 底衬包含无效内部引用。');
+        }
+        if (/url\s*\(/i.test(value) && !matchedUrls)
           fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或脚本引用。');
       }
     }
