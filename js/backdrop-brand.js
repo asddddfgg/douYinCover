@@ -3,7 +3,8 @@
    问题：
      自定义蒙版缺少颜色时，需要从品牌色板选择可读颜色。
    规则：
-     ✅ 底衬颜色属于品牌约束，不再使用硬编码默认色
+     ✅ 严格色彩模式开启时，底衬颜色映射到品牌色，不使用硬编码默认色
+     ✅ 严格模式关闭时保留素材原色
      ✅ 缺省/非品牌 → 从 surface / background / accent / text 中
         选与文字对比度最合适的精确品牌色
      ✅ custom mask 的颜色也一起解析
@@ -104,15 +105,35 @@
   function isExactBrand(color, colors) {
     return !!color && colors.indexOf(String(color).toUpperCase()) >= 0;
   }
-  function resolve(layer, explicitColors) {
+  function isNeutral(color) {
+    if (!isValidHex(color)) return false;
+    // 特效和底衬必须使用同一套中性色判定，避免同一颜色在两个素材类别中
+    // 得到不同的严格色彩结论。EffectBrandGuard 是主应用中的先加载模块。
+    if (w.EffectBrandGuard && typeof w.EffectBrandGuard.isNeutral === 'function') {
+      return w.EffectBrandGuard.isNeutral(color);
+    }
+    // 独立加载/测试时的安全回退与 EffectBrandGuard.isNeutral 保持同一阈值。
+    var c = hexToRgb(color);
+    var max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b);
+    var sat = max === 0 ? 0 : (max - min) / max;
+    var lum = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
+    return sat <= 0.12 || lum <= 0.10 || lum >= 0.93;
+  }
+  function resolve(layer, explicitColors, strictOverride) {
     var bd = layer && layer.backdrop;
     var out = { backdrop: bd, changes: [] };
-    if (!bd || !bd.type || bd.type === 'none') return out;
+    var bm = w.BrandManager;
+    var strictColors = typeof strictOverride === 'boolean'
+      ? strictOverride
+      : (!bm || typeof bm.isStrictColors !== 'function' || bm.isStrictColors());
+    if (!strictColors || !bd || !bd.type || bd.type === 'none') return out;
     var data = info(explicitColors);
-    if (!data.colors.length) return out;
+    // An empty brand palette still means strict mode: preserve the backdrop mechanism,
+    // but constrain its color to an explicit neutral fallback.
+    var colors = data.colors.length ? data.colors : ['#000000', '#808080', '#FFFFFF'];
     var next = Object.assign({}, bd);
-    if (!isExactBrand(next.color, data.colors)) {
-      var fallback = defaultColor(next.type, layer, explicitColors);
+    if (!isExactBrand(next.color, colors) && !isNeutral(next.color)) {
+      var fallback = defaultColor(next.type, layer, colors);
       if (fallback) {
         out.changes.push({ key: 'color', from: next.color || '缺省', to: fallback });
         next.color = fallback;

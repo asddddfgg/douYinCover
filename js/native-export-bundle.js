@@ -136,7 +136,9 @@
       const customId = String(id).slice('backdrop:'.length);
       let item = null;
       try {
-        if (typeof BackdropDB !== 'undefined') item = await BackdropDB.getBackdropById(Number(customId));
+        if (w.BackdropLibrary && typeof w.BackdropLibrary.getBackdropById === 'function') {
+          item = await w.BackdropLibrary.getBackdropById('image:' + String(customId), { includeHidden: true });
+        }
       } catch (e) {}
       if (!item || !item.dataUrl) {
         missing.push({ kind: 'backdrop', customId, reason: '自定义底衬不存在' });
@@ -147,18 +149,19 @@
 
     const customBackdropStyles = [];
     if (usedCustomBackdropStyleIds.size) {
-      let styleList = [];
-      try {
-        if (w.CustomBackdropStyleDB) styleList = await w.CustomBackdropStyleDB.getAll();
-      } catch (e) {}
       for (const id of usedCustomBackdropStyleIds) {
-        const item = styleList.find(x => x && x.id === id);
-        if (!item) {
+        let item = null;
+        try {
+          if (w.BackdropLibrary && typeof w.BackdropLibrary.getBackdropById === 'function') {
+            item = await w.BackdropLibrary.getBackdropById('css:' + String(id), { includeHidden: true });
+          }
+        } catch (e) {}
+        if (!item || item.kind !== 'css') {
           missing.push({ kind: 'customBackdropStyle', styleId: id, reason: '自定义 CSS 底衬不存在' });
           continue;
         }
         customBackdropStyles.push({
-          id: item.id, name: item.name || '',
+          id: item.sourceId, name: item.name || '',
           css: item.css || '', before: item.before || '', after: item.after || ''
         });
       }

@@ -104,14 +104,41 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               fontSize: '32px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               effectClass: 'e2e-custom-glow',
+              effectClasses: ['e2e-custom-glow', 'e2e-custom-stroke'],
+              effectParams: {
+                'e2e-custom-glow': { color: '#ffcc55' },
+                'e2e-custom-stroke': { width: 2, color: '#123456' }
+              },
               backdrop: { type: 'custom', customId: 42, color: '#ff2442', opacity: 1, padding: 10, rotate: 0, isMask: true, sizeMode: 'cover' },
+              textMark: { kind: 'circle', color: '#123456', width: 4, padding: 12, opacity: 1, rotate: 0 },
               x: 30, y: 160, width: 300, height: 90, opacity: 1
             }, {
               id: 'e2e-css-backdrop-layer', type: 'text', content: 'CSS backdrop renderer test',
               fontSize: '26px', fontFamily: 'Arial', color: '#ffffff',
               bgColor: 'transparent', bold: true, align: 'center',
               backdrop: { type: 'custom-css', customStyleId: 'bcs-e2e-fixture-01', opacity: 1, padding: 10, rotate: 0 },
+              textMark: { kind: 'box', color: '#123456', width: 4, padding: 12, opacity: 1, rotate: 0 },
               x: 30, y: 260, width: 320, height: 72, opacity: 1
+            }, {
+              id: 'e2e-mark-underline', type: 'text', content: 'Underline mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'underline', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 360, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-highlight', type: 'text', content: 'Highlight mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'highlight', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 405, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-block', type: 'text', content: 'Block mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'block', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 450, width: 300, height: 36, opacity: 1
+            }, {
+              id: 'e2e-mark-marker', type: 'text', content: 'Marker mark',
+              fontSize: '22px', fontFamily: 'Arial', color: '#ffffff',
+              textMark: { kind: 'marker', color: '#123456', width: 4, padding: 8, opacity: 1, rotate: 0 },
+              x: 30, y: 495, width: 300, height: 36, opacity: 1
             }, {
               id: 'e2e-sticker-1', type: 'sticker', content: 'blob:old-context-sticker',
               assetId: 'e2e-image-asset', stickerType: 'uploaded',
@@ -132,7 +159,10 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
             }]
           }],
           fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], customBackdropStyles: [{ id: 'bcs-e2e-fixture-01', name: 'E2E CSS backdrop', css: 'background:linear-gradient(90deg,#ff2442,#ffcc55);border-radius:12px;box-shadow:0 2px 6px rgba(0,0,0,.2)', before: 'inset:0;background:repeating-linear-gradient(45deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 2px,transparent 5px)', after: '' }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
-          effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
+          effects: [
+            { id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } },
+            { id: 'e2e-custom-stroke', name: 'E2E stroke', template: '-webkit-text-stroke: {width}px {color}', params: { width: { default: 2 }, color: { default: '#123456' } } }
+          ],
           missing: [], warnings: []
         }
       };
@@ -145,6 +175,19 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(response.status, 200, JSON.stringify(result));
     assert.equal(result.pages.length, 2);
     assert.equal(result.hydratedAssetCount, 1, 'assetId-backed layer should hydrate from AssetRegistry before renderCanvas');
+    assert.deepEqual(result.textMarks.map(item => item.kind).sort(),
+      ['block','box','circle','highlight','marker','underline'].sort(),
+      'all six independent whole-layer marks must reach the actual Chromium export DOM');
+    assert.ok(result.textMarks.some(item => item.layerId === 'e2e-text-1' && item.kind === 'circle'),
+      'custom image backdrop and whole-layer mark must coexist in export');
+    assert.ok(result.textMarks.some(item => item.layerId === 'e2e-css-backdrop-layer' && item.kind === 'box'),
+      'custom CSS backdrop and whole-layer mark must coexist in export');
+    const stackedEffects = result.effectStacks.find(item => item.layerId === 'e2e-text-1');
+    assert.ok(stackedEffects, 'the native Chromium export must verify the complete effect stack');
+    assert.deepEqual(stackedEffects.ids, ['e2e-custom-glow', 'e2e-custom-stroke']);
+    assert.ok(stackedEffects.verified.some(item => item.id === 'e2e-custom-glow' && item.properties.includes('text-shadow')));
+    assert.ok(stackedEffects.verified.some(item => item.id === 'e2e-custom-stroke' && item.properties.includes('-webkit-text-stroke')));
+
     assert.equal(result.pages[0].pageId, 'e2e-page-1');
     assert.equal(result.pages[1].pageId, 'e2e-page-2');
     // The renderer must use a desktop-sized viewport so fixed editor sidebars cannot
@@ -155,6 +198,21 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
     assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
     assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
+    // A missing effect in an otherwise valid stack must fail closed; it must never be silently omitted.
+    const invalidEffectBundle = structuredClone(payload.bundle);
+    invalidEffectBundle.pages[0].layers[0].effectClasses = [
+      'e2e-custom-glow', 'e2e-missing-effect'
+    ];
+    const invalidEffectResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, bundle: invalidEffectBundle })
+    });
+    const invalidEffect = await invalidEffectResponse.json();
+    assert.equal(invalidEffectResponse.status, 500);
+    assert.equal(invalidEffect.code, 'EXPORT_RENDER_FAILED');
+    assert.match(invalidEffect.reason, /特效定义缺失或未应用/);
+
     const invalidFontResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },

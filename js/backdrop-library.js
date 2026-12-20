@@ -21,24 +21,32 @@
         if (kind !== 'css' || !/^bcs-[a-z0-9-]{8,80}$/i.test(sourceId)) return null;
         return { kind, sourceId };
     }
-    function publicImage(item) {
-        if (!item || item.backupArchived === true || item.deletedAt || !Number.isSafeInteger(item.id) || item.id < 0 ||
+    function publicImage(item, includeHidden, includePayload) {
+        if (!item || item.portableImportId || (!includeHidden && (item.backupArchived === true || item.deletedAt)) || !Number.isSafeInteger(item.id) || item.id < 0 ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
             !/^data:image\//i.test(item.dataUrl)) return null;
-        return {
+        const result = {
             id: 'image:' + String(item.id), sourceId: item.id,
             kind: item.isMask ? 'mask' : 'image', name: item.name,
             isMask: !!item.isMask,
             version: Number(item.version) || 1,
             createdAt: Number(item.createdAt) || 0
         };
+        if (includePayload) result.dataUrl = item.dataUrl;
+        return result;
     }
-    function publicCss(item) {
+    function publicCss(item, includeHidden, includePayload) {
         if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
-            item.backupArchived === true || item.deletedAt) return null;
-        return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
+            (!includeHidden && (item.backupArchived === true || item.deletedAt))) return null;
+        const result = { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
             revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0 };
+        if (includePayload) {
+            result.css = item.css;
+            result.before = typeof item.before === 'string' ? item.before : '';
+            result.after = typeof item.after === 'string' ? item.after : '';
+        }
+        return result;
     }
     async function ensureWorkshopReady() {
         const workshop = w.CustomBackdropWorkshop;
@@ -58,7 +66,7 @@
             w.BackdropDB.getAllBackdrops(),
             Promise.resolve(w.CustomBackdropWorkshop.getAll())
         ]);
-        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(publicImage).filter(Boolean);
+        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(item => publicImage(item)).filter(Boolean);
         // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
         const latestByName = new Map();
         imageVersions.forEach(item => {
@@ -70,7 +78,7 @@
             if (newer) latestByName.set(key, item);
         });
         const images = Array.from(latestByName.values());
-        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(publicCss).filter(Boolean);
+        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(item => publicCss(item)).filter(Boolean);
         const latestCssByName = new Map();
         cssVersions.forEach(item => {
             const key = item.name.trim().toLocaleLowerCase();
@@ -89,16 +97,17 @@
             return true;
         });
     }
-    async function getBackdropById(id) {
+    async function getBackdropById(id, options) {
+        const includeHidden = !!(options && options.includeHidden);
         const parsed = parseId(id);
         if (!parsed) return null;
         if (parsed.kind === 'image') {
             if (!w.BackdropDB || typeof w.BackdropDB.getBackdropById !== 'function') fail('图片底衬库尚未就绪');
-            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId));
+            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId), includeHidden, true);
         }
         await ensureWorkshopReady();
         const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
-        return publicCss(item);
+        return publicCss(item, includeHidden, true);
     }
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
@@ -137,5 +146,41 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer };
+    async function applyBackdropToAttachedLayer(layer, id) {
+        const currentState = w.state;
+        if (!currentState || !Array.isArray(currentState.pages)) fail('项目页面数据不可用，未修改底衬');
+        const activePageId = currentState.currentPageId;
+        const page = currentState.pages.find(candidate => candidate && candidate.id === activePageId) ||
+            currentState.pages[0] || null;
+        if (!page || !Array.isArray(page.layers) || page.layers.indexOf(layer) < 0 ||
+            !layer || layer.type !== 'text') fail('原文字图层已不存在或已不在当前页面，未修改底衬');
+        const before = layer.backdrop && typeof layer.backdrop === 'object'
+            ? JSON.stringify(layer.backdrop) : null;
+        const draft = Object.assign({}, layer);
+        if (layer.backdrop && typeof layer.backdrop === 'object') {
+            draft.backdrop = Object.assign({}, layer.backdrop);
+        } else {
+            delete draft.backdrop;
+        }
+        const generation = nextGeneration(layer);
+        const applied = await applyBackdropToLayer(draft, id);
+        if (applied !== true || APPLY_GENERATIONS.get(layer) !== generation) return false;
+        const activePageNow = currentState.pages.find(candidate =>
+            candidate && candidate.id === currentState.currentPageId) || currentState.pages[0] || null;
+        if (w.state !== currentState || currentState.currentPageId !== activePageId ||
+            activePageNow !== page || !Array.isArray(currentState.pages) ||
+            currentState.pages.indexOf(page) < 0 || !Array.isArray(page.layers) ||
+            page.layers.indexOf(layer) < 0) return false;
+        const current = layer.backdrop && typeof layer.backdrop === 'object'
+            ? JSON.stringify(layer.backdrop) : null;
+        if (current !== before) return false;
+        if (draft.backdrop && typeof draft.backdrop === 'object') {
+            layer.backdrop = draft.backdrop;
+        } else {
+            delete layer.backdrop;
+        }
+        return true;
+    }
+
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);

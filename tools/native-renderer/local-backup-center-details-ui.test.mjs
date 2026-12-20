@@ -420,23 +420,11 @@ test('UI-03: restore confirmations describe version, impact and protection witho
     assert.equal(banned.test(backdropsConfirm), false);
     assert.equal(backdropsConfirm.includes(items[3].fileName), false);
 
-    // Style packs (auto-recovered orphan record)
-    const styleResult = await collectConfirm(rowByFileName(panel, items[2].fileName), '恢复');
-    assert.equal(styleResult.messages.length, 1);
-    assert.equal(styleResult.restoreCalls, 0);
-    const styleConfirm = styleResult.messages[0];
-    assert.equal(styleConfirm.startsWith('确定恢复这份样式包备份吗？'), true);
-    assert.match(styleConfirm, /恢复版本：.+自动找回的孤儿备份/);
-    assert.match(styleConfirm, /会影响：恢复备份中的样式包，并补齐这些样式包实际引用的自定义特效、图片\/形状底衬、CSS底衬和背景图片/);
-    assert.match(styleConfirm, /不会影响：其他类别和作品数据不会被改动；当前独有的风格包和分类会保留/);
-    assert.match(styleConfirm, /同内容资源优先复用/);
-    assert.match(styleConfirm, /不会覆盖当前资源/);
-    assert.match(styleConfirm, /自动更新样式包引用/);
-    assert.match(styleConfirm, /恢复前系统会再次完整校验这份备份并建立保护版本/);
-    assert.match(styleConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
-    assert.equal(banned.test(styleConfirm), false);
-    assert.equal(styleConfirm.includes(items[2].fileName), false);
-    assert.equal(/分配新ID|引用ID调整/.test(styleConfirm), false, '恢复确认不得直接展示ID重映射类内部术语');
+    // Legacy style-pack archives remain visible, but ordinary restore is outside the supported scope.
+    const legacyStyleRow = rowByFileName(panel, items[2].fileName);
+    assert.equal(await legacyStyleRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
+    assert.equal(await legacyStyleRow.getByRole('button', { name: '验证' }).isDisabled(), false);
+    assert.equal(await legacyStyleRow.getByRole('button', { name: '删除备份' }).isDisabled(), false);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -520,6 +508,15 @@ test('UI-03: restore success messages only state category, version, completion a
           uiWarning: '合成界面刷新提示',
           journalWarning: '合成操作记录清理提示'
         },
+        backdrops: {
+          restored: true,
+          category: 'backdrops',
+          protection: { fileName: '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak' },
+          restoredBackdropCount: 3,
+          cleanupWarnings: ['__phase0_restore__backdrop-stage：合成清理失败'],
+          uiWarning: '合成界面刷新提示',
+          journalWarning: '合成操作记录清理提示'
+        },
         effects: {
           restored: true,
           category: 'effects',
@@ -542,20 +539,21 @@ test('UI-03: restore success messages only state category, version, completion a
     const effectsProtectionFileName = '20261217-120000-effects-88888888-8888-4888-8888-888888888888.dycbak';
     const banned = /\.meta\.json|恢复风格包：|恢复特效：|当前独有风格包：|依赖资源：|引用ID调整|恢复前保护点：|隐藏保留|隔离暂存库|隔离数据库|__phase0_restore__|journal|sidecar|分段|记录数量/;
 
-    // Style-pack success: simplified text, undo hint bound to the exact protection file name, diagnostics only in console log.
+    // Backdrop success: simplified text, undo hint bound to the exact protection file name.
     await page.evaluate(() => { window.__confirmDecision = true; });
-    await rowByFileName(panel, items[2].fileName).getByRole('button', { name: '恢复' }).click();
-    const styleStatus = await waitForStatus('样式包恢复成功');
-    assert.equal(styleStatus.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.match(styleStatus, /恢复版本：.+自动找回的孤儿备份/);
-    assert.equal(styleStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + styleProtectionFileName + '”的记录，点击“撤销恢复”。'), true,
+    const backdropsProtectionFileName = '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
+    await rowByFileName(panel, items[3].fileName).getByRole('button', { name: '恢复' }).click();
+    const backdropStatus = await waitForStatus('底衬恢复成功');
+    assert.equal(backdropStatus.startsWith('底衬恢复成功。\n恢复版本：'), true);
+    assert.match(backdropStatus, /恢复版本：.+旧版无来源记录备份/);
+    assert.equal(backdropStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + backdropsProtectionFileName + '”的记录，点击“撤销恢复”。'), true,
       '撤销指引必须绑定本次恢复生成的保护点文件名');
-    assert.equal(styleStatus.includes('“文件：' + items[2].fileName + '”'), false, '撤销指引不得指向被恢复的普通备份自身');
-    assert.equal(banned.test(styleStatus), false, '成功提示不得展示内部数量、隔离库或journal/sidecar状态');
-    assert.equal(styleStatus.includes(items[2].fileName), false);
-    assert.match(styleStatus, /仍有临时恢复数据未能自动清理/);
-    assert.match(styleStatus, /界面刷新提示：合成界面刷新提示/);
-    assert.match(styleStatus, /恢复操作记录尚未清理/);
+    assert.equal(backdropStatus.includes('“文件：' + items[3].fileName + '”'), false, '撤销指引不得指向被恢复的普通备份自身');
+    assert.equal(banned.test(backdropStatus), false, '成功提示不得展示内部数量、隔离库或journal/sidecar状态');
+    assert.equal(backdropStatus.includes(items[3].fileName), false);
+    assert.match(backdropStatus, /仍有临时恢复数据未能自动清理/);
+    assert.match(backdropStatus, /界面刷新提示：合成界面刷新提示/);
+    assert.match(backdropStatus, /恢复操作记录尚未清理/);
 
     const diagnostics = await page.evaluate(() => ({
       warnings: window.__warnings,
@@ -564,9 +562,9 @@ test('UI-03: restore success messages only state category, version, completion a
     assert.equal(diagnostics.restoreCalls, 1);
     assert.equal(diagnostics.warnings.length, 1, '底层诊断信息必须保留到日志');
     const logged = diagnostics.warnings[0][1];
-    assert.equal(logged.category, 'style_packs');
-    assert.equal(logged.backupId, 'ui03-orphan');
-    assert.deepEqual(logged.cleanupWarnings, ['__phase0_restore__ui03-stage：合成清理失败']);
+    assert.equal(logged.category, 'backdrops');
+    assert.equal(logged.backupId, 'ui03-legacy');
+    assert.deepEqual(logged.cleanupWarnings, ['__phase0_restore__backdrop-stage：合成清理失败']);
     assert.equal(logged.uiWarning, '合成界面刷新提示');
     assert.equal(logged.journalWarning, '合成操作记录清理提示');
 

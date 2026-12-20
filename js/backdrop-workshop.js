@@ -171,7 +171,7 @@
             '.layer-backdrop[data-custom-backdrop-style="' + item.id + '"]')).join('\n');
     }
     function sanitizeStoredRecord(item) {
-        if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
+        if (!item || item.portableImportId || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
         try {
             const normalized = {
                 id: item.id, format: FORMAT, version: VERSION,
@@ -250,7 +250,11 @@
             if (!w.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
                 throw new Error('统一底衬接口尚未就绪');
             }
-            await BackdropLibrary.applyBackdropToLayer(layer, 'css:' + id);
+            const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, 'css:' + id);
+            if (!applied) {
+                alert('应用期间原图层已移除或底衬已变化，本次操作未写入项目。');
+                return;
+            }
             state.saveState();
             renderCanvas();
             if (typeof syncBackdropPanelToLayer === 'function') syncBackdropPanelToLayer(layer);

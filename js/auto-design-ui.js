@@ -27,7 +27,10 @@
         inited: false,
         busy: false,
         appliedCache: {},       // ✅ 方案 ID → 修改后的 pages 快照
-        currentPlanId: null     // ✅ 记录当前画布正在展示哪个方案
+        currentPlanId: null,    // 记录当前画布正在展示哪个方案
+        transitionSeq: 0,     // 防止过期的异步方案切换覆盖较新的选择
+        generationSeq: 0,     // 防止较早的生成请求覆盖较新的结果
+        backdropRefreshSeq: 0  // 防止旧目录读取覆盖较新的底衬选择
     };
 
     // ✅ 新增：随时把画布当前状态存入“当前正处于激活状态”的方案缓存中
@@ -71,10 +74,11 @@
        2. 读取品牌与背景上下文
        ============================================================ */
     function getBrandPayload(paletteId) {
-        var out = { colors: [], bgPresets: [], brandName: '', fonts: [] };
+        var out = { colors: [], bgPresets: [], brandName: '', fonts: [], strictColors: true };
         var bm = w.BrandManager;
         if (!bm || !bm.data) return out;
         try {
+            out.strictColors = bm.isStrictColors ? !!bm.isStrictColors() : true;
             if (paletteId && bm.data.palettes) {
                 var p = bm.data.palettes.find(function (x) { return x.id === paletteId; });
                 if (p) {
@@ -126,6 +130,45 @@
     /* ============================================================
        2b. 特效池：从项目的真实特效库里取「只作用于字形」的
        ============================================================ */
+    async function refreshBackdropOptions() {
+        if (!dom.backdrop) return [];
+        var request = ++state.backdropRefreshSeq;
+        var selected = dom.backdrop.value || 'none';
+        var items = [];
+        try {
+            if (w.BackdropLibrary && typeof w.BackdropLibrary.getAllBackdropsMaster === 'function') {
+                items = await w.BackdropLibrary.getAllBackdropsMaster();
+            }
+        } catch (error) {
+            setStatus('暂时无法读取自定义底衬目录：' + (error && error.message || error), 'warn');
+        }
+        // 过期目录响应不能作为本次生成的候选依据；调用方应失败关闭或重新读取。
+        if (request !== state.backdropRefreshSeq) return [];
+        selected = dom.backdrop.value || selected;
+        if (!Array.isArray(items)) items = [];
+        dom.backdrop.innerHTML = '';
+        var none = document.createElement('option');
+        none.value = 'none';
+        none.textContent = '不使用底衬';
+        dom.backdrop.appendChild(none);
+        items.forEach(function (item) {
+            if (!item || typeof item.id !== 'string') return;
+            var option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.name + '（' + (item.kind === 'css' ? 'CSS' : item.kind === 'mask' ? '蒙版' : '图片') + '）';
+            dom.backdrop.appendChild(option);
+        });
+        if (selected !== 'none' && !items.some(function (item) { return item && item.id === selected; })) {
+            var missing = document.createElement('option');
+            missing.value = selected;
+            missing.textContent = '所选底衬已不可用';
+            dom.backdrop.appendChild(missing);
+        }
+        dom.backdrop.value = selected;
+        if (dom.backdrop.value !== selected) dom.backdrop.value = 'none';
+        return items;
+    }
+
     function getEffectPool() {
         var out = [];
         try {
@@ -133,7 +176,8 @@
                 ? w.VisualRegistry.getSnapshot() : null;
             (snap && snap.presets ? snap.presets : []).forEach(function (p) {
                 if (!p || !p.id) return;
-                if (p.renderable === false) return;
+                if (p.status !== 'renderable' || p.renderable === false) return;
+                if (p.category !== 'glyph') return;
                 // 背景框类特效会给文字加底块，压在标题上会盖住字，排除
                 try {
                     if (typeof w.isEffectBgBox === 'function' && w.isEffectBgBox(p.id, {})) return;
@@ -272,7 +316,10 @@
             '      </div>',
             '      <label class="ad-check"><input type="checkbox" id="ad-effects" checked> 给标题加品牌特效（A/B 不同风格）</label>',
             '      <label class="ad-check"><input type="checkbox" id="ad-no-stroke"> 不要描边类特效（自动换成品牌渐变）</label>',
-            '      <div><span class="ad-label">④ 视觉丰富度</span>',
+            '      <div><span class="ad-label">④ 标题底衬（只作用于标题文字，不合适可不使用）</span>',
+            '        <select class="ad-select" id="ad-backdrop"><option value="none">不使用底衬</option></select>',
+            '      </div>',
+            '      <div><span class="ad-label">⑤ 视觉丰富度</span>',
             '        <select class="ad-select" id="ad-richness">',
             '          <option value="clean">克制 · 只用排版和颜色</option>',
             '          <option value="subtle" selected>标准 · 特效 + 三色用法（推荐）</option>',
@@ -309,6 +356,15 @@
         dom.effects = overlay.querySelector('#ad-effects');
         dom.noStroke = overlay.querySelector('#ad-no-stroke');
         dom.richness = overlay.querySelector('#ad-richness');
+        dom.backdrop = overlay.querySelector('#ad-backdrop');
+        refreshBackdropOptions();
+        // 用户在目录刷新/底衬准备期间更改选择时，启动新一代生成请求，
+        // 让旧请求只能丢弃自己的临时方案，不能用旧选择覆盖新选择。
+        dom.backdrop.addEventListener('change', function () {
+            // 即使当前处于应用忙碌状态，也先让旧生成请求失效。
+            state.generationSeq++;
+            if (!state.busy) generate();
+        });
         if (dom.noStroke && w.EffectPrefs) dom.noStroke.checked = w.EffectPrefs.getNoStroke();
         if (dom.noStroke) dom.noStroke.addEventListener('change', function () {
             if (w.EffectPrefs) w.EffectPrefs.setNoStroke(!!dom.noStroke.checked);
@@ -483,8 +539,13 @@
         });
     }
 
-    function generate() {
+    async function generate() {
+        if (state.busy) {
+            setStatus('正在安全准备当前方案，请稍后再生成。', 'warn');
+            return;
+        }
         if (!dom.text) return;
+        var generation = ++state.generationSeq;
         var text = dom.text.value;
         if (!text.trim()) {
             state.result = null;
@@ -516,6 +577,9 @@
                 });
             } catch (e) { selection = null; }
         }
+        var backdropCandidates = await refreshBackdropOptions();
+        if (state.busy || generation !== state.generationSeq) return;
+        var selectedBackdropId = dom.backdrop ? dom.backdrop.value : 'none';
         var res;
         try {
             res = C.buildAll(text, {
@@ -525,13 +589,19 @@
                 measureFactory: measureFactory,
                 richness: richness,
                 effectPool: effectPool,
-                effectPlan: selection ? selection.effectPlan : null
+                effectPlan: selection ? selection.effectPlan : null,
+                // 仅传轻量真实 ID/类型/名称，不传图片数据或 CSS 载荷。
+                backdropCandidates: backdropCandidates.map(function (item) {
+                    return { id: item.id, kind: item.kind, name: item.name };
+                })
             });
+            await applySelectedBackdropToPlans(res.plans, selectedBackdropId, res.backdropCandidates);
         } catch (e) {
             console.error('[AutoDesign] 生成失败', e);
             setStatus('生成失败：' + (e && e.message ? e.message : e), 'err');
             return;
         }
+        if (state.busy || generation !== state.generationSeq) return;
         state.localAnalysis = localAnalysis;
         state.selection = selection;
         applyBgSource(res);
@@ -553,44 +623,59 @@
             btn.className = 'ad-tab' + (state.activePlan === id ? ' on' : '');
             btn.innerHTML = '<b>' + id + ' · ' + plan.name + '</b><span>' +
                 plan._stats.pageCount + ' 页 · ' + plan._stats.layerCount + ' 个图层</span>';
-            btn.addEventListener('click', function () {
-                if (state.activePlan === id) return;
+            btn.disabled = !!state.busy;
+            btn.addEventListener('click', async function () {
+                if (state.busy || state.activePlan === id) return;
+                var st = w.state;
+                if (!st || !Array.isArray(st.pages)) {
+                    setStatus('编辑器状态未就绪，请刷新后重试。', 'err');
+                    return;
+                }
 
-                // 1. 【核心修复】切走前，先无条件把当前画布上被用户改动过的内容存进缓存！
                 saveCurrentCanvasToCache();
-
-                // 2. 更新当前激活的方案标示
-                state.activePlan = id;
-                renderTabs();
-                renderThumbs();
-                renderMeta();
-
-                // 3. 切回时：检查该方案是否有历史修改存档
-                if (state.appliedCache[state.activePlan]) {
-                    // 有存档，直接恢复用户之前修改过的内容
-                    window.state.pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
-                } else {
-                    // 无存档，从原始模板生成
-                    var plan = state.result.plans[state.activePlan];
-                    var pages = JSON.parse(JSON.stringify(plan.pages));
-                    var stamp = Date.now().toString(36);
-                    pages.forEach(function (pg, i) {
-                        pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
-                        pg.title = '第 ' + (i + 1) + ' 页';
-                        (pg.layers || []).forEach(function (l) {
-                            l.id = l.id + '-' + stamp;
+                var snapshot = captureAutoDesignCanvasState();
+                if (!snapshot) {
+                    setStatus('无法确认当前画布状态，已取消方案切换。', 'err');
+                    return;
+                }
+                var pages;
+                try {
+                    if (state.appliedCache[id]) {
+                        pages = JSON.parse(JSON.stringify(state.appliedCache[id]));
+                    } else {
+                        pages = JSON.parse(JSON.stringify(state.result.plans[id].pages));
+                        var stamp = Date.now().toString(36);
+                        pages.forEach(function (pg, i) {
+                            pg.id = 'ad-' + id.toLowerCase() + '-' + stamp + '-' + (i + 1);
+                            pg.title = '第 ' + (i + 1) + ' 页';
+                            (pg.layers || []).forEach(function (layer) { layer.id = layer.id + '-' + stamp; });
                         });
-                    });
-                    window.state.pages = pages;
+                    }
+                } catch (error) {
+                    setStatus('方案数据异常：' + (error && error.message || error), 'err');
+                    return;
                 }
 
-                // 4. 更新记录并刷新
-                state.currentPlanId = state.activePlan;
-                if (window.state.currentPageId && !window.state.pages.some(function(p){ return p.id === window.state.currentPageId; })) {
-                    window.state.currentPageId = window.state.pages[0].id;
+                var sequence = ++state.transitionSeq;
+                state.busy = true;
+                renderTabs();
+                try {
+                    var committed = await prepareAndCommitAutoDesignPages(pages, id, snapshot, sequence);
+                    if (!committed) {
+                        setStatus('切换期间画布或方案选择已变化，已取消切换；当前作品修改未被覆盖。', 'warn');
+                        return;
+                    }
+                    state.activePlan = id;
+                    renderTabs();
+                    renderThumbs();
+                    renderMeta();
+                    // prepareAndCommitAutoDesignPages 已记录本次方案切换的唯一撤销快照。
+                } catch (error) {
+                    setStatus('方案切换失败：' + (error && error.message || error), 'err');
+                } finally {
+                    state.busy = false;
+                    renderTabs();
                 }
-                if (typeof window.renderAll === 'function') window.renderAll();
-                if (typeof window.state.saveState === 'function') window.state.saveState();
             });
             dom.tabs.appendChild(btn);
         });
@@ -698,7 +783,7 @@
      * 逐级降字号直到回到计划高度且不越过底部安全区。
      * 这是「估算排版」和「真排版」之间的最后一道保险。
      */
-    async function verifyAndFix() {
+    async function verifyAndFix(expectedSnapshot) {
         var st = w.state;
         if (!st || !Array.isArray(st.pages)) return false;
         await nextFrame();
@@ -708,6 +793,7 @@
             }
         } catch (e) { }
         await nextFrame();
+        if (expectedSnapshot && !isAutoDesignCanvasUnchanged(expectedSnapshot)) return null;
 
         var fixed = false;
         var maxBottom = C.CANVAS.H - C.SAFE.b;
@@ -738,12 +824,175 @@
             });
         });
         if (fixed) {
-            if (st.saveState) st.saveState();
+            // 方案提交时已经记录一次撤销快照；自动复核修正属于同一操作，不再制造第二个撤销步。
             if (typeof w.renderAll === 'function') w.renderAll();
             else if (typeof w.renderCanvas === 'function') w.renderCanvas();
             await nextFrame();
         }
         return fixed;
+    }
+
+    async function applySelectedBackdropToPlans(plans, backdropId, candidates) {
+        if (!backdropId || backdropId === 'none') return 0;
+        if (!Array.isArray(candidates) || !candidates.some(function (item) { return item && item.id === backdropId; })) {
+            throw new Error('所选自定义底衬已不存在或不可用，请重新选择');
+        }
+        var library = w.BackdropLibrary;
+        if (!library || typeof library.applyBackdropToLayer !== 'function') {
+            throw new Error('统一自定义底衬接口尚未就绪');
+        }
+        var appliedCount = 0;
+        ['A', 'B', 'C'].forEach(function (planId) {
+            var plan = plans && plans[planId];
+            (plan && plan.pages || []).forEach(function (page) {
+                (page.layers || []).forEach(function (layer) {
+                    if (!layer || layer.type !== 'text' || layer._role !== 'title') return;
+                    appliedCount++;
+                });
+            });
+        });
+        if (!appliedCount) throw new Error('三套方案均没有明确的标题文字层，不能安全应用标题底衬');
+        for (var pi = 0; pi < ['A', 'B', 'C'].length; pi++) {
+            var plan = plans[['A', 'B', 'C'][pi]];
+            for (var pageIndex = 0; pageIndex < (plan && plan.pages || []).length; pageIndex++) {
+                var layers = plan.pages[pageIndex].layers || [];
+                for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+                    var layer = layers[layerIndex];
+                    if (!layer || layer.type !== 'text' || layer._role !== 'title') continue;
+                    var applied = await library.applyBackdropToLayer(layer, backdropId);
+                    if (applied !== true) throw new Error('标题底衬应用失败或请求已过期');
+                }
+            }
+        }
+        return appliedCount;
+    }
+
+    function captureAutoDesignCanvasState() {
+        var target = w.state;
+        if (!target || !Array.isArray(target.pages)) return null;
+        try {
+            return {
+                stateRef: target,
+                // 保留旧引用用于提交失败时精确回滚；JSON 用于异步期间并发检测。
+                pagesRef: target.pages,
+                pagesJson: JSON.stringify(target.pages),
+                backgroundRef: target.background,
+                backgroundJson: JSON.stringify(target.background == null ? null : target.background),
+                currentPageId: target.currentPageId == null ? null : target.currentPageId,
+                selectedLayerId: target.selectedLayerId == null ? null : target.selectedLayerId,
+                selectedLayerIds: Array.isArray(target.selectedLayerIds) ? target.selectedLayerIds.slice() : target.selectedLayerIds,
+                selectedLayerIdsJson: JSON.stringify(target.selectedLayerIds || []),
+                editingLayerId: target.editingLayerId == null ? null : target.editingLayerId,
+                historyStack: target.history && Array.isArray(target.history.stack) ? target.history.stack.slice() : null,
+                historyStackJson: target.history && Array.isArray(target.history.stack) ? JSON.stringify(target.history.stack) : null,
+                historyPointer: target.history ? target.history.pointer : null
+            };
+        } catch (error) {
+            return null;
+        }
+    }
+
+    function restoreAutoDesignCanvasState(snapshot) {
+        if (!snapshot || !snapshot.stateRef || w.state !== snapshot.stateRef) return false;
+        var st = snapshot.stateRef;
+        st.pages = snapshot.pagesRef;
+        st.background = snapshot.backgroundRef;
+        st.currentPageId = snapshot.currentPageId;
+        st.selectedLayerId = snapshot.selectedLayerId;
+        st.selectedLayerIds = Array.isArray(snapshot.selectedLayerIds)
+            ? snapshot.selectedLayerIds.slice() : snapshot.selectedLayerIds;
+        st.editingLayerId = snapshot.editingLayerId;
+        if (snapshot.historyStack && st.history) {
+            st.history.stack = snapshot.historyStack.slice();
+            st.history.pointer = snapshot.historyPointer;
+        }
+        return true;
+    }
+
+    function isAutoDesignCanvasUnchanged(snapshot) {
+        if (!snapshot || !w.state || w.state !== snapshot.stateRef) return false;
+        try {
+            var target = w.state;
+            return JSON.stringify(target.pages || []) === snapshot.pagesJson &&
+                (target.currentPageId == null ? null : target.currentPageId) === snapshot.currentPageId &&
+                JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson &&
+                (target.selectedLayerId == null ? null : target.selectedLayerId) === snapshot.selectedLayerId &&
+                JSON.stringify(target.selectedLayerIds || []) === snapshot.selectedLayerIdsJson &&
+                (target.editingLayerId == null ? null : target.editingLayerId) === snapshot.editingLayerId &&
+                (target.history ? target.history.pointer : null) === snapshot.historyPointer &&
+                (target.history && Array.isArray(target.history.stack) ? JSON.stringify(target.history.stack) : null) === snapshot.historyStackJson;
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function getAutoDesignBackdropId(layer) {
+        var backdrop = layer && layer.backdrop;
+        if (!backdrop) return null;
+        if (backdrop.type === 'custom' && backdrop.customId != null) {
+            var imageId = String(backdrop.customId);
+            return imageId.indexOf('image:') === 0 ? imageId : 'image:' + imageId;
+        }
+        if (backdrop.type === 'custom-css' && backdrop.customStyleId) {
+            var cssId = String(backdrop.customStyleId);
+            return cssId.indexOf('css:') === 0 ? cssId : 'css:' + cssId;
+        }
+        throw new Error('方案包含无法识别的自定义底衬引用，已停止应用');
+    }
+
+    async function prepareAutoDesignBackdrops(pages) {
+        var library = w.BackdropLibrary;
+        for (var pi = 0; pi < (pages || []).length; pi++) {
+            var layers = Array.isArray(pages[pi] && pages[pi].layers) ? pages[pi].layers : [];
+            for (var li = 0; li < layers.length; li++) {
+                var layer = layers[li];
+                if (!layer || layer.type !== 'text' || !layer.backdrop) continue;
+                var id = getAutoDesignBackdropId(layer);
+                if (!id) continue;
+                if (!library || typeof library.applyBackdropToLayer !== 'function') {
+                    throw new Error('统一自定义底衬接口尚未就绪，无法安全应用方案');
+                }
+                var applied = await library.applyBackdropToLayer(layer, id);
+                if (applied !== true) throw new Error('方案中的自定义底衬已失效或应用请求过期');
+            }
+        }
+    }
+
+    async function prepareAndCommitAutoDesignPages(pages, planId, snapshot, sequence) {
+        // 所有素材查找/应用先在新页面副本上完成，未通过前绝不触碰实时画布。
+        await prepareAutoDesignBackdrops(pages);
+        if (sequence !== state.transitionSeq || !isAutoDesignCanvasUnchanged(snapshot)) {
+            return false;
+        }
+        var st = w.state;
+        if (!st || st !== snapshot.stateRef) return false;
+
+        // 先完成可能失败的序列化，避免提交后缓存复制失败留下半状态。
+        var cacheCopy = JSON.parse(JSON.stringify(pages));
+        try {
+            st.pages = pages;
+            if (pages.length > 0) st.currentPageId = pages[0].id;
+            st.selectedLayerId = null;
+            st.selectedLayerIds = [];
+            st.editingLayerId = null;
+
+            if (typeof w.renderAll === 'function') w.renderAll();
+            else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+            if (typeof st.saveState === 'function') st.saveState();
+
+            // 只有画布渲染与历史记录写入均成功后，才公布方案缓存/当前方案。
+            state.currentPlanId = planId;
+            state.appliedCache[planId] = cacheCopy;
+            return true;
+        } catch (error) {
+            // render/save 任一阶段失败，恢复原对象引用、选择态与撤销栈。
+            restoreAutoDesignCanvasState(snapshot);
+            try {
+                if (typeof w.renderAll === 'function') w.renderAll();
+                else if (typeof w.renderCanvas === 'function') w.renderCanvas();
+            } catch (rollbackError) { }
+            throw error;
+        }
     }
 
     async function apply() {
@@ -758,17 +1007,13 @@
             return false;
         }
 
-        // 如果在点击应用前，画布上有其他方案的未保存修改，先存一下
         saveCurrentCanvasToCache();
-
-        var plan = state.result.plans[state.activePlan];
+        var planId = state.activePlan;
+        var plan = state.result.plans[planId];
         var pages;
-        
-        // ✅ 核心：优先读取该方案的专属修改缓存
-        if (state.appliedCache[state.activePlan]) {
-            pages = JSON.parse(JSON.stringify(state.appliedCache[state.activePlan]));
+        if (state.appliedCache[planId]) {
+            pages = JSON.parse(JSON.stringify(state.appliedCache[planId]));
         } else {
-            // 首次应用，从模板生成
             try {
                 pages = JSON.parse(JSON.stringify(plan.pages));
             } catch (e) {
@@ -777,37 +1022,39 @@
             }
             var stamp = Date.now().toString(36);
             pages.forEach(function (pg, i) {
-                pg.id = 'ad-' + state.activePlan.toLowerCase() + '-' + stamp + '-' + (i + 1);
+                pg.id = 'ad-' + planId.toLowerCase() + '-' + stamp + '-' + (i + 1);
                 pg.title = '第 ' + (i + 1) + ' 页';
-                (pg.layers || []).forEach(function (l) {
-                    l.id = l.id + '-' + stamp;
-                });
+                (pg.layers || []).forEach(function (l) { l.id = l.id + '-' + stamp; });
             });
         }
 
+        var snapshot = captureAutoDesignCanvasState();
+        if (!snapshot) {
+            setStatus('无法确认当前画布状态，已取消应用。', 'err');
+            return false;
+        }
+        var sequence = ++state.transitionSeq;
         state.busy = true;
         try {
-            st.pages = pages;
-            if (pages.length > 0) {
-                st.currentPageId = pages[0].id;
+            var committed = await prepareAndCommitAutoDesignPages(pages, planId, snapshot, sequence);
+            if (!committed) {
+                setStatus('应用期间画布或方案选择已变化，已取消本次应用；当前作品修改未被覆盖。', 'warn');
+                return false;
             }
-            // 应用后不预选图层：让画布呈现干净的成品视图，点击即可编辑
-            st.selectedLayerId = null;
-            st.selectedLayerIds = [];
-            st.editingLayerId = null;
-            if (st.saveState) st.saveState();
-            
-            // 记录当前生效的方案 ID，并立刻初始化一份缓存
-            state.currentPlanId = state.activePlan;
-            state.appliedCache[state.activePlan] = JSON.parse(JSON.stringify(st.pages));
-            
-            if (typeof w.renderAll === 'function') w.renderAll();
-            else if (typeof w.renderCanvas === 'function') w.renderCanvas();
-
-            await verifyAndFix();
+            var committedSnapshot = captureAutoDesignCanvasState();
+            var verified = await verifyAndFix(committedSnapshot);
+            if (verified === null) {
+                setStatus('版面复核期间画布已被修改，已停止后续自动调整；你的修改已保留。', 'warn');
+                return false;
+            }
+            if (verified === true) {
+                // 真 DOM 复核可能调整字号/高度；同步方案缓存，避免下次切回旧版式。
+                try { state.appliedCache[planId] = JSON.parse(JSON.stringify(st.pages)); }
+                catch (cacheError) { delete state.appliedCache[planId]; }
+            }
             close();
             if (typeof w.showBgToast === 'function') {
-                w.showBgToast('已应用方案 ' + state.activePlan + '，可直接拖动微调', 2200);
+                w.showBgToast('已应用方案 ' + planId + '，可直接拖动微调', 2200);
             }
             return true;
         } catch (e) {

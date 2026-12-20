@@ -34,7 +34,7 @@
     var bm = w.BrandManager;
     if (!bm) return {
       available: false, brandId: null, brandName: '未设置品牌',
-      colors: [], fonts: [], bgPresets: [], strictColors: false, strictFonts: false,
+      colors: [], fonts: [], bgPresets: [], strictColors: true, strictFonts: false,
       roles: {}, palette: {}, warnings: ['未检测到 BrandManager。']
     };
 
@@ -90,7 +90,7 @@
       colors: colors,
       fonts: fonts,
       bgPresets: bgPresets,
-      strictColors: !!call(bm, 'isStrictColors', false),
+      strictColors: !!call(bm, 'isStrictColors', true),
       strictFonts: !!call(bm, 'isStrictFonts', false),
       roles: roles,
       palette: palette,

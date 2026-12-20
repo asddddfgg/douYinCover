@@ -16,7 +16,8 @@ window.__AI_SPEC_READY__ = true;
      BrandManager.getActiveBgPresets()
      BrandManager.isStrictColors() / isStrictFonts()
    换品牌色 = 改数据不改代码，校验 / 契约 / 画布全链路自动跟随。
-   特效 / 底衬 / 贴纸 / 上传素材永远不受品牌约束。
+   特效 / 底衬 / 贴纸 / 上传素材的可用性永远不受品牌约束；
+   严格色彩模式只约束它们的颜色值，不过滤或丢弃素材机制。
    ============================================================ */
 
 /* ============================================================
@@ -58,49 +59,122 @@ function collectBrandPalette(spec) {
 }
 
 /**
- * 统一品牌色守卫：特效参数默认色 / 渲染 CSS 硬编码色 / 行内 span 颜色
- * - strict=true：硬编码强色 / 行内非品牌色 → errors
- * - strict=false：特效参数品牌化；硬编码特效禁用；行内颜色替换为最近品牌色
+ * 统一品牌色守卫：
+ * - strict=true：颜色值按品牌色规则校验/归一化；特效、底衬、贴纸、上传素材机制保留
+ * - strict=false：保留原始颜色值，不因颜色元数据禁用特效或替换素材
  * 预览、质量分、应用前都应调用它，避免“预览金色、应用才变”的错觉。
  */
 function sanitizeSpecBrand(spec, options) {
     options = options || {};
     const out = { palette: [], warnings: [], errors: [] };
+    if (window.TextMarkModel) TextMarkModel.migrateSpec(spec);
     if (!spec || !Array.isArray(spec.pages) || !window.EffectBrandGuard) return out;
-    const pal = (options.palette && options.palette.length ? options.palette : collectBrandPalette(spec))
+    const strict = options.strict === true;
+    // Strict mode must never derive its trusted palette from colors supplied by the AI spec itself.
+    // With an empty brand palette, only explicit neutral colors remain valid.
+    const suppliedPalette = Array.isArray(options.palette) ? options.palette : null;
+    const pal = (suppliedPalette && suppliedPalette.length
+        ? suppliedPalette
+        : (strict ? [] : collectBrandPalette(spec)))
         .map(c => String(c || '').toUpperCase())
         .filter(c => /^#[0-9A-F]{6}$/.test(c));
     out.palette = Array.from(new Set(pal));
-    if (!out.palette.length) return out;
-    const strict = options.strict === true;
+    if (!out.palette.length && !strict) return out;
+    const isAllowedStrictColor = parsed => {
+        if (!parsed || !parsed.hex) return false;
+        if (!out.palette.length) return !!(EffectBrandGuard.isNeutral && EffectBrandGuard.isNeutral(parsed.hex));
+        return EffectBrandGuard.acceptable(parsed.hex, out.palette, 0);
+    };
 
     spec.pages.forEach((page, pi) => {
         const where = '第 ' + (pi + 1) + ' 页';
+        // 页面背景预设是可选视觉素材，不是品牌色白名单。
+        // 严格模式只归一化预设实际使用的颜色；如颜色被改写，解除 presetId，
+        // 并保留类型/角度/纹理，避免 background-core 再用原预设色覆盖。
+        if (strict && page && page.bg && typeof page.bg === 'object') {
+            const bg = page.bg;
+            let preset = null;
+            if (bg.presetId) {
+                try {
+                    const all = typeof window.getAllBgPresets === 'function'
+                        ? window.getAllBgPresets()
+                        : (window.BG_PRESETS || []);
+                    preset = (all || []).find(item => item && item.id === bg.presetId) || null;
+                } catch (e) {}
+            }
+            let presetColorsChanged = false;
+            if (preset) {
+                bg.type = bg.type || preset.type || 'gradient';
+                if (bg.angle == null && preset.angle != null) bg.angle = preset.angle;
+                if (!bg.texture && preset.texture) bg.texture = preset.texture;
+                bg.color1 = preset.color1 || bg.color1;
+                bg.color2 = preset.color2 || preset.color1 || bg.color2 || bg.color1;
+            }
+            const normalizeBackgroundColor = (key, value, fromPreset) => {
+                if (value == null || value === '' || String(value).toLowerCase() === 'transparent') return value;
+                const parsed = EffectBrandGuard.parseColor(value);
+                if (!parsed) {
+                    out.errors.push(where + '：背景 ' + key + ' 不是有效颜色');
+                    return value;
+                }
+                if (isAllowedStrictColor(parsed)) return parsed.hex;
+                const near = out.palette.length ? EffectBrandGuard.nearest(parsed.hex, out.palette) : null;
+                if (!near) {
+                    out.errors.push(where + '：背景 ' + key + ' 无法映射到品牌色');
+                    return value;
+                }
+                if (fromPreset) presetColorsChanged = true;
+                out.warnings.push(where + '：背景 ' + key + ' ' + value + ' 不在品牌色板；已替换为 ' + near.hex);
+                return near.hex;
+            };
+            bg.color1 = normalizeBackgroundColor('color1', bg.color1, !!preset);
+            bg.color2 = normalizeBackgroundColor('color2', bg.color2, !!preset);
+            if (bg.overlayColor) bg.overlayColor = normalizeBackgroundColor('overlayColor', bg.overlayColor, false);
+            if (Array.isArray(bg.overlayStops)) {
+                bg.overlayStops.forEach((stop, index) => {
+                    if (stop && typeof stop === 'object' && stop.color) {
+                        stop.color = normalizeBackgroundColor('overlayStops[' + index + '].color', stop.color, false);
+                    }
+                });
+            }
+            if (preset && presetColorsChanged) bg.presetId = null;
+        }
         (page && page.layers || []).forEach((layer, li) => {
             if (!layer || layer.type !== 'text') return;
             const lw = where + ' 图层 ' + (li + 1);
             try {
+                // 严格色彩模式只处理颜色值；关闭时不改动文字、色块、底衬或行内颜色。
+                if (strict) {
                 // 图层文字色 / 色块底色 / 底衬色：大面积颜色必须精确品牌色或中性色
-                ['color', 'bgColor', 'backdrop.color'].forEach(key => {
+                ['color', 'bgColor', 'backdrop.color', 'textMark.color'].forEach(key => {
                     let val;
                     if (key === 'backdrop.color') val = layer.backdrop && layer.backdrop.color;
+                    else if (key === 'textMark.color') val = layer.textMark && layer.textMark.color;
                     else val = layer[key];
                     if (!val || String(val).toLowerCase() === 'transparent') return;
                     const parsed = EffectBrandGuard.parseColor(val);
-                    if (!parsed) return;
-                    if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) return;
-                    const near = EffectBrandGuard.nearest(parsed.hex, out.palette);
-                    if (!near) return;
+                    if (!parsed) {
+                        out.errors.push(lw + '：' + key + ' 不是有效颜色');
+                        return;
+                    }
+                    if (isAllowedStrictColor(parsed)) return;
+                    const near = out.palette.length ? EffectBrandGuard.nearest(parsed.hex, out.palette) : null;
+                    if (!near) {
+                        out.errors.push(lw + '：' + key + ' ' + val + ' 不在品牌色板；当前没有可用品牌色，非中性色不允许');
+                        return;
+                    }
                     const msg = lw + '：' + key + ' ' + val + ' 不在品牌色板（最近 ' + near.hex + '）';
                     // 文字色保留严格模式语义（自测里有反例）；色块/底衬属于大面积装饰，直接规整
-                    if (key === 'color' && strict) {
+                    if ((key === 'color' || key === 'textMark.color') && strict) {
                         out.errors.push(msg);
                         return;
                     }
                     if (key === 'backdrop.color') layer.backdrop.color = near.hex;
+                    else if (key === 'textMark.color') layer.textMark.color = near.hex;
                     else layer[key] = near.hex;
                     out.warnings.push(msg + '；已替换为品牌色');
                 });
+                }
 
                 if (layer.effectClass) {
                     const current = (layer.effectParams && layer.effectParams[layer.effectClass]) || {};
@@ -114,16 +188,12 @@ function sanitizeSpecBrand(spec, options) {
                     if (audit.offenders.length) {
                         const msg = lw + '：特效 ' + layer.effectClass + ' 内含硬编码非品牌色 ' +
                             audit.offenders.map(o => o.raw + '（最近品牌色 ' + o.nearest + '）').join('、');
-                        if (strict) {
-                            out.errors.push(msg);
-                        } else {
-                            out.warnings.push(msg + '；已禁用该特效');
-                            layer.effectClass = null;
-                            delete layer.effectParams[layer.effectClass];
-                        }
+                        out.warnings.push(msg + (strict
+                            ? '；严格色彩模式下由统一渲染入口替换为当前品牌色'
+                            : '；严格色彩模式已关闭，保留特效原色'));
                     }
                 }
-                if (layer.content) {
+                if (strict && layer.content) {
                     const ca = EffectBrandGuard.auditContent(layer.content, out.palette);
                     if (ca.offenders.length) {
                         const msg = lw + '：文字内容含非品牌色 ' +
@@ -133,10 +203,9 @@ function sanitizeSpecBrand(spec, options) {
                         out.warnings.push(msg + '；已替换为最近品牌色');
                     }
                 }
-                // 底衬颜色（含 mark 的 markColor）统一按品牌语义解析：
-                // 缺省 / 非品牌 HEX → 精确品牌色（大面积装饰直接规整，不报错）
-                if (window.BackdropBrand && layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
-                    const bd = BackdropBrand.resolve(layer, out.palette);
+                // 自定义底衬颜色由 BackdropBrand 解析；整层文字标记颜色在 textMark.color 独立处理。
+                if (strict && window.BackdropBrand && layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
+                    const bd = BackdropBrand.resolve(layer, out.palette, strict);
                     if (bd.changes.length) {
                         layer.backdrop = bd.backdrop;
                         out.warnings.push(lw + '：底衬颜色已按品牌色解析（' +
@@ -180,7 +249,8 @@ function sanitizeSpecBrand(spec, options) {
                     }
                 }
             } catch (e) {
-                out.warnings.push(lw + '：品牌色守卫失败 ' + (e && e.message ? e.message : e));
+                // A failed color audit must block import; warning-only handling would bypass strict colors.
+                out.errors.push(lw + '：品牌色校验失败，已停止导入 ' + (e && e.message ? e.message : '未知错误'));
             }
         });
     });
@@ -191,6 +261,7 @@ function validateSpec(spec) {
     const errors = [];
     const warnings = [];
 
+    if (window.TextMarkModel) TextMarkModel.migrateSpec(spec);
     if (!spec || typeof spec !== 'object') {
         errors.push('spec 不是合法对象');
         return { ok: false, errors, warnings };
@@ -219,8 +290,7 @@ function validateSpec(spec) {
     const validBackdropTypes = new Set(['custom', 'custom-css', 'none']);
     let brandColors = new Set();
     let brandFonts = new Set();
-    let brandBgPresetIds = new Set();
-    let strictColors = false;
+    let strictColors = true;
     let strictFonts = false;
     try {
         if (window.BrandManager) {
@@ -228,8 +298,7 @@ function validateSpec(spec) {
             const allColors = (BrandManager.getAllColors && BrandManager.getAllColors()) || [];
             brandColors = new Set((activeColors.length ? activeColors : allColors).map(c => String(c).toUpperCase()));
             brandFonts = new Set(((BrandManager.data && BrandManager.data.fonts) || []).map(f => f.name));
-            brandBgPresetIds = new Set((BrandManager.getActiveBgPresetIds && BrandManager.getActiveBgPresetIds()) || []);
-            strictColors = !!(BrandManager.isStrictColors && BrandManager.isStrictColors());
+            strictColors = BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true;
             strictFonts = !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts());
         }
     } catch (e) {
@@ -248,7 +317,7 @@ function validateSpec(spec) {
         brandSanitize.warnings.forEach(w => warnings.push(w));
         brandSanitize.errors.forEach(e => errors.push(e));
     } catch (e) {
-        warnings.push('品牌色守卫失败：' + (e && e.message ? e.message : e));
+        errors.push('品牌色校验失败，已停止导入：' + (e && e.message ? e.message : '未知错误'));
     }
 
     spec.pages.forEach((page, pi) => {
@@ -378,13 +447,14 @@ function validateSpec(spec) {
                 }
             }
 
-            // 2f. 底衬
-            if (layer.backdrop && typeof layer.backdrop === 'object') {
+            // 2f. 底衬：只接受 null 或明确类型的自定义素材引用；未知/畸形结构失败关闭。
+            if (layer.backdrop !== undefined && layer.backdrop !== null) {
                 const bd = layer.backdrop;
-                if (bd.type && !validBackdropTypes.has(bd.type)) {
-                    errors.push(lw + '：不支持旧内置底衬类型 "' + bd.type + '"；只能使用本地自定义底衬或 null');
-                }
-                if (bd.type === 'custom') {
+                if (!bd || typeof bd !== 'object' || Array.isArray(bd)) {
+                    errors.push(lw + '：底衬必须是自定义底衬对象或 null');
+                } else if (typeof bd.type !== 'string' || !validBackdropTypes.has(bd.type)) {
+                    errors.push(lw + '：底衬类型无效；只能使用 custom、custom-css 或 none');
+                } else if (bd.type === 'custom') {
                     if (!Number.isSafeInteger(bd.customId) || bd.customId < 0) {
                         errors.push(lw + '：图片/形状/蒙版底衬必须引用真实数字 customId');
                     }
@@ -392,6 +462,8 @@ function validateSpec(spec) {
                     if (typeof bd.customStyleId !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(bd.customStyleId)) {
                         errors.push(lw + '：CSS 底衬必须引用真实 customStyleId');
                     }
+                } else if (bd.type === 'none' && Object.keys(bd).some(key => key !== 'type')) {
+                    errors.push(lw + '：none 底衬不能携带其他素材或样式字段');
                 }
                 if (bd.color && !HEX_RE.test(String(bd.color))) {
                     warnings.push(lw + '：backdrop.color 不是合法 HEX，已删除');
@@ -399,12 +471,35 @@ function validateSpec(spec) {
                 }
             }
 
+            // 2f-1. 六种整层标记独立校验，不占用 backdrop 字段。
+            if (layer.textMark != null) {
+                const mark = layer.textMark;
+                const kinds = window.TextMarkModel ? TextMarkModel.KINDS : new Set(['circle', 'box', 'underline', 'highlight', 'block', 'marker']);
+                if (!mark || typeof mark !== 'object' || Array.isArray(mark)) {
+                    errors.push(lw + '：textMark 必须是对象');
+                } else {
+                    if (!kinds.has(mark.kind)) errors.push(lw + '：textMark.kind 不受支持');
+                    if (!HEX_RE.test(String(mark.color || ''))) errors.push(lw + '：textMark.color 必须是 #rrggbb');
+                    [['width', 1, 20], ['padding', 0, 80], ['opacity', 0, 1], ['rotate', -15, 15]].forEach(([key, min, max]) => {
+                        if (mark[key] !== undefined && (!Number.isFinite(Number(mark[key])) || Number(mark[key]) < min || Number(mark[key]) > max)) {
+                            errors.push(lw + '：textMark.' + key + ' 超出允许范围');
+                        }
+                    });
+                }
+            }
+
             // 2g. 严格模式：色彩 / 字体分开关，独立生效（特效不在其中）
             if (strictColors) {
                 if (layer.color) {
-                    const up = String(layer.color).toUpperCase();
-                    if (!brandColors.has(up)) {
-                        errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板中');
+                    const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
+                    if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
+                        errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板或中性色范围内');
+                    }
+                }
+                if (layer.textMark && layer.textMark.color) {
+                    const parsedMarkColor = EffectBrandGuard.parseColor(layer.textMark.color);
+                    if (!parsedMarkColor || !EffectBrandGuard.acceptable(parsedMarkColor.hex, Array.from(brandColors), 0)) {
+                        errors.push(lw + '：严格色彩模式下文字标记颜色 ' + layer.textMark.color + ' 不在当前品牌色板或中性色范围内');
                     }
                 }
             }
@@ -445,22 +540,25 @@ function validateSpec(spec) {
                 if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 安全区检查失败', e);
             }
 
-            // 2i. 品牌背景白名单（严格色彩模式下硬拦截；非严格模式只要求有 bg）
+            // 2i. 背景只校验颜色值，不限制 presetId/背景素材来源。
             try {
                 if (page.bg) {
-                    if (strictColors && brandBgPresetIds.size) {
-                        const allowedBgIds = Array.from(brandBgPresetIds);
-                        if (page.bg.presetId && !brandBgPresetIds.has(page.bg.presetId)) {
-                            errors.push(where + '：背景 presetId "' + page.bg.presetId + '" 不在当前品牌色板 [' + allowedBgIds.join(', ') + ']');
-                        } else if (!page.bg.presetId && (page.bg.color1 || page.bg.color2)) {
-                            errors.push(where + '：背景禁止自定义 color1/color2，必须使用品牌预设');
-                        }
+                    if (strictColors) {
+                        const bgColors = [page.bg.color1, page.bg.color2, page.bg.overlayColor]
+                            .concat((Array.isArray(page.bg.overlayStops) ? page.bg.overlayStops : []).map(stop => stop && stop.color));
+                        bgColors.filter(value => value && String(value).toLowerCase() !== 'transparent').forEach(value => {
+                            const parsed = window.EffectBrandGuard && window.EffectBrandGuard.parseColor
+                                ? window.EffectBrandGuard.parseColor(value) : null;
+                            if (!parsed || !EffectBrandGuard.acceptable(parsed.hex, Array.from(brandColors), 0)) {
+                                errors.push(where + '：背景颜色 ' + value + ' 未能归一化到当前品牌色板');
+                            }
+                        });
                     }
                 } else {
-                    errors.push(where + '：缺少 bg.presetId');
+                    errors.push(where + '：缺少背景');
                 }
             } catch (e) {
-                if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 背景白名单检查失败', e);
+                if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 背景颜色检查失败', e);
             }
 
             // 2j. 品牌色白名单（严格色彩模式下硬拦截；非严格模式颜色自由）
@@ -468,15 +566,15 @@ function validateSpec(spec) {
                 if (strictColors && brandColors.size) {
                     const allowed = Array.from(brandColors);
                     if (layer.color) {
-                        const up = String(layer.color).toUpperCase();
-                        if (!brandColors.has(up)) {
-                            errors.push(lw + '：文字色 ' + layer.color + ' 不在当前品牌色板 [' + allowed.join(', ') + ']');
+                        const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
+                        if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
+                            errors.push(lw + '：文字色 ' + layer.color + ' 不在当前品牌色板或中性色范围内 [' + allowed.join(', ') + ']');
                         }
                     }
                     if (layer.bgColor && layer.bgColor !== 'transparent') {
-                        const upBg = String(layer.bgColor).toUpperCase();
-                        if (!brandColors.has(upBg)) {
-                            errors.push(lw + '：背景色 ' + layer.bgColor + ' 不在当前品牌色板，请改用 transparent 或品牌色');
+                        const parsedLayerBg = EffectBrandGuard.parseColor(layer.bgColor);
+                        if (!parsedLayerBg || !EffectBrandGuard.acceptable(parsedLayerBg.hex, Array.from(brandColors), 0)) {
+                            errors.push(lw + '：背景色 ' + layer.bgColor + ' 不在当前品牌色板或中性色范围内，请改用 transparent 或品牌色');
                         }
                     }
                 }
@@ -1032,11 +1130,12 @@ window.buildTextLayer = buildTextLayer;
    4. 应用器
    ============================================================ */
 function normalizeSpecLayer(src, idx) {
+    let layer;
     if (typeof _normalizeTemplateLayer === 'function') {
-        return _normalizeTemplateLayer(src, idx);
-    }
+        layer = _normalizeTemplateLayer(src, idx);
+    } else {
     // 兜底（cover-templates.js 未加载时）
-    const layer = Object.assign({
+    layer = Object.assign({
         id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
         type: 'text',
         content: '',
@@ -1054,6 +1153,8 @@ function normalizeSpecLayer(src, idx) {
         locked: false,
         groupId: null
     }, JSON.parse(JSON.stringify(src || {})));
+    }
+    if (window.TextMarkModel) TextMarkModel.migrateLegacyLayer(layer);
     return layer;
 }
 // 保留页级 notes 到页对象上
@@ -1075,6 +1176,31 @@ function normalizeSpecPage(page, idx) {
 window.normalizeSpecPage = normalizeSpecPage;
 window.normalizeSpecLayer = normalizeSpecLayer;
 
+function resolveCustomBackdropReference(backdrop) {
+    if (backdrop === undefined || backdrop === null) return { id: null, error: null };
+    if (!backdrop || typeof backdrop !== 'object' || Array.isArray(backdrop)) {
+        return { id: null, error: '底衬必须是自定义底衬对象或 null' };
+    }
+    if (backdrop.type === 'none') {
+        return Object.keys(backdrop).some(key => key !== 'type')
+            ? { id: null, error: 'none 底衬不能携带其他素材或样式字段' }
+            : { id: 'none', error: null };
+    }
+    if (backdrop.type === 'custom') {
+        if (!Number.isSafeInteger(backdrop.customId) || backdrop.customId < 0) {
+            return { id: null, error: '图片/形状/蒙版底衬必须引用真实数字 customId' };
+        }
+        return { id: 'image:' + backdrop.customId, error: null };
+    }
+    if (backdrop.type === 'custom-css') {
+        if (typeof backdrop.customStyleId !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(backdrop.customStyleId)) {
+            return { id: null, error: 'CSS 底衬必须引用真实 customStyleId' };
+        }
+        return { id: 'css:' + backdrop.customStyleId, error: null };
+    }
+    return { id: null, error: '底衬类型无效；只能使用 custom、custom-css 或 none' };
+}
+
 async function validateCustomBackdropRefs(spec) {
     const errors = [];
     if (!spec || !Array.isArray(spec.pages)) return [];
@@ -1083,14 +1209,13 @@ async function validateCustomBackdropRefs(spec) {
     }
     const refs = [];
     spec.pages.forEach((page, pageIndex) => (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
-        if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
-        const bd = layer.backdrop;
-        if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) {
-            refs.push({ id: 'image:' + bd.customId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
-        } else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') {
-            refs.push({ id: 'css:' + bd.customStyleId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
-        }
+        if (!layer || layer.type !== 'text') return;
+        const resolved = resolveCustomBackdropReference(layer.backdrop);
+        const label = '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层';
+        if (resolved.error) errors.push(label + '：' + resolved.error);
+        else if (resolved.id && resolved.id !== 'none') refs.push({ id: resolved.id, label: label });
     }));
+    if (errors.length) return errors;
     const results = await Promise.all(refs.map(async ref => {
         try { return await BackdropLibrary.getBackdropById(ref.id) ? null : ref.label + ' 引用了不存在或已删除的底衬 ' + ref.id; }
         catch (error) { return ref.label + ' 底衬读取失败：' + (error && error.message || String(error)); }
@@ -1108,15 +1233,15 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
         const layers = Array.isArray(page && page.layers) ? page.layers : [];
         for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
             const layer = layers[layerIndex];
-            if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') continue;
-            const bd = layer.backdrop;
-            let unifiedId = null;
-            if (bd.type === 'none') unifiedId = 'none';
-            else if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) unifiedId = 'image:' + bd.customId;
-            else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') unifiedId = 'css:' + bd.customStyleId;
-            else continue;
+            if (!layer || layer.type !== 'text') continue;
+            const resolved = resolveCustomBackdropReference(layer.backdrop);
+            if (resolved.error) {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层：' + resolved.error);
+                continue;
+            }
+            if (!resolved.id) continue;
             try {
-                const applied = await BackdropLibrary.applyBackdropToLayer(layer, unifiedId);
+                const applied = await BackdropLibrary.applyBackdropToLayer(layer, resolved.id);
                 if (applied !== true) errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用被更新选择覆盖');
             } catch (error) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用失败：' + (error && error.message || String(error)));
@@ -1124,6 +1249,33 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
         }
     }
     return errors;
+}
+
+function captureAiApplyCanvasState() {
+    const target = window.state;
+    if (!target) return null;
+    try {
+        return {
+            stateRef: target,
+            pagesJson: JSON.stringify(target.pages || []),
+            currentPageId: target.currentPageId == null ? null : target.currentPageId,
+            backgroundJson: JSON.stringify(target.background == null ? null : target.background)
+        };
+    } catch (error) {
+        return null;
+    }
+}
+
+function isAiApplyCanvasStateUnchanged(snapshot) {
+    if (!snapshot || !window.state || window.state !== snapshot.stateRef) return false;
+    try {
+        const target = window.state;
+        return JSON.stringify(target.pages || []) === snapshot.pagesJson &&
+            (target.currentPageId == null ? null : target.currentPageId) === snapshot.currentPageId &&
+            JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson;
+    } catch (error) {
+        return false;
+    }
 }
 
 async function applyCoverSpec(spec, options) {
@@ -1146,6 +1298,10 @@ async function applyCoverSpec(spec, options) {
     options = options || {};
     const dryRun = !!options.dryRun;
     const append = !!options.append;
+
+    // Capture the live canvas before the first asynchronous backdrop lookup/application.
+    // A later edit or state replacement must cancel this AI apply rather than overwrite it.
+    const applyCanvasSnapshot = dryRun ? null : captureAiApplyCanvasState();
 
     // ✅ 硬约束断言：无论走哪条路径，越界一律拒绝
     if (typeof checkSafeAreaViolations === 'function') {
@@ -1235,9 +1391,22 @@ async function applyCoverSpec(spec, options) {
         return { ok: false, errors: errors.concat(['state 未就绪']), warnings, applied: false, pages: null };
     }
 
-    const beforePages = JSON.parse(JSON.stringify(state.pages || []));
-    const beforePageId = state.currentPageId;
-    const beforeBg = state.background ? JSON.parse(JSON.stringify(state.background)) : null;
+    if (!isAiApplyCanvasStateUnchanged(applyCanvasSnapshot)) {
+        return {
+            ok: false,
+            errors: errors.concat(['应用期间画布内容已发生变化，已取消本次 AI 应用；你的当前修改未被覆盖，请重新应用方案。']),
+            warnings,
+            applied: false,
+            pages: null
+        };
+    }
+
+    // Use the pre-async snapshot as the true pre-apply state for undo/protection.
+    const beforePages = JSON.parse(applyCanvasSnapshot.pagesJson);
+    const beforePageId = applyCanvasSnapshot.currentPageId;
+    const beforeBg = applyCanvasSnapshot.backgroundJson === 'null'
+        ? null
+        : JSON.parse(applyCanvasSnapshot.backgroundJson);
 
     // 自动快照（应用前的画布）
     try {
@@ -2354,7 +2523,7 @@ function exportSpecAsFewShot(spec) {
     const pick = ['type', 'content', 'fontSize', 'fontFamily', 'color', 'bgColor',
         'bold', 'italic', 'underline', 'strike', 'align', 'vertical',
         'letterSpacing', 'lineHeight', 'opacity', 'effectClass', 'effectParams',
-        'heightMode', 'backdrop'];
+        'heightMode', 'backdrop', 'textMark'];
     return {
         format: 'douyin-cover-fewshot',
         version: 1,
@@ -2364,7 +2533,14 @@ function exportSpecAsFewShot(spec) {
             bg: p.bg || null,
             layers: ((p && p.layers) || []).map(l => {
                 const out = {};
-                pick.forEach(k => { if (l[k] !== undefined) out[k] = l[k]; });
+                pick.forEach(k => {
+                    if (l[k] !== undefined) {
+                        const value = l[k];
+                        out[k] = value && typeof value === 'object'
+                            ? JSON.parse(JSON.stringify(value))
+                            : value;
+                    }
+                });
                 return out;
             })
         }))

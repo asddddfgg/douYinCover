@@ -39,6 +39,8 @@
         emphasis: o.emphasis || undefined
       },
       effects: o.effects || [],
+      // V2 底衬只能引用本机目录中的素材；默认 none，不允许模型提供载荷。
+      backdrop: o.backdrop || { type: 'none' },
       order: o.order || 10,
       visible: true
     };

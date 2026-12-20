@@ -835,7 +835,9 @@
     const isPendingProtection = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
-    const canRestore = !state.pendingJournal || isPendingProtection;
+    const isLegacyStylePack = meta.category === 'style_packs';
+    const canRestore = (!state.pendingJournal || isPendingProtection) &&
+      (!isLegacyStylePack || isPendingProtection);
     verifyButton.textContent = active && operation.type === 'verify' ? '验证中…' : '验证';
     restoreButton.textContent = active && operation.type === 'restore'
       ? '恢复中…'
@@ -1147,6 +1149,10 @@
     const isJournalRecovery = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
       (state.pendingJournal.category !== 'effects' || state.pendingJournal.protectionFileName === meta.fileName));
+    if (meta.category === 'style_packs' && !isJournalRecovery) {
+      status.textContent = '旧样式包备份仅保留用于未完成操作的保护恢复，不支持普通恢复。';
+      return;
+    }
     const isCleanupOnly = isJournalRecovery && isResumableTerminalJournal(state.pendingJournal);
     if (state.pendingJournal && !isJournalRecovery) {
       const pendingLabel = journalCategoryLabel(state.pendingJournal.category);

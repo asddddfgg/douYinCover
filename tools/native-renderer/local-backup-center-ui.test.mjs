@@ -51,7 +51,7 @@ test('local backup center UI is manual-only and does not create a category backu
 });
 
 
-test('legacy style-pack backups remain visible and keep their existing restore compatibility', { timeout: 30000 }, async () => {
+test('legacy style-pack backups remain visible but ordinary restore is disabled', { timeout: 30000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-style-pack-legacy-'));
   const html = path.join(root, 'fixture.html');
   const browser = await chromium.launch({ headless: true });
@@ -93,7 +93,7 @@ test('legacy style-pack backups remain visible and keep their existing restore c
       window.__syntheticDirectory = new FakeDirectoryHandle();
       window.showDirectoryPicker = async () => window.__syntheticDirectory;
       window.__confirmMessage = '';
-      window.confirm = message => { window.__confirmMessage = message; return false; };
+      window.confirm = message => { window.__confirmMessage = message; return true; };
       window.__stylePackRestoreCalls = 0;
       window.LocalBackupCenterStylePacksRestore = {
         async restoreStylePacksFrom() { window.__stylePackRestoreCalls++; }
@@ -108,16 +108,14 @@ test('legacy style-pack backups remain visible and keep their existing restore c
     assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0);
     assert.equal(await legacyRow.getByRole('button', { name: '验证' }).isDisabled(), false);
     assert.equal(await legacyRow.getByRole('button', { name: '删除备份' }).isDisabled(), false);
-    assert.equal(await legacyRow.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
-    await legacyRow.getByRole('button', { name: '恢复', exact: true }).click();
+    assert.equal(await legacyRow.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
     const result = await page.evaluate(async () => ({
       confirmMessage: window.__confirmMessage,
       restoreCalls: window.__stylePackRestoreCalls,
       databaseNames: (await indexedDB.databases()).map(item => item.name)
     }));
-    assert.match(result.confirmMessage, /确定恢复这份样式包备份吗/);
-    assert.match(result.confirmMessage, /实际引用的自定义特效、图片\/形状底衬/);
-    assert.equal(result.restoreCalls, 0, 'cancelled legacy compatibility restore must not execute');
+    assert.equal(result.confirmMessage, '', 'ordinary legacy restore must not open a confirmation flow');
+    assert.equal(result.restoreCalls, 0, 'ordinary legacy restore must not call the legacy restore module');
     assert.ok(!result.databaseNames.includes('douyin_style_packs_db'));
   } finally {
     await browser.close();

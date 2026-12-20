@@ -80,6 +80,18 @@ const ProjectManager = (function () {
         };
     }
 
+    function migrateLegacyTextMarksInPages(pages) {
+        let migrated = false;
+        if (!Array.isArray(pages) || !window.TextMarkModel) return false;
+        pages.forEach(page => {
+            if (!page || !Array.isArray(page.layers)) return;
+            page.layers.forEach(layer => {
+                if (TextMarkModel.migrateLegacyLayer(layer)) migrated = true;
+            });
+        });
+        return migrated;
+    }
+
     function captureThumbnail() {
         return new Promise((resolve) => {
             const wrapper = document.querySelector(`.canvas-page-wrapper[data-page-id="${state.currentPageId}"]`);
@@ -235,7 +247,9 @@ const ProjectManager = (function () {
         }
         suspendAutosave = true;
                 state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+        const loadedPages = JSON.parse(JSON.stringify(proj.data.pages));
+        const migratedLegacyTextMarks = migrateLegacyTextMarksInPages(loadedPages);
+        state.pages = loadedPages;
         state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
         state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
         state.snapEnabled = proj.data.snapEnabled !== false;
@@ -248,7 +262,7 @@ const ProjectManager = (function () {
 
         currentProjectId = proj.id;
         currentProjectName = proj.name;
-        isDirty = false;
+        isDirty = migratedLegacyTextMarks;
         localStorage.setItem(AUTOSAVE_KEY, proj.id);
 
         if (typeof renderAll === 'function') renderAll();
@@ -256,7 +270,10 @@ const ProjectManager = (function () {
         closeProjectPanel();
         updateProjectTitleUI();
         showProjectToast(`已打开「${proj.name}」`);
-        setTimeout(() => { suspendAutosave = false; }, 500);
+        setTimeout(() => {
+            suspendAutosave = false;
+            if (migratedLegacyTextMarks) scheduleAutosave();
+        }, 500);
     }
 
     async function duplicateProject(id) {
@@ -441,6 +458,8 @@ const ProjectManager = (function () {
                     try {
                         state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
                         state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+                        const migratedStartupTextMarks = migrateLegacyTextMarksInPages(state.pages);
+                        isDirty = migratedStartupTextMarks;
                         state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
                         state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
                         state.snapEnabled = proj.data.snapEnabled !== false;
@@ -455,7 +474,10 @@ const ProjectManager = (function () {
                     }
                     if (typeof renderAll === 'function') renderAll();
                     if (window.Guides) Guides.renderGuides();
-                    setTimeout(() => { suspendAutosave = false; }, 500);
+                    setTimeout(() => {
+                        suspendAutosave = false;
+                        if (isDirty) scheduleAutosave();
+                    }, 500);
                 }
                 updateProjectTitleUI();
             }).catch(() => {});

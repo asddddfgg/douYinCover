@@ -43,7 +43,10 @@ async function generateAiSpecDoc() {
             })
         : [];
 
-    const backgrounds = (window.BG_PRESETS || []).map(p => ({
+    const backgroundSource = typeof window.getAllBgPresets === 'function'
+        ? window.getAllBgPresets()
+        : (window.BG_PRESETS || []);
+    const backgrounds = (backgroundSource || []).map(p => ({
         id: p.id,
         cat: p.cat,
         name: p.name,
@@ -61,7 +64,7 @@ async function generateAiSpecDoc() {
         id: item.id, kind: item.kind, name: item.name
     }));
 
-    let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: false, strictFonts: false };
+    let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: true, strictFonts: false };
     try {
         if (window.BrandManager) {
             const activeColors = (BrandManager.getActiveColors && BrandManager.getActiveColors()) || [];
@@ -70,9 +73,9 @@ async function generateAiSpecDoc() {
                 colors: activeColors.length ? activeColors : allColors,
                 fonts: ((BrandManager.data && BrandManager.data.fonts) || []).map(f => f.name),
                 bgPresets: (BrandManager.getActiveBgPresets && BrandManager.getActiveBgPresets()) || [],
-                strictMode: !!(BrandManager.isStrictColors && BrandManager.isStrictColors())
+                strictMode: (BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true)
                     || !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts()),
-                strictColors: !!(BrandManager.isStrictColors && BrandManager.isStrictColors()),
+                strictColors: BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true,
                 strictFonts: !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts())
             };
         }
@@ -258,20 +261,37 @@ async function generateAiSpecMarkdown() {
         lines.push('- `' + b.id + '` (' + b.name + ') [' + b.kind + ']，真实素材 ID，不得改写');
     });
     lines.push('');
+    lines.push('## 5a. 六种整层文字标记（textMark，可选）');
+    lines.push('- 整层标记只写在图层的 textMark 字段；它与 backdrop 是两套独立属性，可以同时存在。');
+    lines.push('- 只允许以下 kind：circle、box、underline、highlight、block、marker。只在确实有助于表达时使用，不得强制每层添加。');
+    lines.push('- 格式示例："textMark": { "kind": "circle", "color": "#263B32", "width": 4, "padding": 12, "opacity": 1, "rotate": 0 }。');
+    lines.push('- color 必须是 #rrggbb；width 范围 1–20；padding 范围 0–80；opacity 范围 0–1；rotate 范围 -15–15。');
+    lines.push('- textMark 与自定义底衬可共存；backdrop 只能是本节上方列出的 custom / custom-css 引用，或 null。严禁输出 backdrop.type="mark"、markKind 或 markColor。');
+    lines.push('- textMark 是整层视觉标注；行内关键词仍使用 content 内的 span；wavy / strike / stroke 等文字样式继续使用原有文字样式字段，不得混写。');
+    lines.push('- AI V2 的 style.emphasis 是行内区间强调，不是整层标记；本 AI V1 JSON 不输出 style.emphasis，也不得用它替代 textMark。');
+    lines.push('- 严格色彩模式开启时，textMark.color 必须从当前品牌色板中选择；严格模式只约束颜色，不限制上述六种 kind。');
+    lines.push('');
     if (doc.brand.strictMode) {
         lines.push('## 5b. 画布安全区（重要）');
-    lines.push('- 抖音封面安全区：左右各留 20px，顶部留 30px，底部留 40px');
-    lines.push('- 即推荐坐标：x ∈ [20, 340 - width]，y ∈ [30, 596 - height]（硬底线 y+高度 ≤ 596）');
-    lines.push('- 越界的内容在手机上可能被裁切或遮挡');
-    lines.push('');
-    lines.push('## 6. 品牌严格模式（生效中，必须遵守）');
-        lines.push('- 所有 color 必须从以下品牌色中选：' + (doc.brand.colors.join(', ') || '（无）'));
-        lines.push('- 所有 fontFamily 必须从以下品牌字体中选：' + (doc.brand.fonts.join(', ') || '（无）'));
-        lines.push('');
-    } else {
-        lines.push('## 6. 品牌约束（未开启严格模式，颜色/字体自由选择）');
+        lines.push('- 抖音封面安全区：左右各留 20px，顶部留 30px，底部留 40px');
+        lines.push('- 即推荐坐标：x ∈ [20, 340 - width]，y ∈ [30, 596 - height]（硬底线 y+高度 ≤ 596）');
+        lines.push('- 越界的内容在手机上可能被裁切或遮挡');
         lines.push('');
     }
+
+    lines.push('## 6. 品牌约束（颜色与字体开关独立生效）');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式已开启：所有颜色值必须从以下品牌色中选：' + (doc.brand.colors.join(', ') || '（无）'));
+        lines.push('- 严格色彩模式只约束颜色值，不得过滤、禁用、替换或隐藏特效、底衬、贴纸及上传素材。');
+    } else {
+        lines.push('- 严格色彩模式未开启：不得把品牌色板当作颜色白名单；保留现有文字、行内 span、底衬及特效参数的原始颜色，不得自动映射或改写。');
+    }
+    if (doc.brand.strictFonts) {
+        lines.push('- 严格字体模式已开启：所有 fontFamily 必须从以下品牌字体中选：' + (doc.brand.fonts.join(', ') || '（无）'));
+    } else {
+        lines.push('- 严格字体模式未开启：字体不受品牌字体白名单限制，保留现有 fontFamily。');
+    }
+    lines.push('');
     lines.push('## 6b. 输出格式硬要求（最容易出错的地方）');
     lines.push('- 必须从 `{` 开始，到 `}` 结束。不要“好的以下是...”，不要在前后加解释');
     lines.push('- 所有字段名和字符串值必须用英文双引号 `"`，禁止中文引号 `“”‘’`');
@@ -354,7 +374,7 @@ async function generateAiSpecMarkdown() {
     lines.push('### 档位 C · 炸裂档（爆款 / 逆袭 / 娱乐 / 副业 / 警示 / 搞笑）');
     lines.push('- 特效覆盖率：60% ~ 90%');
     lines.push('- 4 ~ 6 种特效同时出现');
-    lines.push('- 特效从品牌安全集合里选：effect-neon / effect-gradient / effect-cyber / effect-3d / effect-red-stroke / effect-black-stroke / effect-gold / effect-sunset / effect-deep-sea / effect-jade / effect-candy / effect-metal / effect-chalk；不要用 effect-viral / effect-fire / effect-ice / effect-hk / effect-lightning / effect-glitch（模板含硬编码非品牌色）');
+    lines.push('- 特效从第 3 节列出的全部真实可渲染候选中选择；不得因固定颜色或 brandSafe 元数据排除任何特效。严格色彩模式只归一化特效颜色，不限制特效 ID；关闭时保留原色。');
     lines.push('- 主标题必须带特效，副标题也要带（可以是不同特效）');
     lines.push('- 关键词加行内高亮（见 6h）');
     lines.push('');
@@ -362,8 +382,13 @@ async function generateAiSpecMarkdown() {
     lines.push('- 封面主标题必须带特效，不允许纯变色');
     lines.push('- 副标题可带描边或加底衬');
     lines.push('- 正文优先不用特效（effectClass: null），保证可读性');
-    lines.push('- 特效 id / 底衬 / 贴纸可以自由选；但 effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
-    lines.push('- 品牌约束作用于所有可见颜色（图层、行内 span、特效参数、特效渲染结果），不只 layer.color');
+    lines.push('- 特效 id / 底衬 / 贴纸可以自由选；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启：effectParams、行内 span 和所有可见颜色必须来自品牌色板。');
+        lines.push('- 品牌颜色约束作用于图层、行内 span、特效参数及特效渲染结果，不只 layer.color。');
+    } else {
+        lines.push('- 严格色彩模式关闭：不得对白名单之外的颜色进行替换或归一化；编辑已有内容时保留原色。');
+    }
     lines.push('');
     lines.push('## 6g-2. 强制丰富度规则（硬性，违反视为失败，不是建议）');
     lines.push('');
@@ -372,9 +397,10 @@ async function generateAiSpecMarkdown() {
     lines.push('### 强制 A：特效多样化（effectClass）');
     lines.push('- 同一份方案（多页）里，必须使用 **至少 4 种不同的 effectClass**');
     lines.push('- 禁止 100% 页面都用同一个特效；同一特效在所有文字图层中的占比不得超过 60%');
-    lines.push('- 封面主标题必须用高冲击且品牌安全的特效（effect-neon / effect-cyber / effect-3d / effect-red-stroke / effect-gradient 之一），**禁止用 effect-black-stroke 或 effect-gold 当封面主特效**');
+    lines.push('- 封面主标题优先使用高冲击且可读性好的特效，从第 3 节真实可用候选中选择；此为角色/视觉建议，不得因严格色彩模式过滤特效。**避免用 effect-black-stroke 或 effect-gold 当封面主特效**');
     lines.push('- 正文标题可用 effect-black-stroke 或 effect-gold 保可读，但**不得所有页正文标题都是同一款**');
-    lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀（并给品牌色参数），不得全部无特效');
+    lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀，不得全部无特效');
+    if (doc.brand.strictColors) lines.push('- 严格色彩模式开启时，上述特效的颜色参数必须使用品牌色；关闭时不限制参数颜色。');
     lines.push('- 每页至少有 1 个文字图层带特效，不得整页无特效');
     lines.push('');
     lines.push('### 强制 B：底衬多样化（backdrop）');
@@ -397,7 +423,11 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     lines.push('### 强制 E：块级背景标签（bgColor）');
     lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签');
-    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启：bgColor 必须从当前品牌色板里选，不得用透明');
+    } else {
+        lines.push('- 严格色彩模式关闭：bgColor 不受品牌色板白名单限制，保留现有颜色值');
+    }
     lines.push('- 不得整页没有任何色块标签');
     lines.push('');
     lines.push('### 强制 F：贴纸 / 图形元素');
@@ -527,21 +557,14 @@ async function generateAiSpecMarkdown() {
     lines.push('- 禁止把所有颜色平均铺满画面；每页必须有明确的主背景色、主文字色和强调色。');
     lines.push('- 若旧示例中出现品牌色范围外的颜色或 `sans-serif`，在实际生成时以本节的品牌严格模式为准；不得照抄旧示例的冲突值。');
     lines.push('');
-    lines.push('### 6l-2b. 品牌背景 presetId（硬性，仅严格色彩模式生效）');
+    lines.push('### 6l-2b. 背景预设选择与严格色彩模式（只约束颜色，不限制预设来源）');
     lines.push('');
-    if (doc.brand.strictColors && doc.brand.bgPresets.length) {
-        lines.push('所有页的 bg 必须从下面 ' + doc.brand.bgPresets.length + ' 个 presetId 里选一个，不允许用其他 presetId，不允许自定义 color1/color2：');
-        lines.push('');
-        doc.brand.bgPresets.forEach(b => {
-            const c = b.color1 || '';
-            lines.push('- `' + b.id + '`：' + (b.name || '') + (c ? (' ' + c) : ''));
-        });
-        lines.push('');
-        lines.push('示例：`{ "bg": { "presetId": "' + doc.brand.bgPresets[0].id + '" } }`');
-        lines.push('');
-        lines.push('禁止：❌ 禁止用 hot-* / dark-* / neon-* / know-* 等其他 presetId；❌ 禁止自定义 color1/color2。');
+    lines.push('背景 presetId 只用于选择背景样式，不是品牌色白名单；严格/非严格模式都可以选择第 4 节列出的任意可用 presetId。');
+    if (doc.brand.strictColors) {
+        lines.push('严格色彩模式已开启：预设背景和自定义背景都允许使用；最终 color1/color2/overlayColor/overlayStops[].color 由本地按品牌色板或中性色归一化。不得因为 presetId 不属于品牌背景列表而拒绝方案。');
+        lines.push('也允许自定义背景结构 {type,color1,color2,angle,texture}，但 color1/color2 必须使用品牌色或中性色；程序会保留类型、角度和纹理，只调整不合规颜色。');
     } else {
-        lines.push('品牌严格色彩模式未开启，背景自由选择：可用第 4 节任意 presetId，或自定义 {type,color1,color2,angle,texture}。');
+        lines.push('严格色彩模式未开启：可用第 4 节任意 presetId，也可自定义 {type,color1,color2,angle,texture}；合法颜色值保留原色，不进行品牌色归一化。');
     }
     lines.push('');
     lines.push('### 6l-3. 三种视觉模式（背景必须保持浅色）');
@@ -575,7 +598,11 @@ async function generateAiSpecMarkdown() {
     lines.push('- 避免马赛克感、斑点噪声、脏污纹理、过度颗粒、随机渐变色斑、过强光晕和装饰堆叠。');
     lines.push('');
     lines.push('### 6l-7. 字体、排版和装饰');
-    lines.push('- 品牌严格模式下所有文字图层使用 `Xiaolai-Regular`；不得擅自切换到其他字体。');
+    if (doc.brand.strictFonts) {
+        lines.push('- 严格字体模式开启：所有文字图层使用品牌字体列表中的字体；不得擅自切换到其他字体。');
+    } else {
+        lines.push('- 严格字体模式关闭：不限制字体白名单；编辑已有内容时保留原 fontFamily。');
+    }
     lines.push('- 标题要有清楚的视觉层级；正文优先左对齐、行距舒适、段落分明。只有短标题或明确需要时才使用居中对齐。');
     lines.push('- 单行超过 10 个中文字时按第 6k 节手动软换行；长文案拆成短行和短段，避免单行过宽。');
     lines.push('- 长文字减少描边、发光、立体等强特效；可使用 `effectClass: null`，或使用已列出的低干扰效果。');
@@ -598,16 +625,22 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     if (doc.brand.strictColors) {
         const colorList = doc.brand.colors.length ? doc.brand.colors.join(', ') : '（当前色板为空，请在品牌面板添加）';
-        const bgList = doc.brand.bgPresets.length ? doc.brand.bgPresets.map(b => b.id).join(' / ') : '（当前色板未配置背景预设）';
         lines.push('- □ color / bgColor 字段是否在 [' + colorList + '] 里？');
         lines.push('- □ 如果不在 → 改！用当前品牌色板里的颜色');
-        lines.push('- □ 背景（bg.presetId）是否是 ' + bgList + ' 之一？');
+        lines.push('- □ bg.presetId 是否来自第 4 节可用背景列表？不因品牌背景预设名单限制；只检查实际颜色是否为品牌色或中性色。');
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
-    lines.push('- □ 特效 id（effectClass）、底衬、贴纸可以自由选；但 effectParams 的颜色与行内 span 颜色必须来自品牌色板');
-    lines.push('');
-    lines.push('**锁所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
+    lines.push('- □ 特效 id（effectClass）、底衬、贴纸可以自由选；素材可用性不受严格色彩模式影响');
+    if (doc.brand.strictColors) {
+        lines.push('- □ 严格色彩模式开启时，effectParams 的颜色与行内 span 颜色必须来自品牌色板');
+        lines.push('');
+        lines.push('**严格色彩模式开启：锁定所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
+    } else {
+        lines.push('- □ 严格色彩模式关闭时，保留 effectParams、行内 span、文字和底衬颜色原值，不执行品牌色白名单约束');
+        lines.push('');
+        lines.push('**严格色彩模式关闭：不锁定颜色值；只要求颜色格式合法，不限制特效 id、底衬或贴纸选择。**');
+    }
     lines.push('');
     lines.push('### 6l-11. AI 自检流程（生成前跑 3 遍）');
     lines.push('');
@@ -615,10 +648,9 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     if (doc.brand.strictColors) {
         const fallbackColor = doc.brand.colors[0] || '#292B27';
-        const fallbackBg = (doc.brand.bgPresets[0] && doc.brand.bgPresets[0].id) || 'brand-warm-cream';
         lines.push('**第 1 遍**：检查所有 color 字段 → 有非品牌色 → 改成 ' + fallbackColor);
         lines.push('**第 2 遍**：检查所有 bgColor 字段 → 有非品牌色 → 改成 transparent');
-        lines.push('**第 3 遍**：检查所有 bg.presetId → 有非品牌预设 → 改成 ' + fallbackBg);
+        lines.push('**第 3 遍**：检查背景实际颜色；非品牌色/中性色时只调整颜色，保留有效 presetId、背景类型、角度和纹理。');
     } else {
         lines.push('品牌严格色彩模式未开启，3 遍色彩自检可跳过；仍建议检查所有颜色为合法 #rrggbb。');
     }
@@ -628,7 +660,11 @@ async function generateAiSpecMarkdown() {
     lines.push('### 6l-9. 与 JSON 结构的兼容规则');
     lines.push('- 本节只规定视觉决策，不新增 JSON 字段，也不改变 `format`、`version`、`pages`、`layers` 等既有数据结构。');
     lines.push('- 继续使用第 4 节已列出的 `presetId`；不可以凭空创造诸如 `brand-cream`、`forest-green` 等未声明 ID。');
-    lines.push('- 如需使用精确品牌色自定义背景，必须遵守第 4 节现有自定义背景格式；`color1`、`color2` 必须是品牌色，`angle` 必须为数字，`texture` 仅在明确需要且实现兼容时填写。');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启时，自定义背景遵守第 4 节格式；`color1`、`color2` 使用品牌色或中性色，`angle` 必须为数字，`texture` 仅在明确需要且实现兼容时填写。');
+    } else {
+        lines.push('- 严格色彩模式关闭时，自定义背景遵守第 4 节格式；合法 `#RRGGBB` 的 `color1`、`color2` 保留原色，`angle` 必须为数字。');
+    }
     lines.push('- `bg` 的具体结构优先遵循第 1 节和现有模板；不要把视觉说明、注释或 Markdown 文本放入 JSON。');
     lines.push('- `notes` 可以用一句简短中文说明本页视觉意图，但不能替代有效的 JSON 字段，也不能包含未支持的功能指令。');
     lines.push('- 最终输出必须满足第 6b、6i 和第 7 节的 JSON 格式约束。');

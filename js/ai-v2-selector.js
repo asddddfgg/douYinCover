@@ -58,7 +58,7 @@
 
   function pick(analysis, presets, planId, tags, excludeFamilies) {
     var ranked = (presets || [])
-      .filter(function (p) { return p && p.category === 'glyph' && p.status === 'renderable' && p.brandSafe !== false; })
+      .filter(function (p) { return p && p.category === 'glyph' && p.status === 'renderable'; })
       .map(function (p) {
         var s = scorePreset(p, analysis, planId, tags);
         return { preset: p, score: s.score, reasons: s.reasons, cost: s.cost };

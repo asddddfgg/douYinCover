@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/../js/native-export-bundle.js', 'utf8');
+assert.doesNotMatch(source, /BackdropDB\.getBackdropById\(|CustomBackdropStyleDB\.getAll\(/,
+  'native export must not bypass the unified backdrop resolver');
+assert.match(source, /BackdropLibrary\.getBackdropById\(/,
+  'native export must resolve both image and CSS backdrops through the unified API');
 const imageData = 'data:image/png;base64,TEST_IMAGE_BYTES';
 const pages = [{ id: 'history-page-1', layers: [
   { id: 'text-image', type: 'text', content: '历史图片底衬', backdrop: { type: 'custom', customId: 41, isMask: false, padding: 12 } },
@@ -21,6 +25,14 @@ const window = {
       { id: 'bcs-history01', name: '历史 CSS', css: 'background:linear-gradient(red,blue)', before: '', after: '', deletedAt: 456, revision: 1 },
       { id: 'bcs-history02', name: '历史 CSS', css: 'background:linear-gradient(blue,green)', before: '', after: '', revision: 2 }
     ];
+  }},
+  BackdropLibrary: { async getBackdropById(id) {
+    if (id.startsWith('image:')) return window.BackdropDB.getBackdropById(Number(id.slice(6)));
+    if (id.startsWith('css:')) {
+      const item = (await window.CustomBackdropStyleDB.getAll()).find(x => x.id === id.slice(4));
+      return item ? { id, sourceId: item.id, kind: 'css', name: item.name, css: item.css, before: item.before, after: item.after } : null;
+    }
+    return null;
   }},
   AssetRegistry: { async get() { return null; } }
 };

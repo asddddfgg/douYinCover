@@ -7,7 +7,7 @@
      ✅ 行内 span 的 #D7B66D 等颜色绕过校验
    策略：
      - 颜色参数缺省/非品牌 → 替换为最近品牌色
-     - 特效 CSS 仍有硬编码强色 → strict 报错；非 strict 禁用该特效
+     - 特效 CSS 的硬编码颜色 → strict 渲染时替换为品牌色，保留特效机制；非 strict 保留原色
      - 行内颜色 → strict 报错；非 strict 替换为最近品牌色
    ============================================================ */
 (function (w) {
@@ -81,7 +81,8 @@
     if (!hex) return true;
     if (isNeutral(hex)) return true;
     var list = pal && pal.length ? pal : palette();
-    if (!list.length) return true;
+    // No configured brand colors means neutrals only; an empty palette must not disable strict mode.
+    if (!list.length) return isNeutral(hex);
     if (list.indexOf(String(hex).toUpperCase()) >= 0) return true;
     var n = nearest(hex, list);
     return !!n && n.distance <= (Number.isFinite(tolerance) ? tolerance : TOLERANCE);
@@ -140,13 +141,17 @@
     return null;
   }
 
-  /** 把特效颜色参数补成/替换成品牌色；缺省参数也处理，避免渲染器吃默认金色 */
+  /** 严格色彩模式下把特效颜色参数补成/替换成品牌色；关闭时原样保留。 */
   function resolveEffectParams(effectId, params, pal) {
     var list = pal && pal.length ? pal : palette();
     var defs = effectDef(effectId);
     var out = Object.assign({}, params || {});
     var changes = [];
-    if (!defs || !list.length) return { params: out, changes: changes };
+    if (!defs) return { params: out, changes: changes };
+    if (!list.length) list = ['#000000', '#808080', '#FFFFFF'];
+    var brand = w.BrandManager;
+    var strictColors = !brand || typeof brand.isStrictColors !== 'function' || brand.isStrictColors();
+    if (!strictColors) return { params: out, changes: changes };
     Object.keys(defs).forEach(function (k) {
       var meta = defs[k] || {};
       if (meta.type !== 'color') return;
@@ -197,6 +202,9 @@
 
   function replaceColorTokens(text, pal, tolerance) {
     var list = pal && pal.length ? pal : palette();
+    // Keep effects renderable when no brand palette exists: non-neutral CSS colors
+    // are mapped to a neutral fallback palette instead of being left untouched.
+    if (!list.length) list = ['#000000', '#808080', '#FFFFFF'];
     var changes = [];
     var out = String(text == null ? '' : text).replace(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g, function (token) {
       var p = parseColor(token);

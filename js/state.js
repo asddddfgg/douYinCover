@@ -47,18 +47,32 @@ class HistoryManager {
         return false;
     }
 
+    redo() {
+        if (this.pointer < this.stack.length - 1) {
+            this.pointer++;
+            this.restore(this.stack[this.pointer]);
+            return true;
+        }
+        return false;
+    }
+
     restore(snapshot) {
         this.state.background = JSON.parse(JSON.stringify(snapshot.background));
         this.state.pages = JSON.parse(JSON.stringify(snapshot.pages));
         this.state.currentPageId = snapshot.currentPageId;
-        this.state.selectedLayerId = snapshot.selectedLayerId;
         this.state.editingLayerId = null;
-        if (snapshot.selectedLayerId && this.state.pages.some(p =>
-            p.layers.some(l => l.id === snapshot.selectedLayerId))) {
-            this.state.selectedLayerIds = [snapshot.selectedLayerId];
-        } else {
-            this.state.selectedLayerIds = [];
-        }
+        const currentPage = this.state.pages.find(p => p.id === this.state.currentPageId);
+        const availableLayerIds = new Set((currentPage && currentPage.layers || []).map(layer => layer.id));
+        const selectedIds = Array.isArray(snapshot.selectedLayerIds)
+            ? snapshot.selectedLayerIds.filter(id => availableLayerIds.has(id))
+            : [];
+        const primarySelectedId = snapshot.selectedLayerId && availableLayerIds.has(snapshot.selectedLayerId)
+            ? snapshot.selectedLayerId
+            : (selectedIds[0] || null);
+        this.state.selectedLayerId = primarySelectedId;
+        this.state.selectedLayerIds = selectedIds.includes(primarySelectedId)
+            ? selectedIds
+            : (primarySelectedId ? [primarySelectedId, ...selectedIds] : selectedIds);
     }
 }
 
@@ -657,18 +671,19 @@ class AppState {
 const state = new AppState();
 
 document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') {
-            return;
-        }
-        e.preventDefault();
-        if (state.history && state.history.undo()) {
-            if (typeof renderAll === 'function') {
-                renderAll();
-            } else if (typeof renderCanvas === 'function') {
-                renderCanvas();
-                if (typeof renderLayerList === 'function') renderLayerList();
-            }
+    const key = e.key.toLowerCase();
+    const isHistoryShortcut = (e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y');
+    if (!isHistoryShortcut) return;
+    if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    e.preventDefault();
+    const isRedo = key === 'y' || (key === 'z' && e.shiftKey);
+    const changed = state.history && (isRedo ? state.history.redo() : state.history.undo());
+    if (changed) {
+        if (typeof renderAll === 'function') {
+            renderAll();
+        } else if (typeof renderCanvas === 'function') {
+            renderCanvas();
+            if (typeof renderLayerList === 'function') renderLayerList();
         }
     }
 });

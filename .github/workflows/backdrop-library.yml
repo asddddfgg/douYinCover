@@ -2,9 +2,11 @@ name: Custom Backdrop Library
 
 on:
   push:
-    branches: [feat/custom-backdrops-only]
+    branches: [feat/custom-backdrops-only, fix/layer-inspector-custom-backdrops]
     paths:
       - 'js/backdrop-library.js'
+      - 'js/text-mark-renderer.js'
+      - 'tools/text-mark-renderer.test.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
@@ -16,17 +18,22 @@ on:
       - 'js/text-layers.js'
       - 'js/app.js'
       - 'js/backdrop-brand.js'
+      - 'js/layer-inspector.js'
+      - 'tools/layer-inspector-backdrop.test.js'
       - 'style.css'
       - 'index.html'
       - '.github/workflows/backdrop-library.yml'
   pull_request:
     paths:
       - 'js/backdrop-library.js'
+      - 'js/text-mark-renderer.js'
+      - 'tools/text-mark-renderer.test.js'
+      - 'js/app.js'
+      - 'index.html'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
       - '.github/workflows/backdrop-library.yml'
-
 permissions:
   contents: read
 
@@ -41,9 +48,12 @@ jobs:
       - name: Syntax check
         run: |
           node --check js/backdrop-library.js
+          node --check js/text-mark-renderer.js
+          node --check tools/text-mark-renderer.test.js
           node --check js/native-export-bundle.js
           node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
+          node --check tools/layer-inspector-backdrop.test.js
           node --check js/ai-spec-generator.js
           node --check js/ai-import-ui.js
           node --check js/ai-spec.js
@@ -55,4 +65,6 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/text-mark-renderer.test.js
+          node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js

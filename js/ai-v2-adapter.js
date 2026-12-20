@@ -16,6 +16,7 @@
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   };
   var runSeq = 0;
+  var applySeq = 0;
 
   function clone(v) {
     try { return JSON.parse(JSON.stringify(v)); } catch (e) { return null; }
@@ -37,7 +38,8 @@
     });
     return Object.keys(out).length ? out : null;
   }
-  function requiredColor(palette, role, where) {
+  function requiredColor(palette, role, where, strictColors) {
+    if (!strictColors && typeof role === 'string' && /^#[0-9a-fA-F]{6}$/.test(role)) return role.toUpperCase();
     var v = palette && palette[role];
     if (!v) {
       var e = new Error('品牌色板缺少颜色角色「' + role + '」（' + where + '）');
@@ -48,9 +50,20 @@
     return v;
   }
 
-  function pageBackground(plan, page) {
-    var bg = (page && page.background) || (plan && plan.canvas && plan.canvas.background);
-    return bg && typeof bg === 'object' ? clone(bg) : null;
+  function pageBackground(plan, page, palette, strictColors) {
+    var value = page && page.backgroundRole !== undefined
+      ? page.backgroundRole
+      : (plan && plan.canvas ? plan.canvas.backgroundRole : undefined);
+    if (value === undefined) return null;
+    var color = requiredColor(palette, value, 'page.backgroundRole', strictColors);
+    return {
+      type: 'solid',
+      color1: color,
+      color2: color,
+      angle: 0,
+      texture: 'none',
+      presetId: null
+    };
   }
 
   function annotationStyle(style, hex) {
@@ -60,7 +73,7 @@
   }
 
   /** 区间强调：start/end 是 Unicode 码点（左闭右开），逐码点转义后包 span */
-  function applyEmphasis(raw, emphasis, palette, where) {
+  function applyEmphasis(raw, emphasis, palette, where, strictColors) {
     var cps = Array.from(String(raw == null ? '' : raw));
     if (!Array.isArray(emphasis) || !emphasis.length) return esc(cps.join(''));
     var ranges = emphasis.filter(function (e) {
@@ -71,7 +84,7 @@
     for (var i = 0; i < cps.length; i++) {
       while (ri < ranges.length && i >= ranges[ri].end) ri++;
       if (ri < ranges.length && i === ranges[ri].start) {
-        var hex = requiredColor(palette, ranges[ri].colorRole || 'accent', where + '.emphasis');
+        var hex = requiredColor(palette, ranges[ri].color !== undefined ? ranges[ri].color : (ranges[ri].colorRole || 'accent'), where + '.emphasis', strictColors);
         out += '<span style="' + annotationStyle(ranges[ri].style, hex) + '">';
       }
       out += esc(cps[i]);
@@ -80,7 +93,7 @@
     return out;
   }
 
-  function textLayer(layer, palette, id, index) {
+  function textLayer(layer, palette, id, index, strictColors) {
     var g = layer.geometry || {};
     var s = layer.style || {};
     var effects = Array.isArray(layer.effects) ? layer.effects : [];
@@ -88,12 +101,18 @@
     var palList = Object.keys(palette || {}).map(function (k) { return palette[k]; });
     effects.forEach(function (f) {
       if (!f || !f.presetId) return;
-      var resolved = f.params || {};
-      if (w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
+      var resolved = Object.assign({}, f.params || {});
+      var paramDefs = typeof w.getEffectParamsDef === 'function' ? (w.getEffectParamsDef(f.presetId) || {}) : {};
+      Object.keys(resolved).forEach(function (key) {
+        var meta = paramDefs[key] || {};
+        if ((meta.type === 'color' || meta.type === 'colorRole') && typeof resolved[key] === 'string' && !/^#[0-9a-fA-F]{6}$/.test(resolved[key])) {
+          resolved[key] = requiredColor(palette, resolved[key], id + '.effects.' + f.presetId + '.' + key, strictColors);
+        }
+      });
+      if (strictColors && w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
         var audit = w.EffectBrandGuard.auditEffect(f.presetId, resolved, palList);
-        // 硬编码非品牌色（如 effect-viral 的红光）：防御性跳过，不让它污染成品
-        if (!audit.ok) return;
-        resolved = audit.resolved;
+        // 颜色由统一 renderEffectCss 在严格模式下归一化；不得因此丢弃用户选择的特效。
+        resolved = audit.resolved || resolved;
       }
       if (ids.indexOf(f.presetId) < 0) ids.push(f.presetId);
       params[f.presetId] = resolved;
@@ -103,17 +122,17 @@
     var bgColor = 'transparent', bgRadius = 6, bgPadding = 6;
     if (s.container && s.container.preset && s.container.preset !== 'none') {
       var cdef = (DC.CONTAINER_PRESETS || {})[s.container.preset] || { radius: 8, padding: 8 };
-      bgColor = requiredColor(palette, s.container.fillRole || 'accent', id + '.container');
+      bgColor = requiredColor(palette, s.container.fillColor !== undefined ? s.container.fillColor : (s.container.fillRole || 'accent'), id + '.container', strictColors);
       bgRadius = num(s.container.radius, cdef.radius);
       bgPadding = num(s.container.padding, cdef.padding);
     }
     return {
       id: id,
       type: 'text',
-      content: applyEmphasis(layer.content || '', s.emphasis, palette, id),
+      content: applyEmphasis(layer.content || '', s.emphasis, palette, id, strictColors),
       fontSize: (Math.round(fontSize * 10) / 10) + 'px',
       fontFamily: s.fontFamily || 'sans-serif',
-      color: requiredColor(palette, s.colorRole || 'text', id),
+      color: requiredColor(palette, s.color !== undefined ? s.color : (s.colorRole || 'text'), id, strictColors),
       bgColor: bgColor,
       bgRadius: bgRadius,
       bgPadding: bgPadding,
@@ -139,12 +158,13 @@
       locked: false, groupId: null,
       _aiRole: layer.role || 'body',
       _aiOrder: num(layer.order, index),
+      _aiBackdropRef: layer.backdrop ? clone(layer.backdrop) : null,
       _role: (layer.role === 'headline' || layer.role === 'subheadline') ? 'title'
         : (layer.role === 'body' ? 'body' : (layer.role || 'body'))
     };
   }
 
-  function shapeLayer(layer, palette, id, index) {
+  function shapeLayer(layer, palette, id, index, strictColors) {
     var g = layer.geometry || {};
     var s = layer.style || {};
     var deco = s.decorationPreset;
@@ -153,8 +173,8 @@
       id: id,
       type: 'shape',
       shapeKind: s.shapeKind || (decoDef && decoDef.shapeKind) || 'rect',
-      fill: requiredColor(palette, s.fillRole || 'accent', id),
-      stroke: s.strokeRole ? requiredColor(palette, s.strokeRole, id) : 'transparent',
+      fill: requiredColor(palette, s.fillColor !== undefined ? s.fillColor : (s.fillRole || 'accent'), id, strictColors),
+      stroke: s.strokeColor !== undefined ? requiredColor(palette, s.strokeColor, id, strictColors) : (s.strokeRole ? requiredColor(palette, s.strokeRole, id, strictColors) : 'transparent'),
       strokeWidth: num(s.strokeWidth, 0),
       cornerRadius: num(s.cornerRadius, 0),
       x: px(g.x),
@@ -177,19 +197,38 @@
   function snapshotState(st) {
     return {
       pages: clone(st.pages || []),
+      pagesRef: st.pages,
+      pagesJson: JSON.stringify(st.pages || []),
       background: clone(st.background || null),
+      backgroundRef: st.background,
+      backgroundJson: JSON.stringify(st.background || null),
       currentPageId: st.currentPageId,
       selectedLayerId: st.selectedLayerId,
       selectedLayerIds: (st.selectedLayerIds || []).slice(),
       editingLayerId: st.editingLayerId,
-      history: st.history ? { stack: st.history.stack.slice(), pointer: st.history.pointer } : null
+      history: st.history ? { stack: st.history.stack.slice(), pointer: st.history.pointer } : null,
+      historyJson: st.history ? JSON.stringify(st.history.stack || []) : null
     };
+  }
+
+  function stateUnchanged(st, snap) {
+    if (!st || w.state !== st || !snap || st.pages !== snap.pagesRef) return false;
+    try {
+      return JSON.stringify(st.pages || []) === snap.pagesJson &&
+        JSON.stringify(st.background || null) === snap.backgroundJson &&
+        st.currentPageId === snap.currentPageId &&
+        st.selectedLayerId === snap.selectedLayerId &&
+        JSON.stringify(st.selectedLayerIds || []) === JSON.stringify(snap.selectedLayerIds || []) &&
+        st.editingLayerId === snap.editingLayerId &&
+        (st.history ? st.history.pointer : null) === (snap.history ? snap.history.pointer : null) &&
+        (st.history ? JSON.stringify(st.history.stack || []) : null) === snap.historyJson;
+    } catch (e) { return false; }
   }
 
   function restoreState(st, snap) {
     if (!snap) return;
-    st.pages = snap.pages;
-    st.background = snap.background;
+    st.pages = snap.pagesRef;
+    st.background = snap.backgroundRef;
     st.currentPageId = snap.currentPageId;
     st.selectedLayerId = snap.selectedLayerId;
     st.selectedLayerIds = snap.selectedLayerIds;
@@ -214,7 +253,7 @@
    *          fonts?:string[], layout?:boolean, runId?:string,
    *          validation?:object}} [options]
    */
-  function apply(spec, planId, options) {
+  async function apply(spec, planId, options) {
     options = options || {};
     var st = w.state;
     if (!st || !Array.isArray(st.pages)) {
@@ -238,11 +277,18 @@
       throw e2;
     }
 
+    var strictColors = options.strictColors !== undefined ? options.strictColors !== false
+      : (options.palette && options.palette.strictColors !== undefined ? options.palette.strictColors !== false : true);
     var validationOptions = Object.assign({}, options.validation || {});
+    validationOptions.strictColors = strictColors;
     validationOptions.palette = palette;
+    validationOptions.backdropCandidates = options.backdropCandidates || [];
+    validationOptions.effectCandidates = Array.isArray(options.effectCandidates)
+      ? options.effectCandidates
+      : (Array.isArray(validationOptions.effectCandidates) ? validationOptions.effectCandidates : []);
     if (validationOptions.checkSafeArea === undefined) validationOptions.checkSafeArea = false;
     if (options.original) validationOptions.original = options.original;
-    if (options.fonts) validationOptions.fonts = options.fonts;
+    if (Array.isArray(options.fonts) && options.fonts.length) validationOptions.fonts = options.fonts;
 
     var checked = w.AiV2Validator.validate(spec, validationOptions);
     if (!checked.ok) {
@@ -272,24 +318,34 @@
       throw e5;
     }
 
-    var newPages = pagesFor(layout.plan, palette, { runId: options.runId });
+    var newPages = pagesFor(layout.plan, palette, { runId: options.runId, strictColors: strictColors });
     if (!newPages.length) {
       var e6 = new Error('方案没有可渲染页面');
       e6.code = 'E_V2_EMPTY';
       throw e6;
     }
     var mode = options.mode === 'replace' ? 'replace' : 'append';
+    // 撤销快照必须取自第一次异步素材准备之前。
     var snap = snapshotState(st);
+    var request = ++applySeq;
+    var liveCommitStarted = false;
 
     try {
+      await prepareBackdropRefs(newPages, options.backdropCandidates || []);
+      if (request !== applySeq || w.state !== st || !stateUnchanged(st, snap)) {
+        var conflict = new Error('底衬准备期间作品已变化，已取消应用并保留当前作品');
+        conflict.code = 'E_V2_CONFLICT';
+        throw conflict;
+      }
+
+      liveCommitStarted = true;
       st.pages = mode === 'replace' ? newPages : (st.pages || []).concat(newPages);
       st.currentPageId = newPages[0].id;
-      // 应用后不预选图层：先给用户一个干净的成品视图
       st.selectedLayerId = null;
       st.selectedLayerIds = [];
       st.editingLayerId = null;
-      if (typeof st.saveState === 'function') st.saveState();
       renderAllSafe();
+      if (typeof st.saveState === 'function') st.saveState();
       return {
         ok: true,
         planId: planId,
@@ -303,10 +359,65 @@
         adjusted: layout.report.adjusted || 0
       };
     } catch (err) {
-      restoreState(st, snap);
-      try { renderAllSafe(); } catch (e2) { }
+      // 异步冲突发生在提交前时绝不回写快照，避免覆盖用户刚刚完成的编辑。
+      if (liveCommitStarted && w.state === st) {
+        restoreState(st, snap);
+        try { renderAllSafe(); } catch (e2) { }
+      }
       if (!err.code) err.code = 'E_V2_APPLY';
       throw err;
+    }
+  }
+
+  async function prepareBackdropRefs(pages, candidates) {
+    var refs = [];
+    (pages || []).forEach(function (page) {
+      (page.layers || []).forEach(function (layer) {
+        if (layer && layer.type === 'text' && layer._aiBackdropRef) refs.push(layer);
+      });
+    });
+    if (!refs.length) return;
+    var customRefs = refs.filter(function (layer) {
+      return layer._aiBackdropRef && layer._aiBackdropRef.type === 'custom';
+    });
+    // none 是合法的纯本地状态，不依赖素材库，也不触发任何默认底衬。
+    refs.filter(function (layer) {
+      return !layer._aiBackdropRef || layer._aiBackdropRef.type === 'none';
+    }).forEach(function (layer) {
+      delete layer.backdrop;
+      delete layer._aiBackdropRef;
+    });
+    if (!customRefs.length) return;
+    var library = w.BackdropLibrary;
+    if (!library || typeof library.getAllBackdropsMaster !== 'function' ||
+        typeof library.applyBackdropToLayer !== 'function') {
+      var unavailable = new Error('统一自定义底衬目录尚未就绪');
+      unavailable.code = 'E_V2_BACKDROP_LIBRARY';
+      throw unavailable;
+    }
+    // 重新读取当前目录，不能只信任模型响应时的旧候选快照。
+    var current = await library.getAllBackdropsMaster();
+    for (var i = 0; i < customRefs.length; i++) {
+      var layer = customRefs[i];
+      var ref = layer._aiBackdropRef;
+      var owned = Array.isArray(candidates) && candidates.some(function (item) {
+        return item && item.id === ref.id && item.kind === ref.kind;
+      });
+      var live = Array.isArray(current) && current.some(function (item) {
+        return item && item.id === ref.id && item.kind === ref.kind;
+      });
+      if (!owned || !live) {
+        var missing = new Error('AI 选择的自定义底衬已失效或不属于本次候选目录');
+        missing.code = 'E_V2_BACKDROP_MISSING';
+        throw missing;
+      }
+      var applied = await library.applyBackdropToLayer(layer, ref.id);
+      if (applied !== true) {
+        var stale = new Error('AI 自定义底衬应用请求已过期');
+        stale.code = 'E_V2_BACKDROP_STALE';
+        throw stale;
+      }
+      delete layer._aiBackdropRef;
     }
   }
 
@@ -331,16 +442,17 @@
       throw e;
     }
     var runId = options.runId || makeRunId();
+    var strictColors = options.strictColors !== false;
     var planId = safeId(plan && plan.id);
     var outPages = (plan.pages || []).map(function (page, pi) {
       var pageId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1);
-      var bg = pageBackground(plan, page);
+      var bg = pageBackground(plan, page, pal, strictColors);
       var layers = (page.layers || []).filter(function (l) { return l && l.visible !== false; })
         .map(function (layer, li) {
           var layerId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1) + '-l' + (li + 1) + '-' + safeId(layer.id);
           return layer.type === 'shape'
-            ? shapeLayer(layer, pal, layerId, li)
-            : textLayer(layer, pal, layerId, li);
+            ? shapeLayer(layer, pal, layerId, li, strictColors)
+            : textLayer(layer, pal, layerId, li, strictColors);
         })
         .sort(function (a, b) { return a._aiOrder - b._aiOrder; })
         .map(function (l, i) { l._aiOrder = i; return l; });

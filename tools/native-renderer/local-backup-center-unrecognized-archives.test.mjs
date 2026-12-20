@@ -26,6 +26,7 @@ const ORPHAN_VALID = 'copy-style-packs-orphan-ui05b.dycbak';
 const ORPHAN_MISMATCH = 'orphan-style-packs-77777777-7777-4777-8777-777777777777.dycbak';
 const ORPHAN_MISSING = 'orphan-effects-88888888-8888-4888-8888-888888888888.dycbak';
 const PROTECTION_FILE = '20261217-150000-style-packs-99999999-9999-4999-8999-999999999999.dycbak';
+const EFFECTS_PROTECTION_FILE = '20261217-150100-effects-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.dycbak';
 
 function makeMeta(category, fileName, description, extra = {}) {
   return {
@@ -197,7 +198,15 @@ async function preparePage(page, spec) {
       async restoreBackdropsFrom() { window.__restoreCalls++; throw new Error('unexpected backdrops restore'); }
     };
     window.LocalBackupCenterEffectsRestore = {
-      async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects restore'); }
+      async restoreEffectsFrom() {
+        window.__restoreCalls++;
+        return {
+          restored: true,
+          category: 'effects',
+          protection: { fileName: spec.protectionFileName },
+          restoredEffectCount: 1
+        };
+      }
     };
   }, { spec });
 }
@@ -619,7 +628,7 @@ test('UI-05B-01: filtering and verification of valid backups still work with ano
     validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
     validBackupSpec('backdrops', VALID_BACKDROPS, '有效底衬备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
-  ]);
+  ], { protectionFileName: EFFECTS_PROTECTION_FILE });
   await withPage(spec, async page => {
     const panel = await openPanel(page);
     await chooseFolder(page, panel);
@@ -675,41 +684,44 @@ test('UI-05B-01: restore and deletion of valid backups still work with anomalies
     validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
     validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
-  ]);
+  ], { protectionFileName: EFFECTS_PROTECTION_FILE });
   await withPage(spec, async page => {
     const panel = await openPanel(page);
     await chooseFolder(page, panel);
     const before = await snapshotFiles(page);
     await page.evaluate(() => { window.__confirmDecision = true; });
 
-    // UI-03/UI-04 restore of a valid style-pack backup still succeeds and keeps its undo hint.
+    // A valid legacy style-pack backup remains visible but cannot be restored normally.
     const styleRow = panel.locator('div[data-file-name="' + VALID_STYLE + '"]');
-    await styleRow.getByRole('button', { name: '恢复' }).click();
+    assert.equal(await styleRow.getByRole('button', { name: '恢复' }).isDisabled(), true);
+
+    // UI-03 restore of a valid effects backup still succeeds; anomalies remain untouched.
+    const effectsRow = panel.locator('div[data-file-name="' + VALID_EFFECTS + '"]');
+    await effectsRow.getByRole('button', { name: '恢复' }).click();
     await page.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && node.textContent.startsWith('样式包恢复成功');
+      return Boolean(node) && node.textContent.startsWith('特效恢复成功');
     });
     let state = await readState(page);
     assert.equal(state.restoreCalls, 1);
-    assert.equal(state.status.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.equal(state.status.includes('文件：' + PROTECTION_FILE), true);
+    assert.equal(state.status.startsWith('特效恢复成功。\n恢复版本：'), true);
+    assert.equal(state.status.includes('文件：' + EFFECTS_PROTECTION_FILE), true);
     assert.equal(state.anomalyCount, 1);
     assert.equal(state.anomalyVisible, true);
     assert.equal(state.files.includes(MISMATCH_FILE), true);
 
     // UI-02/UI-03 controlled deletion of a valid backup only removes its own archive and sidecar.
-    const effectsRow = panel.locator('div[data-file-name="' + VALID_EFFECTS + '"]');
-    await effectsRow.getByRole('button', { name: '删除备份' }).click();
+    await styleRow.getByRole('button', { name: '删除备份' }).click();
     await page.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
       return Boolean(node) && node.textContent.startsWith('所选备份及其历史索引已删除');
     });
     state = await readState(page);
-    assert.deepEqual(state.deleteCalls, [VALID_EFFECTS]);
-    assert.equal(state.rows.includes(VALID_EFFECTS), false);
-    assert.equal(state.rows.includes(VALID_STYLE), true);
-    assert.equal(state.files.includes(VALID_EFFECTS), false);
-    assert.equal(state.files.includes(VALID_EFFECTS + '.meta.json'), false);
+    assert.deepEqual(state.deleteCalls, [VALID_STYLE]);
+    assert.equal(state.rows.includes(VALID_STYLE), false);
+    assert.equal(state.rows.includes(VALID_EFFECTS), true);
+    assert.equal(state.files.includes(VALID_STYLE), false);
+    assert.equal(state.files.includes(VALID_STYLE + '.meta.json'), false);
     assert.equal(state.files.includes(MISMATCH_FILE), true, '删除正常备份不得删除异常文件');
     assert.equal(state.files.includes(MISMATCH_FILE + '.meta.json'), true);
     assert.equal(state.anomalyCount, 1);

@@ -730,6 +730,46 @@ function enterTextEditMode(layerId) {
     }, 30);
 }
 
+function syncBackdropElementGeometry(layer, backdropEl, backdropOverride) {
+    if (!layer || !backdropEl) return false;
+    // Callers may pass either the .layer-backdrop node or its owning .canvas-layer.
+    // Resolve the actual backdrop node so resize/auto-height updates never mutate the text layer box.
+    const backdropNode = backdropEl.classList && backdropEl.classList.contains('layer-backdrop')
+        ? backdropEl
+        : (typeof backdropEl.querySelector === 'function' ? backdropEl.querySelector('.layer-backdrop') : null);
+    if (!backdropNode) return false;
+    const bd = backdropOverride || layer.backdrop;
+    if (!bd || (bd.type !== 'custom' && bd.type !== 'custom-css')) return false;
+    const pad = (bd.padding !== undefined ? bd.padding : 12);
+
+    if (bd.type === 'custom' && bd.isMask) {
+        const w = layer.width || 0;
+        const h = layer.height || 0;
+        const sizeScale = (bd.sizeScale != null && isFinite(bd.sizeScale))
+            ? Math.max(0.3, Math.min(12, bd.sizeScale))
+            : 4;
+        const baseSide = Math.max(w, h) || 1;
+        const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
+        const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
+        backdropNode.style.width = maskW + 'px';
+        backdropNode.style.height = maskH + 'px';
+        backdropNode.style.left = ((w - maskW) / 2 + 15) + 'px';
+        backdropNode.style.top = ((h - maskH) / 2) + 'px';
+        backdropNode.style.right = 'auto';
+        backdropNode.style.bottom = 'auto';
+    } else {
+        // Clear any previous mask's fixed pixel dimensions before using inset geometry.
+        backdropNode.style.width = '';
+        backdropNode.style.height = '';
+        backdropNode.style.left = (-pad) + 'px';
+        backdropNode.style.top = (-pad) + 'px';
+        backdropNode.style.right = (-pad) + 'px';
+        backdropNode.style.bottom = (-pad) + 'px';
+    }
+    return true;
+}
+window.syncBackdropElementGeometry = syncBackdropElementGeometry;
+
 function createBackdropElement(layer) {
     if (!layer || !layer.backdrop || !layer.backdrop.type || layer.backdrop.type === 'none') return null;
     // 新方案只渲染用户自定义图片/形状/蒙版与 CSS；旧内置引用不再回退成色块。
@@ -748,29 +788,7 @@ function createBackdropElement(layer) {
     const el = document.createElement('div');
     el.className = 'layer-backdrop';
     el.style.zIndex = '0';
-    const pad = (bd.padding !== undefined ? bd.padding : 12);
-
-    if (bd.isMask) {
-        const w = layer.width || 0;
-        const h = layer.height || 0;
-        const sizeScale = (bd.sizeScale != null && isFinite(bd.sizeScale))
-            ? Math.max(0.3, Math.min(12, bd.sizeScale))
-            : 4;
-        const baseSide = Math.max(w, h) || 1;
-        const maskW = (w / baseSide) * baseSide * sizeScale + pad * 2;
-        const maskH = (h / baseSide) * baseSide * sizeScale + pad * 2;
-        el.style.width = maskW + 'px';
-        el.style.height = maskH + 'px';
-        el.style.left = ((w - maskW) / 2 + 15) + 'px';
-        el.style.top = ((h - maskH) / 2) + 'px';
-        el.style.right = 'auto';
-        el.style.bottom = 'auto';
-    } else {
-        el.style.left = (-pad) + 'px';
-        el.style.top = (-pad) + 'px';
-        el.style.right = (-pad) + 'px';
-        el.style.bottom = (-pad) + 'px';
-    }
+    syncBackdropElementGeometry(layer, el, bd);
 
     el.style.opacity = (bd.opacity !== undefined ? bd.opacity : 1);
     el.style.transform = 'rotate(' + (bd.rotate || 0) + 'deg)';
@@ -820,7 +838,8 @@ function createBackdropElement(layer) {
         applyTinted(dataUrl);
     } else {
         el.style.background = isMask ? maskColor : (bd.color || brandFill || 'transparent');
-        BackdropDB.getBackdropById(cid).then(item => {
+        if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') return el;
+        BackdropLibrary.getBackdropById('image:' + String(cid), { includeHidden: true }).then(item => {
             if (!item || typeof item.dataUrl !== 'string' || !/^data:image\//i.test(item.dataUrl)) return;
             if (typeof backdropCache !== 'undefined') backdropCache[cid] = item.dataUrl;
             const target = document.querySelector('.canvas-layer[data-id="' + layer.id + '"] .layer-backdrop');
@@ -1103,6 +1122,9 @@ function renderCanvas() {
 
                 const backdropEl = createBackdropElement(layer);
                 if (backdropEl) el.appendChild(backdropEl);
+                // 整层文字标记与自定义底衬是独立视觉层，可同时存在。
+                const textMarkEl = window.TextMarkRenderer ? TextMarkRenderer.createElement(layer) : null;
+                if (textMarkEl) el.appendChild(textMarkEl);
 
 // 背景框类特效的判定已收口到 effects.js 的 isEffectBgBox（见下方 effectList 循环）
 
@@ -1202,59 +1224,30 @@ const effectList = (() => {
 })();
 const effectParams = layer.effectParams || {};
 
-// 判断这批特效里是否有"背景框类"（唯一实现：effects.js → isEffectBgBox）
-let bgBoxEffectId = null;
-for (const eid of effectList) {
-    const isBox = (typeof isEffectBgBox === 'function')
-        ? isEffectBgBox(eid, effectParams[eid])
-        : false;
-    if (isBox) {
-        bgBoxEffectId = eid;
-        break;
-    }
-}
-
-if (bgBoxEffectId) {
-    textInner.style.textAlign = layer.align;
-    textInner.style.display = 'block';
-
-    // 背景框类：只取这一个特效的 CSS 拆背景相关属性
-    try {
-        const cssText = (typeof renderEffectCss === 'function')
-            ? renderEffectCss(bgBoxEffectId, effectParams[bgBoxEffectId] || {})
-            : '';
-        Utils.dom.applyCssText(textInner, cssText, [
-            'background', 'background-color', 'padding', 'border-radius',
-            'border', 'color', 'font-weight', 'font-style'
-        ]);
-    } catch (e) {
-        if (window.Utils && Utils.log) Utils.log.warn('[App] 应用背景框特效 CSS 失败', bgBoxEffectId, e);
-    }
-
-    if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
-        textInner.classList.add('has-local-color');
-    }
+// 所有特效（包括背景框类）按图层栈顺序统一应用，避免背景框分支吞掉其他特效。
+if (window.EffectStack && typeof window.EffectStack.applyToElement === 'function') {
+    window.EffectStack.applyToElement(textInner, layer);
 } else {
-    /* ----------------------------------------------------------
-       普通文字特效：逐个套用，支持叠加
-       所有特效统一走 renderEffectCss(eid, params) 生成 CSS
-       （老特效没 params 时用 default，参数化特效用用户参数）
-       ---------------------------------------------------------- */
-    let mergedInlineStyle = '';
     effectList.forEach(eid => {
         const cssText = (typeof renderEffectCss === 'function')
-            ? renderEffectCss(eid, effectParams[eid] || {})
-            : '';
-        if (cssText) mergedInlineStyle += cssText + ';';
+            ? renderEffectCss(eid, effectParams[eid] || {}) : '';
+        if (!cssText) return;
+        const isBox = typeof isEffectBgBox === 'function' && isEffectBgBox(eid, effectParams[eid]);
+        if (isBox) {
+            textInner.style.textAlign = layer.align;
+            textInner.style.display = 'block';
+            Utils.dom.applyCssText(textInner, cssText, [
+                'background', 'background-color', 'padding', 'border-radius',
+                'border', 'color', 'font-weight', 'font-style'
+            ]);
+        } else {
+            Utils.dom.applyCssText(textInner, cssText);
+        }
     });
+}
 
-    if (mergedInlineStyle) {
-        Utils.dom.applyCssText(textInner, mergedInlineStyle);
-    }
-
-    if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
-        textInner.classList.add('has-local-color');
-    }
+if (typeof hasLocalInlineColor === 'function' && hasLocalInlineColor(layer.content)) {
+    textInner.classList.add('has-local-color');
 }
 
                 // ✅ Auto 模式：内容变化时同步图层 height（避免末行下方留白）
@@ -1264,6 +1257,8 @@ if (bgBoxEffectId) {
                         const h = textInner.offsetHeight + 4; // padding 2*2
                         if (Math.abs((layer.height || 0) - h) > 1) {
                             layer.height = h;
+                            const layerEl = textInner.closest('.canvas-layer');
+                            if (layerEl) syncBackdropElementGeometry(layer, layerEl.querySelector('.layer-backdrop'));
                         }
                     };
                     requestAnimationFrame(syncAutoHeight);

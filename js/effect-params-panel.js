@@ -282,46 +282,24 @@ console.log('[EffectParamsPanel] P3 骨架就位，等待 IIFE 迁移');
                 : (layer.effectClass ? [layer.effectClass] : []);
             const effectParams = layer.effectParams || {};
 
-            // 3. 判断是否有背景框类（判定逻辑已收口到 effects.js → isEffectBgBox）
-            let bgBoxId = null;
-            for (const eid of effectList) {
-                if (typeof isEffectBgBox === 'function' && isEffectBgBox(eid, effectParams[eid])) {
-                    bgBoxId = eid;
-                    break;
-                }
-            }
-
-            // 4. 清掉旧特效样式（避免叠加时前一次的值残留）
-            const prevEffectClasses = Array.from(textInner.classList).filter(cls => cls.startsWith('effect-'));
-            prevEffectClasses.forEach(cls => textInner.classList.remove(cls));
-            // 清掉上一次通过 setProperty 加的样式（我们只清"可能是特效加的"）
-            // 保守做法：把 text-shadow / -webkit-text-fill-color / -webkit-background-clip
-            //           / background(当它是渐变文字时) 清掉
-            textInner.style.removeProperty('text-shadow');
-            textInner.style.removeProperty('-webkit-text-fill-color');
-            textInner.style.removeProperty('-webkit-background-clip');
-            // background 要小心：用户可能手动设了背景色，但我们这是文字图层，特效渐变文字的 background 应该清
-            // 判断：如果某个特效 CSS 里含 background-clip:text，才清 background
-            const hasGradientText = effectList.some(eid => {
-                const c = (window.renderEffectCss ? window.renderEffectCss(eid, effectParams[eid] || {}) : '').toLowerCase();
-                return c.includes('background-clip') && c.includes('text');
-            });
-            if (hasGradientText) textInner.style.removeProperty('background');
-
-            // 5. 套用所有特效（普通特效 setProperty，背景框类拆 props）
-            if (bgBoxId) {
-                // 背景框类：只套 bgBoxId 这一个（避免多个 background 冲突）
-                const cssText = window.renderEffectCss ? window.renderEffectCss(bgBoxId, effectParams[bgBoxId] || {}) : '';
-                Utils.dom.applyCssText(textInner, cssText, [
-                    'background', 'background-color', 'padding', 'border-radius',
-                    'border', 'color', 'font-weight', 'font-style'
-                ]);
+            // 与画布初次渲染共用同一特效栈应用器，背景框不会吞掉其他叠加特效。
+            if (window.EffectStack && typeof window.EffectStack.applyToElement === 'function') {
+                window.EffectStack.applyToElement(textInner, layer);
             } else {
-                // 普通特效叠加
                 effectList.forEach(eid => {
                     const cssText = window.renderEffectCss ? window.renderEffectCss(eid, effectParams[eid] || {}) : '';
                     if (!cssText) return;
-                    Utils.dom.applyCssText(textInner, cssText);
+                    const isBox = typeof window.isEffectBgBox === 'function' && window.isEffectBgBox(eid, effectParams[eid]);
+                    if (isBox) {
+                        textInner.style.textAlign = layer.align;
+                        textInner.style.display = 'block';
+                        Utils.dom.applyCssText(textInner, cssText, [
+                            'background', 'background-color', 'padding', 'border-radius',
+                            'border', 'color', 'font-weight', 'font-style'
+                        ]);
+                    } else {
+                        Utils.dom.applyCssText(textInner, cssText);
+                    }
                 });
             }
 

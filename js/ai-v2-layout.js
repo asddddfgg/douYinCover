@@ -178,6 +178,28 @@
     }
   }
 
+  function layoutBackdropForSpacing(ref) {
+    if (!ref || ref.type === 'none') return null;
+    // V2 只携带受限 ID/kind；几何使用本地规则，不信任模型附带的尺寸/CSS。
+    if (ref.type === 'custom' && typeof ref.id === 'string') {
+      if (ref.kind === 'css' && /^css:bcs-[a-z0-9-]{8,80}$/i.test(ref.id)) {
+        return { type: 'custom-css', customStyleId: ref.id.slice(4), padding: 12, rotate: 0 };
+      }
+      if ((ref.kind === 'image' || ref.kind === 'mask') && /^image:(?:0|[1-9]\d*)$/.test(ref.id)) {
+        return {
+          type: 'custom',
+          customId: Number(ref.id.slice(6)),
+          isMask: ref.kind === 'mask',
+          sizeScale: 4,
+          padding: 12,
+          rotate: 0
+        };
+      }
+      return { type: 'invalid-v2-reference' };
+    }
+    return ref;
+  }
+
   function layoutPlan(plan, constraints) {
     if (!plan || !Array.isArray(plan.pages)) throw new Error('plan.pages 必须是数组');
     var safe = getSafe(constraints);
@@ -200,7 +222,7 @@
             x: l.geometry.x, y: l.geometry.y,
             width: l.geometry.width, height: l.geometry.height,
             fontSize: l.style.fontSize, content: l.content,
-            rotation: l.geometry.rotation, backdrop: null
+            rotation: l.geometry.rotation, backdrop: layoutBackdropForSpacing(l.backdrop), id: l.id
           });
         });
         var spacing = w.LayoutSpacing.resolveLayers(spacingItems, {
@@ -208,6 +230,14 @@
           measure: function (tmp) { return estimate(tmp._src).estimatedHeight; }
         });
         spacingItems.forEach(function (tmp) { tmp._src.geometry.y = tmp.y; });
+        (spacing.geometryWarnings || []).forEach(function (warning) {
+          issues.push({
+            pageIndex: pageIndex, layerId: warning.layerId,
+            code: 'BACKDROP_GEOMETRY_UNKNOWN',
+            message: '底衬的完整外扩尺寸无法自动计算；已按基础留白进行间距估算，请人工检查预览。' +
+              (warning.reason ? ' ' + warning.reason : '')
+          });
+        });
         if (spacing.fixed > 0) {
           issues.push({
             pageIndex: pageIndex,
