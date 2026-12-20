@@ -21,27 +21,32 @@
         if (kind !== 'css' || !/^bcs-[a-z0-9-]{8,80}$/i.test(sourceId)) return null;
         return { kind, sourceId };
     }
-    function publicImage(item, includeHidden) {
+    function publicImage(item, includeHidden, includePayload) {
         if (!item || (!includeHidden && (item.backupArchived === true || item.deletedAt)) || !Number.isSafeInteger(item.id) || item.id < 0 ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
             !/^data:image\//i.test(item.dataUrl)) return null;
-        return {
+        const result = {
             id: 'image:' + String(item.id), sourceId: item.id,
             kind: item.isMask ? 'mask' : 'image', name: item.name,
             isMask: !!item.isMask,
-            dataUrl: item.dataUrl,
             version: Number(item.version) || 1,
             createdAt: Number(item.createdAt) || 0
         };
+        if (includePayload) result.dataUrl = item.dataUrl;
+        return result;
     }
-    function publicCss(item, includeHidden) {
+    function publicCss(item, includeHidden, includePayload) {
         if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) ||
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
             (!includeHidden && (item.backupArchived === true || item.deletedAt))) return null;
-        return { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
-            css: item.css, before: typeof item.before === 'string' ? item.before : '',
-            after: typeof item.after === 'string' ? item.after : '',
+        const result = { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
             revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0 };
+        if (includePayload) {
+            result.css = item.css;
+            result.before = typeof item.before === 'string' ? item.before : '';
+            result.after = typeof item.after === 'string' ? item.after : '';
+        }
+        return result;
     }
     async function ensureWorkshopReady() {
         const workshop = w.CustomBackdropWorkshop;
@@ -98,11 +103,11 @@
         if (!parsed) return null;
         if (parsed.kind === 'image') {
             if (!w.BackdropDB || typeof w.BackdropDB.getBackdropById !== 'function') fail('图片底衬库尚未就绪');
-            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId), includeHidden);
+            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId), includeHidden, true);
         }
         await ensureWorkshopReady();
         const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
-        return publicCss(item, includeHidden);
+        return publicCss(item, includeHidden, true);
     }
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
