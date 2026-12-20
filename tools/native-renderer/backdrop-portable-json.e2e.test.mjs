@@ -164,6 +164,31 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length
     }));
     assert.deepEqual(afterQuotaFailure, beforeTamper, 'quota failure must leave both libraries unchanged');
+
+    const indexedDbWriteRollback = await page.evaluate(async text => {
+      const originalAdd = IDBObjectStore.prototype.add;
+      IDBObjectStore.prototype.add = function (value, key) {
+        if (this.name === 'styles') throw new DOMException('simulated CSS IndexedDB write failure', 'QuotaExceededError');
+        return originalAdd.call(this, value, key);
+      };
+      try {
+        await window.BackdropPortableJson.importJson(text);
+        return { failed: false, message: '' };
+      } catch (error) {
+        return { failed: true, message: error.message };
+      } finally {
+        IDBObjectStore.prototype.add = originalAdd;
+      }
+    }, archiveText);
+    assert.equal(indexedDbWriteRollback.failed, true, 'CSS IndexedDB failure after image commit must reject the import');
+    const afterIndexedDbFailure = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).filter(item =>
+        ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版'].includes(item.name)).length,
+      css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length,
+      journal: localStorage.getItem('douyin_backdrop_portable_import_v1')
+    }));
+    assert.deepEqual(afterIndexedDbFailure, { ...beforeTamper, journal: null },
+      'failed second-store write must roll back the already committed image-store rows and clear the journal');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
     assert.ok(Math.max(...state.css.map(item => item.revision)) >= 5,
       'repeated CSS imports must advance the visible revision rather than disappear behind the original name');
