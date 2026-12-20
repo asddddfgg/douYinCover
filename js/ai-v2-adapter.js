@@ -38,7 +38,8 @@
     });
     return Object.keys(out).length ? out : null;
   }
-  function requiredColor(palette, role, where) {
+  function requiredColor(palette, role, where, strictColors) {
+    if (!strictColors && typeof role === 'string' && /^#[0-9a-fA-F]{6}$/.test(role)) return role.toUpperCase();
     var v = palette && palette[role];
     if (!v) {
       var e = new Error('品牌色板缺少颜色角色「' + role + '」（' + where + '）');
@@ -61,7 +62,7 @@
   }
 
   /** 区间强调：start/end 是 Unicode 码点（左闭右开），逐码点转义后包 span */
-  function applyEmphasis(raw, emphasis, palette, where) {
+  function applyEmphasis(raw, emphasis, palette, where, strictColors) {
     var cps = Array.from(String(raw == null ? '' : raw));
     if (!Array.isArray(emphasis) || !emphasis.length) return esc(cps.join(''));
     var ranges = emphasis.filter(function (e) {
@@ -72,7 +73,7 @@
     for (var i = 0; i < cps.length; i++) {
       while (ri < ranges.length && i >= ranges[ri].end) ri++;
       if (ri < ranges.length && i === ranges[ri].start) {
-        var hex = requiredColor(palette, ranges[ri].colorRole || 'accent', where + '.emphasis');
+        var hex = requiredColor(palette, ranges[ri].color !== undefined ? ranges[ri].color : (ranges[ri].colorRole || 'accent'), where + '.emphasis', strictColors);
         out += '<span style="' + annotationStyle(ranges[ri].style, hex) + '">';
       }
       out += esc(cps[i]);
@@ -81,7 +82,7 @@
     return out;
   }
 
-  function textLayer(layer, palette, id, index) {
+  function textLayer(layer, palette, id, index, strictColors) {
     var g = layer.geometry || {};
     var s = layer.style || {};
     var effects = Array.isArray(layer.effects) ? layer.effects : [];
@@ -103,17 +104,17 @@
     var bgColor = 'transparent', bgRadius = 6, bgPadding = 6;
     if (s.container && s.container.preset && s.container.preset !== 'none') {
       var cdef = (DC.CONTAINER_PRESETS || {})[s.container.preset] || { radius: 8, padding: 8 };
-      bgColor = requiredColor(palette, s.container.fillRole || 'accent', id + '.container');
+      bgColor = requiredColor(palette, s.container.fillColor !== undefined ? s.container.fillColor : (s.container.fillRole || 'accent'), id + '.container', strictColors);
       bgRadius = num(s.container.radius, cdef.radius);
       bgPadding = num(s.container.padding, cdef.padding);
     }
     return {
       id: id,
       type: 'text',
-      content: applyEmphasis(layer.content || '', s.emphasis, palette, id),
+      content: applyEmphasis(layer.content || '', s.emphasis, palette, id, strictColors),
       fontSize: (Math.round(fontSize * 10) / 10) + 'px',
       fontFamily: s.fontFamily || 'sans-serif',
-      color: requiredColor(palette, s.colorRole || 'text', id),
+      color: requiredColor(palette, s.color !== undefined ? s.color : (s.colorRole || 'text'), id, strictColors),
       bgColor: bgColor,
       bgRadius: bgRadius,
       bgPadding: bgPadding,
@@ -145,7 +146,7 @@
     };
   }
 
-  function shapeLayer(layer, palette, id, index) {
+  function shapeLayer(layer, palette, id, index, strictColors) {
     var g = layer.geometry || {};
     var s = layer.style || {};
     var deco = s.decorationPreset;
@@ -154,8 +155,8 @@
       id: id,
       type: 'shape',
       shapeKind: s.shapeKind || (decoDef && decoDef.shapeKind) || 'rect',
-      fill: requiredColor(palette, s.fillRole || 'accent', id),
-      stroke: s.strokeRole ? requiredColor(palette, s.strokeRole, id) : 'transparent',
+      fill: requiredColor(palette, s.fillColor !== undefined ? s.fillColor : (s.fillRole || 'accent'), id, strictColors),
+      stroke: s.strokeColor !== undefined ? requiredColor(palette, s.strokeColor, id, strictColors) : (s.strokeRole ? requiredColor(palette, s.strokeRole, id, strictColors) : 'transparent'),
       strokeWidth: num(s.strokeWidth, 0),
       cornerRadius: num(s.cornerRadius, 0),
       x: px(g.x),
@@ -258,7 +259,10 @@
       throw e2;
     }
 
+    var strictColors = options.strictColors !== undefined ? options.strictColors !== false
+      : (options.palette && options.palette.strictColors !== undefined ? options.palette.strictColors !== false : true);
     var validationOptions = Object.assign({}, options.validation || {});
+    validationOptions.strictColors = strictColors;
     validationOptions.palette = palette;
     validationOptions.backdropCandidates = options.backdropCandidates || [];
     validationOptions.effectCandidates = Array.isArray(options.effectCandidates)
@@ -296,7 +300,7 @@
       throw e5;
     }
 
-    var newPages = pagesFor(layout.plan, palette, { runId: options.runId });
+    var newPages = pagesFor(layout.plan, palette, { runId: options.runId, strictColors: strictColors });
     if (!newPages.length) {
       var e6 = new Error('方案没有可渲染页面');
       e6.code = 'E_V2_EMPTY';
@@ -420,6 +424,7 @@
       throw e;
     }
     var runId = options.runId || makeRunId();
+    var strictColors = options.strictColors !== false;
     var planId = safeId(plan && plan.id);
     var outPages = (plan.pages || []).map(function (page, pi) {
       var pageId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1);
@@ -428,8 +433,8 @@
         .map(function (layer, li) {
           var layerId = 'ai-' + planId + '-' + runId + '-p' + (pi + 1) + '-l' + (li + 1) + '-' + safeId(layer.id);
           return layer.type === 'shape'
-            ? shapeLayer(layer, pal, layerId, li)
-            : textLayer(layer, pal, layerId, li);
+            ? shapeLayer(layer, pal, layerId, li, strictColors)
+            : textLayer(layer, pal, layerId, li, strictColors);
         })
         .sort(function (a, b) { return a._aiOrder - b._aiOrder; })
         .map(function (l, i) { l._aiOrder = i; return l; });
