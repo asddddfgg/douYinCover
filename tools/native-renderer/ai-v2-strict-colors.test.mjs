@@ -208,6 +208,7 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
     palette: palette(), strictColors: true, effectCandidates: candidate
   });
   assert.equal(strictResult.ok, true, JSON.stringify(strictResult.errors));
+  context.BrandManager = { isStrictColors: () => true, getActiveColors: () => Object.values(palette()) };
   const strictPages = context.AiV2Adapter.toAppPages(strictResult.spec.plans[0], palette(), { strictColors: true });
   const strictLayer = strictPages[0].layers.find(layer => layer.type === 'text' && layer.effectClasses.includes('effect-gradient'));
   assert.equal(strictLayer.effectParams['effect-gradient'].color1, '#112233');
