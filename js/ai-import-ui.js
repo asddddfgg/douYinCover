@@ -1614,12 +1614,17 @@ const AiImportUI = (function () {
                 const modeEl = document.getElementById('ai-append-mode');
                 const mode = modeEl && modeEl.checked ? 'append' : 'replace';
                 try {
+                    // 用户可能在生成完成后、点击应用前切换品牌或严格色彩模式；
+                    // 应用时必须重新读取当前设置，并由 Adapter 按最新规则重新校验。
+                    const liveBrand = window.AIV2Brand && typeof window.AIV2Brand.getSnapshot === 'function'
+                        ? window.AIV2Brand.getSnapshot()
+                        : brand;
                     const applied = await AiV2Adapter.apply(result.spec, id, {
                         mode: mode,
-                        palette: brand,
-                        strictColors: brand.strictColors !== false,
+                        palette: liveBrand,
+                        strictColors: liveBrand.strictColors !== false,
                         original: original,
-                        fonts: brand.fonts || [],
+                        fonts: liveBrand.fonts || [],
                         backdropCandidates: result.backdropCandidates || [],
                         effectCandidates: result.candidates || []
                     });
