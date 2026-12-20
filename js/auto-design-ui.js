@@ -714,7 +714,7 @@
      * 逐级降字号直到回到计划高度且不越过底部安全区。
      * 这是「估算排版」和「真排版」之间的最后一道保险。
      */
-    async function verifyAndFix() {
+    async function verifyAndFix(expectedSnapshot) {
         var st = w.state;
         if (!st || !Array.isArray(st.pages)) return false;
         await nextFrame();
@@ -724,6 +724,7 @@
             }
         } catch (e) { }
         await nextFrame();
+        if (expectedSnapshot && !isAutoDesignCanvasUnchanged(expectedSnapshot)) return false;
 
         var fixed = false;
         var maxBottom = C.CANVAS.H - C.SAFE.b;
