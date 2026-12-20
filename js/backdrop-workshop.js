@@ -171,7 +171,7 @@
             '.layer-backdrop[data-custom-backdrop-style="' + item.id + '"]')).join('\n');
     }
     function sanitizeStoredRecord(item) {
-        if (!item || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
+        if (!item || item.portableImportId || typeof item.id !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id)) return null;
         try {
             const normalized = {
                 id: item.id, format: FORMAT, version: VERSION,
