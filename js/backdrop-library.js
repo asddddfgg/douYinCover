@@ -22,7 +22,7 @@
         return { kind, sourceId };
     }
     function publicImage(item, includeHidden, includePayload) {
-        if (!item || (!includeHidden && (item.backupArchived === true || item.deletedAt)) || !Number.isSafeInteger(item.id) || item.id < 0 ||
+        if (!item || item.portableImportId || (!includeHidden && (item.backupArchived === true || item.deletedAt)) || !Number.isSafeInteger(item.id) || item.id < 0 ||
             typeof item.name !== 'string' || typeof item.dataUrl !== 'string' ||
             !/^data:image\//i.test(item.dataUrl)) return null;
         const result = {
