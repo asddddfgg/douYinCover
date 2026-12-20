@@ -9,6 +9,7 @@ const guardSource = await readFile(fileURLToPath(new URL('../../js/effect-brand-
 const stackSource = await readFile(fileURLToPath(new URL('../../js/effect-stack.js', import.meta.url)), 'utf8');
 const backdropSource = await readFile(fileURLToPath(new URL('../../js/backdrop-brand.js', import.meta.url)), 'utf8');
 const aiSpecSource = await readFile(fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url)), 'utf8');
+const brandManagerSource = await readFile(fileURLToPath(new URL('../../js/brand-manager.js', import.meta.url)), 'utf8');
 
 function loadEffectRenderer(strictColors) {
   const effect = {
@@ -181,4 +182,42 @@ test('AI V1 strict color mode off preserves colors, backdrops, inline colors and
   assert.equal(layer.effectClass, 'effect-fire');
   assert.equal(harness.contentAuditCalls(), 0);
   assert.equal(harness.backdropCalls(), 0);
+});
+
+
+function loadBrandManagerForStrictModeUi() {
+  const ids = [
+    'tb-color', 'bg-color-1', 'bg-color-2', 'backdrop-color',
+    'effect-select', 'backdrop-select', 'sticker-add', 'sticker-upload', 'asset-upload'
+  ];
+  const controls = new Map(ids.map(id => [id, { id, disabled: false, style: {}, title: '' }]));
+  const document = {
+    getElementById: id => controls.get(id) || null,
+    querySelectorAll: () => [],
+    addEventListener: () => {}
+  };
+  const window = {};
+  const context = vm.createContext({ window, document, console });
+  vm.runInContext(brandManagerSource, context, { filename: 'brand-manager.js' });
+  return { manager: window.BrandManager, controls };
+}
+
+test('strict color mode defaults on and disables only color controls, never effects, backdrops, stickers or uploads', () => {
+  const { manager, controls } = loadBrandManagerForStrictModeUi();
+  assert.equal(manager.data.strictColors, true, 'strict color mode must default to enabled');
+  manager.applyStrictModeToUI();
+
+  for (const id of ['tb-color', 'bg-color-1', 'bg-color-2', 'backdrop-color']) {
+    assert.equal(controls.get(id).style.pointerEvents, 'none', id + ' must be constrained in strict color mode');
+  }
+  for (const id of ['effect-select', 'backdrop-select', 'sticker-add', 'sticker-upload', 'asset-upload']) {
+    assert.equal(controls.get(id).disabled, false, id + ' must remain enabled in strict color mode');
+    assert.equal(controls.get(id).style.pointerEvents || '', '', id + ' must remain interactive in strict color mode');
+  }
+
+  manager.data.strictColors = false;
+  manager.applyStrictModeToUI();
+  for (const id of ['tb-color', 'bg-color-1', 'bg-color-2', 'backdrop-color']) {
+    assert.equal(controls.get(id).style.pointerEvents, '', id + ' must be re-enabled when strict color mode is off');
+  }
 });
