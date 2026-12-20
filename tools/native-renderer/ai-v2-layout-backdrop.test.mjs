@@ -101,3 +101,41 @@ test('backdrop-specific rotation expands its bounds before parent layer rotation
   window.LayoutSpacing.resolveLayers(layers, { gap: 20, minGap: 6, safeTop: 0, safeBottom: 600 });
   assert.ok(layers[1].y > 100, 'the backdrop own rotation should expand its visual horizontal bounds');
 });
+
+test('AI V2 image and mask references are translated to trusted visual geometry', () => {
+  const plan = {
+    id: 'A',
+    pages: [{
+      id: 'A-1',
+      layers: [
+        { id: 'mask-v2', type: 'text', role: 'headline', content: '标题',
+          geometry: { x: 10, y: 100, width: 100, height: 40, rotation: 0 },
+          style: { fontSize: 10, lineHeight: 1.2 },
+          backdrop: { type: 'custom', id: 'image:13', kind: 'mask' } },
+        { id: 'nearby-v2', type: 'text', role: 'body', content: '正文',
+          geometry: { x: 200, y: 100, width: 100, height: 40, rotation: 0 },
+          style: { fontSize: 10, lineHeight: 1.2 },
+          backdrop: { type: 'none' } }
+      ]
+    }]
+  };
+  const result = window.AIV2Layout.layoutPlan(plan, { safeArea: { left: 28, right: 28, top: 46, bottom: 62 } });
+  assert.ok(result.plan.pages[0].layers[1].geometry.y > 100,
+    'V2 mask references must use the same expanded geometry as the local mask renderer');
+});
+
+test('AI V2 CSS reference is treated as custom CSS with unknown geometry warning', () => {
+  const result = window.AIV2Layout.layoutPlan({
+    id: 'A',
+    pages: [{
+      id: 'A-1',
+      layers: [{
+        id: 'css-v2', type: 'text', role: 'headline', content: '标题',
+        geometry: { x: 28, y: 100, width: 304, height: 40, rotation: 0 },
+        style: { fontSize: 10, lineHeight: 1.2 },
+        backdrop: { type: 'custom', id: 'css:bcs-12345678', kind: 'css' }
+      }]
+    }]
+  }, { safeArea: { left: 28, right: 28, top: 46, bottom: 62 } });
+  assert.equal(result.report.issues.some(issue => issue.code === 'BACKDROP_GEOMETRY_UNKNOWN'), true);
+});
