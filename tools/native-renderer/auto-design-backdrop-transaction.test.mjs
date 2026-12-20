@@ -303,7 +303,7 @@ test('auto-design concurrency snapshot includes selection and undo history', () 
 
 function loadAutoDesignEffectPool(presets, backgroundBoxIds = []) {
   const start = source.indexOf('    function getEffectPool() {');
-  const end = source.indexOf('    /* ============================================================\\n       3. 样式', start);
+  const end = source.indexOf('    /* ============================================================', start);
   assert.ok(start >= 0 && end > start, 'auto-design effect-pool helper must remain present');
   const w = {
     VisualRegistry: { getSnapshot: () => ({ presets, version: 'test' }) },
