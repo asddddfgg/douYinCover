@@ -22,6 +22,14 @@ const window = {
       { id: 'bcs-history02', name: '历史 CSS', css: 'background:linear-gradient(blue,green)', before: '', after: '', revision: 2 }
     ];
   }},
+  BackdropLibrary: { async getBackdropById(id) {
+    if (id.startsWith('image:')) return window.BackdropDB.getBackdropById(Number(id.slice(6)));
+    if (id.startsWith('css:')) {
+      const item = (await window.CustomBackdropStyleDB.getAll()).find(x => x.id === id.slice(4));
+      return item ? { id, sourceId: item.id, kind: 'css', name: item.name, css: item.css, before: item.before, after: item.after } : null;
+    }
+    return null;
+  }},
   AssetRegistry: { async get() { return null; } }
 };
 const context = { window, state: window.state, BackdropDB: window.BackdropDB, console, Date, Set, Map, Array, String, JSON, Math,
