@@ -474,14 +474,12 @@ function validateSpec(spec) {
             // 2g. 严格模式：色彩 / 字体分开关，独立生效（特效不在其中）
             if (strictColors) {
                 if (layer.color) {
-                    const up = String(layer.color).toUpperCase();
                     const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
                     if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
                         errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板或中性色范围内');
                     }
                 }
                 if (layer.textMark && layer.textMark.color) {
-                    const markColor = String(layer.textMark.color).toUpperCase();
                     const parsedMarkColor = EffectBrandGuard.parseColor(layer.textMark.color);
                     if (!parsedMarkColor || !EffectBrandGuard.acceptable(parsedMarkColor.hex, Array.from(brandColors), 0)) {
                         errors.push(lw + '：严格色彩模式下文字标记颜色 ' + layer.textMark.color + ' 不在当前品牌色板或中性色范围内');
@@ -551,14 +549,12 @@ function validateSpec(spec) {
                 if (strictColors && brandColors.size) {
                     const allowed = Array.from(brandColors);
                     if (layer.color) {
-                        const up = String(layer.color).toUpperCase();
                         const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
                         if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
                             errors.push(lw + '：文字色 ' + layer.color + ' 不在当前品牌色板或中性色范围内 [' + allowed.join(', ') + ']');
                         }
                     }
                     if (layer.bgColor && layer.bgColor !== 'transparent') {
-                        const upBg = String(layer.bgColor).toUpperCase();
                         const parsedLayerBg = EffectBrandGuard.parseColor(layer.bgColor);
                         if (!parsedLayerBg || !EffectBrandGuard.acceptable(parsedLayerBg.hex, Array.from(brandColors), 0)) {
                             errors.push(lw + '：背景色 ' + layer.bgColor + ' 不在当前品牌色板或中性色范围内，请改用 transparent 或品牌色');
