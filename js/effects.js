@@ -1538,6 +1538,13 @@ async function deleteEffect(id, isCustom) {
         renderEffectsGrid();
         const binBox = document.getElementById('hidden-bin-container');
         if (binBox && binBox.style.display === 'block') renderHiddenBinList();
+        // A deleted effect may still be referenced by the selected layer. The live
+        // canvas keeps the inline CSS applied by the previous render, so the editor
+        // would keep showing an effect that no longer exists in the library while
+        // the DB/export see the reference as missing. Re-render so the preview and
+        // the authoritative effect library agree (fail closed, no silent ghost).
+        // Historical references are intentionally left intact for data safety.
+        if (typeof renderCanvas === 'function') renderCanvas();
     } catch(error) {
         console.error('特效删除失败', error);
         if (typeof showBgToast === 'function') showBgToast('删除失败：' + (error && error.message ? error.message : '请稍后重试'));
