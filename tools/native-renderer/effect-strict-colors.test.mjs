@@ -228,7 +228,7 @@ test('strict color mode defaults on and disables only color controls, never effe
 
 test('AI V1 strict color mode keeps general background presets and normalizes only their colors', () => {
   const harness = loadAiSpecSanitizer();
-  const spec = { pages: [{ bg: { presetId: 'general-red' }, layers: [] }] };
+  const spec = { pages: [{ bg: { presetId: 'general-red', overlayColor: 'transparent', overlayStops: [{ pos: 0, color: '#FF0000', opacity: 0.2 }] }, layers: [] }] };
   harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: true });
   const bg = spec.pages[0].bg;
   assert.equal(bg.presetId, null, 'a preset with remapped colors must not reapply its original colors');
@@ -237,6 +237,8 @@ test('AI V1 strict color mode keeps general background presets and normalizes on
   assert.equal(bg.type, 'gradient');
   assert.equal(bg.angle, 45);
   assert.equal(bg.texture, 'dots');
+  assert.equal(bg.overlayColor, 'transparent');
+  assert.equal(bg.overlayStops[0].color, '#00AAFF');
 });
 
 test('AI V1 keeps a preset identity when its colors already comply with the brand palette', () => {
