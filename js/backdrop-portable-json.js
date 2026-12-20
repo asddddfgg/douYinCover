@@ -149,8 +149,9 @@
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
         const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
-        const encodedSize = new TextEncoder().encode(canonical(payload)).byteLength;
-        if (encodedSize > MAX_TOTAL_BYTES * 2) fail('底衬 JSON 归档超过大小限制。');
+        const encodedSize = images.reduce((sum, item) => sum + new TextEncoder().encode(item.dataUrl).byteLength, 0) +
+          css.reduce((sum, item) => sum + new TextEncoder().encode(canonical(item)).byteLength, 0);
+        if (encodedSize > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
         const envelope = {
           format: FORMAT, version: VERSION, category: 'backdrops',
           exportedAt: new Date().toISOString(), count: images.length + css.length,
@@ -176,7 +177,7 @@
   }
   async function importJson(rawText) {
     if (typeof rawText !== 'string' || !rawText.trim()) fail('请选择底衬 JSON 文件。');
-    if (rawText.length > MAX_TOTAL_BYTES * 3) fail('JSON 文件超过大小限制。');
+    if (rawText.length > MAX_TOTAL_BYTES * 1.5) fail('JSON 文件超过大小限制。');
     let parsed;
     try { parsed = JSON.parse(rawText); } catch (error) { fail('JSON 解析失败：' + error.message); }
     if (!parsed || parsed.format !== FORMAT || parsed.version !== VERSION ||
@@ -284,7 +285,7 @@
     input.addEventListener('change', async () => {
       const file = input.files && input.files[0]; input.value = '';
       if (!file) return;
-      if (file.size > MAX_TOTAL_BYTES * 3) { w.alert('JSON 文件超过大小限制。'); return; }
+      if (file.size > MAX_TOTAL_BYTES * 1.5) { w.alert('JSON 文件超过大小限制。'); return; }
       const button = row.querySelector('[data-portable-import]'); button.disabled = true;
       try {
         const result = await importJson(await file.text());
