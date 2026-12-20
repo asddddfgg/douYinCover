@@ -82,6 +82,10 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     assert.equal(state.css.length, 3, 'source CSS plus two independent imports must coexist');
     assert.equal(new Set(state.images.map(item => item.id)).size, 6, 'every imported image must receive a fresh IndexedDB key');
     assert.equal(new Set(state.css.map(item => item.id)).size, 3, 'every imported CSS item must receive a fresh local ID');
+    for (const name of ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版']) {
+      assert.deepEqual(state.images.filter(item => item.name === name).map(item => item.version).sort((a, b) => a - b),
+        [1, 2, 3], name + ' must retain its source version and receive a new local version for each import');
+    }
     assert.ok(state.images.filter(item => item.isMask).length >= 6, 'transparent-mask and SVG-shape metadata must survive repeated imports');
     assert.ok(state.images.some(item => item.dataUrl.startsWith('data:image/svg+xml;utf8,')), 'SVG shape payload must remain portable');
     assert.ok(state.images.filter(item => item.name !== '可移植 SVG 形状蒙版').every(item => item.dataUrl === 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII='));
