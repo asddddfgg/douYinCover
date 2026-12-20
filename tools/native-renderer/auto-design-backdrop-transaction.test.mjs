@@ -360,7 +360,7 @@ test('auto-design resolves image, mask and CSS references through the real Backd
   const state = { transitionSeq: 1, appliedCache: {}, currentPlanId: null };
   const context = vm.createContext({ window, w: window, state, Map, Set, WeakMap, Promise, JSON, Object, Array, Number, String, Math, Date, RegExp, Error });
   vm.runInContext(librarySource, context, { filename: libraryPath });
-  const helperStart = source.indexOf('    function getAutoDesignBackdropId(layer) {');
+  const helperStart = source.indexOf('    function captureAutoDesignCanvasState() {');
   const helperEnd = source.indexOf('    async function apply()', helperStart);
   assert.ok(helperStart >= 0 && helperEnd > helperStart, 'auto-design preparation helpers must remain available');
   vm.runInContext(source.slice(helperStart, helperEnd), context, { filename: sourcePath });

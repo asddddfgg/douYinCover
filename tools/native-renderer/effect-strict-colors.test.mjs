@@ -502,7 +502,9 @@ test('AI V1 real sanitizer and validator carry an audit exception through to the
   });
 
   vm.runInContext(guardSource, context, { filename: 'effect-brand-guard.js' });
-  window.EffectBrandGuard.auditContent = () => { throw new Error('simulated real audit backend failure'); };
+  window.EffectBrandGuard = Object.assign({}, window.EffectBrandGuard, {
+    auditContent() { throw new Error('simulated real audit backend failure'); }
+  });
   context.EffectBrandGuard = window.EffectBrandGuard;
   vm.runInContext(
     aiSpecSource.slice(sanitizerStart, validatorStart) +
