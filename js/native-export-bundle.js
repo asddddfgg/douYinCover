@@ -137,7 +137,7 @@
       let item = null;
       try {
         if (w.BackdropLibrary && typeof w.BackdropLibrary.getBackdropById === 'function') {
-          item = await w.BackdropLibrary.getBackdropById('image:' + String(customId));
+          item = await w.BackdropLibrary.getBackdropById('image:' + String(customId), { includeHidden: true });
         }
       } catch (e) {}
       if (!item || !item.dataUrl) {
@@ -153,7 +153,7 @@
         let item = null;
         try {
           if (w.BackdropLibrary && typeof w.BackdropLibrary.getBackdropById === 'function') {
-            item = await w.BackdropLibrary.getBackdropById('css:' + String(id));
+            item = await w.BackdropLibrary.getBackdropById('css:' + String(id), { includeHidden: true });
           }
         } catch (e) {}
         if (!item || item.kind !== 'css') {
