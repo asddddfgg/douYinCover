@@ -98,6 +98,7 @@
       '3. 字号优先用 sizeToken：' + Object.keys(DC.FONT_TOKENS || S.FONT_TOKENS || {}).join('/') + '；不要输出超大字号。',
       '4. 只允许从下面候选 presetId 里选特效；不允许发明 family/preset，不允许输出 CSS/HTML/SVG/JS。',
       '5. 底衬只能从本机候选自定义底衬中选择 id/kind；也可以选择 {type:"none"}。禁止编造 ID、路径、URL、CSS、脚本或素材载荷。',
+      '5a. 画布/页面背景只能使用 canvas.backgroundRole 与 page.backgroundRole；禁止输出 canvas.background 或 page.background 对象及其中的颜色/CSS/URL/脚本。',
       '6. 只有 role=headline 或 subheadline 的文字层可以引用底衬；其他文字层和形状层必须省略底衬或使用 none。',
       '7. 三个方案 A/B/C 必须结构不同：A 居中编辑感、B 左对齐冲击、C 顶对齐留白；不能只换颜色。',
       '8. 每页只承载一个信息中心；不得删原文、不得摘要冒充原文。',
