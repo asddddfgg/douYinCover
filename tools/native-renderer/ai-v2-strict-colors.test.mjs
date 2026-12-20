@@ -10,7 +10,8 @@ const files = [
   'js/ai-v2-schema.js',
   'js/ai-v2-prompt.js',
   'js/ai-v2-validator.js',
-  'js/ai-v2-adapter.js'
+  'js/ai-v2-adapter.js',
+  'js/ai-v2-brand.js'
 ];
 const sources = new Map(await Promise.all(files.map(async path => [
   path,
@@ -136,4 +137,10 @@ test('AI V2 prompt changes its color contract with the strictColors setting', ()
   const freePrompt = context.AiV2Prompt.buildPlanPrompt({ ...common, strictColors: false });
   assert.match(strictPrompt, /严格色彩模式已开启/);
   assert.match(freePrompt, /严格色彩模式已关闭/);
+});
+
+test('AI V2 brand adapter defaults strictColors to enabled when BrandManager is unavailable', () => {
+  const context = loadAiV2();
+  const snapshot = context.AIV2Brand.getSnapshot();
+  assert.equal(snapshot.strictColors, true);
 });

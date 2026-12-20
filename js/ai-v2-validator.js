@@ -464,7 +464,7 @@
             var colorHex = layer.style.color !== undefined ? layer.style.color : resolveRole(options.palette, layer.style.colorRole);
             var bgRole = layer.style.surfaceRole
               || (layer.style.colorRole === 'textInverse' ? 'primary' : (page.backgroundRole || (plan.canvas && plan.canvas.backgroundRole) || 'background'));
-            var bgHex = layer.style.surfaceColor !== undefined ? layer.style.surfaceColor : resolveRole(options.palette, bgRole);
+            var bgHex = resolveRole(options.palette, bgRole);
             if (!colorHex) add(lp + '.style.colorRole', 'E_PALETTE_MISSING', '品牌色板缺少颜色角色：' + layer.style.colorRole);
             else if (!bgHex) add(lp + '.style.surfaceRole', 'E_PALETTE_MISSING', '品牌色板缺少背景角色：' + bgRole);
             else {
