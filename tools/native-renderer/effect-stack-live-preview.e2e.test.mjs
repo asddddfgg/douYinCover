@@ -116,7 +116,7 @@ test('Chromium persists a real multi-effect stack and parameters across save, re
       layer.effectClass = ids[0];
       layer.effectParams = {
         [ids[0]]: { blur: 17, color: '#123456' },
-        [ids[1]]: { width: 5, color: '#654321' }
+        [ids[1]]: { width: 5, fill: '#654321', stroke: '#112233' }
       };
       window.state.saveState();
       window.renderCanvas();
@@ -138,7 +138,8 @@ test('Chromium persists a real multi-effect stack and parameters across save, re
     assert.equal(saved.params['effect-neon'].blur, 17);
     assert.equal(saved.params['effect-neon'].color, '#123456');
     assert.equal(saved.params['effect-black-stroke'].width, 5);
-    assert.equal(saved.params['effect-black-stroke'].color, '#654321');
+    assert.equal(saved.params['effect-black-stroke'].fill, '#654321');
+    assert.equal(saved.params['effect-black-stroke'].stroke, '#112233');
 
     await page.reload({ waitUntil: 'load', timeout: 30000 });
     await page.waitForFunction(({ layerId, ids }) => {
