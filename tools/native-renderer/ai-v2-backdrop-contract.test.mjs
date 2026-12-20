@@ -200,10 +200,10 @@ test('AI V2 stale apply cannot overwrite a newer completed request', async () =>
       return candidates;
     }
   });
-  const first = window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'A',
+  const first = window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }), 'A',
     { palette, backdropCandidates: candidates });
   await firstStartedPromise;
-  const second = await window.AiV2Adapter.apply(makeSpec({ type: 'none' }), 'B',
+  const second = await window.AiV2Adapter.apply(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }), 'B',
     { palette, backdropCandidates: candidates });
   assert.equal(second.ok, true);
   const committedPage = live.pages[live.pages.length - 1];
