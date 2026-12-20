@@ -90,6 +90,54 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     }));
     assert.deepEqual(afterTamper, beforeTamper, 'tampered archive must not partially change either library');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
+
+    // Simulate a page interruption after one or both IndexedDB writes, before commit confirmation.
+    const interrupted = await page.evaluate(async () => {
+      const imageData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
+      const imageId = await window.BackdropDB.addBackdrop('待恢复的半成品图片', imageData, false);
+      const cssId = 'bcs-portable-interrupted-0001';
+      await window.CustomBackdropStyleDB.put({
+        id: cssId, name: '待恢复的半成品 CSS',
+        css: 'background-color: rgb(1, 2, 3);', before: '', after: '',
+        createdAt: Date.now(), revision: 1
+      });
+      const imageDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      const cssDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_custom_backdrop_styles_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = imageDb.transaction('backdrops', 'readwrite');
+        const store = tx.objectStore('backdrops'), req = store.get(imageId);
+        req.onsuccess = () => { const row = req.result; row.portableImportId = 'interrupted-e2e'; store.put(row); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = cssDb.transaction('styles', 'readwrite');
+        const store = tx.objectStore('styles'), req = store.get(cssId);
+        req.onsuccess = () => { const row = req.result; row.portableImportId = 'interrupted-e2e'; store.put(row); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      imageDb.close(); cssDb.close();
+      localStorage.setItem('douyin_backdrop_portable_import_v1', JSON.stringify({
+        version: 1, id: 'interrupted-e2e', phase: 'applying'
+      }));
+      return { imageId, cssId };
+    });
+    const recoveryDownload = page.waitForEvent('download');
+    await page.evaluate(() => window.BackdropPortableJson.exportJson());
+    await recoveryDownload;
+    const recovered = await page.evaluate(async ids => ({
+      image: await window.BackdropDB.getBackdropById(ids.imageId),
+      css: (await window.CustomBackdropStyleDB.getAll()).find(item => item.id === ids.cssId) || null,
+      journal: localStorage.getItem('douyin_backdrop_portable_import_v1')
+    }), interrupted);
+    assert.equal(recovered.image, null, 'an interrupted import must remove its marked image row');
+    assert.equal(recovered.css, null, 'an interrupted import must remove its marked CSS row');
+    assert.equal(recovered.journal, null, 'the recovery journal must be cleared only after cleanup');
   } finally {
     await context.close();
     await browser.close();
