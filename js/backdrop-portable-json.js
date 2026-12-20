@@ -306,6 +306,20 @@
         catch (_) { fail('无法写入底衬导入保护记录，未修改素材库。'); }
         if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== journalRaw)
           fail('底衬导入保护记录读回不一致，未修改素材库。');
+        const existingImages = await readAll(imageDb, IMAGE_STORE);
+        const latestImageVersionByName = new Map();
+        existingImages.forEach(item => {
+          const key = String(item && item.name || '').trim().toLocaleLowerCase();
+          latestImageVersionByName.set(key, Math.max(
+            latestImageVersionByName.get(key) || 0, Number(item && item.version) || 1
+          ));
+        });
+        images.forEach(item => {
+          const key = item.name.trim().toLocaleLowerCase();
+          item.version = Math.max(Number(item.version) || 1, (latestImageVersionByName.get(key) || 0) + 1);
+          item.updatedAt = Date.now();
+          latestImageVersionByName.set(key, item.version);
+        });
         const imageRows = images.map(item => ({ ...item, portableImportId: importId }));
         const existingCss = await readAll(cssDb, CSS_STORE);
         const used = new Set(existingCss.map(item => item && item.id));
