@@ -111,6 +111,58 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.ok(archive.payload.images.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
     assert.ok(archive.payload.css.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
 
+    const unknownImageFieldRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      archive.payload.images[0].untrustedMetadata = { injected: true };
+      const item = { ...archive.payload.images[0] }; delete item.integritySha256;
+      archive.payload.images[0].integritySha256 = await digest(item);
+      archive.sha256 = await digest({
+        format: archive.format, version: archive.version, category: archive.category,
+        count: archive.count, manifest: archive.manifest,
+        imageDigests: archive.payload.images.map(value => value.integritySha256),
+        cssDigests: archive.payload.css.map(value => value.integritySha256)
+      });
+      try { await window.BackdropPortableJson.importJson(JSON.stringify(archive)); return false; }
+      catch (error) { return /不支持的字段：untrustedMetadata/.test(error.message); }
+    }, archiveText);
+    assert.equal(unknownImageFieldRejected, true,
+      'a correctly re-hashed archive must not inject arbitrary image metadata into IndexedDB');
+
+    const unknownCssFieldRejected = await page.evaluate(async originalText => {
+      const archive = JSON.parse(originalText);
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      archive.payload.css[0].untrustedMetadata = { injected: true };
+      const item = { ...archive.payload.css[0] }; delete item.integritySha256;
+      archive.payload.css[0].integritySha256 = await digest(item);
+      archive.sha256 = await digest({
+        format: archive.format, version: archive.version, category: archive.category,
+        count: archive.count, manifest: archive.manifest,
+        imageDigests: archive.payload.images.map(value => value.integritySha256),
+        cssDigests: archive.payload.css.map(value => value.integritySha256)
+      });
+      try { await window.BackdropPortableJson.importJson(JSON.stringify(archive)); return false; }
+      catch (error) { return /不支持的字段：untrustedMetadata/.test(error.message); }
+    }, archiveText);
+    assert.equal(unknownCssFieldRejected, true,
+      'a correctly re-hashed archive must not inject arbitrary CSS metadata into IndexedDB');
+
     const firstImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
     const beforeSecondImport = await page.evaluate(async () => ({
       images: (await window.BackdropDB.getAllBackdrops()).length,
