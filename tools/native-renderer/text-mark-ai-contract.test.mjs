@@ -123,3 +123,69 @@ test('AI V1 prompt keeps strict color and strict font switches independent', asy
     assert.match(prompt, /素材可用性不受严格色彩模式影响/ , label);
   }
 });
+
+
+test('AI V1 strict color mode allows every available background preset and constrains only its colors', async () => {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const backdropLibrary = { getAllBackdropsMaster: async () => [] };
+  const effectPrefs = { getNoStroke: () => false };
+  const availableBackgrounds = [
+    { id: 'hot-01', cat: 'hot', name: '通用暖红', type: 'gradient', color1: '#FF2442', color2: '#FFAA22', angle: 135, texture: 'none' },
+    { id: 'brand-custom-1', cat: 'brand', name: '品牌自定义', type: 'solid', color1: '#112233', color2: '#112233', angle: 0, texture: 'none' }
+  ];
+  const brandManager = {
+    getActiveColors: () => ['#112233', '#445566'],
+    getAllColors: () => ['#112233', '#445566'],
+    getActiveBgPresets: () => [],
+    isStrictColors: () => true,
+    isStrictFonts: () => false,
+    data: { fonts: [] }
+  };
+  const window = {
+    BackdropLibrary: backdropLibrary,
+    EffectPrefs: effectPrefs,
+    BrandManager: brandManager,
+    BG_PRESETS: availableBackgrounds,
+    getAllBgPresets: () => availableBackgrounds,
+    AppSelfTest: null
+  };
+  const context = { window, BackdropLibrary: backdropLibrary, EffectPrefs: effectPrefs, BrandManager: brandManager };
+  vm.runInNewContext(source, context, { filename: sourcePath });
+  const markdown = await window.generateAiSpecMarkdown();
+
+  assert.match(markdown, /背景 presetId 只用于选择背景样式，不是品牌色白名单/);
+  assert.match(markdown, /严格色彩模式已开启：预设背景和自定义背景都允许使用/);
+  assert.match(markdown, /最终 color1\/color2\/overlayColor\/overlayStops\[\]\.color 由本地按品牌色板或中性色归一化/);
+  assert.match(markdown, /hot-01/);
+  assert.match(markdown, /brand-custom-1/);
+  assert.doesNotMatch(markdown, /不允许用其他 presetId/);
+  assert.doesNotMatch(markdown, /所有页的 bg 必须从下面 .* presetId 里选一个/);
+});
+
+test('AI V1 generator defaults strict colors on when BrandManager lacks the strict-color API', async () => {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const backdropLibrary = { getAllBackdropsMaster: async () => [] };
+  const effectPrefs = { getNoStroke: () => false };
+  const brandManager = {
+    getActiveColors: () => ['#112233'],
+    getAllColors: () => ['#112233'],
+    getActiveBgPresets: () => [],
+    isStrictFonts: () => false,
+    data: { fonts: [] }
+  };
+  const window = {
+    BackdropLibrary: backdropLibrary,
+    EffectPrefs: effectPrefs,
+    BrandManager: brandManager,
+    BG_PRESETS: [],
+    getAllBgPresets: () => [],
+    AppSelfTest: null
+  };
+  const context = { window, BackdropLibrary: backdropLibrary, EffectPrefs: effectPrefs, BrandManager: brandManager };
+  vm.runInNewContext(source, context, { filename: sourcePath });
+  const markdown = await window.generateAiSpecMarkdown();
+  assert.match(markdown, /严格色彩模式已开启：所有颜色值必须从以下品牌色中选/);
+  assert.match(markdown, /背景 presetId 只用于选择背景样式，不是品牌色白名单/);
+});
