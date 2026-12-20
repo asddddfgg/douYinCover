@@ -182,13 +182,11 @@ async function preparePage(page, items, options = {}) {
         return {
           restored: true,
           category: 'backdrops',
-          protection: { fileName: options.protectionFileName },
+          protection: { fileName: options.protectionFileName || PROTECTION_FILE },
           restoredBackdropCount: 1
         };
       }
     };
-    const unexpected = name => ({ async restoreBackdropsFrom() { window.__restoreCalls++; throw new Error('unexpected ' + name); } });
-    window.LocalBackupCenterBackdropsRestore = unexpected('backdrops');
     window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects'); } };
   }, { items, options });
 }
