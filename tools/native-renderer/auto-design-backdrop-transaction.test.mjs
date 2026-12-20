@@ -8,7 +8,7 @@ const sourcePath = fileURLToPath(new URL('../../js/auto-design-ui.js', import.me
 const source = await readFile(sourcePath, 'utf8');
 
 function loadTransactionHelpers(library) {
-  const start = source.indexOf('    function captureAutoDesignCanvasState() {');
+  const start = source.indexOf('    async function applySelectedBackdropToPlans(plans, backdropId, candidates) {');
   const end = source.indexOf('    async function apply() {', start);
   assert.ok(start >= 0 && end > start, 'auto-design transaction helper block must exist');
   const calls = { renders: 0, saves: 0 };
@@ -28,6 +28,50 @@ function loadTransactionHelpers(library) {
   vm.runInContext(source.slice(start, end), context, { filename: sourcePath });
   return { context, state, w, calls, liveState };
 }
+
+test('auto-design applies a selected real backdrop only to semantic title text layers', async () => {
+  const applied = [];
+  const { context } = loadTransactionHelpers({
+    async applyBackdropToLayer(layer, id) {
+      applied.push({ layerId: layer.id, id });
+      layer.backdrop = { type: 'custom', customId: 5 };
+      return true;
+    }
+  });
+  const plans = {};
+  for (const id of ['A', 'B', 'C']) {
+    plans[id] = { pages: [{ layers: [
+      { id: id + '-title', type: 'text', _role: 'title' },
+      { id: id + '-body', type: 'text', _role: 'body' },
+      { id: id + '-shape', type: 'shape', _role: 'title' }
+    ] }] };
+  }
+  const count = await context.applySelectedBackdropToPlans(
+    plans, 'image:5', [{ id: 'image:5', kind: 'image', name: '用户底衬' }]
+  );
+  assert.equal(count, 3);
+  assert.deepEqual(applied, [
+    { layerId: 'A-title', id: 'image:5' },
+    { layerId: 'B-title', id: 'image:5' },
+    { layerId: 'C-title', id: 'image:5' }
+  ]);
+  assert.equal(plans.A.pages[0].layers[1].backdrop, undefined);
+  assert.equal(plans.A.pages[0].layers[2].backdrop, undefined);
+});
+
+test('auto-design allows none and rejects a deleted or non-candidate selection', async () => {
+  let calls = 0;
+  const { context } = loadTransactionHelpers({
+    async applyBackdropToLayer() { calls++; return true; }
+  });
+  const plans = { A: { pages: [{ layers: [{ type: 'text', _role: 'title' }] }] }, B: { pages: [] }, C: { pages: [] } };
+  assert.equal(await context.applySelectedBackdropToPlans(plans, 'none', []), 0);
+  await assert.rejects(
+    context.applySelectedBackdropToPlans(plans, 'image:404', []),
+    /已不存在或不可用/
+  );
+  assert.equal(calls, 0);
+});
 
 test('auto-design derives only real image and CSS library IDs', () => {
   const { context } = loadTransactionHelpers({});
