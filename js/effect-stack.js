@@ -125,6 +125,7 @@
   var SHORTHAND_LONGHANDS = {
     background: ['background-color', 'background-image', 'background-position', 'background-size', 'background-repeat', 'background-origin', 'background-clip', 'background-attachment'],
     border: ['border-top-width', 'border-top-style', 'border-top-color', 'border-right-width', 'border-right-style', 'border-right-color', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color', 'border-left-width', 'border-left-style', 'border-left-color'],
+    'border-radius': ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
     padding: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
     margin: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
     font: ['font-style', 'font-variant', 'font-weight', 'font-stretch', 'font-size', 'line-height', 'font-family'],
@@ -147,17 +148,39 @@
     var previous = EFFECT_STYLE_STATE.get(element);
     if (!previous) return;
     var style = element.style;
+    var owned = [];
+    var external = [];
+
+    // Decide ownership against one untouched snapshot. Restoring a shorthand
+    // can itself change its longhands, so comparisons must happen before writes.
     previous.forEach(function (entry, property) {
       var current = readInlineStyle(style, property);
-      // If another editor changed this property after the effect was applied,
-      // that newer value is not ours to roll back.
-      if (!sameInlineStyle(current, entry.applied)) return;
-      if (entry.original.value) {
-        style.setProperty(property, entry.original.value, entry.original.priority);
+      if (sameInlineStyle(current, entry.applied)) {
+        owned.push({ property: property, value: entry.original });
       } else {
-        style.removeProperty(property);
+        external.push({ property: property, value: current });
       }
     });
+
+    function restoreEntries(entries) {
+      entries.sort(function (a, b) {
+        var aShorthand = Object.prototype.hasOwnProperty.call(SHORTHAND_LONGHANDS, a.property);
+        var bShorthand = Object.prototype.hasOwnProperty.call(SHORTHAND_LONGHANDS, b.property);
+        return Number(bShorthand) - Number(aShorthand);
+      });
+      entries.forEach(function (entry) {
+        if (entry.value.value) {
+          style.setProperty(entry.property, entry.value.value, entry.value.priority);
+        } else {
+          style.removeProperty(entry.property);
+        }
+      });
+    }
+
+    // Restore our baseline first, then reapply properties changed by other
+    // editing flows so shorthand rollback cannot erase those newer values.
+    restoreEntries(owned);
+    restoreEntries(external);
     EFFECT_STYLE_STATE.delete(element);
   }
 
