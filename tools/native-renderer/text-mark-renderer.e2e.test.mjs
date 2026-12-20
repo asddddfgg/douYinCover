@@ -191,6 +191,7 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
         ok:applyResult.ok,
         applied:applyResult.applied,
         kind:appliedLayer && appliedLayer.textMark && appliedLayer.textMark.kind,
+        markColor:appliedLayer && appliedLayer.textMark && appliedLayer.textMark.color,
         hasLegacyBackdrop:!!(appliedLayer && appliedLayer.backdrop && appliedLayer.backdrop.type === 'mark'),
         dom:!!document.querySelector('.canvas-layer[data-id="'+(appliedLayer && appliedLayer.id)+'"] .layer-text-mark')
       };
@@ -202,10 +203,11 @@ test('AI V1 migrates legacy marks before strict color validation and only strict
     assert.equal(result.strict.backdrop,undefined,'legacy mark must migrate out of backdrop before backdrop validation');
     assert.ok(result.strict.errors.some(error => error.includes('文字标记颜色')),'strict mode must report the non-brand mark color');
     assert.equal(result.relaxed.backdrop,undefined,'relaxed mode must still migrate legacy mark');
-    assert.equal(result.relaxed.markColor,'#112233','relaxed mode should normalize mark color to the nearest brand color');
+    assert.equal(result.relaxed.markColor,'#AABBCC','strict color mode off must preserve the original mark color');
     assert.equal(result.applied.ok,true,'AI apply pipeline should accept the migrated legacy mark');
     assert.equal(result.applied.applied,true,'AI apply pipeline should apply the spec');
     assert.equal(result.applied.kind,'circle','AI apply pipeline must retain migrated whole-layer mark');
+    assert.equal(result.applied.markColor,'#AABBCC','AI apply pipeline must preserve the original mark color when strict mode is off');
     assert.equal(result.applied.hasLegacyBackdrop,false,'AI apply must not reclassify legacy mark as a backdrop');
     assert.equal(result.applied.dom,true,'AI apply must render the whole-layer mark in the editor DOM');
   } finally { await browser.close(); }
