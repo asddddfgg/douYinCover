@@ -96,6 +96,8 @@ async function load(options = {}) {
   const context = vm.createContext({ window, Map, Set, Promise, JSON, Object, Array, Number, String, Math, Date, RegExp, Error });
   vm.runInContext(await read('js/ai-v2-schema.js'), context);
   vm.runInContext(await read('js/ai-v2-validator.js'), context);
+  vm.runInContext(await read('js/ai-v2-prompt.js'), context);
+  vm.runInContext(await read('js/ai-v2-orchestrator.js'), context);
   vm.runInContext(await read('js/ai-v2-adapter.js'), context);
   const palette = { background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
     primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222' };
@@ -157,7 +159,7 @@ test('AI V2 none is a valid explicit choice and removes a backdrop without fallb
   const applied = live.pages.find(p => p._planLabel === 'B');
   assert.ok(applied);
   assert.equal(Object.hasOwn(applied.layers[0], 'backdrop'), false);
-  assert.deepEqual(calls.applies, ['none']);
+  assert.deepEqual(calls.applies, []);
 });
 
 test('AI V2 fails closed when a selected backdrop disappears before application', async () => {
@@ -221,4 +223,58 @@ test('AI V2 render failure rolls back page reference, history and current select
   assert.equal(live.selectedLayerId, 'existing-layer');
   assert.deepEqual(live.history.stack, [{ id: 'initial' }]);
   assert.equal(live.history.pointer, 0);
+});
+
+test('AI V2 allows none on ordinary text layers without forcing backdrop application', async () => {
+  const { window, candidates } = await load();
+  const result = window.AiV2Validator.validate(makeSpec({ type: 'none' }, 'body'), {
+    backdropCandidates: candidates
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+});
+
+test('AI V2 orchestrator passes only minimal real backdrop candidates to the model', async () => {
+  const sentinel = 'PRIVATE_CSS_PAYLOAD_SHOULD_NOT_LEAK';
+  const { window, candidates } = await load({
+    getCandidates: () => candidates.map(item => Object.assign({}, item, {
+      dataUrl: 'data:image/png;base64,PRIVATE_IMAGE_BYTES',
+      css: sentinel,
+      before: '<script>private</script>'
+    }))
+  });
+  let sentPrompt = '';
+  const result = await window.AiV2Orchestrator.run({
+    text: '测试文案',
+    brand: { brandId: 'brand-test', palette: {
+      background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
+      primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'
+    } },
+    provider: { generate: async prompt => {
+      sentPrompt = prompt;
+      return JSON.stringify(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }));
+    } },
+    repair: false,
+    cache: false,
+    localFallback: false
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+  assert.ok(sentPrompt.includes('image:12'));
+  assert.ok(sentPrompt.includes('图片底衬'));
+  assert.equal(sentPrompt.includes(sentinel), false);
+  assert.equal(sentPrompt.includes('PRIVATE_IMAGE_BYTES'), false);
+  assert.deepEqual(result.backdropCandidates, candidates);
+});
+
+test('AI V2 orchestrator fails before calling the model when backdrop catalogue is unavailable', async () => {
+  const { window } = await load({ getCandidates: () => { throw new Error('catalogue unavailable'); } });
+  let providerCalls = 0;
+  const result = await window.AiV2Orchestrator.run({
+    text: '测试文案',
+    brand: { brandId: 'brand-test', palette: {} },
+    provider: { generate: async () => { providerCalls++; return '{}'; } },
+    localFallback: false
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.stage, 'backdrop-catalogue');
+  assert.equal(providerCalls, 0);
 });
