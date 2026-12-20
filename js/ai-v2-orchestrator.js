@@ -128,7 +128,8 @@
     var budgets = DC.budgetFor ? DC.budgetFor(analysis.intensity) : { glyph: 1, container: 1, annotation: 2, decoration: 2, colorRoles: 4, fontSizes: 3, maxEffectsPerLayer: 1 };
     var prompt = w.AiV2Prompt.buildPlanPrompt({
       text: text, brand: input.brand || {}, analysis: analysis, candidates: candidates,
-      backdropCandidates: backdropCandidates, budgets: budgets
+      backdropCandidates: backdropCandidates, budgets: budgets,
+      strictColors: !input.brand || input.brand.strictColors !== false
     });
     var seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : 0;
     // Cache identity must cover every model-visible prompt input, including backdrop names.
@@ -173,7 +174,8 @@
 
     var validationOptions = {
       palette: paletteOf(input.brand), original: text, checkSafeArea: false,
-      backdropCandidates: backdropCandidates, effectCandidates: candidates
+      backdropCandidates: backdropCandidates, effectCandidates: candidates,
+      strictColors: !input.brand || input.brand.strictColors !== false
     };
     if (Array.isArray(input.fonts) && input.fonts.length) validationOptions.fonts = input.fonts;
     var checked = w.AiV2Validator.validate(obj, validationOptions);
@@ -182,7 +184,8 @@
       try {
         var fixed = await input.provider.repair(obj, checked.errors, {
           text: text, analysis: analysis, candidates: candidates, backdropCandidates: backdropCandidates,
-          budgets: budgets, brand: input.brand
+          budgets: budgets, brand: input.brand,
+          strictColors: !input.brand || input.brand.strictColors !== false
         });
         obj = parseJsonLoose(fixed);
         checked = w.AiV2Validator.validate(obj, validationOptions);
