@@ -119,6 +119,7 @@
       css: item.css, before: item.before || '', after: item.after || ''
     }))[0];
     return {
+      ...item,
       id: 'bcs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12),
       format: 'douyin-custom-backdrop', version: 1, name: clean.name,
       css: clean.css, before: clean.before || '', after: clean.after || '',
@@ -137,14 +138,12 @@
         const [imagesRaw, cssRaw] = await Promise.all([
           readAll(imageDb, IMAGE_STORE), readAll(cssDb, CSS_STORE)
         ]);
-        const images = imagesRaw.filter(x => x && x.backupArchived !== true).map(x => ({
-          name: x.name, dataUrl: x.dataUrl, isMask: x.isMask === true,
-          version: x.version, createdAt: x.createdAt, updatedAt: x.updatedAt, deletedAt: x.deletedAt
-        }));
-        const css = cssRaw.filter(x => x && x.backupArchived !== true).map(x => ({
-          name: x.name, css: x.css, before: x.before || '', after: x.after || '',
-          createdAt: x.createdAt, updatedAt: x.updatedAt, revision: x.revision, deletedAt: x.deletedAt
-        }));
+        const images = imagesRaw.filter(x => x && x.backupArchived !== true).map(x => {
+          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.backupArchived; return copy;
+        });
+        const css = cssRaw.filter(x => x && x.backupArchived !== true).map(x => {
+          const copy = JSON.parse(JSON.stringify(x)); delete copy.id; delete copy.backupArchived; return copy;
+        });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
         const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
         const encodedSize = new TextEncoder().encode(canonical(payload)).byteLength;
@@ -199,9 +198,18 @@
         const imageRows = images.map(item => ({ ...item }));
         const existingCss = await readAll(cssDb, CSS_STORE);
         const used = new Set(existingCss.map(item => item && item.id));
+        const latestRevisionByName = new Map();
+        existingCss.forEach(item => {
+          const key = String(item && item.name || '').trim().toLocaleLowerCase();
+          latestRevisionByName.set(key, Math.max(latestRevisionByName.get(key) || 0, Number(item && item.revision) || 1));
+        });
         css.forEach(item => {
           while (used.has(item.id)) item.id = 'bcs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
           used.add(item.id);
+          const key = item.name.trim().toLocaleLowerCase();
+          item.revision = Math.max(Number(item.revision) || 1, (latestRevisionByName.get(key) || 0) + 1);
+          item.updatedAt = Date.now();
+          latestRevisionByName.set(key, item.revision);
         });
         const imageTx = imageDb.transaction(IMAGE_STORE, 'readwrite');
         const imageStore = imageTx.objectStore(IMAGE_STORE);
