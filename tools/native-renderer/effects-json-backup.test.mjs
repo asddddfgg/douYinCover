@@ -50,6 +50,11 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       const envelope = await makeEnvelope(effects);
       const sha256 = envelope.sha256;
       const valid = await parseCustomEffectsImport(JSON.stringify(envelope));
+      const builtByExportHelper = await buildCustomEffectsBackupEnvelope(effects, 'created by export helper');
+      const exportHelperValid = await parseCustomEffectsImport(JSON.stringify(builtByExportHelper));
+      let longDescriptionRejected = false;
+      try { await buildCustomEffectsBackupEnvelope(effects, 'x'.repeat(501)); }
+      catch (_) { longDescriptionRejected = true; }
       const changed = JSON.parse(JSON.stringify(envelope));
       changed.effects[0].extension.preserved = false;
       let tamperRejected = false;
@@ -102,6 +107,9 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       return {
         validLegacy: valid.legacy,
         schemaVersion: valid.schemaVersion,
+        exportHelperDescription: exportHelperValid.description || builtByExportHelper.description,
+        exportHelperManifest: builtByExportHelper.manifest,
+        longDescriptionRejected,
         v1SchemaVersion: v1Compatible.schemaVersion,
         metadataTamperRejected, categoryRejected,
         validCount: valid.effects.length,
@@ -115,6 +123,9 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(result.validLegacy, false);
     assert.equal(result.validCount, 1);
     assert.equal(result.schemaVersion, 2, 'new portable effect archives must use schema v2');
+    assert.equal(result.exportHelperDescription, 'created by export helper', 'actual export builder must retain the user note');
+    assert.deepEqual(result.exportHelperManifest, { effects: 1, dependencies: 0 });
+    assert.equal(result.longDescriptionRejected, true, 'backup note must have a strict size bound');
     assert.equal(result.v1SchemaVersion, 1, 'previously exported v1 archives must remain importable');
     assert.equal(result.metadataTamperRejected, true, 'archive digest must cover metadata as well as effect records');
     assert.equal(result.categoryRejected, true, 'effect archive category must be explicit and validated');
