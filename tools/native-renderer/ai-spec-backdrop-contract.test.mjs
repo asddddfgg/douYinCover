@@ -69,6 +69,26 @@ test('AI V1 canvas guard accepts an unchanged canvas and fails closed on missing
   assert.equal(context.isAiApplyCanvasStateUnchanged(null), false);
 });
 
+test('AI V1 captures before awaits and checks the guard before replacing live pages', async () => {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const applyStart = source.indexOf('async function applyCoverSpec(spec, options) {');
+  const applyEnd = source.indexOf('\nwindow.applyCoverSpec = applyCoverSpec;', applyStart);
+  assert.ok(applyStart >= 0 && applyEnd > applyStart, 'AI V1 apply function must exist');
+  const applySource = source.slice(applyStart, applyEnd);
+  const capture = applySource.indexOf('captureAiApplyCanvasState()');
+  const validateAwait = applySource.indexOf('await validateCustomBackdropRefs(spec)');
+  const applyAwait = applySource.indexOf('await applySpecBackdropRefsThroughLibrary(newPages)');
+  const guard = applySource.indexOf('isAiApplyCanvasStateUnchanged(applyCanvasSnapshot)');
+  const liveReplace = applySource.indexOf('state.pages = newPages');
+  assert.ok(capture >= 0 && capture < validateAwait, 'canvas snapshot must precede the first async validation');
+  assert.ok(validateAwait < applyAwait, 'reference validation must precede applying references');
+  assert.ok(applyAwait < guard, 'guard must run after asynchronous backdrop application');
+  assert.ok(guard < liveReplace, 'guard must run before live page replacement');
+  assert.match(applySource, /const beforePages = JSON\.parse\(applyCanvasSnapshot\.pagesJson\)/,
+    'undo snapshot must use the pre-async canvas state');
+});
+
 test('AI V1 rejects malformed, legacy, and unknown backdrop references before lookup', async () => {
   let lookups = 0;
   const library = {
