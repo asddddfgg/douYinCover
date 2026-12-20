@@ -11,7 +11,9 @@ const files = [
   'js/ai-v2-prompt.js',
   'js/ai-v2-validator.js',
   'js/ai-v2-adapter.js',
-  'js/ai-v2-brand.js'
+  'js/ai-v2-brand.js',
+  'js/effect-brand-guard.js',
+  'js/effects.js'
 ];
 const sources = new Map(await Promise.all(files.map(async path => [
   path,
@@ -23,8 +25,19 @@ function loadAiV2() {
   context.window = context;
   context.VisualRegistry = { getSnapshot: () => ({ presets: [], version: 'test' }) };
   for (const path of files) {
+    if (path === 'js/effect-brand-guard.js' || path === 'js/effects.js') continue;
     vm.runInContext(sources.get(path), context, { filename: path });
   }
+  vm.runInContext(sources.get('js/effect-brand-guard.js'), context, { filename: 'js/effect-brand-guard.js' });
+  const effectsSource = sources.get('js/effects.js');
+  const start = effectsSource.indexOf('function renderTemplate(');
+  const end = effectsSource.indexOf('window.renderTemplate = renderTemplate;', start);
+  assert.ok(start >= 0 && end > start, 'effect renderer functions must remain present');
+  vm.runInContext(
+    effectsSource.slice(start, end) + '\\nwindow.renderEffectCss = renderEffectCss;',
+    context,
+    { filename: 'effects-renderer.js' }
+  );
   return context;
 }
 
@@ -198,6 +211,20 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
   const strictLayer = strictPages[0].layers.find(layer => layer.type === 'text' && layer.effectClasses.includes('effect-gradient'));
   assert.equal(strictLayer.effectParams['effect-gradient'].color1, '#112233');
   assert.equal(strictLayer.effectParams['effect-gradient'].color2, '#778899');
+
+  // Exercise the final CSS consumer with the exact parameters emitted by the adapter.
+  context.getAllEffectsMaster = () => [preset];
+  context.getEffectParamsDef = () => preset.params;
+  context.BrandManager = { isStrictColors: () => false, getActiveColors: () => palette().accent ? Object.values(palette()) : [] };
+  const freeCss = context.renderEffectCss('effect-gradient', freeLayer.effectParams['effect-gradient']);
+  assert.match(freeCss, /#123456/i);
+  assert.match(freeCss, /#654321/i);
+
+  context.BrandManager = { isStrictColors: () => true, getActiveColors: () => Object.values(palette()) };
+  const strictCss = context.renderEffectCss('effect-gradient', strictLayer.effectParams['effect-gradient']);
+  assert.match(strictCss, /#112233/i);
+  assert.match(strictCss, /#778899/i);
+  assert.doesNotMatch(strictCss, /#ff7e5f|#feb47b/i);
 });
 
 
