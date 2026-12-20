@@ -270,18 +270,25 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     if (doc.brand.strictMode) {
         lines.push('## 5b. 画布安全区（重要）');
-    lines.push('- 抖音封面安全区：左右各留 20px，顶部留 30px，底部留 40px');
-    lines.push('- 即推荐坐标：x ∈ [20, 340 - width]，y ∈ [30, 596 - height]（硬底线 y+高度 ≤ 596）');
-    lines.push('- 越界的内容在手机上可能被裁切或遮挡');
-    lines.push('');
-    lines.push('## 6. 品牌严格模式（生效中，必须遵守）');
-        lines.push('- 所有 color 必须从以下品牌色中选：' + (doc.brand.colors.join(', ') || '（无）'));
-        lines.push('- 所有 fontFamily 必须从以下品牌字体中选：' + (doc.brand.fonts.join(', ') || '（无）'));
-        lines.push('');
-    } else {
-        lines.push('## 6. 品牌约束（未开启严格模式，颜色/字体自由选择）');
+        lines.push('- 抖音封面安全区：左右各留 20px，顶部留 30px，底部留 40px');
+        lines.push('- 即推荐坐标：x ∈ [20, 340 - width]，y ∈ [30, 596 - height]（硬底线 y+高度 ≤ 596）');
+        lines.push('- 越界的内容在手机上可能被裁切或遮挡');
         lines.push('');
     }
+
+    lines.push('## 6. 品牌约束（颜色与字体开关独立生效）');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式已开启：所有颜色值必须从以下品牌色中选：' + (doc.brand.colors.join(', ') || '（无）'));
+        lines.push('- 严格色彩模式只约束颜色值，不得过滤、禁用、替换或隐藏特效、底衬、贴纸及上传素材。');
+    } else {
+        lines.push('- 严格色彩模式未开启：不得把品牌色板当作颜色白名单；保留现有文字、行内 span、底衬及特效参数的原始颜色，不得自动映射或改写。');
+    }
+    if (doc.brand.strictFonts) {
+        lines.push('- 严格字体模式已开启：所有 fontFamily 必须从以下品牌字体中选：' + (doc.brand.fonts.join(', ') || '（无）'));
+    } else {
+        lines.push('- 严格字体模式未开启：字体不受品牌字体白名单限制，保留现有 fontFamily。');
+    }
+    lines.push('');
     lines.push('## 6b. 输出格式硬要求（最容易出错的地方）');
     lines.push('- 必须从 `{` 开始，到 `}` 结束。不要“好的以下是...”，不要在前后加解释');
     lines.push('- 所有字段名和字符串值必须用英文双引号 `"`，禁止中文引号 `“”‘’`');
@@ -372,8 +379,13 @@ async function generateAiSpecMarkdown() {
     lines.push('- 封面主标题必须带特效，不允许纯变色');
     lines.push('- 副标题可带描边或加底衬');
     lines.push('- 正文优先不用特效（effectClass: null），保证可读性');
-    lines.push('- 特效 id / 底衬 / 贴纸可以自由选；但 effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
-    lines.push('- 品牌约束作用于所有可见颜色（图层、行内 span、特效参数、特效渲染结果），不只 layer.color');
+    lines.push('- 特效 id / 底衬 / 贴纸可以自由选；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启：effectParams、行内 span 和所有可见颜色必须来自品牌色板。');
+        lines.push('- 品牌颜色约束作用于图层、行内 span、特效参数及特效渲染结果，不只 layer.color。');
+    } else {
+        lines.push('- 严格色彩模式关闭：不得对白名单之外的颜色进行替换或归一化；编辑已有内容时保留原色。');
+    }
     lines.push('');
     lines.push('## 6g-2. 强制丰富度规则（硬性，违反视为失败，不是建议）');
     lines.push('');
@@ -384,7 +396,8 @@ async function generateAiSpecMarkdown() {
     lines.push('- 禁止 100% 页面都用同一个特效；同一特效在所有文字图层中的占比不得超过 60%');
     lines.push('- 封面主标题必须用高冲击且品牌安全的特效（effect-neon / effect-cyber / effect-3d / effect-red-stroke / effect-gradient 之一），**禁止用 effect-black-stroke 或 effect-gold 当封面主特效**');
     lines.push('- 正文标题可用 effect-black-stroke 或 effect-gold 保可读，但**不得所有页正文标题都是同一款**');
-    lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀（并给品牌色参数），不得全部无特效');
+    lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀，不得全部无特效');
+    if (doc.brand.strictColors) lines.push('- 严格色彩模式开启时，上述特效的颜色参数必须使用品牌色；关闭时不限制参数颜色。');
     lines.push('- 每页至少有 1 个文字图层带特效，不得整页无特效');
     lines.push('');
     lines.push('### 强制 B：底衬多样化（backdrop）');
@@ -407,7 +420,11 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     lines.push('### 强制 E：块级背景标签（bgColor）');
     lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签');
-    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明');
+    if (doc.brand.strictColors) {
+        lines.push('- 严格色彩模式开启：bgColor 必须从当前品牌色板里选，不得用透明');
+    } else {
+        lines.push('- 严格色彩模式关闭：bgColor 不受品牌色板白名单限制，保留现有颜色值');
+    }
     lines.push('- 不得整页没有任何色块标签');
     lines.push('');
     lines.push('### 强制 F：贴纸 / 图形元素');
@@ -585,7 +602,11 @@ async function generateAiSpecMarkdown() {
     lines.push('- 避免马赛克感、斑点噪声、脏污纹理、过度颗粒、随机渐变色斑、过强光晕和装饰堆叠。');
     lines.push('');
     lines.push('### 6l-7. 字体、排版和装饰');
-    lines.push('- 品牌严格模式下所有文字图层使用 `Xiaolai-Regular`；不得擅自切换到其他字体。');
+    if (doc.brand.strictFonts) {
+        lines.push('- 严格字体模式开启：所有文字图层使用品牌字体列表中的字体；不得擅自切换到其他字体。');
+    } else {
+        lines.push('- 严格字体模式关闭：不限制字体白名单；编辑已有内容时保留原 fontFamily。');
+    }
     lines.push('- 标题要有清楚的视觉层级；正文优先左对齐、行距舒适、段落分明。只有短标题或明确需要时才使用居中对齐。');
     lines.push('- 单行超过 10 个中文字时按第 6k 节手动软换行；长文案拆成短行和短段，避免单行过宽。');
     lines.push('- 长文字减少描边、发光、立体等强特效；可使用 `effectClass: null`，或使用已列出的低干扰效果。');
