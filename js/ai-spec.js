@@ -249,7 +249,8 @@ function sanitizeSpecBrand(spec, options) {
                     }
                 }
             } catch (e) {
-                out.warnings.push(lw + '：品牌色守卫失败 ' + (e && e.message ? e.message : e));
+                // A failed color audit must block import; warning-only handling would bypass strict colors.
+                out.errors.push(lw + '：品牌色校验失败，已停止导入 ' + (e && e.message ? e.message : '未知错误'));
             }
         });
     });
@@ -316,7 +317,7 @@ function validateSpec(spec) {
         brandSanitize.warnings.forEach(w => warnings.push(w));
         brandSanitize.errors.forEach(e => errors.push(e));
     } catch (e) {
-        warnings.push('品牌色守卫失败：' + (e && e.message ? e.message : e));
+        errors.push('品牌色校验失败，已停止导入：' + (e && e.message ? e.message : '未知错误'));
     }
 
     spec.pages.forEach((page, pi) => {
