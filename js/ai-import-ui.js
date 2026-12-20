@@ -389,7 +389,15 @@ const AiImportUI = (function () {
                 const rejectedCandidates = [];
                 list.forEach((item, index) => {
                     const label = String.fromCharCode(65 + index);
-                    const validation = runValidate(item.spec);
+                    let validation;
+                    try {
+                        validation = runValidate(item.spec);
+                    } catch (error) {
+                        validation = {
+                            ok: false,
+                            errors: [error && error.message ? error.message : '方案校验异常']
+                        };
+                    }
                     if (!validation || validation.ok !== true) {
                         rejectedCandidates.push({
                             label,
