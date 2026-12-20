@@ -338,3 +338,30 @@ test('strict color mode preserves explicit neutral custom backdrop colors alongs
     assert.equal(result.changes.length, 0);
   }
 });
+
+
+test('AI V1 strict color sanitization preserves sticker and uploaded-asset layers even with an empty brand palette', () => {
+  const harness = loadAiSpecSanitizer();
+  const sticker = {
+    type: 'sticker',
+    id: 'sticker-local-1',
+    src: 'blob:local-sticker',
+    color: '#FF0000',
+    visible: true,
+    customPayload: { preserved: true }
+  };
+  const upload = {
+    type: 'image',
+    id: 'upload-local-1',
+    src: 'blob:local-upload',
+    color: '#00FF00',
+    visible: true,
+    customPayload: { preserved: true }
+  };
+  const spec = { pages: [{ layers: [sticker, upload] }] };
+  const result = harness.window.__sanitizeSpecBrand(spec, { palette: [], strict: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(result.errors)), []);
+  assert.equal(spec.pages[0].layers.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(spec.pages[0].layers[0])), sticker);
+  assert.deepEqual(JSON.parse(JSON.stringify(spec.pages[0].layers[1])), upload);
+});
