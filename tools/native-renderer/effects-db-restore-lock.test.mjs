@@ -117,7 +117,7 @@ test('EffectsDB blocks ordinary writes while an effects restore is pending', { t
     assert.equal(result.failures.length, 3);
     assert.equal(result.atomicBatchRejected, true, 'a non-cloneable row must abort the whole batch');
     assert.deepEqual(result.afterFailedBatch, ['existing'], 'failed batch must not leave earlier rows committed');
-    assert.ok(result.failures.every(message => /特效恢复尚未完成/.test(message)));
+    assert.ok(result.failures.every(message => /相关恢复尚未完成/.test(message)));
     assert.deepEqual(result.whilePending, ['existing'], 'pending restore must not change live effect rows');
     assert.equal(result.malformedRejected, true, 'corrupt journal must fail closed');
     assert.equal(result.storageFailureRejected, true, 'unreadable storage must fail closed');
