@@ -39,7 +39,11 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       const imageData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
       const imageId = await window.BackdropDB.addBackdrop('可移植图片底衬', imageData, false);
       const maskId = await window.BackdropDB.addBackdrop('可移植透明蒙版', imageData, true);
-      const svgData = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M0%200h10v10H0z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E';
+      const svgData = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10" viewBox="0 0 10 10">' +
+        '<defs><path id="local-shape" d="M0 0h10v10H0z"/></defs>' +
+        '<use href="#local-shape" fill="#fff"/></svg>'
+      );
       const svgId = await window.BackdropDB.addBackdrop('可移植 SVG 形状蒙版', svgData, true);
       const archivedImageId = await window.BackdropDB.addBackdrop('可移植历史图片底衬', imageData, false);
       const imageDb = await new Promise((resolve, reject) => {
@@ -387,6 +391,18 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       );
       const externalSvgRejected = await window.BackdropPortableJson.importJson(await rehash(externalSvg))
         .then(() => false, error => /外部资源或脚本引用/.test(error.message));
+      const externalUseSvg = JSON.parse(originalText);
+      externalUseSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.invalid/remote.svg#shape"/></svg>'
+      );
+      const externalUseSvgRejected = await window.BackdropPortableJson.importJson(await rehash(externalUseSvg))
+        .then(() => false, error => /外部资源或无效内部引用/.test(error.message));
+      const missingLocalSvg = JSON.parse(originalText);
+      missingLocalSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg"><use href="#missing-shape"/></svg>'
+      );
+      const missingLocalSvgRejected = await window.BackdropPortableJson.importJson(await rehash(missingLocalSvg))
+        .then(() => false, error => /外部资源或无效内部引用/.test(error.message));
       const unsafeCss = JSON.parse(originalText);
       unsafeCss.payload.css[0].css = 'background-image: url(https://example.invalid/remote.png);';
       const unsafeCssRejected = await window.BackdropPortableJson.importJson(await rehash(unsafeCss))
@@ -394,7 +410,8 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       return { duplicateRejected, externalSvgRejected, unsafeCssRejected };
     }, archiveText);
     assert.deepEqual(malformedAssetsRejected, {
-      duplicateRejected: true, externalSvgRejected: true, unsafeCssRejected: true
+      duplicateRejected: true, externalSvgRejected: true, externalUseSvgRejected: true,
+      missingLocalSvgRejected: true, unsafeCssRejected: true
     }, 'duplicate IDs, SVG external resources and unsafe CSS must fail before import writes');
 
     const quotaFailure = await page.evaluate(async text => {
