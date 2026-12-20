@@ -271,7 +271,7 @@ test('AI V1 multi-candidate preview rejects candidates whose local backdrop IDs 
   assert.equal(harness.context.window.__aiApplied, undefined);
   assert.equal(harness.messages.at(-1).kind, 'error');
   assert.match(harness.messages.at(-1).message, /底衬完整校验/);
-  assert.deepEqual(harness.events, ['validate:missing-a', 'validate:missing-b']);
+  assert.deepEqual(harness.events, ['snapshot', 'validate:missing-a', 'validate:missing-b']);
 });
 
 test('AI V1 multi-candidate preview rejects failed unified backdrop applications before plan switching', async () => {
@@ -283,8 +283,10 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
   assert.deepEqual(harness.injected[0].meta.map(item => item.label), ['B']);
   assert.deepEqual(Object.keys(harness.injected[0].plans), ['B']);
   assert.deepEqual(harness.events, [
+    'snapshot',
     'validate:apply-fails-a', 'apply:apply-fails-a-page',
-    'validate:works-b', 'apply:works-b-page', 'inject'
+    'validate:works-b', 'apply:works-b-page',
+    'guard', 'inject'
   ]);
   assert.equal(harness.messages.at(-1).kind, 'warn');
   assert.match(harness.messages.at(-1).message, /排除 1 套/);
