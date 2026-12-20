@@ -140,9 +140,11 @@
     async function applyBackdropToAttachedLayer(layer, id) {
         const currentState = w.state;
         if (!currentState || !Array.isArray(currentState.pages)) fail('项目页面数据不可用，未修改底衬');
-        const page = currentState.pages.find(candidate =>
-            candidate && Array.isArray(candidate.layers) && candidate.layers.indexOf(layer) >= 0);
-        if (!page || !layer || layer.type !== 'text') fail('原文字图层已不存在，未修改底衬');
+        const activePageId = currentState.currentPageId;
+        const page = currentState.pages.find(candidate => candidate && candidate.id === activePageId) ||
+            currentState.pages[0] || null;
+        if (!page || !Array.isArray(page.layers) || page.layers.indexOf(layer) < 0 ||
+            !layer || layer.type !== 'text') fail('原文字图层已不存在或已不在当前页面，未修改底衬');
         const before = layer.backdrop && typeof layer.backdrop === 'object'
             ? JSON.stringify(layer.backdrop) : null;
         const draft = Object.assign({}, layer);
@@ -154,7 +156,10 @@
         const generation = nextGeneration(layer);
         const applied = await applyBackdropToLayer(draft, id);
         if (applied !== true || APPLY_GENERATIONS.get(layer) !== generation) return false;
-        if (w.state !== currentState || !Array.isArray(currentState.pages) ||
+        const activePageNow = currentState.pages.find(candidate =>
+            candidate && candidate.id === currentState.currentPageId) || currentState.pages[0] || null;
+        if (w.state !== currentState || currentState.currentPageId !== activePageId ||
+            activePageNow !== page || !Array.isArray(currentState.pages) ||
             currentState.pages.indexOf(page) < 0 || !Array.isArray(page.layers) ||
             page.layers.indexOf(layer) < 0) return false;
         const current = layer.backdrop && typeof layer.backdrop === 'object'
