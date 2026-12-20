@@ -12,7 +12,7 @@
   'use strict';
   var DC = w.DesignConstants || {};
   var S = w.AiV2Schema || {};
-  var PROMPT_VERSION = '3.0';
+  var PROMPT_VERSION = '3.1';
 
   function compact(obj) {
     try { return JSON.stringify(obj); } catch (e) { return '{}'; }
@@ -84,14 +84,14 @@
     var backdrops = (input.backdropCandidates || []).map(function (item) {
       return { id: item.id, kind: item.kind, name: item.name };
     });
-    var budgets = input.budgets || DC.budgetFor(analysis.intensity);
+    var budgets = input.budgets || DC.budgetFor(analysis.intensity);\n    var strictColors = input.strictColors !== false;
     var palette = brand.palette || brand.roles || brand;
     var lines = [
       '你是抖音竖版封面设计系统。只输出一个 JSON 对象，不要解释、不要 Markdown 代码围栏。',
       '',
       '【硬约束】',
       '1. 画布必须是 360×640；所有文字必须在安全区内：左/右 28、上 46、下 62。',
-      '2. 只允许 colorRole，不允许写任何 HEX；颜色角色：' + (DC.COLOR_ROLES || S.COLOR_ROLES || []).join('/') + '。',
+      strictColors\n        ? '2. 严格色彩模式已开启：所有颜色只能使用 colorRole，禁止 HEX/任意颜色值；可用角色：' + (DC.COLOR_ROLES || S.COLOR_ROLES || []).join('/') + '。'\n        : '2. 严格色彩模式已关闭：允许使用合法 #RRGGBB 颜色值，也可继续使用 colorRole；颜色字段必须是合法 HEX 或已知角色，不得输出 CSS/颜色函数/任意代码。',
       '3. 字号优先用 sizeToken：' + Object.keys(DC.FONT_TOKENS || S.FONT_TOKENS || {}).join('/') + '；不要输出超大字号。',
       '4. 只允许从下面候选 presetId 里选特效；不允许发明 family/preset，不允许输出 CSS/HTML/SVG/JS。',
       '5. 底衬只能从本机候选自定义底衬中选择 id/kind；也可以选择 {type:"none"}。禁止编造 ID、路径、URL、CSS、脚本或素材载荷。',
@@ -109,7 +109,7 @@
       '10. 同一页文字层垂直间距至少 20px；不得出现文字框重叠。',
       '',
       '【品牌】',
-      compact({ brandId: brand.brandId || null, brandName: brand.brandName || '', palette: palette }),
+      compact({ brandId: brand.brandId || null, brandName: brand.brandName || '', strictColors: strictColors, palette: palette }),
       '',
       '【已确定的文案分析】',
       compact(analysis),
