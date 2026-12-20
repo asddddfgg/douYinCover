@@ -67,7 +67,7 @@ test('history redo restores effect data and a new edit after undo invalidates th
     }] }],
     currentPageId: 'page-1',
     selectedLayerId: 'layer-1',
-    selectedLayerIds: ['layer-1']
+    selectedLayerIds: ['layer-1', 'layer-2']
   };
   const history = new HistoryManager(state);
   history.record();
