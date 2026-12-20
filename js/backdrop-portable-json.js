@@ -122,6 +122,30 @@
     }
     return clean;
   }
+  function validateSvgDataUrl(dataUrl, index) {
+    const prefix = 'data:image/svg+xml;utf8,';
+    let source;
+    try { source = decodeURIComponent(dataUrl.slice(prefix.length)); }
+    catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬编码无效。'); }
+    if (source.length > MAX_ITEM_BYTES) fail('SVG 底衬超过单项大小限制。');
+    let doc;
+    try { doc = new w.DOMParser().parseFromString(source, 'image/svg+xml'); }
+    catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬无法解析。'); }
+    if (!doc.documentElement || doc.documentElement.localName !== 'svg' ||
+        doc.querySelector('parsererror,script,foreignObject,iframe,object,embed,image,use,animate,animateTransform,set,style'))
+      fail('第 ' + (index + 1) + ' 个 SVG 底衬包含不允许的内容。');
+    const elements = Array.from(doc.querySelectorAll('*'));
+    for (const element of elements) {
+      for (const attribute of Array.from(element.attributes || [])) {
+        const name = attribute.name.toLowerCase(), value = attribute.value;
+        if (name.startsWith('on') || name === 'href' || name === 'xlink:href' ||
+            /javascript:|https?:|data:|@import|expression\s*\(/i.test(value) ||
+            /url\s*\((?!\s*#)/i.test(value))
+          fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或脚本引用。');
+      }
+    }
+    return source;
+  }
   function validateImage(item, index) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.name !== 'string' || !item.name.trim() ||
@@ -129,12 +153,20 @@
         !/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl))
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
     const comma = item.dataUrl.indexOf(',');
-    let decoded;
-    try { decoded = w.atob(item.dataUrl.slice(comma + 1)); }
-    catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 载荷无效。'); }
-    const binaryLength = decoded.length;
-    decoded = null;
-    if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
+    if (/^data:image\\/svg\\+xml;utf8,/i.test(item.dataUrl)) {
+      validateSvgDataUrl(item.dataUrl, index);
+    } else {
+      let decoded;
+      try { decoded = w.atob(item.dataUrl.slice(comma + 1)); }
+      catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 载荷无效。'); }
+      const binaryLength = decoded.length;
+      decoded = null;
+      if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
+      if (/^data:image\\/svg\\+xml;base64,/i.test(item.dataUrl)) {
+        const svg = w.atob(item.dataUrl.slice(comma + 1));
+        validateSvgDataUrl('data:image/svg+xml;utf8,' + encodeURIComponent(svg), index);
+      }
+    }
     const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
     return {
       ...metadata,
