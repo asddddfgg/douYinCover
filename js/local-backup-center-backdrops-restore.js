@@ -16,6 +16,7 @@
   const MAX_RECORD_BYTES = 64 * 1024 * 1024;
   const MAX_KEYS = 10000;
   const JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
+  const JOURNAL_CAPACITY_CHARS = 16 * 1024;
   const ASSETS_DB = 'douyin_assets_db';
   const ASSETS_STORE = 'assets';
   const ASSET_REPAIR_VERSION = 1;
@@ -931,7 +932,18 @@
   }
 
   function writePendingJournal(storage, journal) {
+    // Keep the serialized Journal at a fixed size. The initial write reserves
+    // enough localStorage capacity for later stage ownership and terminal fields;
+    // every subsequent write replaces the same-size value instead of growing it.
+    delete journal.capacityReserve;
+    const empty = JSON.stringify({ ...journal, capacityReserve: '' });
+    const reserveLength = JOURNAL_CAPACITY_CHARS - empty.length;
+    if (reserveLength < 0) fail('底衬恢复操作记录超过安全容量上限，已停止恢复。');
+    journal.capacityReserve = 'x'.repeat(reserveLength);
     const serialized = JSON.stringify(journal);
+    if (serialized.length !== JOURNAL_CAPACITY_CHARS) {
+      fail('底衬恢复操作记录容量预留计算不一致，已停止恢复。');
+    }
     storage.setItem(JOURNAL_KEY, serialized);
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) fail('底衬恢复操作记录写入后未能读回，已停止恢复。');
@@ -968,15 +980,7 @@
   }
 
   function writeFinalizedJournal(storage, finalized) {
-    storage.setItem(JOURNAL_KEY, JSON.stringify(finalized));
-    const raw = storage.getItem(JOURNAL_KEY);
-    if (raw === null) fail('完成终态恢复记录写入后未能读回，已停止暂存库清理。');
-    let readBack;
-    try { readBack = JSON.parse(raw); }
-    catch (_) { fail('完成终态恢复记录读回后无法解析，已停止暂存库清理。'); }
-    if (stable(readBack) !== stable(finalized)) {
-      fail('完成终态恢复记录读回与预期不一致，已停止暂存库清理。');
-    }
+    writePendingJournal(storage, finalized);
   }
 
   async function stageNameExists(name) {
@@ -1002,7 +1006,7 @@
       storage.removeItem(JOURNAL_KEY);
       return null;
     } catch (error) {
-      try { storage.setItem(JOURNAL_KEY, JSON.stringify(completed)); } catch (_) {}
+      try { writeFinalizedJournal(storage, completed); } catch (_) {}
       return error.message;
     }
   }

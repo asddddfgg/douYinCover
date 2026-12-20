@@ -115,6 +115,15 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
 
       let protection;
       let ownershipJournalAtCleanup = null;
+      const journalWriteLengths = [];
+      const journalStorage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { return localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === 'douyin_local_backup_center_pending_restore_v1') journalWriteLengths.push(value.length);
+          localStorage.setItem(key, value);
+        }
+      };
       const originalDeleteDatabase = IDBFactory.prototype.deleteDatabase;
       IDBFactory.prototype.deleteDatabase = function (name) {
         if (BackdropPhase0Quarantine.isManagedName(name) && ownershipJournalAtCleanup === null) {
@@ -130,7 +139,7 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
         return originalDeleteDatabase.call(this, name);
       };
       const restored = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
-        storage: localStorage,
+        storage: journalStorage,
         expectedBackupId: target.backupId,
         expectedDescription: target.description,
         async createProtection() {
@@ -173,6 +182,7 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
         unrelatedSetting: localStorage.getItem('douyin_autosave_project_id'),
         stageNames,
         ownershipJournalAtCleanup,
+        journalWriteLengths,
         cleanupWarnings: restored.cleanupWarnings,
         pendingJournal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
       };
@@ -220,6 +230,9 @@ test('backdrop restore stages safely, restores selected rows, hides current-only
       proof.operationId === result.ownershipJournalAtCleanup.operationId &&
       /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proof.ownerToken) &&
       /^[0-9a-f]{64}$/.test(proof.schemaSha256)));
+    assert.ok(result.journalWriteLengths.length >= 5, 'Journal must be rewritten before and after stage cleanup');
+    assert.ok(result.journalWriteLengths.every(length => length === 16 * 1024),
+      'initial, ownership and terminal Journal writes must all fit the pre-reserved fixed capacity');
     assert.equal(result.pendingJournal, null);
   });
 });
