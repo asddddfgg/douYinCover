@@ -80,7 +80,7 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     });
     assert.equal(state.images.length, 9, 'three source image/shape records plus two independent imports must coexist');
     assert.equal(state.css.length, 3, 'source CSS plus two independent imports must coexist');
-    assert.equal(new Set(state.images.map(item => item.id)).size, 6, 'every imported image must receive a fresh IndexedDB key');
+    assert.equal(new Set(state.images.map(item => item.id)).size, 9, 'source and both imports must all retain distinct IndexedDB keys');
     assert.equal(new Set(state.css.map(item => item.id)).size, 3, 'every imported CSS item must receive a fresh local ID');
     for (const name of ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版']) {
       assert.deepEqual(state.images.filter(item => item.name === name).map(item => item.version).sort((a, b) => a - b),
