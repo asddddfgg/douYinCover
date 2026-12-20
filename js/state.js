@@ -47,6 +47,15 @@ class HistoryManager {
         return false;
     }
 
+    redo() {
+        if (this.pointer < this.stack.length - 1) {
+            this.pointer++;
+            this.restore(this.stack[this.pointer]);
+            return true;
+        }
+        return false;
+    }
+
     restore(snapshot) {
         this.state.background = JSON.parse(JSON.stringify(snapshot.background));
         this.state.pages = JSON.parse(JSON.stringify(snapshot.pages));
@@ -657,18 +666,19 @@ class AppState {
 const state = new AppState();
 
 document.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') {
-            return;
-        }
-        e.preventDefault();
-        if (state.history && state.history.undo()) {
-            if (typeof renderAll === 'function') {
-                renderAll();
-            } else if (typeof renderCanvas === 'function') {
-                renderCanvas();
-                if (typeof renderLayerList === 'function') renderLayerList();
-            }
+    const key = e.key.toLowerCase();
+    const isHistoryShortcut = (e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y');
+    if (!isHistoryShortcut) return;
+    if (e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+    e.preventDefault();
+    const isRedo = key === 'y' || (key === 'z' && e.shiftKey);
+    const changed = state.history && (isRedo ? state.history.redo() : state.history.undo());
+    if (changed) {
+        if (typeof renderAll === 'function') {
+            renderAll();
+        } else if (typeof renderCanvas === 'function') {
+            renderCanvas();
+            if (typeof renderLayerList === 'function') renderLayerList();
         }
     }
 });
