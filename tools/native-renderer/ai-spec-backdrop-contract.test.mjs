@@ -196,13 +196,31 @@ async function loadMultiCandidatePreviewHarness(candidates) {
     },
     applySpecBackdropRefsThroughLibrary: async pages => {
       events.push('apply:' + pages[0].id);
+      if (pages.some(page => page.mutateCanvasDuringBackdrop)) {
+        state.pages[0].id = 'user-edited-during-backdrop';
+      }
       return pages.some(page => page.backdropApplyFails) ? ['统一底衬应用失败'] : [];
+    },
+    captureAiApplyCanvasState: () => {
+      events.push('snapshot');
+      return {
+        pagesJson: JSON.stringify(state.pages),
+        currentPageId: state.currentPageId,
+        backgroundJson: JSON.stringify(state.background)
+      };
+    },
+    isAiApplyCanvasStateUnchanged: snapshot => {
+      events.push('guard');
+      return JSON.stringify(state.pages) === snapshot.pagesJson &&
+        state.currentPageId === snapshot.currentPageId &&
+        JSON.stringify(state.background) === snapshot.backgroundJson;
     },
     autoFitToSafeArea: () => ({ fixed: 0 }),
     syncHeights: () => {},
     normalizeSpecPage: page => ({
       id: page.id, title: page.title, layers: page.layers || [],
-      backdropApplyFails: page.backdropApplyFails
+      backdropApplyFails: page.backdropApplyFails,
+      mutateCanvasDuringBackdrop: page.mutateCanvasDuringBackdrop
     }),
     injectPlanSwitcher: (meta, plans) => { events.push('inject'); injected.push({ meta, plans }); },
     refreshHistorySelect: () => {},
@@ -270,4 +288,19 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
   ]);
   assert.equal(harness.messages.at(-1).kind, 'warn');
   assert.match(harness.messages.at(-1).message, /排除 1 套/);
+});
+
+
+test('AI V1 multi-candidate preview cancels when the canvas changes during asynchronous backdrop preparation', async () => {
+  const harness = await loadMultiCandidatePreviewHarness([
+    { quality: 95, spec: { id: 'race-a', valid: true, pages: [{ id: 'race-a-page', mutateCanvasDuringBackdrop: true, layers: [] }] } },
+    { quality: 90, spec: { id: 'race-b', valid: true, pages: [{ id: 'race-b-page', layers: [] }] } }
+  ]);
+  assert.equal(harness.injected.length, 0, 'a stale preview must not overwrite the edited canvas');
+  assert.equal(harness.state.pages[0].id, 'user-edited-during-backdrop');
+  assert.equal(harness.context.window.__aiApplied, undefined);
+  assert.equal(harness.messages.at(-1).kind, 'warn');
+  assert.match(harness.messages.at(-1).message, /画布内容已变化/);
+  assert.ok(harness.events.indexOf('snapshot') < harness.events.indexOf('validate:race-a'));
+  assert.ok(harness.events.indexOf('guard') > harness.events.indexOf('apply:race-b-page'));
 });
