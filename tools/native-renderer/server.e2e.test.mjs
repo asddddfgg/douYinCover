@@ -198,6 +198,21 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
     assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
     assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);
+    // A missing effect in an otherwise valid stack must fail closed; it must never be silently omitted.
+    const invalidEffectBundle = structuredClone(payload.bundle);
+    invalidEffectBundle.pages[0].layers[0].effectClasses = [
+      'e2e-custom-glow', 'e2e-missing-effect'
+    ];
+    const invalidEffectResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, bundle: invalidEffectBundle })
+    });
+    const invalidEffect = await invalidEffectResponse.json();
+    assert.equal(invalidEffectResponse.status, 500);
+    assert.equal(invalidEffect.code, 'EXPORT_RENDER_FAILED');
+    assert.match(invalidEffect.reason, /特效定义缺失或未应用/);
+
     const invalidFontResponse = await fetch('http://127.0.0.1:' + config.port + '/export', {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
