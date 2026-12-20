@@ -28,7 +28,8 @@
         busy: false,
         appliedCache: {},       // ✅ 方案 ID → 修改后的 pages 快照
         currentPlanId: null,    // 记录当前画布正在展示哪个方案
-        transitionSeq: 0      // 防止过期的异步方案切换覆盖较新的选择
+        transitionSeq: 0,     // 防止过期的异步方案切换覆盖较新的选择
+        generationSeq: 0      // 防止较早的生成请求覆盖较新的结果
     };
 
     // ✅ 新增：随时把画布当前状态存入“当前正处于激活状态”的方案缓存中
@@ -127,6 +128,40 @@
     /* ============================================================
        2b. 特效池：从项目的真实特效库里取「只作用于字形」的
        ============================================================ */
+    async function refreshBackdropOptions() {
+        if (!dom.backdrop) return [];
+        var selected = dom.backdrop.value || 'none';
+        var items = [];
+        try {
+            if (w.BackdropLibrary && typeof w.BackdropLibrary.getAllBackdropsMaster === 'function') {
+                items = await w.BackdropLibrary.getAllBackdropsMaster();
+            }
+        } catch (error) {
+            setStatus('暂时无法读取自定义底衬目录：' + (error && error.message || error), 'warn');
+        }
+        dom.backdrop.innerHTML = '';
+        var none = document.createElement('option');
+        none.value = 'none';
+        none.textContent = '不使用底衬';
+        dom.backdrop.appendChild(none);
+        items.forEach(function (item) {
+            if (!item || typeof item.id !== 'string') return;
+            var option = document.createElement('option');
+            option.value = item.id;
+            option.textContent = item.name + '（' + (item.kind === 'css' ? 'CSS' : item.kind === 'mask' ? '蒙版' : '图片') + '）';
+            dom.backdrop.appendChild(option);
+        });
+        if (selected !== 'none' && !items.some(function (item) { return item && item.id === selected; })) {
+            var missing = document.createElement('option');
+            missing.value = selected;
+            missing.textContent = '所选底衬已不可用';
+            dom.backdrop.appendChild(missing);
+        }
+        dom.backdrop.value = selected;
+        if (dom.backdrop.value !== selected) dom.backdrop.value = 'none';
+        return items;
+    }
+
     function getEffectPool() {
         var out = [];
         try {
@@ -273,7 +308,10 @@
             '      </div>',
             '      <label class="ad-check"><input type="checkbox" id="ad-effects" checked> 给标题加品牌特效（A/B 不同风格）</label>',
             '      <label class="ad-check"><input type="checkbox" id="ad-no-stroke"> 不要描边类特效（自动换成品牌渐变）</label>',
-            '      <div><span class="ad-label">④ 视觉丰富度</span>',
+            '      <div><span class="ad-label">④ 标题底衬（只作用于标题文字，不合适可不使用）</span>',
+            '        <select class="ad-select" id="ad-backdrop"><option value="none">不使用底衬</option></select>',
+            '      </div>',
+            '      <div><span class="ad-label">⑤ 视觉丰富度</span>',
             '        <select class="ad-select" id="ad-richness">',
             '          <option value="clean">克制 · 只用排版和颜色</option>',
             '          <option value="subtle" selected>标准 · 特效 + 三色用法（推荐）</option>',
@@ -310,6 +348,8 @@
         dom.effects = overlay.querySelector('#ad-effects');
         dom.noStroke = overlay.querySelector('#ad-no-stroke');
         dom.richness = overlay.querySelector('#ad-richness');
+        dom.backdrop = overlay.querySelector('#ad-backdrop');
+        refreshBackdropOptions();
         if (dom.noStroke && w.EffectPrefs) dom.noStroke.checked = w.EffectPrefs.getNoStroke();
         if (dom.noStroke) dom.noStroke.addEventListener('change', function () {
             if (w.EffectPrefs) w.EffectPrefs.setNoStroke(!!dom.noStroke.checked);
@@ -484,12 +524,13 @@
         });
     }
 
-    function generate() {
+    async function generate() {
         if (state.busy) {
             setStatus('正在安全准备当前方案，请稍后再生成。', 'warn');
             return;
         }
         if (!dom.text) return;
+        var generation = ++state.generationSeq;
         var text = dom.text.value;
         if (!text.trim()) {
             state.result = null;
@@ -521,6 +562,9 @@
                 });
             } catch (e) { selection = null; }
         }
+        var backdropCandidates = await refreshBackdropOptions();
+        if (state.busy || generation !== state.generationSeq) return;
+        var selectedBackdropId = dom.backdrop ? dom.backdrop.value : 'none';
         var res;
         try {
             res = C.buildAll(text, {
@@ -530,13 +574,19 @@
                 measureFactory: measureFactory,
                 richness: richness,
                 effectPool: effectPool,
-                effectPlan: selection ? selection.effectPlan : null
+                effectPlan: selection ? selection.effectPlan : null,
+                // 仅传轻量真实 ID/类型/名称，不传图片数据或 CSS 载荷。
+                backdropCandidates: backdropCandidates.map(function (item) {
+                    return { id: item.id, kind: item.kind, name: item.name };
+                })
             });
+            await applySelectedBackdropToPlans(res.plans, selectedBackdropId, backdropCandidates);
         } catch (e) {
             console.error('[AutoDesign] 生成失败', e);
             setStatus('生成失败：' + (e && e.message ? e.message : e), 'err');
             return;
         }
+        if (state.busy || generation !== state.generationSeq) return;
         state.localAnalysis = localAnalysis;
         state.selection = selection;
         applyBgSource(res);
@@ -765,6 +815,41 @@
             await nextFrame();
         }
         return fixed;
+    }
+
+    async function applySelectedBackdropToPlans(plans, backdropId, candidates) {
+        if (!backdropId || backdropId === 'none') return 0;
+        if (!Array.isArray(candidates) || !candidates.some(function (item) { return item && item.id === backdropId; })) {
+            throw new Error('所选自定义底衬已不存在或不可用，请重新选择');
+        }
+        var library = w.BackdropLibrary;
+        if (!library || typeof library.applyBackdropToLayer !== 'function') {
+            throw new Error('统一自定义底衬接口尚未就绪');
+        }
+        var appliedCount = 0;
+        ['A', 'B', 'C'].forEach(function (planId) {
+            var plan = plans && plans[planId];
+            (plan && plan.pages || []).forEach(function (page) {
+                (page.layers || []).forEach(function (layer) {
+                    if (!layer || layer.type !== 'text' || layer._role !== 'title') return;
+                    appliedCount++;
+                });
+            });
+        });
+        if (!appliedCount) throw new Error('三套方案均没有明确的标题文字层，不能安全应用标题底衬');
+        for (var pi = 0; pi < ['A', 'B', 'C'].length; pi++) {
+            var plan = plans[['A', 'B', 'C'][pi]];
+            for (var pageIndex = 0; pageIndex < (plan && plan.pages || []).length; pageIndex++) {
+                var layers = plan.pages[pageIndex].layers || [];
+                for (var layerIndex = 0; layerIndex < layers.length; layerIndex++) {
+                    var layer = layers[layerIndex];
+                    if (!layer || layer.type !== 'text' || layer._role !== 'title') continue;
+                    var applied = await library.applyBackdropToLayer(layer, backdropId);
+                    if (applied !== true) throw new Error('标题底衬应用失败或请求已过期');
+                }
+            }
+        }
+        return appliedCount;
     }
 
     function captureAutoDesignCanvasState() {
