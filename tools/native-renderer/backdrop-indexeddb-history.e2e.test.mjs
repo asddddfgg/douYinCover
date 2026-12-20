@@ -76,15 +76,17 @@ test('Chromium IndexedDB: saved projects still render deleted image and CSS back
     assert.equal(afterReload.project.data.pages[0].layers[0].content, '图片底衬历史作品');
     assert.equal(afterReload.project.data.pages[0].layers[1].content, 'CSS 底衬历史作品');
     assert.equal(afterReload.image.dataUrl.startsWith('data:image/png;base64,'), true);
-    assert.match(afterReload.css.css, /rgb\\(12, 34, 56\\)/);
+    assert.match(afterReload.css.css, /rgb\(12, 34, 56\)/);
 
     // Soft-delete only the selectable catalogue entries. Project records and payloads remain.
     await page.evaluate(async ids => {
       await window.BackdropDB.markBackdropDeleted(ids.imageId);
       await window.CustomBackdropStyleDB.markDeleted(ids.cssId);
-      await window.CustomBackdropWorkshop.load();
-      window.__backdropWorkshopReady = Promise.resolve(true);
     }, seeded);
+
+    // Reload again to prove the deleted markers and project references survive a fresh runtime.
+    await page.reload();
+    await installRuntime();
 
     const historicalRender = await page.evaluate(async projectId => {
       const project = await window.ProjectDB.get(projectId);
@@ -131,7 +133,7 @@ test('Chromium IndexedDB: saved projects still render deleted image and CSS back
       /找不到这款自定义底衬/
     );
 
-    console.log('PASS real Chromium IndexedDB lifecycle: project save, reload, soft-delete, historical image decode and CSS rendering');
+    console.log('PASS real Chromium IndexedDB lifecycle: project save, reload, soft-delete, reload, historical image decode and CSS rendering');
   } finally {
     await context.close();
     await browser.close();
