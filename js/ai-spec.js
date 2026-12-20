@@ -69,12 +69,22 @@ function sanitizeSpecBrand(spec, options) {
     const out = { palette: [], warnings: [], errors: [] };
     if (window.TextMarkModel) TextMarkModel.migrateSpec(spec);
     if (!spec || !Array.isArray(spec.pages) || !window.EffectBrandGuard) return out;
-    const pal = (options.palette && options.palette.length ? options.palette : collectBrandPalette(spec))
+    const strict = options.strict === true;
+    // Strict mode must never derive its trusted palette from colors supplied by the AI spec itself.
+    // With an empty brand palette, only explicit neutral colors remain valid.
+    const suppliedPalette = Array.isArray(options.palette) ? options.palette : null;
+    const pal = (suppliedPalette && suppliedPalette.length
+        ? suppliedPalette
+        : (strict ? [] : collectBrandPalette(spec)))
         .map(c => String(c || '').toUpperCase())
         .filter(c => /^#[0-9A-F]{6}$/.test(c));
     out.palette = Array.from(new Set(pal));
-    if (!out.palette.length) return out;
-    const strict = options.strict === true;
+    if (!out.palette.length && !strict) return out;
+    const isAllowedStrictColor = parsed => {
+        if (!parsed || !parsed.hex) return false;
+        if (!out.palette.length) return !!(EffectBrandGuard.isNeutral && EffectBrandGuard.isNeutral(parsed.hex));
+        return EffectBrandGuard.acceptable(parsed.hex, out.palette, 0);
+    };
 
     spec.pages.forEach((page, pi) => {
         const where = '第 ' + (pi + 1) + ' 页';
@@ -107,8 +117,8 @@ function sanitizeSpecBrand(spec, options) {
                     out.errors.push(where + '：背景 ' + key + ' 不是有效颜色');
                     return value;
                 }
-                if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) return parsed.hex;
-                const near = EffectBrandGuard.nearest(parsed.hex, out.palette);
+                if (isAllowedStrictColor(parsed)) return parsed.hex;
+                const near = out.palette.length ? EffectBrandGuard.nearest(parsed.hex, out.palette) : null;
                 if (!near) {
                     out.errors.push(where + '：背景 ' + key + ' 无法映射到品牌色');
                     return value;
@@ -144,9 +154,12 @@ function sanitizeSpecBrand(spec, options) {
                     if (!val || String(val).toLowerCase() === 'transparent') return;
                     const parsed = EffectBrandGuard.parseColor(val);
                     if (!parsed) return;
-                    if (EffectBrandGuard.acceptable(parsed.hex, out.palette, 0)) return;
-                    const near = EffectBrandGuard.nearest(parsed.hex, out.palette);
-                    if (!near) return;
+                    if (isAllowedStrictColor(parsed)) return;
+                    const near = out.palette.length ? EffectBrandGuard.nearest(parsed.hex, out.palette) : null;
+                    if (!near) {
+                        out.errors.push(lw + '：' + key + ' ' + val + ' 不在品牌色板；当前没有可用品牌色，非中性色不允许');
+                        return;
+                    }
                     const msg = lw + '：' + key + ' ' + val + ' 不在品牌色板（最近 ' + near.hex + '）';
                     // 文字色保留严格模式语义（自测里有反例）；色块/底衬属于大面积装饰，直接规整
                     if ((key === 'color' || key === 'textMark.color') && strict) {
