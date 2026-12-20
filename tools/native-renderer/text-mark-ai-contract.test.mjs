@@ -189,3 +189,35 @@ test('AI V1 generator defaults strict colors on when BrandManager lacks the stri
   assert.match(markdown, /严格色彩模式已开启：所有颜色值必须从以下品牌色中选/);
   assert.match(markdown, /背景 presetId 只用于选择背景样式，不是品牌色白名单/);
 });
+
+
+test('AI V1 strict color mode never excludes effects by brandSafe metadata or fixed colors', async () => {
+  const sourcePath = fileURLToPath(new URL('../../js/ai-spec-generator.js', import.meta.url));
+  const source = await readFile(sourcePath, 'utf8');
+  const backdropLibrary = { getAllBackdropsMaster: async () => [] };
+  const effectPrefs = { getNoStroke: () => false };
+  const brandManager = {
+    getActiveColors: () => ['#112233'],
+    getAllColors: () => ['#112233'],
+    getActiveBgPresets: () => [],
+    isStrictColors: () => true,
+    isStrictFonts: () => false,
+    data: { fonts: [] }
+  };
+  const window = {
+    BackdropLibrary: backdropLibrary,
+    EffectPrefs: effectPrefs,
+    BrandManager: brandManager,
+    BG_PRESETS: [],
+    getAllBgPresets: () => [],
+    AppSelfTest: null
+  };
+  const context = { window, BackdropLibrary: backdropLibrary, EffectPrefs: effectPrefs, BrandManager: brandManager };
+  vm.runInNewContext(source, context, { filename: sourcePath });
+  const markdown = await window.generateAiSpecMarkdown();
+
+  assert.match(markdown, /特效从第 3 节列出的全部真实可渲染候选中选择/);
+  assert.match(markdown, /不得因固定颜色或 brandSafe 元数据排除任何特效/);
+  assert.match(markdown, /严格色彩模式只归一化特效颜色，不限制特效 ID/);
+  assert.doesNotMatch(markdown, /不要用 effect-viral \/ effect-fire \/ effect-ice/);
+});
