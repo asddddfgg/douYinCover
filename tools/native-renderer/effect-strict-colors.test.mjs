@@ -134,7 +134,7 @@ test('strict color mode keeps custom backdrops but maps their colors to neutrals
   assert.equal(result.changes.length, 1);
 });
 
-function loadAiSpecSanitizer() {
+function loadAiSpecSanitizer(options = {}) {
   let contentAuditCalls = 0;
   let backdropCalls = 0;
   const guard = {
@@ -145,6 +145,7 @@ function loadAiSpecSanitizer() {
     auditEffect: () => ({ resolved: { retained: true }, changes: [], offenders: [] }),
     auditContent: () => {
       contentAuditCalls++;
+      if (options.throwOnAudit) throw new Error('simulated color audit failure');
       return { offenders: [{ raw: '#FF0000', nearest: '#00AAFF' }] };
     },
     replaceContentColors: content => ({ text: content.replace(/#FF0000/g, '#00AAFF') })
@@ -364,4 +365,17 @@ test('AI V1 strict color sanitization preserves sticker and uploaded-asset layer
   assert.equal(spec.pages[0].layers.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(spec.pages[0].layers[0])), sticker);
   assert.deepEqual(JSON.parse(JSON.stringify(spec.pages[0].layers[1])), upload);
+});
+
+
+test('AI V1 strict color audit failures are fatal and cannot degrade to warnings', () => {
+  const harness = loadAiSpecSanitizer({ throwOnAudit: true });
+  const spec = { pages: [{ layers: [{
+    type: 'text',
+    content: '<span style="color:#FF0000">测试</span>',
+    color: '#00AAFF'
+  }] }] };
+  const result = harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: true });
+  assert.ok(result.errors.some(error => /品牌色校验失败，已停止导入/.test(error)));
+  assert.deepEqual(JSON.parse(JSON.stringify(result.warnings)), []);
 });
