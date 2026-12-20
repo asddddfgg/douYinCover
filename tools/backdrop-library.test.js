@@ -80,6 +80,20 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(detachedLayer.backdrop.color, '#222222');
   assert.equal(detachedLayer.backdrop.customId, undefined);
 
+  // Switching pages while catalogue lookup is pending must cancel the old-page write.
+  let resolvePageSwitch;
+  const switchedLayer = { type: 'text', content: 'page switch', backdrop: { color: '#292929' } };
+  const firstPage = { id: 'page-a', layers: [switchedLayer] };
+  const secondPage = { id: 'page-b', layers: [] };
+  window.state = { currentPageId: 'page-a', pages: [firstPage, secondPage] };
+  window.BackdropDB.getBackdropById = () => new Promise(resolve => { resolvePageSwitch = resolve; });
+  const switchedApply = api.applyBackdropToAttachedLayer(switchedLayer, 'image:7');
+  window.state.currentPageId = 'page-b';
+  resolvePageSwitch(images[0]);
+  assert.equal(await switchedApply, false, 'page switch must cancel an in-flight apply to the previous page');
+  assert.equal(switchedLayer.backdrop.color, '#292929');
+  assert.equal(switchedLayer.backdrop.customId, undefined);
+
   let resolveEdited;
   const editedLayer = { type: 'text', content: 'edited', backdrop: { color: '#333333' } };
   const editedPage = { layers: [editedLayer] };
