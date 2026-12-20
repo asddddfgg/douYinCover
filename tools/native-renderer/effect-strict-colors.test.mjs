@@ -11,7 +11,7 @@ const backdropSource = await readFile(fileURLToPath(new URL('../../js/backdrop-b
 const aiSpecSource = await readFile(fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url)), 'utf8');
 const brandManagerSource = await readFile(fileURLToPath(new URL('../../js/brand-manager.js', import.meta.url)), 'utf8');
 
-function loadEffectRenderer(strictColors) {
+function loadEffectRenderer(strictColors, activeColors = ['#00AAFF']) {
   const effect = {
     id: 'effect-fire',
     name: '烈火熔岩',
@@ -25,7 +25,7 @@ function loadEffectRenderer(strictColors) {
   const window = {
     BrandManager: {
       isStrictColors: () => strictColors,
-      getActiveColors: () => ['#00AAFF']
+      getActiveColors: () => activeColors
     },
     getAllEffectsMaster: () => [effect],
     getEffectParamsDef: () => effect.params
@@ -59,6 +59,17 @@ test('disabling strict color mode preserves the effect original colors', () => {
   assert.match(css, /#ff4500/);
   assert.match(css, /#ff8c00/);
   assert.match(css, /#ffff00/);
+});
+
+test('strict color mode preserves effect mechanisms but neutralizes colors when the brand palette is empty', () => {
+  const window = loadEffectRenderer(true, []);
+  const css = window.renderEffectCss('effect-fire', {});
+  assert.match(css, /linear-gradient/);
+  assert.match(css, /text-shadow/);
+  assert.doesNotMatch(css, /#ff4500|#ff8c00|#ffff00|255,69,0/i);
+  assert.match(css, /#(?:000000|808080|FFFFFF)/i);
+  const params = window.EffectBrandGuard.resolveEffectParams('effect-fire', {}, []);
+  assert.ok(['#000000', '#808080', '#FFFFFF'].includes(params.params.c1.toUpperCase()));
 });
 
 test('effect stack keeps renderable effects even when their color metadata is not brand-safe', () => {
@@ -119,8 +130,9 @@ function loadAiSpecSanitizer() {
   let backdropCalls = 0;
   const guard = {
     parseColor: value => ({ hex: String(value).toUpperCase() }),
+    isNeutral: hex => ['#000000', '#FFFFFF', '#808080'].includes(String(hex).toUpperCase()),
     acceptable: (hex, palette) => palette.includes(hex) || ['#000000', '#FFFFFF', '#808080'].includes(String(hex).toUpperCase()),
-    nearest: () => ({ hex: '#00AAFF' }),
+    nearest: (hex, palette) => palette && palette.length ? ({ hex: '#00AAFF' }) : null,
     auditEffect: () => ({ resolved: { retained: true }, changes: [], offenders: [] }),
     auditContent: () => {
       contentAuditCalls++;
@@ -272,4 +284,26 @@ test('AI V1 strict color mode accepts neutral colors alongside brand palette col
   assert.equal(spec.pages[0].layers[0].color, '#FFFFFF');
   assert.equal(spec.pages[0].layers[0].bgColor, '#000000');
   assert.equal(spec.pages[0].layers[0].textMark.color, '#808080');
+});
+
+
+test('AI V1 strict mode does not trust AI-provided colors as a replacement for an empty brand palette', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{
+    bg: { type: 'solid', color1: '#FF0000', color2: '#FFFFFF' },
+    layers: [{
+      type: 'text',
+      content: '没有行内颜色',
+      color: '#FF0000',
+      bgColor: '#FF0000',
+      textMark: { color: '#FF0000' },
+      backdrop: { type: 'custom', color: '#FF0000' }
+    }]
+  }] };
+  const result = harness.window.__sanitizeSpecBrand(spec, { palette: [], strict: true });
+  assert.ok(result.errors.length >= 4, JSON.stringify(result.errors));
+  assert.equal(spec.pages[0].bg.color1, '#FF0000');
+  assert.equal(spec.pages[0].layers[0].color, '#FF0000');
+  assert.equal(spec.pages[0].layers[0].bgColor, '#FF0000');
+  assert.equal(spec.pages[0].layers[0].textMark.color, '#FF0000');
 });
