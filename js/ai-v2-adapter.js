@@ -90,7 +90,14 @@
     var palList = Object.keys(palette || {}).map(function (k) { return palette[k]; });
     effects.forEach(function (f) {
       if (!f || !f.presetId) return;
-      var resolved = f.params || {};
+      var resolved = Object.assign({}, f.params || {});
+      var paramDefs = typeof w.getEffectParamsDef === 'function' ? (w.getEffectParamsDef(f.presetId) || {}) : {};
+      Object.keys(resolved).forEach(function (key) {
+        var meta = paramDefs[key] || {};
+        if ((meta.type === 'color' || meta.type === 'colorRole') && typeof resolved[key] === 'string' && !/^#[0-9a-fA-F]{6}$/.test(resolved[key])) {
+          resolved[key] = requiredColor(palette, resolved[key], id + '.effects.' + f.presetId + '.' + key, strictColors);
+        }
+      });
       if (strictColors && w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
         var audit = w.EffectBrandGuard.auditEffect(f.presetId, resolved, palList);
         // 颜色由统一 renderEffectCss 在严格模式下归一化；不得因此丢弃用户选择的特效。
