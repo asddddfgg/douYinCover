@@ -391,7 +391,7 @@ async function renderBundle(bundle, scale) {
                 'background', 'background-color', 'padding', 'border-radius',
                 'border', 'color', 'font-weight', 'font-style'
               ]);
-              const properties = Array.from(effectCss.matchAll(/(?:^|;)\\s*([a-z-]+)\\s*:/gi))
+              const properties = Array.from(effectCss.matchAll(/(?:^|;)\s*([a-z-]+)\s*:/gi))
                 .map(match => match[1].toLowerCase())
                 .filter((property, index, all) => all.indexOf(property) === index)
                 .filter(property => !isBox || boxAllowed.has(property));
