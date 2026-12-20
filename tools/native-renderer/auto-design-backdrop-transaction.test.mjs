@@ -247,7 +247,8 @@ test('auto-design rolls back the live canvas and undo history when render or sav
 });
 
 test('backdrop selection changes invalidate an in-flight auto-design generation', () => {
-  assert.match(source, /dom\.backdrop\.addEventListener\('change', function \(\) \{ generate\(\); \}\)/);
+  assert.match(source, /dom\.backdrop\.addEventListener\('change', function \(\) \{/);
+  assert.match(source, /state\.generationSeq\+\+;\s+if \(!state\.busy\) generate\(\);/);
   assert.match(source, /if \(request !== state\.backdropRefreshSeq\) return \[\];/);
 });
 
