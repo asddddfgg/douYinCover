@@ -94,7 +94,7 @@
       '1. 画布必须是 360×640；所有文字必须在安全区内：左/右 28、上 46、下 62。',
       strictColors
         ? '2. 严格色彩模式已开启：所有颜色只能使用 colorRole，禁止 HEX/任意颜色值；可用角色：' + (DC.COLOR_ROLES || S.COLOR_ROLES || []).join('/') + '。'
-        : '2. 严格色彩模式已关闭：允许使用合法 #RRGGBB 颜色值，也可继续使用 colorRole；颜色字段必须是合法 HEX 或已知角色，不得输出 CSS/颜色函数/任意代码。',
+        : '2. 严格色彩模式已关闭：允许使用合法 #RRGGBB 颜色值，也可继续使用 colorRole；文字颜色写 style.color，容器颜色写 style.container.fillColor，强调颜色写 style.emphasis[].color，形状填充/描边写 style.fillColor/style.strokeColor，特效颜色参数可写合法 HEX。颜色字段必须是合法 HEX 或已知角色，不得输出 CSS/颜色函数/任意代码。',
       '3. 字号优先用 sizeToken：' + Object.keys(DC.FONT_TOKENS || S.FONT_TOKENS || {}).join('/') + '；不要输出超大字号。',
       '4. 只允许从下面候选 presetId 里选特效；不允许发明 family/preset，不允许输出 CSS/HTML/SVG/JS。',
       '5. 底衬只能从本机候选自定义底衬中选择 id/kind；也可以选择 {type:"none"}。禁止编造 ID、路径、URL、CSS、脚本或素材载荷。',
