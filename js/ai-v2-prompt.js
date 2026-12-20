@@ -138,7 +138,7 @@
             layers: [{
               id: 'A-title', type: 'text', role: 'headline', content: '标题',
               geometry: { x: 28, y: 140, width: 304, height: 120, rotation: 0 },
-              style: { sizeToken: 'display', fontSize: 46, fontFamily: 'sans-serif', bold: true, align: 'center', colorRole: 'text', lineHeight: 1.18, opacity: 1 },
+              style: Object.assign({ sizeToken: 'display', fontSize: 46, fontFamily: 'sans-serif', bold: true, align: 'center', lineHeight: 1.18, opacity: 1 }, strictColors\n                ? { colorRole: 'text', container: { preset: 'pill', fillRole: 'surface' }, emphasis: [{ start: 0, end: 2, style: 'color', colorRole: 'accent' }] }\n                : { color: '#243B53', container: { preset: 'pill', fillColor: '#F4F4F4' }, emphasis: [{ start: 0, end: 2, style: 'color', color: '#C45A32' }] }),
               effects: [], backdrop: { type: 'none' }, order: 10, visible: true
             }]
           }]
