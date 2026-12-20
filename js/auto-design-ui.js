@@ -485,6 +485,10 @@
     }
 
     function generate() {
+        if (state.busy) {
+            setStatus('正在安全准备当前方案，请稍后再生成。', 'warn');
+            return;
+        }
         if (!dom.text) return;
         var text = dom.text.value;
         if (!text.trim()) {
@@ -724,7 +728,7 @@
             }
         } catch (e) { }
         await nextFrame();
-        if (expectedSnapshot && !isAutoDesignCanvasUnchanged(expectedSnapshot)) return false;
+        if (expectedSnapshot && !isAutoDesignCanvasUnchanged(expectedSnapshot)) return null;
 
         var fixed = false;
         var maxBottom = C.CANVAS.H - C.SAFE.b;
@@ -888,7 +892,11 @@
                 return false;
             }
             var committedSnapshot = captureAutoDesignCanvasState();
-            await verifyAndFix(committedSnapshot);
+            var verified = await verifyAndFix(committedSnapshot);
+            if (verified === null) {
+                setStatus('版面复核期间画布已被修改，已停止后续自动调整；你的修改已保留。', 'warn');
+                return false;
+            }
             close();
             if (typeof w.showBgToast === 'function') {
                 w.showBgToast('已应用方案 ' + planId + '，可直接拖动微调', 2200);
