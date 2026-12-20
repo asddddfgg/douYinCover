@@ -70,6 +70,23 @@
       tx.onabort = () => reject(tx.error || new Error('底衬写入已回滚'));
     });
   }
+  async function addItemDigests(items) {
+    const result = [];
+    for (const item of items) result.push({ ...item, integritySha256: await sha256(item) });
+    return result;
+  }
+  async function verifyItemDigests(items, label) {
+    const clean = [];
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      if (!item || typeof item !== 'object' || !/^[a-f0-9]{64}$/.test(item.integritySha256 || ''))
+        fail(label + '第 ' + (index + 1) + ' 项缺少有效 SHA-256。');
+      const copy = { ...item }; delete copy.integritySha256;
+      if (await sha256(copy) !== item.integritySha256) fail(label + '第 ' + (index + 1) + ' 项 SHA-256 校验失败。');
+      clean.push(copy);
+    }
+    return clean;
+  }
   function validateImage(item, index) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.name !== 'string' || !item.name.trim() ||
@@ -77,7 +94,11 @@
         !/^data:image\/(?:png|jpeg|webp|gif|avif);base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl))
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
     const comma = item.dataUrl.indexOf(',');
-    const binaryLength = Math.floor((item.dataUrl.length - comma - 1) * 3 / 4);
+    let decoded;
+    try { decoded = w.atob(item.dataUrl.slice(comma + 1)); }
+    catch (_) { fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 载荷无效。'); }
+    const binaryLength = decoded.length;
+    decoded = null;
     if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
     return {
       name: item.name.slice(0, 200), dataUrl: item.dataUrl, isMask: item.isMask === true,
@@ -125,7 +146,7 @@
           createdAt: x.createdAt, updatedAt: x.updatedAt, revision: x.revision, deletedAt: x.deletedAt
         }));
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
-        const payload = { images, css };
+        const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
         const encodedSize = new TextEncoder().encode(canonical(payload)).byteLength;
         if (encodedSize > MAX_TOTAL_BYTES * 2) fail('底衬 JSON 归档超过大小限制。');
         const envelope = {
@@ -161,9 +182,11 @@
     if (parsed.count > MAX_ITEMS) fail('底衬数量超过导入限制。');
     const payload = parsed.payload;
     if (await sha256(payload) !== parsed.sha256) fail('SHA-256 校验失败，文件已损坏或被修改。');
+    const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬');
+    const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬');
     let total = 0;
-    const images = payload.images.map(validateImage);
-    const css = payload.css.map(validateCss);
+    const images = verifiedImages.map(validateImage);
+    const css = verifiedCss.map(validateCss);
     images.forEach(item => { total += new TextEncoder().encode(item.dataUrl).byteLength; });
     css.forEach(item => { total += new TextEncoder().encode(canonical(item)).byteLength; });
     if (total > MAX_TOTAL_BYTES) fail('解码前载荷总量超过导入限制。');
@@ -213,5 +236,41 @@
       } finally { imageDb.close(); cssDb.close(); }
     });
   }
+  function bindUi() {
+    const panel = document.getElementById('backdrop-panel-section');
+    if (!panel || panel.dataset.portableJsonBound === '1') return;
+    panel.dataset.portableJsonBound = '1';
+    const row = document.createElement('div');
+    row.className = 'backdrop-actions-row';
+    row.style.marginTop = '6px';
+    row.innerHTML = '<button type="button" class="btn btn-flex1" data-portable-export>导出完整 JSON</button>' +
+      '<button type="button" class="btn btn-flex1" data-portable-import>导入完整 JSON</button>';
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = '.json,application/json'; input.hidden = true;
+    panel.append(row, input);
+    row.querySelector('[data-portable-export]').addEventListener('click', async event => {
+      const button = event.currentTarget; button.disabled = true;
+      try {
+        const result = await exportJson();
+        if (typeof w.showBgToast === 'function') w.showBgToast('已导出完整底衬 JSON：' + result.count + ' 项');
+        else w.alert('已导出完整底衬 JSON：' + result.count + ' 项。');
+      } catch (error) { w.alert('底衬 JSON 导出失败：' + error.message); }
+      finally { button.disabled = false; }
+    });
+    row.querySelector('[data-portable-import]').addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files && input.files[0]; input.value = '';
+      if (!file) return;
+      if (file.size > MAX_TOTAL_BYTES * 3) { w.alert('JSON 文件超过大小限制。'); return; }
+      const button = row.querySelector('[data-portable-import]'); button.disabled = true;
+      try {
+        const result = await importJson(await file.text());
+        w.alert('底衬 JSON 导入完成：图片/蒙版 ' + result.images + ' 项，CSS ' + result.css + ' 项。已生成新的本机素材 ID，原有素材和历史引用未覆盖。');
+      } catch (error) { w.alert('底衬 JSON 导入失败：' + error.message); }
+      finally { button.disabled = false; }
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindUi);
+  else bindUi();
   w.BackdropPortableJson = Object.freeze({ exportJson, importJson, format: FORMAT, version: VERSION });
 })(window);
