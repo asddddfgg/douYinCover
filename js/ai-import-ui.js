@@ -74,8 +74,9 @@ const AiImportUI = (function () {
             '  </div>',
             '  <div style="display:flex;gap:6px;">',
             '    <button id="ai-open-web" class="btn" style="flex:1;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-arrow-up-right-from-square"></i> 打开 AI</button>',
-            '    <button id="ai-api-generate" class="btn" style="flex:1;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-bolt"></i> API 生成</button>',
+            '    <button id="ai-api-generate" class="btn" style="flex:1;justify-content:center;font-size:11px;" disabled><i class="fa-solid fa-bolt"></i> API 生成（V1）</button>',
             '  </div>',
+            '  <button id="ai-v2-generate" class="btn" style="width:100%;justify-content:center;font-size:11px;margin-top:5px;" disabled><i class="fa-solid fa-wand-magic-sparkles"></i> AI V2 生成（自定义底衬）</button>',
             '  <div id="ai-node-3-hint" style="font-size:10px;color:#6e7681;margin-top:4px;line-height:1.4;">网页来源和 API Key 在「高级选项」中管理</div>',
             '</div>',
 
@@ -1581,6 +1582,128 @@ const AiImportUI = (function () {
         await acceptAiReply(result.content, 'api');
     }
 
+    function openAiV2PlanPicker(result, brand, original) {
+        const old = document.getElementById('ai-v2-plan-picker');
+        if (old) old.remove();
+        const modal = document.createElement('div');
+        modal.id = 'ai-v2-plan-picker';
+        modal.style.cssText = 'position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;padding:18px;overflow:auto;';
+        const panel = document.createElement('div');
+        panel.style.cssText = 'width:min(520px,100%);max-height:90vh;overflow:auto;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px;color:#c9d1d9;';
+        const heading = document.createElement('div');
+        heading.textContent = 'AI V2 方案选择';
+        heading.style.cssText = 'font-size:15px;font-weight:700;margin-bottom:8px;';
+        panel.appendChild(heading);
+        const note = document.createElement('div');
+        note.textContent = '底衬只从本机自定义素材目录选择；没有合适素材时允许不使用。选择方案后才会写入画布。';
+        note.style.cssText = 'font-size:11px;line-height:1.5;color:#8b949e;margin-bottom:10px;';
+        panel.appendChild(note);
+        ['A', 'B', 'C'].forEach(id => {
+            const plan = (result.spec.plans || []).find(p => p && p.id === id);
+            if (!plan) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'btn';
+            button.style.cssText = 'display:block;width:100%;text-align:left;margin:6px 0;padding:9px;';
+            const pageCount = (plan.pages || []).length;
+            const layerCount = (plan.pages || []).reduce((n, p) => n + ((p && p.layers) || []).length, 0);
+            button.textContent = id + ' · ' + (plan.name || '方案 ' + id) + ' — ' +
+                pageCount + ' 页 / ' + layerCount + ' 个图层';
+            button.addEventListener('click', async () => {
+                button.disabled = true;
+                const modeEl = document.getElementById('ai-append-mode');
+                const mode = modeEl && modeEl.checked ? 'append' : 'replace';
+                try {
+                    const applied = await AiV2Adapter.apply(result.spec, id, {
+                        mode: mode,
+                        palette: brand,
+                        original: original,
+                        fonts: brand.fonts || [],
+                        backdropCandidates: result.backdropCandidates || []
+                    });
+                    modal.remove();
+                    showResult('✅ AI V2 ' + id + ' 方案已应用；底衬已通过本机统一目录验证。', 'ok');
+                    if (typeof showBgToast === 'function') showBgToast('AI V2 ' + id + ' 方案已应用');
+                    window.__aiV2LastApplied = { planId: id, addedPageIds: applied.addedPageIds || [] };
+                } catch (error) {
+                    button.disabled = false;
+                    showResult('❌ AI V2 应用失败：' + (error && error.message ? error.message : error) +
+                        '。当前画布未被本次失败操作覆盖。', 'error');
+                }
+            });
+            panel.appendChild(button);
+        });
+        const close = document.createElement('button');
+        close.type = 'button';
+        close.className = 'btn';
+        close.textContent = '关闭';
+        close.style.cssText = 'width:100%;justify-content:center;margin-top:8px;';
+        close.addEventListener('click', () => modal.remove());
+        panel.appendChild(close);
+        modal.addEventListener('click', event => { if (event.target === modal) modal.remove(); });
+        modal.appendChild(panel);
+        document.body.appendChild(modal);
+        window.__aiV2LastResult = result;
+    }
+
+    async function generateViaV2() {
+        const ta = document.getElementById('ai-chunk-input');
+        const raw = ta ? (ta.value || '').trim() : '';
+        if (!raw) { showResult('❌ 请先在 ① 中粘贴原文', 'error'); return; }
+        if (!window.AiSources || !AiSources.hasApiKey()) {
+            showResult('❌ 请先在高级选项保存 DeepSeek API Key', 'error');
+            return;
+        }
+        if (!window.AiV2Orchestrator || !window.AiV2Adapter || !window.AIV2Brand ||
+            !window.BackdropLibrary || !window.AiV2Validator) {
+            showResult('❌ AI V2 依赖或统一底衬目录未就绪，未调用模型、未修改画布', 'error');
+            return;
+        }
+        const button = document.getElementById('ai-v2-generate');
+        if (button) button.disabled = true;
+        setApiStatus('正在运行 AI V2：读取本机特效与自定义底衬候选…', '');
+        showResult('⏳ AI V2 正在生成 A/B/C 方案…', 'warn');
+        try {
+            const brand = AIV2Brand.getSnapshot();
+            const provider = {
+                name: 'DeepSeek',
+                generate: async prompt => {
+                    const response = await AiSources.callApi({
+                        system: '你是 DouYinCover AI V2 结构化设计生成器。只返回符合提示词的 JSON，不输出说明。',
+                        user: prompt,
+                        temperature: 0.35
+                    });
+                    if (!response || !response.ok) throw new Error(response && response.reason || 'DeepSeek API 调用失败');
+                    if (response.truncated) throw new Error('AI 输出被截断，请提高最大输出 tokens 后重试');
+                    return response.content;
+                }
+            };
+            const result = await AiV2Orchestrator.run({
+                text: raw,
+                title: '',
+                brand: brand,
+                fonts: brand.fonts || [],
+                provider: provider,
+                repair: false,
+                cache: false,
+                localFallback: false
+            });
+            if (!result || !result.ok || !result.spec) {
+                const reason = result && result.errors && result.errors.map(e => e.message).join('；');
+                throw new Error(reason || ('AI V2 失败阶段：' + (result && result.stage || 'unknown')));
+            }
+            setApiStatus('AI V2 生成成功；已验证 ' + (result.backdropCandidates || []).length + ' 款本机底衬候选', 'ok');
+            showResult('✅ AI V2 已生成并通过结构、特效及底衬引用校验。请选择 A/B/C 方案应用。', 'ok');
+            openAiV2PlanPicker(result, brand, raw);
+        } catch (error) {
+            setApiStatus('AI V2 失败：' + (error && error.message ? error.message : error), 'error');
+            showResult('❌ AI V2 生成失败：' + (error && error.message ? error.message : error) +
+                '。未修改当前画布。', 'error');
+        } finally {
+            if (button) button.disabled = false;
+        }
+    }
+
     async function doFallbackApply() {
         const ta = document.getElementById('ai-chunk-input');
         const raw = ta ? (ta.value || '').trim() : '';
@@ -1994,6 +2117,7 @@ const AiImportUI = (function () {
         // 节点 3：网页 / API 分开
         bind('ai-open-web', openSelectedWeb);
         bind('ai-api-generate', generateViaApi);
+        bind('ai-v2-generate', generateViaV2);
         bind('ai-web-add', addWebSource);
         bind('ai-web-delete', deleteSelectedWebSource);
         bind('ai-web-reset', resetWebSources);
@@ -2144,7 +2268,7 @@ const AiImportUI = (function () {
         init, ensurePanel, openPreviewOverlay, refreshHistory, showOnboarding,
         openMultiCandidatePreview, openCandidatePicker, doValidate, doPreview, doApply,
         splitRawSpecs, rankSpecsLocal, parseSpec,
-        copyPrompt, openSelectedWeb, generateViaApi, renderWebSources, refreshApiUi,
+        copyPrompt, openSelectedWeb, generateViaApi, generateViaV2, renderWebSources, refreshApiUi,
         acceptAiReply, clearReplyNotice
     };
 })();
