@@ -301,8 +301,8 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.deepEqual(afterIndexedDbFailure, { ...beforeTamper, journal: null },
       'failed second-store write must roll back the already committed image-store rows and clear the journal');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
-    assert.ok(Math.max(...state.css.map(item => item.revision)) >= 5,
-      'repeated CSS imports must advance the visible revision rather than disappear behind the original name');
+    assert.equal(Math.max(...state.css.map(item => item.revision)), 4,
+      'the first import advances the CSS revision once; an identical repeat import must not advance it again');
 
     const importedReferences = await page.evaluate(async ids => {
       const imageRows = await window.BackdropDB.getAllBackdrops();
