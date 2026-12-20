@@ -74,10 +74,11 @@
        2. 读取品牌与背景上下文
        ============================================================ */
     function getBrandPayload(paletteId) {
-        var out = { colors: [], bgPresets: [], brandName: '', fonts: [] };
+        var out = { colors: [], bgPresets: [], brandName: '', fonts: [], strictColors: true };
         var bm = w.BrandManager;
         if (!bm || !bm.data) return out;
         try {
+            out.strictColors = bm.isStrictColors ? !!bm.isStrictColors() : true;
             if (paletteId && bm.data.palettes) {
                 var p = bm.data.palettes.find(function (x) { return x.id === paletteId; });
                 if (p) {
