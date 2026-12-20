@@ -273,6 +273,17 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       }));
       return { imageId, cssId };
     });
+    const writesBlockedDuringRecovery = await page.evaluate(async () => {
+      const image = await window.BackdropDB.addBackdrop('恢复期间不应写入的图片', 'data:image/png;base64,AAAA', false)
+        .then(() => false, error => /导入或恢复尚未完成/.test(error.message));
+      const css = await window.CustomBackdropStyleDB.put({
+        id: 'bcs-recovery-blocked-0001', name: '恢复期间不应写入的 CSS',
+        css: 'background-color: rgb(9, 9, 9);', before: '', after: '', createdAt: Date.now()
+      }).then(() => false, error => /导入或恢复尚未完成/.test(error.message));
+      return { image, css };
+    });
+    assert.deepEqual(writesBlockedDuringRecovery, { image: true, css: true },
+      'ordinary image and CSS writes must be blocked while the cross-database import journal is unresolved');
     const recoveryDownload = page.waitForEvent('download');
     await page.evaluate(() => window.BackdropPortableJson.exportJson());
     await recoveryDownload;
