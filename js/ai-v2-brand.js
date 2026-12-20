@@ -90,7 +90,7 @@
       colors: colors,
       fonts: fonts,
       bgPresets: bgPresets,
-      strictColors: !!call(bm, 'isStrictColors', false),
+      strictColors: !!call(bm, 'isStrictColors', true),
       strictFonts: !!call(bm, 'isStrictFonts', false),
       roles: roles,
       palette: palette,
