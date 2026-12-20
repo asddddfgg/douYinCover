@@ -155,7 +155,13 @@
           format: FORMAT, version: VERSION, category: 'backdrops',
           exportedAt: new Date().toISOString(), count: images.length + css.length,
           manifest: { images: images.length, css: css.length },
-          payload, sha256: await sha256(payload)
+          payload,
+          sha256: await sha256({
+            format: FORMAT, version: VERSION, category: 'backdrops', count: images.length + css.length,
+            manifest: { images: images.length, css: css.length },
+            imageDigests: payload.images.map(item => item.integritySha256),
+            cssDigests: payload.css.map(item => item.integritySha256)
+          })
         };
         const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
         const url = URL.createObjectURL(blob), link = document.createElement('a');
