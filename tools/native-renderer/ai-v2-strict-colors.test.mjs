@@ -199,3 +199,18 @@ test('AI V2 keeps free effect parameter colors and resolves brand roles in stric
   assert.equal(strictLayer.effectParams['effect-gradient'].color1, '#112233');
   assert.equal(strictLayer.effectParams['effect-gradient'].color2, '#778899');
 });
+
+
+test('AI V2 re-reads the current brand and strict-color setting when a generated plan is applied', async () => {
+  const uiSource = await readFile(fileURLToPath(new URL('../../js/ai-import-ui.js', import.meta.url)), 'utf8');
+  const start = uiSource.indexOf('function openAiV2PlanPicker(');
+  const end = uiSource.indexOf('\n    async function generateViaV2()', start);
+  assert.ok(start >= 0 && end > start, 'AI V2 plan picker must exist');
+  const picker = uiSource.slice(start, end);
+  assert.match(picker, /const liveBrand = window\.AIV2Brand[\s\S]{0,220}getSnapshot\(\)/);
+  assert.match(picker, /palette:\s*liveBrand/);
+  assert.match(picker, /strictColors:\s*liveBrand\.strictColors !== false/);
+  assert.match(picker, /fonts:\s*liveBrand\.fonts \|\| \[\]/);
+  assert.doesNotMatch(picker, /palette:\s*brand\s*,/);
+  assert.doesNotMatch(picker, /strictColors:\s*brand\.strictColors/);
+});
