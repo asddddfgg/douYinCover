@@ -399,6 +399,11 @@ const AiImportUI = (function () {
                     const label = String.fromCharCode(65 + index);
                     let validation;
                     try {
+                        // 保留既有行为：先修复可自动修复的几何问题，再执行品牌硬校验。
+                        if (typeof autoFitToSafeArea === 'function') {
+                            try { autoFitToSafeArea(item.spec, {}); } catch (e) {}
+                        }
+                        syncHeights(item.spec);
                         validation = runValidate(item.spec);
                     } catch (error) {
                         validation = {
@@ -436,10 +441,6 @@ const AiImportUI = (function () {
                             rejectedCandidates.push({ label, errors: backdropRefErrors });
                             continue;
                         }
-                        if (typeof autoFitToSafeArea === 'function') {
-                            try { autoFitToSafeArea(item.spec, {}); } catch (e) {}
-                        }
-                        syncHeights(item.spec);
                         normalized = (item.spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
                         if (!normalized.length) {
                             rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
