@@ -535,7 +535,7 @@ test('UI-05B-01: refresh updates the warning and clears it once anomalies disapp
   const spec = mergeSpecs([
     validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
-  ], { protectionFileName: EFFECTS_PROTECTION_FILE });
+  ]);
   await withPage(spec, async page => {
     const panel = await openPanel(page);
     await chooseFolder(page, panel);
@@ -684,7 +684,7 @@ test('UI-05B-01: restore and deletion of valid backups still work with anomalies
     validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
     validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
-  ]);
+    ], { protectionFileName: EFFECTS_PROTECTION_FILE });
   await withPage(spec, async page => {
     const panel = await openPanel(page);
     await chooseFolder(page, panel);
