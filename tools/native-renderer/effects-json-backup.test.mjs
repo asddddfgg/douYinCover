@@ -13,7 +13,10 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
   const start = source.indexOf('// 版本化自定义特效备份：');
   const end = source.indexOf('function showCopyableFormatModal()', start);
   const migrationStart = source.indexOf('function autoExtractParamsFromCss(');
-  const migrationEnd = source.indexOf('\nfunction getPinnedEffectsList()', migrationStart);
+  // Stop before the trailing `window.* =` assignments: they reference helpers
+  // (e.g. migrateLegacyEffectsToParametric) defined outside this slice, which
+  // would throw at load time and abort evaluation of the whole injected script.
+  const migrationEnd = source.indexOf('\nwindow.migrateLegacyEffectsToParametric =', migrationStart);
   assert.ok(start >= 0 && end > start && migrationStart >= 0 && migrationEnd > migrationStart,
     'backup and CSS migration helpers must remain present in effects.js');
   const helpers = source.slice(migrationStart, migrationEnd) + source.slice(start, end);
@@ -104,7 +107,21 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       const migratedCssOnly = prepareCustomEffectsImportBatch(parsedCssOnly.effects, [], false);
       const cssOnlyMigrated = typeof migratedCssOnly.pending[0]?.template === 'string' &&
         migratedCssOnly.pending[0].legacyCss.includes('text-shadow');
+      // UTF-8 byte accounting: a CJK char is 1 JS char but 3 UTF-8 bytes.
+      const utf8Count = {
+        ascii: effectsJsonUtf8ByteLength('abcd'),
+        cjk: effectsJsonUtf8ByteLength('中文测试'),
+        emoji: effectsJsonUtf8ByteLength('😀'),
+        surrogate: effectsJsonUtf8ByteLength('\uD800')
+      };
+      // The size gate must use UTF-8 bytes, not JS string length. A string whose
+      // JS length is far below 64 MiB but whose UTF-8 size exceeds it must be rejected.
+      const cjkOverLimit = '中'.repeat(64 * 1024 * 1024 / 3 + 100);
+      let utf8OversizeRejected = false;
+      try { await parseCustomEffectsImport(cjkOverLimit); }
+      catch (error) { utf8OversizeRejected = /UTF-8/.test(error.message); }
       return {
+        utf8Count, utf8OversizeRejected, cjkJsLengthBelowLimit: cjkOverLimit.length < 64 * 1024 * 1024,
         validLegacy: valid.legacy,
         schemaVersion: valid.schemaVersion,
         exportHelperDescription: exportHelperValid.description || builtByExportHelper.description,
@@ -139,6 +156,9 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(result.invalidTagsRejected, true, 'versioned backups must reject malformed tags');
     assert.equal(result.duplicateIdsValidated, 2, 'duplicate source IDs remain available for deterministic conflict versioning during import');
     assert.equal(result.cssOnlyMigrated, true, 'valid legacy CSS-only records in a complete backup must migrate instead of being rejected');
+    assert.deepEqual(result.utf8Count, { ascii: 4, cjk: 12, emoji: 4, surrogate: 3 }, 'UTF-8 byte counting must handle ASCII, CJK, emoji and lone surrogates');
+    assert.equal(result.cjkJsLengthBelowLimit, true, 'fixture JS length must be below the byte cap to prove the gate is byte-based');
+    assert.equal(result.utf8OversizeRejected, true, 'a CJK payload over 64 MiB as UTF-8 must be rejected even when JS length is below the cap');
     const persisted = await page.evaluate(async () => {
       await EffectsDB.clearAll();
       const existing = {

@@ -1120,6 +1120,28 @@ function initEffectsManagerPanel() {
 const MAX_CUSTOM_EFFECTS_BACKUP_BYTES = 64 * 1024 * 1024;
 const MAX_CUSTOM_EFFECT_RECORD_BYTES = 8 * 1024 * 1024;
 
+// 按 UTF-8 实际字节数统计，不创建完整字节副本（避免大文本内存峰值翻倍）。
+// JS 字符串长度会把中文等字符算作 1 个字符，而它们在 UTF-8 中占 3~4 字节。
+function effectsJsonUtf8ByteLength(text) {
+    if (typeof text !== 'string') return 0;
+    let bytes = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code < 0x80) {
+            bytes += 1;
+        } else if (code < 0x800) {
+            bytes += 2;
+        } else if (code >= 0xD800 && code <= 0xDBFF) {
+            const low = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+            if (low >= 0xDC00 && low <= 0xDFFF) { bytes += 4; i++; }
+            else bytes += 3; // 孤立高代理项按替换字符 3 字节计
+        } else {
+            bytes += 3;
+        }
+    }
+    return bytes;
+}
+
 function canonicalizeEffectsBackupValue(value) {
     if (Array.isArray(value)) return '[' + value.map(canonicalizeEffectsBackupValue).join(',') + ']';
     if (value && typeof value === 'object') {
@@ -1163,7 +1185,13 @@ async function exportCustomEffectsJson(description) {
     // JSON 往返仅移除不可序列化的运行时属性，不裁剪任何可持久化字段。
     const effects = JSON.parse(JSON.stringify(records));
     const envelope = await buildCustomEffectsBackupEnvelope(effects, description);
-    const blob = new Blob([JSON.stringify(envelope, null, 2)], { type: 'application/json;charset=utf-8' });
+    // 校验必须针对实际写入文件的字节数：带缩进的序列化会比紧凑 JSON 膨胀，
+    // 若只按紧凑载荷判断，导出的文件可能超过导入端 64 MiB 上限而无法被本程序重新导入。
+    const exportText = JSON.stringify(envelope, null, 2);
+    if (effectsJsonUtf8ByteLength(exportText) > MAX_CUSTOM_EFFECTS_BACKUP_BYTES) {
+        throw new Error('特效备份序列化后超过 64 MiB 导入上限，已拒绝导出以保证文件可重新导入。');
+    }
+    const blob = new Blob([exportText], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     try {
         const link = document.createElement('a');
@@ -1278,8 +1306,9 @@ async function parseCustomEffectsImport(text) {
     if (typeof text !== 'string' || !text.trim()) {
         throw new Error('请选择有效的特效 JSON 内容。');
     }
-    if (text.length > MAX_CUSTOM_EFFECTS_BACKUP_BYTES) {
-        throw new Error('特效 JSON 超过 64 MiB 导入限制；未解析或写入。');
+    // 按 UTF-8 实际字节数限制；中文等字符在 UTF-8 中占 3~4 字节，不能用 JS 字符数代替。
+    if (effectsJsonUtf8ByteLength(text) > MAX_CUSTOM_EFFECTS_BACKUP_BYTES) {
+        throw new Error('特效 JSON 的 UTF-8 字节数超过 64 MiB 导入限制；未解析或写入。');
     }
     const parsed = JSON.parse(text);
     if (Array.isArray(parsed)) {
