@@ -314,7 +314,7 @@ function loadAutoDesignEffectPool(presets, backgroundBoxIds = []) {
   return context.getEffectPool();
 }
 
-test('auto-design only offers renderable brand-safe glyph effects', () => {
+test('auto-design offers all renderable glyph effects, including fixed-color variants', () => {
   const pool = loadAutoDesignEffectPool([
     { id: 'safe-glyph', family: 'shadow', category: 'glyph', status: 'renderable', renderable: true, brandSafe: true },
     { id: 'unsafe-glyph', family: 'glow', category: 'glyph', status: 'renderable', renderable: true, brandSafe: false },
@@ -322,5 +322,5 @@ test('auto-design only offers renderable brand-safe glyph effects', () => {
     { id: 'defined-only', family: 'stroke', category: 'glyph', status: 'defined-only', renderable: false, brandSafe: true },
     { id: 'background-box', family: 'panel', category: 'glyph', status: 'renderable', renderable: true, brandSafe: true }
   ], ['background-box']);
-  assert.deepEqual(pool.map(item => item.id), ['safe-glyph', 'unsafe-glyph']);
+  assert.deepEqual(JSON.parse(JSON.stringify(pool.map(item => item.id))), ['safe-glyph', 'unsafe-glyph']);
 });

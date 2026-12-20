@@ -158,7 +158,7 @@
       return '<div class="li-row">' +
         '<div class="li-row-main"><b>' + esc(x.name || x.id) + '</b> <code>' + esc(x.id) + '</code>' +
         '<span class="li-tags"><em>' + esc(x.family || '?') + ' / ' + esc(x.preset || '?') + '</em>' +
-        (bad ? '<em class="bad">非品牌安全</em>' : '<em class="ok">可渲染</em>') + '</span>' +
+        (bad ? '<em class="bad">不可渲染</em>' : '<em class="ok">可渲染</em>') + '</span>' +
         '<div class="li-sub">' + esc(JSON.stringify(x.params || {}).slice(0, 120)) + '</div>' +
         (hasAlt ? '<div class="li-sub"><select class="li-select" data-li-fx-swap="' + i + '">' +
           options(x.id, '替换为…') + '</select></div>' : '') +

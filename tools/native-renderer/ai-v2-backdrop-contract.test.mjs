@@ -305,7 +305,7 @@ test('AI V2 cache invalidates when a real backdrop candidate name changes and re
     }
   };
   const input = {
-    text: '缓存名称一致性测试',
+    text: '测试文案',
     brand: { brandId: 'brand-test', palette: {
       background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
       primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'
@@ -386,7 +386,7 @@ test('AI V2 keeps renderable hardcoded-color effects available as candidates', a
   const spec = makeSpec({ type: 'none' });
   spec.plans[0].pages[0].layers[0].effects = [{ presetId: 'effect-fire', params: {} }];
   const result = await window.AiV2Orchestrator.run({
-    text: '严格色彩模式不应禁用特效',
+    text: '测试文案',
     brand: { brandId: 'brand-test', palette: {
       background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
       primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'

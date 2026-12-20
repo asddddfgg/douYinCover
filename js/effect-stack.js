@@ -3,7 +3,7 @@
    目的：
      ✅ 把 effectClass / effectClasses / effectParams 统一成可读栈
      ✅ 支持添加 / 删除 / 上移 / 下移，写回旧字段时保持兼容
-     ✅ 只暴露 renderable + brandSafe 的 preset
+     ✅ 暴露全部 renderable preset；品牌严格模式只处理颜色，不过滤特效
    ============================================================ */
 (function (w) {
   'use strict';
