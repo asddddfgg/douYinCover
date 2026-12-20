@@ -286,7 +286,7 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
         .then(() => false, error => /重复的可移植素材标识/.test(error.message));
       const externalSvg = JSON.parse(originalText);
       externalSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
-        '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/remote.png"/></svg>'
+        '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="url(https://example.invalid/remote.png)"/></svg>'
       );
       const externalSvgRejected = await window.BackdropPortableJson.importJson(await rehash(externalSvg))
         .then(() => false, error => /外部资源或脚本引用/.test(error.message));
