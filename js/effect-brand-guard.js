@@ -81,7 +81,8 @@
     if (!hex) return true;
     if (isNeutral(hex)) return true;
     var list = pal && pal.length ? pal : palette();
-    if (!list.length) return true;
+    // No configured brand colors means neutrals only; an empty palette must not disable strict mode.
+    if (!list.length) return isNeutral(hex);
     if (list.indexOf(String(hex).toUpperCase()) >= 0) return true;
     var n = nearest(hex, list);
     return !!n && n.distance <= (Number.isFinite(tolerance) ? tolerance : TOLERANCE);
@@ -146,7 +147,8 @@
     var defs = effectDef(effectId);
     var out = Object.assign({}, params || {});
     var changes = [];
-    if (!defs || !list.length) return { params: out, changes: changes };
+    if (!defs) return { params: out, changes: changes };
+    if (!list.length) list = ['#000000', '#808080', '#FFFFFF'];
     var brand = w.BrandManager;
     var strictColors = !brand || typeof brand.isStrictColors !== 'function' || brand.isStrictColors();
     if (!strictColors) return { params: out, changes: changes };
@@ -200,6 +202,9 @@
 
   function replaceColorTokens(text, pal, tolerance) {
     var list = pal && pal.length ? pal : palette();
+    // Keep effects renderable when no brand palette exists: non-neutral CSS colors
+    // are mapped to a neutral fallback palette instead of being left untouched.
+    if (!list.length) list = ['#000000', '#808080', '#FFFFFF'];
     var changes = [];
     var out = String(text == null ? '' : text).replace(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g, function (token) {
       var p = parseColor(token);
