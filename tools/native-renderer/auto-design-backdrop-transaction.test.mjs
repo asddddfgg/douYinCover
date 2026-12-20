@@ -250,3 +250,39 @@ test('backdrop selection changes invalidate an in-flight auto-design generation'
   assert.match(source, /dom\.backdrop\.addEventListener\('change', function \(\) \{ generate\(\); \}\)/);
   assert.match(source, /if \(request !== state\.backdropRefreshSeq\) return \[\];/);
 });
+
+test('auto-design cancels async commit when selection or undo history changes without page JSON changes', async () => {
+  for (const mutate of [
+    live => { live.selectedLayerId = 'user-selected'; },
+    live => { live.history.stack.push({ id: 'user-undo-step' }); live.history.pointer++; }
+  ]) {
+    let release;
+    let started;
+    const startedPromise = new Promise(resolve => { started = resolve; });
+    const waitForBackdrop = new Promise(resolve => { release = resolve; });
+    const { context, w, liveState, calls } = loadTransactionHelpers({
+      async applyBackdropToLayer() {
+        started();
+        return waitForBackdrop;
+      }
+    });
+    const snapshot = context.captureAutoDesignCanvasState();
+    const pending = context.prepareAndCommitAutoDesignPages([{
+      id: 'new-page',
+      layers: [{ id: 'target', type: 'text', backdrop: { type: 'custom', customId: 23 } }]
+    }], 'B', snapshot, 1);
+    await startedPromise;
+    mutate(liveState);
+    release(true);
+    assert.equal(await pending, false);
+    assert.equal(w.state.pages[0].id, 'original');
+    assert.equal(calls.renders, 0);
+    assert.equal(calls.saves, 0);
+  }
+});
+
+test('auto-design concurrency snapshot includes selection and undo history', () => {
+  assert.match(source, /selectedLayerIdsJson: JSON\.stringify\(target\.selectedLayerIds \|\| \[\]\)/);
+  assert.match(source, /historyStackJson: target\.history && Array\.isArray\(target\.history\.stack\)/);
+  assert.match(source, /target\.selectedLayerId == null \? null : target\.selectedLayerId\) === snapshot\.selectedLayerId/);
+});
