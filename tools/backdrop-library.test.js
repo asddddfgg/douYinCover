@@ -135,7 +135,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(concurrentLayer.backdrop.customStyleId, 'bcs-12345678');
 
   const safePanelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const appSource = fs.readFileSync(__dirname + '/../js/app.js', 'utf8');
   const inspectorSource = fs.readFileSync(__dirname + '/../js/layer-inspector.js', 'utf8');
+  assert.doesNotMatch(appSource, /BackdropDB\.getBackdropById\(/, 'editor rendering must not bypass the unified resolver');
+  assert.match(appSource, /BackdropLibrary\.getBackdropById\('image:' \+ String\(cid\), \{ includeHidden: true \}\)/,
+    'editor rendering must resolve historical references through the unified resolver');
   const safeWorkshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(safePanelSource, /applyBackdropToAttachedLayer\(layer, 'image:' \+ item\.id\)/);
   assert.match(safeWorkshopSource, /applyBackdropToAttachedLayer\(layer, 'css:' \+ id\)/);
