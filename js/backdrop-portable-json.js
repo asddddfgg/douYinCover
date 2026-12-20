@@ -138,6 +138,7 @@
     for (const element of elements) {
       for (const attribute of Array.from(element.attributes || [])) {
         const name = attribute.name.toLowerCase(), value = attribute.value;
+        if (name === 'xmlns' && value === 'http://www.w3.org/2000/svg') continue;
         if (name.startsWith('on') || name === 'href' || name === 'xlink:href' ||
             /javascript:|https?:|data:|@import|expression\s*\(/i.test(value) ||
             /url\s*\((?!\s*#)/i.test(value))
