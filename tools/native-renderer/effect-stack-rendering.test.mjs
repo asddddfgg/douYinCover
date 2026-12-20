@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+
+const root = new URL('../../', import.meta.url);
+const readProjectFile = (path) => readFile(new URL(path, root), 'utf8');
+
+test('effect stack applies every effect in order, including effects beside multiple background boxes', async () => {
+  const source = await readProjectFile('js/effect-stack.js');
+  const calls = [];
+  const window = {
+    renderEffectCss: (id, params) => 'css:' + id + ':' + JSON.stringify(params),
+    isEffectBgBox: (id) => id.startsWith('box-'),
+    Utils: { dom: { applyCssText: (_element, css, allow) => calls.push({ css, allow: allow || null }) } }
+  };
+  vm.runInNewContext(source, { window, console });
+
+  const element = { style: {} };
+  const layer = {
+    effectClasses: ['box-a', 'glow', 'box-b'],
+    effectParams: { 'box-a': { pad: 2 }, glow: { blur: 8 }, 'box-b': { radius: 4 } },
+    align: 'center'
+  };
+
+  const applied = window.EffectStack.applyToElement(element, layer);
+  assert.deepEqual(Array.from(applied), ['box-a', 'glow', 'box-b']);
+  assert.deepEqual(calls.map((call) => call.css), [
+    'css:box-a:{"pad":2}',
+    'css:glow:{"blur":8}',
+    'css:box-b:{"radius":4}'
+  ]);
+  assert.ok(Array.isArray(calls[0].allow), 'first background box uses its property allowlist');
+  assert.equal(calls[1].allow, null, 'ordinary effects retain their full CSS');
+  assert.ok(Array.isArray(calls[2].allow), 'later background boxes are not discarded');
+  assert.equal(element.style.textAlign, 'center');
+  assert.equal(element.style.display, 'block');
+});
+
+test('canvas rendering and live parameter preview both delegate to the same effect-stack applier', async () => {
+  const app = await readProjectFile('js/app.js');
+  const panel = await readProjectFile('js/effect-params-panel.js');
+  assert.match(app, /window\.EffectStack\.applyToElement\(textInner, layer\)/);
+  assert.match(panel, /window\.EffectStack\.applyToElement\(textInner, layer\)/);
+  assert.doesNotMatch(app, /if\s*\(bgBoxEffectId\)/);
+  assert.doesNotMatch(panel, /if\s*\(bgBoxId\)/);
+});
+
+test('history redo restores effect data and a new edit after undo invalidates the redo branch', async () => {
+  const source = await readProjectFile('js/state.js');
+  const window = {};
+  const document = { addEventListener() {} };
+  const context = { window, document, setTimeout() {}, console };
+  vm.runInNewContext(source + '\nwindow.__HistoryManagerForTest = HistoryManager;', context);
+  const HistoryManager = window.__HistoryManagerForTest;
+
+  const state = {
+    background: { color: '#111111' },
+    pages: [{ id: 'page-1', layers: [{
+      id: 'layer-1',
+      effectClasses: ['effect-a'],
+      effectParams: { 'effect-a': { blur: 2 } }
+    }] }],
+    currentPageId: 'page-1',
+    selectedLayerId: 'layer-1',
+    selectedLayerIds: ['layer-1']
+  };
+  const history = new HistoryManager(state);
+  history.record();
+
+  state.pages[0].layers[0].effectClasses.push('effect-b');
+  state.pages[0].layers[0].effectParams['effect-b'] = { color: '#ff0000' };
+  history.record();
+
+  assert.equal(history.undo(), true);
+  assert.deepEqual(Array.from(state.pages[0].layers[0].effectClasses), ['effect-a']);
+  assert.equal(history.redo(), true);
+  assert.deepEqual(Array.from(state.pages[0].layers[0].effectClasses), ['effect-a', 'effect-b']);
+  assert.equal(state.pages[0].layers[0].effectParams['effect-b'].color, '#ff0000');
+
+  assert.equal(history.undo(), true);
+  state.pages[0].layers[0].effectClasses = ['effect-c'];
+  state.pages[0].layers[0].effectParams = { 'effect-c': { strength: 5 } };
+  history.record();
+  assert.equal(history.redo(), false, 'redo must not reapply a stale branch after a new edit');
+  assert.deepEqual(Array.from(state.pages[0].layers[0].effectClasses), ['effect-c']);
+});
+
+test('redo keyboard shortcuts are available outside text inputs', async () => {
+  const source = await readProjectFile('js/state.js');
+  assert.match(source, /key === 'y'/);
+  assert.match(source, /key === 'z' && e\.shiftKey/);
+  assert.match(source, /isRedo \? state\.history\.redo\(\) : state\.history\.undo\(\)/);
+});
