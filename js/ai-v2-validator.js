@@ -440,7 +440,7 @@
                     if (!arr(d.values) || d.values.indexOf(v) < 0) {
                       add(fp + '.params.' + k, 'E_FX_PARAM_TOKEN', '参数必须为 ' + (d.values || []).join('/'));
                     }
-                  } else if (d.type === 'colorRole') {
+                  } else if (d.type === 'colorRole' || d.type === 'color') {
                     if (!colorValue(v, strictColors)) add(fp + '.params.' + k, 'E_FX_PARAM_COLOR', strictColors ? '必须引用品牌颜色角色' : '必须是品牌颜色角色或合法 #RRGGBB');
                   } else if (d.type === 'boolean') {
                     if (typeof v !== 'boolean') add(fp + '.params.' + k, 'E_FX_PARAM_TYPE', '必须为布尔值');
