@@ -1199,9 +1199,16 @@ function prepareCustomEffectsImportBatch(newItems, customList, legacy) {
         }
         const existing = knownById.get(normalized.id);
         if (existing) {
-            const existingTemplate = String(existing.template || existing.css || '').trim();
-            const incomingTemplate = String(normalized.template || normalized.css || '').trim();
-            if (existingTemplate === incomingTemplate) { countSkipped++; return; }
+            const comparableExisting = { ...existing };
+            const comparableIncoming = { ...normalized };
+            delete comparableExisting.id; delete comparableIncoming.id;
+            delete comparableExisting.hidden; delete comparableIncoming.hidden;
+            delete comparableExisting.deleted; delete comparableIncoming.deleted;
+            if (canonicalizeEffectsBackupValue(comparableExisting) ===
+                canonicalizeEffectsBackupValue(comparableIncoming)) {
+                countSkipped++;
+                return;
+            }
             const baseId = normalized.id;
             let version = 2;
             let nextId = baseId + '_v' + version;
