@@ -38,6 +38,8 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       const imageData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
       const imageId = await window.BackdropDB.addBackdrop('可移植图片底衬', imageData, false);
       const maskId = await window.BackdropDB.addBackdrop('可移植透明蒙版', imageData, true);
+      const svgData = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M0%200h10v10H0z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E';
+      const svgId = await window.BackdropDB.addBackdrop('可移植 SVG 形状蒙版', svgData, true);
       const cssId = 'bcs-portable-source-0001';
       await window.CustomBackdropStyleDB.put({
         id: cssId, name: '可移植 CSS 底衬',
@@ -45,7 +47,7 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
         before: 'content:""; opacity:0.5;', after: '',
         createdAt: 1700000000000, updatedAt: 1700000001000, revision: 3
       });
-      return { imageId, maskId, cssId };
+      return { imageId, maskId, svgId, cssId };
     });
 
     const downloadPromise = page.waitForEvent('download');
@@ -58,30 +60,31 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     const archive = JSON.parse(archiveText);
     assert.equal(archive.format, 'douyin-custom-backdrops-portable');
     assert.equal(archive.category, 'backdrops');
-    assert.deepEqual(archive.manifest, { images: 2, css: 1 });
+    assert.deepEqual(archive.manifest, { images: 3, css: 1 });
     assert.match(archive.sha256, /^[a-f0-9]{64}$/);
     assert.ok(archive.payload.images.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
     assert.ok(archive.payload.css.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
 
     const firstImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
     const secondImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
-    assert.deepEqual(firstImport, { images: 2, css: 1, count: 3 });
-    assert.deepEqual(secondImport, { images: 2, css: 1, count: 3 });
+    assert.deepEqual(firstImport, { images: 3, css: 1, count: 4 });
+    assert.deepEqual(secondImport, { images: 3, css: 1, count: 4 });
 
     const state = await page.evaluate(async () => {
       const images = await window.BackdropDB.getAllBackdrops();
       const css = window.CustomBackdropWorkshop.getAll();
       return {
-        images: images.filter(item => item.name === '可移植图片底衬' || item.name === '可移植透明蒙版'),
+        images: images.filter(item => item.name === '可移植图片底衬' || item.name === '可移植透明蒙版' || item.name === '可移植 SVG 形状蒙版'),
         css: css.filter(item => item.name === '可移植 CSS 底衬')
       };
     });
-    assert.equal(state.images.length, 6, 'two source images plus two independent imports must coexist');
+    assert.equal(state.images.length, 9, 'three source image/shape records plus two independent imports must coexist');
     assert.equal(state.css.length, 3, 'source CSS plus two independent imports must coexist');
     assert.equal(new Set(state.images.map(item => item.id)).size, 6, 'every imported image must receive a fresh IndexedDB key');
     assert.equal(new Set(state.css.map(item => item.id)).size, 3, 'every imported CSS item must receive a fresh local ID');
-    assert.ok(state.images.filter(item => item.isMask).length >= 1, 'transparent-mask metadata must survive import');
-    assert.ok(state.images.every(item => item.dataUrl === 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII='));
+    assert.ok(state.images.filter(item => item.isMask).length >= 6, 'transparent-mask and SVG-shape metadata must survive repeated imports');
+    assert.ok(state.images.some(item => item.dataUrl.startsWith('data:image/svg+xml;utf8,')), 'SVG shape payload must remain portable');
+    assert.ok(state.images.filter(item => item.name !== '可移植 SVG 形状蒙版').every(item => item.dataUrl === 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII='));
 
     const beforeTamper = { images: state.images.length, css: state.css.length };
     archive.payload.images[0].dataUrl = archive.payload.images[0].dataUrl.replace('AAAA', 'BBBB');
@@ -105,6 +108,9 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       const css = cssRows.find(item => item.name === '可移植 CSS 底衬' && item.id !== ids.cssId);
       const imageResolved = await window.BackdropLibrary.getBackdropById('image:' + image.id);
       const cssResolved = await window.BackdropLibrary.getBackdropById('css:' + css.id);
+      const svgRow = imageRows.find(item => item.name === '可移植 SVG 形状蒙版' && item.id !== ids.svgId);
+      const svgResolved = await window.BackdropLibrary.getBackdropById('image:' + svgRow.id);
+      const svgImage = document.createElement('img'); svgImage.src = svgResolved.dataUrl; await svgImage.decode();
       const img = document.createElement('img'); img.src = imageResolved.dataUrl; await img.decode();
       const cssProbe = document.createElement('div'); cssProbe.style.cssText = cssResolved.css;
       document.body.appendChild(cssProbe);
@@ -125,11 +131,13 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       return {
         imageId: image.id, cssId: css.id,
         imageDecoded: img.naturalWidth === 1 && img.naturalHeight === 1,
+        svgDecoded: svgImage.naturalWidth === 10 && svgImage.naturalHeight === 10,
         cssColor, imageRef: reopened.data.pages[0].layers[0].backdrop.customId,
         cssRef: reopened.data.pages[0].layers[1].backdrop.customStyleId
       };
     }, original);
     assert.equal(importedReferences.imageDecoded, true, 'imported image must be preview-decodable');
+    assert.equal(importedReferences.svgDecoded, true, 'imported SVG shape/mask must remain preview-decodable');
     assert.equal(importedReferences.cssColor, 'rgb(12, 34, 56)', 'imported CSS must render its original appearance');
     assert.equal(importedReferences.imageRef, importedReferences.imageId, 'project must save the new image runtime ID');
     assert.equal(importedReferences.cssRef, importedReferences.cssId, 'project must save the new CSS runtime ID');
