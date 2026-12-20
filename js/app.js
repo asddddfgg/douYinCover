@@ -838,7 +838,8 @@ function createBackdropElement(layer) {
         applyTinted(dataUrl);
     } else {
         el.style.background = isMask ? maskColor : (bd.color || brandFill || 'transparent');
-        BackdropDB.getBackdropById(cid).then(item => {
+        if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') return el;
+        BackdropLibrary.getBackdropById('image:' + String(cid)).then(item => {
             if (!item || typeof item.dataUrl !== 'string' || !/^data:image\//i.test(item.dataUrl)) return;
             if (typeof backdropCache !== 'undefined') backdropCache[cid] = item.dataUrl;
             const target = document.querySelector('.canvas-layer[data-id="' + layer.id + '"] .layer-backdrop');
