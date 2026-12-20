@@ -374,7 +374,7 @@ async function generateAiSpecMarkdown() {
     lines.push('### 档位 C · 炸裂档（爆款 / 逆袭 / 娱乐 / 副业 / 警示 / 搞笑）');
     lines.push('- 特效覆盖率：60% ~ 90%');
     lines.push('- 4 ~ 6 种特效同时出现');
-    lines.push('- 特效从品牌安全集合里选：effect-neon / effect-gradient / effect-cyber / effect-3d / effect-red-stroke / effect-black-stroke / effect-gold / effect-sunset / effect-deep-sea / effect-jade / effect-candy / effect-metal / effect-chalk；不要用 effect-viral / effect-fire / effect-ice / effect-hk / effect-lightning / effect-glitch（模板含硬编码非品牌色）');
+    lines.push('- 特效从第 3 节列出的全部真实可渲染候选中选择；不得因固定颜色或 brandSafe 元数据排除任何特效。严格色彩模式只归一化特效颜色，不限制特效 ID；关闭时保留原色。');
     lines.push('- 主标题必须带特效，副标题也要带（可以是不同特效）');
     lines.push('- 关键词加行内高亮（见 6h）');
     lines.push('');
@@ -397,7 +397,7 @@ async function generateAiSpecMarkdown() {
     lines.push('### 强制 A：特效多样化（effectClass）');
     lines.push('- 同一份方案（多页）里，必须使用 **至少 4 种不同的 effectClass**');
     lines.push('- 禁止 100% 页面都用同一个特效；同一特效在所有文字图层中的占比不得超过 60%');
-    lines.push('- 封面主标题必须用高冲击且品牌安全的特效（effect-neon / effect-cyber / effect-3d / effect-red-stroke / effect-gradient 之一），**禁止用 effect-black-stroke 或 effect-gold 当封面主特效**');
+    lines.push('- 封面主标题优先使用高冲击且可读性好的特效，从第 3 节真实可用候选中选择；此为角色/视觉建议，不得因严格色彩模式过滤特效。**避免用 effect-black-stroke 或 effect-gold 当封面主特效**');
     lines.push('- 正文标题可用 effect-black-stroke 或 effect-gold 保可读，但**不得所有页正文标题都是同一款**');
     lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀，不得全部无特效');
     if (doc.brand.strictColors) lines.push('- 严格色彩模式开启时，上述特效的颜色参数必须使用品牌色；关闭时不限制参数颜色。');
