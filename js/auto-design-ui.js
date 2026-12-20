@@ -29,7 +29,8 @@
         appliedCache: {},       // ✅ 方案 ID → 修改后的 pages 快照
         currentPlanId: null,    // 记录当前画布正在展示哪个方案
         transitionSeq: 0,     // 防止过期的异步方案切换覆盖较新的选择
-        generationSeq: 0      // 防止较早的生成请求覆盖较新的结果
+        generationSeq: 0,     // 防止较早的生成请求覆盖较新的结果
+        backdropRefreshSeq: 0  // 防止旧目录读取覆盖较新的底衬选择
     };
 
     // ✅ 新增：随时把画布当前状态存入“当前正处于激活状态”的方案缓存中
@@ -130,6 +131,7 @@
        ============================================================ */
     async function refreshBackdropOptions() {
         if (!dom.backdrop) return [];
+        var request = ++state.backdropRefreshSeq;
         var selected = dom.backdrop.value || 'none';
         var items = [];
         try {
@@ -139,6 +141,9 @@
         } catch (error) {
             setStatus('暂时无法读取自定义底衬目录：' + (error && error.message || error), 'warn');
         }
+        if (request !== state.backdropRefreshSeq) return Array.isArray(items) ? items : [];
+        selected = dom.backdrop.value || selected;
+        if (!Array.isArray(items)) items = [];
         dom.backdrop.innerHTML = '';
         var none = document.createElement('option');
         none.value = 'none';
