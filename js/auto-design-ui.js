@@ -358,7 +358,11 @@
         refreshBackdropOptions();
         // 用户在目录刷新/底衬准备期间更改选择时，启动新一代生成请求，
         // 让旧请求只能丢弃自己的临时方案，不能用旧选择覆盖新选择。
-        dom.backdrop.addEventListener('change', function () { generate(); });
+        dom.backdrop.addEventListener('change', function () {
+            // 即使当前处于应用忙碌状态，也先让旧生成请求失效。
+            state.generationSeq++;
+            if (!state.busy) generate();
+        });
         if (dom.noStroke && w.EffectPrefs) dom.noStroke.checked = w.EffectPrefs.getNoStroke();
         if (dom.noStroke) dom.noStroke.addEventListener('change', function () {
             if (w.EffectPrefs) w.EffectPrefs.setNoStroke(!!dom.noStroke.checked);
