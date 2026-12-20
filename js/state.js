@@ -60,14 +60,19 @@ class HistoryManager {
         this.state.background = JSON.parse(JSON.stringify(snapshot.background));
         this.state.pages = JSON.parse(JSON.stringify(snapshot.pages));
         this.state.currentPageId = snapshot.currentPageId;
-        this.state.selectedLayerId = snapshot.selectedLayerId;
         this.state.editingLayerId = null;
-        if (snapshot.selectedLayerId && this.state.pages.some(p =>
-            p.layers.some(l => l.id === snapshot.selectedLayerId))) {
-            this.state.selectedLayerIds = [snapshot.selectedLayerId];
-        } else {
-            this.state.selectedLayerIds = [];
-        }
+        const currentPage = this.state.pages.find(p => p.id === this.state.currentPageId);
+        const availableLayerIds = new Set((currentPage && currentPage.layers || []).map(layer => layer.id));
+        const selectedIds = Array.isArray(snapshot.selectedLayerIds)
+            ? snapshot.selectedLayerIds.filter(id => availableLayerIds.has(id))
+            : [];
+        const primarySelectedId = snapshot.selectedLayerId && availableLayerIds.has(snapshot.selectedLayerId)
+            ? snapshot.selectedLayerId
+            : (selectedIds[0] || null);
+        this.state.selectedLayerId = primarySelectedId;
+        this.state.selectedLayerIds = selectedIds.includes(primarySelectedId)
+            ? selectedIds
+            : (primarySelectedId ? [primarySelectedId, ...selectedIds] : selectedIds);
     }
 }
 
