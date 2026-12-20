@@ -13,6 +13,8 @@ on:
       - 'js/ai-spec.js'
       - 'js/backdrop-panel.js'
       - 'js/backdrop-workshop.js'
+      - 'js/layer-inspector.js'
+      - 'tools/layer-inspector-backdrop.test.js'
       - 'js/text-layers.js'
       - 'js/app.js'
       - 'js/backdrop-brand.js'
@@ -55,4 +57,5 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
