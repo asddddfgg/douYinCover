@@ -20,6 +20,23 @@ function assertBackdropRestoreUnlocked() {
         (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
         throw new Error('相关恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑底衬。');
     }
+
+    // A portable JSON import spans two IndexedDB databases. Until its
+    // journal is resolved, block ordinary writes to either backdrop store.
+    let importRaw;
+    try { importRaw = localStorage.getItem('douyin_backdrop_portable_import_v1'); }
+    catch (_) { throw new Error('无法确认底衬导入状态，暂时禁止修改底衬。请刷新页面后检查导入恢复状态。'); }
+    if (importRaw !== null) {
+        let importJournal;
+        try { importJournal = JSON.parse(importRaw); }
+        catch (_) { throw new Error('底衬导入状态记录损坏，暂时禁止修改底衬。请刷新页面检查恢复状态。'); }
+        if (!importJournal || importJournal.version !== 1 ||
+            typeof importJournal.id !== 'string' ||
+            !['applying', 'committed'].includes(importJournal.phase)) {
+            throw new Error('底衬导入状态记录无法识别，暂时禁止修改底衬。请刷新页面检查恢复状态。');
+        }
+        throw new Error('底衬 JSON 导入或恢复尚未完成，暂时禁止修改底衬。请等待恢复完成后重试。');
+    }
 }
 
 async function withBackdropWriteLock(task) {
