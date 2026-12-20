@@ -3,6 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/../js/native-export-bundle.js', 'utf8');
+assert.doesNotMatch(source, /BackdropDB\.getBackdropById\(|CustomBackdropStyleDB\.getAll\(/,
+  'native export must not bypass the unified backdrop resolver');
+assert.match(source, /BackdropLibrary\.getBackdropById\(/,
+  'native export must resolve both image and CSS backdrops through the unified API');
 const imageData = 'data:image/png;base64,TEST_IMAGE_BYTES';
 const pages = [{ id: 'history-page-1', layers: [
   { id: 'text-image', type: 'text', content: '历史图片底衬', backdrop: { type: 'custom', customId: 41, isMask: false, padding: 12 } },
