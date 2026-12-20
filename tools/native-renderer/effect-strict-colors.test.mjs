@@ -138,7 +138,7 @@ function loadAiSpecSanitizer() {
   let contentAuditCalls = 0;
   let backdropCalls = 0;
   const guard = {
-    parseColor: value => ({ hex: String(value).toUpperCase() }),
+    parseColor: value => /^#[0-9A-F]{6}$/i.test(String(value)) ? ({ hex: String(value).toUpperCase() }) : null,
     isNeutral: hex => ['#000000', '#FFFFFF', '#808080'].includes(String(hex).toUpperCase()),
     acceptable: (hex, palette) => palette.includes(hex) || ['#000000', '#FFFFFF', '#808080'].includes(String(hex).toUpperCase()),
     nearest: (hex, palette) => palette && palette.length ? ({ hex: '#00AAFF' }) : null,
@@ -315,4 +315,15 @@ test('AI V1 strict mode does not trust AI-provided colors as a replacement for a
   assert.equal(spec.pages[0].layers[0].color, '#FF0000');
   assert.equal(spec.pages[0].layers[0].bgColor, '#FF0000');
   assert.equal(spec.pages[0].layers[0].textMark.color, '#FF0000');
+});
+
+test('AI V1 strict mode rejects malformed color tokens when the brand palette is empty', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{ layers: [{
+    type: 'text',
+    content: '测试',
+    color: 'red; background:url(javascript:alert(1))'
+  }] }] };
+  const result = harness.window.__sanitizeSpecBrand(spec, { palette: [], strict: true });
+  assert.ok(result.errors.some(error => /color 不是有效颜色/.test(error)));
 });
