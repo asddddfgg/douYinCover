@@ -187,14 +187,17 @@
           if (!match || !ids.has(match[1]))
             fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或无效内部引用。');
         }
-        const urlPattern = /url\s*\(\s*(['"]?)#([A-Za-z_][A-Za-z0-9_.:-]*)\1\s*\)/gi;
-        let urlMatch, matchedUrls = 0;
+        const urlPattern = /url\s*\(([^)]*)\)/gi;
+        let urlMatch, urlCount = 0;
         while ((urlMatch = urlPattern.exec(value)) !== null) {
-          matchedUrls++;
-          if (!ids.has(urlMatch[2]))
+          urlCount++;
+          const localReference = /^(['"]?)#([A-Za-z_][A-Za-z0-9_.:-]*)\1$/.exec(urlMatch[1].trim());
+          if (!localReference)
+            fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或脚本引用。');
+          if (!ids.has(localReference[2]))
             fail('第 ' + (index + 1) + ' 个 SVG 底衬包含无效内部引用。');
         }
-        if (/url\s*\(/i.test(value) && !matchedUrls)
+        if (/url\s*\(/i.test(value) && !urlCount)
           fail('第 ' + (index + 1) + ' 个 SVG 底衬包含外部资源或脚本引用。');
       }
     }
