@@ -40,6 +40,18 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       const maskId = await window.BackdropDB.addBackdrop('可移植透明蒙版', imageData, true);
       const svgData = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M0%200h10v10H0z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E';
       const svgId = await window.BackdropDB.addBackdrop('可移植 SVG 形状蒙版', svgData, true);
+      const archivedImageId = await window.BackdropDB.addBackdrop('可移植历史图片底衬', imageData, false);
+      const imageDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = imageDb.transaction('backdrops', 'readwrite');
+        const store = tx.objectStore('backdrops'), request = store.get(archivedImageId);
+        request.onsuccess = () => { const row = request.result; row.backupArchived = true; store.put(row); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      imageDb.close();
       const cssId = 'bcs-portable-source-0001';
       await window.CustomBackdropStyleDB.put({
         id: cssId, name: '可移植 CSS 底衬',
@@ -47,7 +59,13 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
         before: 'content:""; opacity:0.5;', after: '',
         createdAt: 1700000000000, updatedAt: 1700000001000, revision: 3
       });
-      return { imageId, maskId, svgId, cssId };
+      await window.CustomBackdropStyleDB.put({
+        id: 'bcs-portable-archived-0001', name: '可移植历史 CSS 底衬',
+        css: 'background-color: rgb(70, 80, 90);', before: '', after: '',
+        createdAt: 1690000000000, revision: 2, backupArchived: true
+      });
+      await window.CustomBackdropWorkshop.load();
+      return { imageId, maskId, svgId, cssId, archivedImageId };
     });
 
     const downloadPromise = page.waitForEvent('download');
@@ -60,15 +78,15 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     const archive = JSON.parse(archiveText);
     assert.equal(archive.format, 'douyin-custom-backdrops-portable');
     assert.equal(archive.category, 'backdrops');
-    assert.deepEqual(archive.manifest, { images: 3, css: 1 });
+    assert.deepEqual(archive.manifest, { images: 4, css: 2 });
     assert.match(archive.sha256, /^[a-f0-9]{64}$/);
     assert.ok(archive.payload.images.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
     assert.ok(archive.payload.css.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
 
     const firstImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
     const secondImport = await page.evaluate(text => window.BackdropPortableJson.importJson(text), archiveText);
-    assert.deepEqual(firstImport, { images: 3, css: 1, count: 4 });
-    assert.deepEqual(secondImport, { images: 3, css: 1, count: 4 });
+    assert.deepEqual(firstImport, { images: 4, css: 2, count: 6 });
+    assert.deepEqual(secondImport, { images: 4, css: 2, count: 6 });
 
     const state = await page.evaluate(async () => {
       const images = await window.BackdropDB.getAllBackdrops();
@@ -80,6 +98,28 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     });
     assert.equal(state.images.length, 9, 'three source image/shape records plus two independent imports must coexist');
     assert.equal(state.css.length, 3, 'source CSS plus two independent imports must coexist');
+    const archivedRows = await page.evaluate(async () => {
+      const imageDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      const images = await new Promise((resolve, reject) => {
+        const request = imageDb.transaction('backdrops', 'readonly').objectStore('backdrops').getAll();
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      imageDb.close();
+      const css = window.CustomBackdropWorkshop.getAll();
+      return {
+        images: images.filter(item => item.name === '可移植历史图片底衬'),
+        css: css.filter(item => item.name === '可移植历史 CSS 底衬')
+      };
+    });
+    assert.equal(archivedRows.images.length, 3, 'archived image records must be included and independently imported');
+    assert.ok(archivedRows.images.every(item => item.backupArchived === true),
+      'portable import must preserve archived image visibility state');
+    assert.equal(archivedRows.css.length, 3, 'archived CSS records must be included and independently imported');
+    assert.ok(archivedRows.css.every(item => item.backupArchived === true),
+      'portable import must preserve archived CSS visibility state');
     assert.equal(new Set(state.images.map(item => item.id)).size, 9, 'source and both imports must all retain distinct IndexedDB keys');
     assert.equal(new Set(state.css.map(item => item.id)).size, 3, 'every imported CSS item must receive a fresh local ID');
     for (const name of ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版']) {
