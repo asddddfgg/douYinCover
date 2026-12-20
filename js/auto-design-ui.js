@@ -873,10 +873,12 @@
                 backgroundRef: target.background,
                 backgroundJson: JSON.stringify(target.background == null ? null : target.background),
                 currentPageId: target.currentPageId == null ? null : target.currentPageId,
-                selectedLayerId: target.selectedLayerId,
+                selectedLayerId: target.selectedLayerId == null ? null : target.selectedLayerId,
                 selectedLayerIds: Array.isArray(target.selectedLayerIds) ? target.selectedLayerIds.slice() : target.selectedLayerIds,
-                editingLayerId: target.editingLayerId,
+                selectedLayerIdsJson: JSON.stringify(target.selectedLayerIds || []),
+                editingLayerId: target.editingLayerId == null ? null : target.editingLayerId,
                 historyStack: target.history && Array.isArray(target.history.stack) ? target.history.stack.slice() : null,
+                historyStackJson: target.history && Array.isArray(target.history.stack) ? JSON.stringify(target.history.stack) : null,
                 historyPointer: target.history ? target.history.pointer : null
             };
         } catch (error) {
@@ -907,7 +909,12 @@
             var target = w.state;
             return JSON.stringify(target.pages || []) === snapshot.pagesJson &&
                 (target.currentPageId == null ? null : target.currentPageId) === snapshot.currentPageId &&
-                JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson;
+                JSON.stringify(target.background == null ? null : target.background) === snapshot.backgroundJson &&
+                (target.selectedLayerId == null ? null : target.selectedLayerId) === snapshot.selectedLayerId &&
+                JSON.stringify(target.selectedLayerIds || []) === snapshot.selectedLayerIdsJson &&
+                (target.editingLayerId == null ? null : target.editingLayerId) === snapshot.editingLayerId &&
+                (target.history ? target.history.pointer : null) === snapshot.historyPointer &&
+                (target.history && Array.isArray(target.history.stack) ? JSON.stringify(target.history.stack) : null) === snapshot.historyStackJson;
         } catch (error) {
             return false;
         }
