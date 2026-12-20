@@ -164,15 +164,21 @@ function getDefaultParams(eff) {
 function normalizeStrictEffectColors(css) {
     const brand = window.BrandManager;
     const guard = window.EffectBrandGuard;
-    if (!css || !brand || typeof brand.isStrictColors !== 'function' || !brand.isStrictColors()) return css;
-    if (!guard || typeof guard.replaceColorTokens !== 'function' ||
-        typeof brand.getActiveColors !== 'function') return css;
-    const palette = brand.getActiveColors();
-    if (!Array.isArray(palette) || !palette.length) return css;
+    const strictColors = !brand || typeof brand.isStrictColors !== 'function' || brand.isStrictColors();
+    if (!css || !strictColors) return css;
+    const palette = brand && typeof brand.getActiveColors === 'function'
+        ? (brand.getActiveColors() || []) : [];
+    // Empty/missing palette is not permission to render arbitrary hard-coded colors.
+    // The guard maps non-neutral tokens to neutral colors while preserving CSS mechanisms.
     try {
-        return guard.replaceColorTokens(css, palette, 0).text;
+        if (guard && typeof guard.replaceColorTokens === 'function') {
+            return guard.replaceColorTokens(css, Array.isArray(palette) ? palette : [], 0).text;
+        }
+        return String(css).replace(/#[0-9a-fA-F]{3,8}\\b/g, '#808080')
+            .replace(/rgba?\\([^)]*\\)/gi, 'rgb(128,128,128)');
     } catch (e) {
-        return css;
+        return String(css).replace(/#[0-9a-fA-F]{3,8}\\b/g, '#808080')
+            .replace(/rgba?\\([^)]*\\)/gi, 'rgb(128,128,128)');
     }
 }
 
