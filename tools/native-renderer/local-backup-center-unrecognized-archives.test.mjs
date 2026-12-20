@@ -704,7 +704,7 @@ test('UI-05B-01: restore and deletion of valid backups still work with anomalies
     });
     let state = await readState(page);
     assert.equal(state.restoreCalls, 1);
-    assert.equal(state.status.startsWith('特效恢复成功。\\n恢复版本：'), true);
+    assert.equal(state.status.startsWith('特效恢复成功。\n恢复版本：'), true);
     assert.equal(state.status.includes('文件：' + EFFECTS_PROTECTION_FILE), true);
     assert.equal(state.anomalyCount, 1);
     assert.equal(state.anomalyVisible, true);
