@@ -475,14 +475,16 @@ function validateSpec(spec) {
             if (strictColors) {
                 if (layer.color) {
                     const up = String(layer.color).toUpperCase();
-                    if (!brandColors.has(up)) {
-                        errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板中');
+                    const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
+                    if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
+                        errors.push(lw + '：严格色彩模式下颜色 ' + layer.color + ' 不在当前品牌色板或中性色范围内');
                     }
                 }
                 if (layer.textMark && layer.textMark.color) {
                     const markColor = String(layer.textMark.color).toUpperCase();
-                    if (!brandColors.has(markColor)) {
-                        errors.push(lw + '：严格色彩模式下文字标记颜色 ' + layer.textMark.color + ' 不在当前品牌色板中');
+                    const parsedMarkColor = EffectBrandGuard.parseColor(layer.textMark.color);
+                    if (!parsedMarkColor || !EffectBrandGuard.acceptable(parsedMarkColor.hex, Array.from(brandColors), 0)) {
+                        errors.push(lw + '：严格色彩模式下文字标记颜色 ' + layer.textMark.color + ' 不在当前品牌色板或中性色范围内');
                     }
                 }
             }
@@ -532,7 +534,7 @@ function validateSpec(spec) {
                         bgColors.filter(value => value && String(value).toLowerCase() !== 'transparent').forEach(value => {
                             const parsed = window.EffectBrandGuard && window.EffectBrandGuard.parseColor
                                 ? window.EffectBrandGuard.parseColor(value) : null;
-                            if (!parsed || !brandColors.has(String(parsed.hex).toUpperCase())) {
+                            if (!parsed || !EffectBrandGuard.acceptable(parsed.hex, Array.from(brandColors), 0)) {
                                 errors.push(where + '：背景颜色 ' + value + ' 未能归一化到当前品牌色板');
                             }
                         });
@@ -550,14 +552,16 @@ function validateSpec(spec) {
                     const allowed = Array.from(brandColors);
                     if (layer.color) {
                         const up = String(layer.color).toUpperCase();
-                        if (!brandColors.has(up)) {
-                            errors.push(lw + '：文字色 ' + layer.color + ' 不在当前品牌色板 [' + allowed.join(', ') + ']');
+                        const parsedLayerColor = EffectBrandGuard.parseColor(layer.color);
+                        if (!parsedLayerColor || !EffectBrandGuard.acceptable(parsedLayerColor.hex, Array.from(brandColors), 0)) {
+                            errors.push(lw + '：文字色 ' + layer.color + ' 不在当前品牌色板或中性色范围内 [' + allowed.join(', ') + ']');
                         }
                     }
                     if (layer.bgColor && layer.bgColor !== 'transparent') {
                         const upBg = String(layer.bgColor).toUpperCase();
-                        if (!brandColors.has(upBg)) {
-                            errors.push(lw + '：背景色 ' + layer.bgColor + ' 不在当前品牌色板，请改用 transparent 或品牌色');
+                        const parsedLayerBg = EffectBrandGuard.parseColor(layer.bgColor);
+                        if (!parsedLayerBg || !EffectBrandGuard.acceptable(parsedLayerBg.hex, Array.from(brandColors), 0)) {
+                            errors.push(lw + '：背景色 ' + layer.bgColor + ' 不在当前品牌色板或中性色范围内，请改用 transparent 或品牌色');
                         }
                     }
                 }
