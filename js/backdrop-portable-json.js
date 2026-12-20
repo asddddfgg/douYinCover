@@ -6,6 +6,7 @@
   const MAX_ITEMS = 1000;
   const MAX_ITEM_BYTES = 32 * 1024 * 1024;
   const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+  const IMPORT_JOURNAL_KEY = 'douyin_backdrop_portable_import_v1';
   const IMAGE_DB = 'douyin_backdrops_db', IMAGE_STORE = 'backdrops';
   const CSS_DB = 'douyin_custom_backdrop_styles_db', CSS_STORE = 'styles';
 
@@ -36,6 +37,7 @@
             (journal.phase === 'applying' || journal.phase === 'rollback-required'))
           fail('底衬恢复尚未完成，已停止导入。');
       }
+      await recoverPendingImportLocked();
       return task();
     });
   }
@@ -69,6 +71,39 @@
       tx.onerror = () => reject(tx.error || new Error('底衬写入失败'));
       tx.onabort = () => reject(tx.error || new Error('底衬写入已回滚'));
     });
+  }
+  async function recoverPendingImportLocked() {
+    let raw;
+    try { raw = w.localStorage.getItem(IMPORT_JOURNAL_KEY); }
+    catch (_) { fail('无法读取底衬导入保护记录，已停止操作。'); }
+    if (raw === null) return;
+    let journal;
+    try { journal = JSON.parse(raw); } catch (_) { fail('底衬导入保护记录损坏，已停止操作。'); }
+    if (!journal || journal.version !== 1 || typeof journal.id !== 'string' ||
+        !['applying', 'committed'].includes(journal.phase))
+      fail('底衬导入保护记录格式异常，已停止操作。');
+    const [imageDb, cssDb] = await Promise.all([
+      openExisting(IMAGE_DB, IMAGE_STORE), openExisting(CSS_DB, CSS_STORE)
+    ]);
+    try {
+      const [images, css] = await Promise.all([
+        readAll(imageDb, IMAGE_STORE), readAll(cssDb, CSS_STORE)
+      ]);
+      const imageRows = images.filter(item => item && item.portableImportId === journal.id);
+      const cssRows = css.filter(item => item && item.portableImportId === journal.id);
+      if (journal.phase === 'applying') {
+        if (imageRows.length) await writeRows(imageDb, IMAGE_STORE, imageRows.map(item => item.id), 'delete');
+        if (cssRows.length) await writeRows(cssDb, CSS_STORE, cssRows.map(item => item.id), 'delete');
+      } else {
+        const cleanImages = imageRows.map(item => { const copy = { ...item }; delete copy.portableImportId; return copy; });
+        const cleanCss = cssRows.map(item => { const copy = { ...item }; delete copy.portableImportId; return copy; });
+        if (cleanImages.length) await writeRows(imageDb, IMAGE_STORE, cleanImages, 'put');
+        if (cleanCss.length) await writeRows(cssDb, CSS_STORE, cleanCss, 'put');
+      }
+      w.localStorage.removeItem(IMPORT_JOURNAL_KEY);
+      if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== null)
+        fail('底衬导入保护记录尚未完成清理。');
+    } finally { imageDb.close(); cssDb.close(); }
   }
   async function addItemDigests(items) {
     const result = [];
@@ -209,9 +244,16 @@
       const [imageDb, cssDb] = await Promise.all([
         openExisting(IMAGE_DB, IMAGE_STORE), openExisting(CSS_DB, CSS_STORE)
       ]);
-      const insertedImageIds = [], insertedCssIds = [];
       try {
-        const imageRows = images.map(item => ({ ...item }));
+        if (!w.crypto || typeof w.crypto.randomUUID !== 'function') fail('当前浏览器无法生成安全的导入操作编号。');
+        const importId = w.crypto.randomUUID();
+        const journal = { version: 1, id: importId, phase: 'applying' };
+        const journalRaw = JSON.stringify(journal);
+        try { w.localStorage.setItem(IMPORT_JOURNAL_KEY, journalRaw); }
+        catch (_) { fail('无法写入底衬导入保护记录，未修改素材库。'); }
+        if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== journalRaw)
+          fail('底衬导入保护记录读回不一致，未修改素材库。');
+        const imageRows = images.map(item => ({ ...item, portableImportId: importId }));
         const existingCss = await readAll(cssDb, CSS_STORE);
         const used = new Set(existingCss.map(item => item && item.id));
         const latestRevisionByName = new Map();
@@ -243,19 +285,24 @@
           cssTx.oncomplete = resolve; cssTx.onerror = () => reject(cssTx.error);
           cssTx.onabort = () => reject(cssTx.error || new Error('CSS 底衬导入事务中止'));
         });
-        css.forEach(row => cssStore.add(row));
+        css.forEach(row => cssStore.add({ ...row, portableImportId: importId }));
         await cssDone;
+        journal.phase = 'committed';
+        const committedRaw = JSON.stringify(journal);
+        w.localStorage.setItem(IMPORT_JOURNAL_KEY, committedRaw);
+        if (w.localStorage.getItem(IMPORT_JOURNAL_KEY) !== committedRaw)
+          fail('底衬导入完成状态未能确认，导入现场已保留待恢复。');
+        await recoverPendingImportLocked();
         if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.load === 'function')
           await w.CustomBackdropWorkshop.load();
         if (typeof w.renderBackdropLibrary === 'function') await w.renderBackdropLibrary();
         return { images: insertedImageIds.length, css: css.length, count: insertedImageIds.length + css.length };
       } catch (error) {
-        const rollbackErrors = [];
-        try { if (insertedImageIds.length) await writeRows(imageDb, IMAGE_STORE, insertedImageIds, 'delete'); }
-        catch (rollbackError) { rollbackErrors.push(rollbackError.message); }
-        try { if (css.length) await writeRows(cssDb, CSS_STORE, css.map(item => item.id), 'delete'); }
-        catch (rollbackError) { rollbackErrors.push(rollbackError.message); }
-        if (rollbackErrors.length) fail('导入失败，补偿清理未完成；请勿继续编辑，需保留现场。原因：' + rollbackErrors.join('；'));
+        try { await recoverPendingImportLocked(); }
+        catch (recoveryError) {
+          fail('底衬导入未完成，保护现场已保留；下次打开底衬功能会继续恢复。原始错误：' +
+            error.message + '；现场恢复错误：' + recoveryError.message);
+        }
         throw error;
       } finally { imageDb.close(); cssDb.close(); }
     });
@@ -296,5 +343,8 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindUi);
   else bindUi();
+  Promise.resolve().then(() => withLock(async () => true)).catch(error => {
+    console.error('[BackdropPortableJson] 导入现场恢复未完成', error);
+  });
   w.BackdropPortableJson = Object.freeze({ exportJson, importJson, format: FORMAT, version: VERSION });
 })(window);
