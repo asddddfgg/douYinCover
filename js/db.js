@@ -5,17 +5,59 @@ function assertBackdropRestoreUnlocked() {
     let raw;
     try { raw = localStorage.getItem(key); }
     catch (_) { throw new Error('无法确认底衬恢复状态，暂时禁止修改底衬。请打开本地备份中心检查。'); }
-    if (raw === null) return;
-    let journal;
-    try { journal = JSON.parse(raw); }
-    catch (_) { throw new Error('底衬恢复状态记录异常，暂时禁止修改底衬。请打开本地备份中心恢复保护版本。'); }
-    if (!journal || journal.version !== 1 || journal.category !== 'backdrops' ||
-        !['applying', 'rollback-required', 'completed', 'rolled-back'].includes(journal.phase)) {
-        throw new Error('底衬恢复状态记录无法识别，暂时禁止修改底衬。请打开本地备份中心检查。');
+    if (raw !== null) {
+        let journal;
+        try { journal = JSON.parse(raw); }
+        catch (_) { throw new Error('底衬恢复状态记录异常，暂时禁止修改底衬。请打开本地备份中心恢复保护版本。'); }
+        const validCategories = ['effects', 'backdrops', 'style_packs'];
+        const validPhases = ['applying', 'rollback-required', 'completed', 'rolled-back'];
+        if (!journal || typeof journal !== 'object' || Array.isArray(journal) ||
+            journal.version !== 1 || !validCategories.includes(journal.category) ||
+            !validPhases.includes(journal.phase)) {
+            throw new Error('底衬恢复状态记录无法识别，暂时禁止修改底衬。请打开本地备份中心检查。');
+        }
+        if ((journal.category === 'backdrops' || journal.category === 'style_packs') &&
+            (journal.phase === 'applying' || journal.phase === 'rollback-required')) {
+            throw new Error('相关恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑底衬。');
+        }
     }
-    if (journal.phase === 'applying' || journal.phase === 'rollback-required') {
-        throw new Error('底衬恢复尚未完成。请先打开本地备份中心，恢复对应的保护版本，再继续编辑。');
+
+    // A portable JSON import spans two IndexedDB databases. Until its
+    // journal is resolved, block ordinary writes to either backdrop store.
+    let importRaw;
+    try { importRaw = localStorage.getItem('douyin_backdrop_portable_import_v1'); }
+    catch (_) { throw new Error('无法确认底衬导入状态，暂时禁止修改底衬。请刷新页面后检查导入恢复状态。'); }
+    if (importRaw !== null) {
+        let importJournal;
+        try { importJournal = JSON.parse(importRaw); }
+        catch (_) { throw new Error('底衬导入状态记录损坏，暂时禁止修改底衬。请刷新页面检查恢复状态。'); }
+        if (!importJournal || importJournal.version !== 1 ||
+            typeof importJournal.id !== 'string' ||
+            !['applying', 'committed'].includes(importJournal.phase)) {
+            throw new Error('底衬导入状态记录无法识别，暂时禁止修改底衬。请刷新页面检查恢复状态。');
+        }
+        throw new Error('底衬 JSON 导入或恢复尚未完成，暂时禁止修改底衬。请等待恢复完成后重试。');
     }
+}
+
+async function withBackdropWriteLock(task) {
+    const locks = globalThis.navigator && globalThis.navigator.locks;
+    if (!locks || typeof locks.request !== 'function') {
+        // Backdrop restore itself requires Web Locks; without it, only the
+        // journal guard remains relevant because a restore cannot start.
+        assertBackdropRestoreUnlocked();
+        return task();
+    }
+    return locks.request('local-backup-center-restore-v1', {
+        mode: 'exclusive',
+        ifAvailable: true
+    }, async lock => {
+        if (!lock) {
+            throw new Error('另一个窗口正在执行底衬恢复或续清理，请等待完成后重试。');
+        }
+        assertBackdropRestoreUnlocked();
+        return task();
+    });
 }
 
 
@@ -41,24 +83,25 @@ const BackdropDB = (function () {
     }
 
             async function addBackdrop(name, dataUrl, isMask = false) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('backdrops', 'readwrite');
-            const store = tx.objectStore('backdrops');
-            let insertedId = null;
-            const allReq = store.getAll();
-            allReq.onsuccess = () => {
-                const versions = (allReq.result || []).filter(item => item.name === name);
-                const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
-                const req = store.add({ name, dataUrl, isMask: !!isMask, version, createdAt: Date.now() });
-                req.onsuccess = () => { insertedId = req.result; };
-                req.onerror = () => reject(req.error || new Error('图片底衬保存失败'));
-            };
-            allReq.onerror = () => reject(allReq.error || new Error('图片底衬版本读取失败'));
-            tx.oncomplete = () => resolve(insertedId);
-            tx.onerror = () => reject(tx.error || new Error('图片底衬保存失败'));
-            tx.onabort = () => reject(tx.error || new Error('图片底衬保存已取消'));
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let insertedId = null;
+                const allReq = store.getAll();
+                allReq.onsuccess = () => {
+                    const versions = (allReq.result || []).filter(item => item.name === name);
+                    const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
+                    const req = store.add({ name, dataUrl, isMask: !!isMask, version, createdAt: Date.now() });
+                    req.onsuccess = () => { insertedId = req.result; };
+                    req.onerror = () => reject(req.error || new Error('图片底衬保存失败'));
+                };
+                allReq.onerror = () => reject(allReq.error || new Error('图片底衬版本读取失败'));
+                tx.oncomplete = () => resolve(insertedId);
+                tx.onerror = () => reject(tx.error || new Error('图片底衬保存失败'));
+                tx.onabort = () => reject(tx.error || new Error('图片底衬保存已取消'));
+            });
         });
     }
 
@@ -67,7 +110,7 @@ const BackdropDB = (function () {
         return new Promise((resolve, reject) => {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
-            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt));
+            req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt && !item.portableImportId));
             req.onerror = (e) => reject(e);
         });
     }
@@ -84,50 +127,54 @@ const BackdropDB = (function () {
 
     async function upsertBackdropByName(name, dataUrl, isMask = true) {
         // 兼容旧调用名：现在只追加新版本，绝不原地覆盖任何已被项目引用的记录。
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('backdrops', 'readwrite');
-            const store = tx.objectStore('backdrops');
-            let insertedId = null;
-            const getAllReq = store.getAll();
-            getAllReq.onsuccess = () => {
-                const versions = (getAllReq.result || []).filter(it => it.name === name);
-                const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
-                const addReq = store.add({ name, dataUrl, isMask: !!isMask, version, createdAt: Date.now() });
-                addReq.onsuccess = () => { insertedId = addReq.result; };
-                addReq.onerror = () => reject(addReq.error || new Error('图片底衬版本保存失败'));
-            };
-            getAllReq.onerror = () => reject(getAllReq.error || new Error('图片底衬版本读取失败'));
-            tx.oncomplete = () => resolve(insertedId);
-            tx.onerror = () => reject(tx.error || new Error('图片底衬版本保存失败'));
-            tx.onabort = () => reject(tx.error || new Error('图片底衬版本保存已取消'));
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let insertedId = null;
+                const getAllReq = store.getAll();
+                getAllReq.onsuccess = () => {
+                    const versions = (getAllReq.result || []).filter(it => it.name === name);
+                    const version = versions.reduce((max, item) => Math.max(max, Number(item.version) || 1), 0) + 1;
+                    const addReq = store.add({ name, dataUrl, isMask: !!isMask, version, createdAt: Date.now() });
+                    addReq.onsuccess = () => { insertedId = addReq.result; };
+                    addReq.onerror = () => reject(addReq.error || new Error('图片底衬版本保存失败'));
+                };
+                getAllReq.onerror = () => reject(getAllReq.error || new Error('图片底衬版本读取失败'));
+                tx.oncomplete = () => resolve(insertedId);
+                tx.onerror = () => reject(tx.error || new Error('图片底衬版本保存失败'));
+                tx.onabort = () => reject(tx.error || new Error('图片底衬版本保存已取消'));
+            });
         });
     }
 
     async function markBackdropDeleted(id) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction('backdrops', 'readwrite');
-            const store = tx.objectStore('backdrops');
-            let found = false;
-            const req = store.get(id);
-            req.onsuccess = () => {
-                const item = req.result;
-                if (!item) return;
-                found = true;
-                item.deletedAt = Date.now();
-                item.updatedAt = item.deletedAt;
-                const putReq = store.put(item);
-                putReq.onerror = () => reject(putReq.error || new Error('图片底衬删除标记写入失败'));
-            };
-            req.onerror = () => reject(req.error || new Error('图片底衬删除标记读取失败'));
-            tx.oncomplete = () => resolve(found);
-            tx.onerror = () => reject(tx.error || new Error('图片底衬删除标记失败'));
-            tx.onabort = () => reject(tx.error || new Error('图片底衬删除操作已取消'));
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let found = false;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    found = true;
+                    item.deletedAt = Date.now();
+                    item.updatedAt = item.deletedAt;
+                    const putReq = store.put(item);
+                    putReq.onerror = () => reject(putReq.error || new Error('图片底衬删除标记写入失败'));
+                };
+                req.onerror = () => reject(req.error || new Error('图片底衬删除标记读取失败'));
+                tx.oncomplete = () => resolve(found);
+                tx.onerror = () => reject(tx.error || new Error('图片底衬删除标记失败'));
+                tx.onabort = () => reject(tx.error || new Error('图片底衬删除操作已取消'));
+            });
         });
     }
+
+
 
 
         return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName };
@@ -233,36 +280,40 @@ const CustomBackdropStyleDB = (function () {
         });
     }
     async function put(item) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            tx.objectStore(STORE).add(item);
-            tx.oncomplete = () => resolve(item.id);
-            tx.onerror = () => reject(tx.error || new Error('底衬保存失败'));
-            tx.onabort = () => reject(tx.error || new Error('底衬保存已取消'));
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                tx.objectStore(STORE).add(item);
+                tx.oncomplete = () => resolve(item.id);
+                tx.onerror = () => reject(tx.error || new Error('底衬保存失败'));
+                tx.onabort = () => reject(tx.error || new Error('底衬保存已取消'));
+            });
         });
     }
+
     async function markDeleted(id) {
-        assertBackdropRestoreUnlocked();
-        const db = await openDB();
-        return new Promise((resolve, reject) => {
-            const tx = db.transaction(STORE, 'readwrite');
-            const store = tx.objectStore(STORE);
-            const req = store.get(id);
-            req.onsuccess = () => {
-                const item = req.result;
-                if (!item) { resolve(false); return; }
-                item.deletedAt = Date.now();
-                item.updatedAt = item.deletedAt;
-                store.put(item);
-            };
-            req.onerror = () => reject(req.error || new Error('底衬删除标记读取失败'));
-            tx.oncomplete = () => resolve(true);
-            tx.onerror = () => reject(tx.error || new Error('底衬删除标记写入失败'));
-            tx.onabort = () => reject(tx.error || new Error('底衬删除操作已取消'));
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    item.deletedAt = Date.now();
+                    item.updatedAt = item.deletedAt;
+                    store.put(item);
+                };
+                req.onerror = () => reject(req.error || new Error('底衬删除标记读取失败'));
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => reject(tx.error || new Error('底衬删除标记写入失败'));
+                tx.onabort = () => reject(tx.error || new Error('底衬删除操作已取消'));
+            });
         });
     }
+
     return { getAll, put, markDeleted };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;
