@@ -324,3 +324,64 @@ test('auto-design offers all renderable glyph effects, including fixed-color var
   ], ['background-box']);
   assert.deepEqual(JSON.parse(JSON.stringify(pool.map(item => item.id))), ['safe-glyph', 'unsafe-glyph']);
 });
+
+test('auto-design resolves image, mask and CSS references through the real BackdropLibrary adapter', async () => {
+  const libraryPath = fileURLToPath(new URL('../../js/backdrop-library.js', import.meta.url));
+  const librarySource = await readFile(libraryPath, 'utf8');
+  const liveState = {
+    pages: [{ id: 'original', layers: [{ id: 'original-layer', type: 'text', content: 'keep' }] }],
+    currentPageId: 'original',
+    selectedLayerId: null,
+    selectedLayerIds: [],
+    editingLayerId: null,
+    history: { stack: [{ id: 'initial' }], pointer: 0 },
+    saveState() { this.history.stack.push({ id: 'saved' }); this.history.pointer++; }
+  };
+  const imageRecords = new Map([
+    [7, { id: 7, name: '用户图片底衬', dataUrl: 'data:image/png;base64,aW1hZ2U=', version: 1 }],
+    [8, { id: 8, name: '用户透明蒙版', dataUrl: 'data:image/png;base64,bWFzaw==', isMask: true, version: 1 }]
+  ]);
+  const cssRecords = [{
+    id: 'bcs-12345678', name: '用户 CSS 底衬', css: '.backdrop{color:red}', before: '', after: '', revision: 1
+  }];
+  const window = {
+    state: liveState,
+    BackdropDB: {
+      async getBackdropById(id) { return imageRecords.get(id) || null; },
+      async getAllBackdrops() { return Array.from(imageRecords.values()); }
+    },
+    CustomBackdropWorkshop: {
+      async load() { return true; },
+      getAll() { return cssRecords.slice(); }
+    },
+    renderAll() {},
+    __backdropWorkshopReady: Promise.resolve(true)
+  };
+  const state = { transitionSeq: 1, appliedCache: {}, currentPlanId: null };
+  const context = vm.createContext({ window, w: window, state, Map, Set, WeakMap, Promise, JSON, Object, Array, Number, String, Math, Date, RegExp, Error });
+  vm.runInContext(librarySource, context, { filename: libraryPath });
+  const helperStart = source.indexOf('    function getAutoDesignBackdropId(layer) {');
+  const helperEnd = source.indexOf('    async function apply()', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart, 'auto-design preparation helpers must remain available');
+  vm.runInContext(source.slice(helperStart, helperEnd), context, { filename: sourcePath });
+
+  const snapshot = context.captureAutoDesignCanvasState();
+  const pages = [{
+    id: 'generated-page',
+    layers: [
+      { id: 'image-layer', type: 'text', backdrop: { type: 'custom', customId: 7 } },
+      { id: 'mask-layer', type: 'text', backdrop: { type: 'custom', customId: 8, isMask: true } },
+      { id: 'css-layer', type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }
+    ]
+  }];
+  const committed = await context.prepareAndCommitAutoDesignPages(pages, 'A', snapshot, 1);
+  assert.equal(committed, true);
+  assert.deepEqual(JSON.parse(JSON.stringify(pages[0].layers.map(layer => layer.backdrop))), [
+    { type: 'custom', customId: 7, opacity: 1, padding: 12, rotate: 0, sizeMode: 'cover', isMask: false },
+    { type: 'custom', customId: 8, opacity: 1, padding: 12, rotate: 0, sizeMode: 'cover', isMask: true, color: '#FFFFFF' },
+    { type: 'custom-css', customStyleId: 'bcs-12345678', opacity: 1, padding: 12, rotate: 0 }
+  ]);
+  assert.equal(liveState.pages, pages);
+  assert.equal(liveState.history.pointer, 1);
+});
+
