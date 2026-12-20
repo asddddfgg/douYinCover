@@ -143,7 +143,11 @@ function loadAiSpecSanitizer() {
     EffectBrandGuard: guard,
     TextMarkModel: textMark,
     BackdropBrand: backdropBrand,
-    EffectPrefs: effectPrefs
+    EffectPrefs: effectPrefs,
+    getAllBgPresets: () => [
+      { id: 'general-red', type: 'gradient', color1: '#FF0000', color2: '#00FF00', angle: 45, texture: 'dots' },
+      { id: 'brand-blue', type: 'solid', color1: '#00AAFF', color2: '#00AAFF', angle: 0, texture: 'none' }
+    ]
   };
   const context = vm.createContext({
     window, EffectBrandGuard: guard, TextMarkModel: textMark,
@@ -220,4 +224,35 @@ test('strict color mode defaults on and disables only color controls, never effe
   for (const id of ['tb-color', 'bg-color-1', 'bg-color-2', 'backdrop-color']) {
     assert.equal(controls.get(id).style.pointerEvents, '', id + ' must be re-enabled when strict color mode is off');
   }
+});
+
+test('AI V1 strict color mode keeps general background presets and normalizes only their colors', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{ bg: { presetId: 'general-red' }, layers: [] }] };
+  harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: true });
+  const bg = spec.pages[0].bg;
+  assert.equal(bg.presetId, null, 'a preset with remapped colors must not reapply its original colors');
+  assert.equal(bg.color1, '#00AAFF');
+  assert.equal(bg.color2, '#00AAFF');
+  assert.equal(bg.type, 'gradient');
+  assert.equal(bg.angle, 45);
+  assert.equal(bg.texture, 'dots');
+});
+
+test('AI V1 keeps a preset identity when its colors already comply with the brand palette', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{ bg: { presetId: 'brand-blue' }, layers: [] }] };
+  harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: true });
+  assert.equal(spec.pages[0].bg.presetId, 'brand-blue');
+  assert.equal(spec.pages[0].bg.color1, '#00AAFF');
+  assert.equal(spec.pages[0].bg.color2, '#00AAFF');
+});
+
+test('AI V1 non-strict mode preserves background preset identity and original colors', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{ bg: { presetId: 'general-red' }, layers: [] }] };
+  harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: false });
+  assert.equal(spec.pages[0].bg.presetId, 'general-red');
+  assert.equal(spec.pages[0].bg.color1, undefined);
+  assert.equal(spec.pages[0].bg.color2, undefined);
 });
