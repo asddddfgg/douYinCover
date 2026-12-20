@@ -91,7 +91,7 @@
     effects.forEach(function (f) {
       if (!f || !f.presetId) return;
       var resolved = f.params || {};
-      if (w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
+      if (strictColors && w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
         var audit = w.EffectBrandGuard.auditEffect(f.presetId, resolved, palList);
         // 颜色由统一 renderEffectCss 在严格模式下归一化；不得因此丢弃用户选择的特效。
         resolved = audit.resolved || resolved;
