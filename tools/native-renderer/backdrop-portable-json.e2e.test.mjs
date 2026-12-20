@@ -7,9 +7,11 @@ const root = new URL('../../', import.meta.url);
 const readProjectFile = path => readFile(new URL(path, root), 'utf8');
 
 test('portable backdrop JSON round-trips full image/mask and CSS payloads with new IDs; tampering fails before writes', { timeout: 60000 }, async () => {
-  const [dbSource, workshopSource, portableSource] = await Promise.all([
+  const [dbSource, projectSource, workshopSource, librarySource, portableSource] = await Promise.all([
     readProjectFile('js/db.js'),
+    readProjectFile('js/projects.js'),
     readProjectFile('js/backdrop-workshop.js'),
+    readProjectFile('js/backdrop-library.js'),
     readProjectFile('js/backdrop-portable-json.js')
   ]);
   const browser = await chromium.launch({ headless: true });
@@ -22,11 +24,14 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
   try {
     await page.goto('http://127.0.0.1:4173/test.html');
     await page.addScriptTag({ content: dbSource });
+    await page.addScriptTag({ content: projectSource });
+    await page.evaluate(() => { window.ProjectDB = ProjectDB; });
     await page.addScriptTag({ content: workshopSource });
     await page.evaluate(async () => {
       await window.CustomBackdropWorkshop.load();
       window.__backdropWorkshopReady = Promise.resolve(true);
     });
+    await page.addScriptTag({ content: librarySource });
     await page.addScriptTag({ content: portableSource });
 
     const original = await page.evaluate(async () => {
@@ -90,6 +95,44 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     }));
     assert.deepEqual(afterTamper, beforeTamper, 'tampered archive must not partially change either library');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
+    assert.ok(Math.max(...state.css.map(item => item.revision)) >= 5,
+      'repeated CSS imports must advance the visible revision rather than disappear behind the original name');
+
+    const importedReferences = await page.evaluate(async ids => {
+      const imageRows = await window.BackdropDB.getAllBackdrops();
+      const cssRows = window.CustomBackdropWorkshop.getAll();
+      const image = imageRows.find(item => item.name === '可移植图片底衬' && item.id !== ids.imageId);
+      const css = cssRows.find(item => item.name === '可移植 CSS 底衬' && item.id !== ids.cssId);
+      const imageResolved = await window.BackdropLibrary.getBackdropById('image:' + image.id);
+      const cssResolved = await window.BackdropLibrary.getBackdropById('css:' + css.id);
+      const img = document.createElement('img'); img.src = imageResolved.dataUrl; await img.decode();
+      const cssProbe = document.createElement('div'); cssProbe.style.cssText = cssResolved.css;
+      document.body.appendChild(cssProbe);
+      const cssColor = getComputedStyle(cssProbe).backgroundColor; cssProbe.remove();
+      const imageLayer = { type: 'text' }, cssLayer = { type: 'text' };
+      await window.BackdropLibrary.applyBackdropToLayer(imageLayer, 'image:' + image.id);
+      await window.BackdropLibrary.applyBackdropToLayer(cssLayer, 'css:' + css.id);
+      const project = {
+        id: 'portable-backdrop-roundtrip-project', name: '可移植底衬重开验证',
+        createdAt: Date.now(), updatedAt: Date.now(),
+        data: { pages: [{ id: 'page-1', layers: [
+          { id: 'image-layer', type: 'text', content: '导入图片', backdrop: imageLayer.backdrop },
+          { id: 'css-layer', type: 'text', content: '导入 CSS', backdrop: cssLayer.backdrop }
+        ] }] }
+      };
+      await window.ProjectDB.put(project);
+      const reopened = await window.ProjectDB.get(project.id);
+      return {
+        imageId: image.id, cssId: css.id,
+        imageDecoded: img.naturalWidth === 1 && img.naturalHeight === 1,
+        cssColor, imageRef: reopened.data.pages[0].layers[0].backdrop.customId,
+        cssRef: reopened.data.pages[0].layers[1].backdrop.customStyleId
+      };
+    }, original);
+    assert.equal(importedReferences.imageDecoded, true, 'imported image must be preview-decodable');
+    assert.equal(importedReferences.cssColor, 'rgb(12, 34, 56)', 'imported CSS must render its original appearance');
+    assert.equal(importedReferences.imageRef, importedReferences.imageId, 'project must save the new image runtime ID');
+    assert.equal(importedReferences.cssRef, importedReferences.cssId, 'project must save the new CSS runtime ID');
 
     // Simulate a page interruption after one or both IndexedDB writes, before commit confirmation.
     const interrupted = await page.evaluate(async () => {
