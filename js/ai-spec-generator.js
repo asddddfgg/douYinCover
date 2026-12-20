@@ -43,7 +43,10 @@ async function generateAiSpecDoc() {
             })
         : [];
 
-    const backgrounds = (window.BG_PRESETS || []).map(p => ({
+    const backgroundSource = typeof window.getAllBgPresets === 'function'
+        ? window.getAllBgPresets()
+        : (window.BG_PRESETS || []);
+    const backgrounds = (backgroundSource || []).map(p => ({
         id: p.id,
         cat: p.cat,
         name: p.name,
@@ -70,9 +73,9 @@ async function generateAiSpecDoc() {
                 colors: activeColors.length ? activeColors : allColors,
                 fonts: ((BrandManager.data && BrandManager.data.fonts) || []).map(f => f.name),
                 bgPresets: (BrandManager.getActiveBgPresets && BrandManager.getActiveBgPresets()) || [],
-                strictMode: !!(BrandManager.isStrictColors && BrandManager.isStrictColors())
+                strictMode: (BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true)
                     || !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts()),
-                strictColors: !!(BrandManager.isStrictColors && BrandManager.isStrictColors()),
+                strictColors: BrandManager.isStrictColors ? !!BrandManager.isStrictColors() : true,
                 strictFonts: !!(BrandManager.isStrictFonts && BrandManager.isStrictFonts())
             };
         }
@@ -554,21 +557,14 @@ async function generateAiSpecMarkdown() {
     lines.push('- 禁止把所有颜色平均铺满画面；每页必须有明确的主背景色、主文字色和强调色。');
     lines.push('- 若旧示例中出现品牌色范围外的颜色或 `sans-serif`，在实际生成时以本节的品牌严格模式为准；不得照抄旧示例的冲突值。');
     lines.push('');
-    lines.push('### 6l-2b. 品牌背景 presetId（硬性，仅严格色彩模式生效）');
+    lines.push('### 6l-2b. 背景预设选择与严格色彩模式（只约束颜色，不限制预设来源）');
     lines.push('');
-    if (doc.brand.strictColors && doc.brand.bgPresets.length) {
-        lines.push('所有页的 bg 必须从下面 ' + doc.brand.bgPresets.length + ' 个 presetId 里选一个，不允许用其他 presetId，不允许自定义 color1/color2：');
-        lines.push('');
-        doc.brand.bgPresets.forEach(b => {
-            const c = b.color1 || '';
-            lines.push('- `' + b.id + '`：' + (b.name || '') + (c ? (' ' + c) : ''));
-        });
-        lines.push('');
-        lines.push('示例：`{ "bg": { "presetId": "' + doc.brand.bgPresets[0].id + '" } }`');
-        lines.push('');
-        lines.push('禁止：❌ 禁止用 hot-* / dark-* / neon-* / know-* 等其他 presetId；❌ 禁止自定义 color1/color2。');
+    lines.push('背景 presetId 只用于选择背景样式，不是品牌色白名单；严格/非严格模式都可以选择第 4 节列出的任意可用 presetId。');
+    if (doc.brand.strictColors) {
+        lines.push('严格色彩模式已开启：预设背景和自定义背景都允许使用；最终 color1/color2/overlayColor/overlayStops[].color 由本地按品牌色板或中性色归一化。不得因为 presetId 不属于品牌背景列表而拒绝方案。');
+        lines.push('也允许自定义背景结构 {type,color1,color2,angle,texture}，但 color1/color2 必须使用品牌色或中性色；程序会保留类型、角度和纹理，只调整不合规颜色。');
     } else {
-        lines.push('品牌严格色彩模式未开启，背景自由选择：可用第 4 节任意 presetId，或自定义 {type,color1,color2,angle,texture}。');
+        lines.push('严格色彩模式未开启：可用第 4 节任意 presetId，也可自定义 {type,color1,color2,angle,texture}；合法颜色值保留原色，不进行品牌色归一化。');
     }
     lines.push('');
     lines.push('### 6l-3. 三种视觉模式（背景必须保持浅色）');
