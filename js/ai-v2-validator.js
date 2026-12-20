@@ -129,6 +129,12 @@
       if (plan.canvas && plan.canvas.backgroundRole !== undefined && !role(plan.canvas.backgroundRole)) {
         add(pp + '.canvas.backgroundRole', 'E_COLOR_ROLE', '背景颜色必须引用品牌角色');
       }
+      // Renderer adapter currently consumes raw canvas.background/page.background objects.
+      // They are not part of the V2 contract; rejecting them prevents unvalidated color/CSS
+      // payloads from bypassing the field-by-field color policy.
+      if (plan.canvas && Object.prototype.hasOwnProperty.call(plan.canvas, 'background')) {
+        add(pp + '.canvas.background', 'E_BACKGROUND_PAYLOAD', '画布背景对象不属于 V2 输出契约；只能使用 backgroundRole');
+      }
       if (!arr(plan.pages) || plan.pages.length < 1 || plan.pages.length > MAXP) {
         add(pp + '.pages', 'E_PAGES', '页面数必须为 1–' + MAXP);
         return;
@@ -146,6 +152,9 @@
         if (page.title !== undefined && typeof page.title !== 'string') add(ppp + '.title', 'E_PAGE_TITLE', '页面标题必须是字符串');
         if (page.backgroundRole !== undefined && !role(page.backgroundRole)) {
           add(ppp + '.backgroundRole', 'E_COLOR_ROLE', '背景颜色必须引用品牌角色');
+        }
+        if (Object.prototype.hasOwnProperty.call(page, 'background')) {
+          add(ppp + '.background', 'E_BACKGROUND_PAYLOAD', '页面背景对象不属于 V2 输出契约；只能使用 backgroundRole');
         }
         if (!arr(page.layers) || page.layers.length > MAXL) {
           add(ppp + '.layers', 'E_LAYERS', '图层必须为数组且每页不超过 ' + MAXL);
