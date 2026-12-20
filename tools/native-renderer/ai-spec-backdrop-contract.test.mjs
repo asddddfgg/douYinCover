@@ -319,8 +319,8 @@ test('AI V1 multi-candidate preview rejects failed unified backdrop applications
     'layout:apply-fails-a', 'sync:apply-fails-a', 'schema:apply-fails-a',
     'layout:works-b', 'sync:works-b', 'schema:works-b',
     'validate:apply-fails-a', 'lookup:image:7',
-    'validate:works-b', 'lookup:image:8',
     'apply:apply-fails-a-page', 'libraryApply:image:7',
+    'validate:works-b', 'lookup:image:8',
     'apply:works-b-page', 'libraryApply:image:8',
     'guard', 'inject'
   ]);
