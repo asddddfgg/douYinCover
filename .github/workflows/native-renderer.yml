@@ -85,6 +85,7 @@ jobs:
           node --check js/backdrop-phase0-archive-restore.js
           node --check js/backdrop-phase0-quarantine.js
           node --check js/backdrop-workshop.js
+          node --check js/backdrop-portable-json.js
           node --check js/db.js
           node --check js/effects.js
           node --check js/backdrop-panel.js
