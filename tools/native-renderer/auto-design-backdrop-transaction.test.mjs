@@ -207,6 +207,16 @@ test('auto-design apply and A/B/C switching both use the shared async transactio
   const tabsSource = source.slice(tabsStart, tabsEnd);
   assert.match(applySource, /await prepareAndCommitAutoDesignPages\(pages, planId, snapshot, sequence\)/);
   assert.match(tabsSource, /await prepareAndCommitAutoDesignPages\(pages, id, snapshot, sequence\)/);
+  assert.doesNotMatch(tabsSource, /saveState\(\)/, 'A/B/C switching must not record a duplicate undo step');
+  const verifyStart = source.indexOf('    async function verifyAndFix(expectedSnapshot) {');
+  const verifyEnd = source.indexOf('    async function applySelectedBackdropToPlans', verifyStart);
+  const verifySource = source.slice(verifyStart, verifyEnd);
+  assert.doesNotMatch(verifySource, /saveState\(\)/, 'post-commit auto-fix belongs to the same undo step');
+  const transactionStart = source.indexOf('    async function prepareAndCommitAutoDesignPages');
+  const transactionEnd = source.indexOf('    async function apply()', transactionStart);
+  const transactionSource = source.slice(transactionStart, transactionEnd);
+  assert.equal((transactionSource.match(/saveState\(\)/g) || []).length, 1,
+    'the shared transaction must record exactly one undo snapshot');
   assert.match(source, /async function verifyAndFix\(expectedSnapshot\)/);
   assert.match(source, /expectedSnapshot && !isAutoDesignCanvasUnchanged\(expectedSnapshot\)/);
 });
