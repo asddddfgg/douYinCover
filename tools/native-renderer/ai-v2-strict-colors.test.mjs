@@ -214,3 +214,43 @@ test('AI V2 re-reads the current brand and strict-color setting when a generated
   assert.doesNotMatch(picker, /palette:\s*brand\s*,/);
   assert.doesNotMatch(picker, /strictColors:\s*brand\.strictColors/);
 });
+
+
+test('AI V2 rejects raw page background payloads in both strict and free color modes', () => {
+  const context = loadAiV2();
+  for (const strictColors of [true, false]) {
+    const spec = JSON.parse(JSON.stringify(context.AiV2Schema.EXAMPLE));
+    spec.plans[0].pages[0].background = {
+      type: 'gradient',
+      color1: '#FF0000',
+      color2: 'url(javascript:alert(1))'
+    };
+    const result = context.AiV2Validator.validate(spec, {
+      palette: palette(),
+      strictColors
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some(error =>
+      error.code === 'E_BACKGROUND_PAYLOAD' &&
+      error.path === 'plans[0].pages[0].background'
+    ));
+  }
+});
+
+test('AI V2 rejects raw canvas background payloads instead of passing unchecked colors to the adapter', () => {
+  const context = loadAiV2();
+  const spec = JSON.parse(JSON.stringify(context.AiV2Schema.EXAMPLE));
+  spec.plans[1].canvas.background = {
+    type: 'solid',
+    color: 'red; background-image:url(javascript:alert(1))'
+  };
+  const result = context.AiV2Validator.validate(spec, {
+    palette: palette(),
+    strictColors: false
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.errors.some(error =>
+    error.code === 'E_BACKGROUND_PAYLOAD' &&
+    error.path === 'plans[1].canvas.background'
+  ));
+});
