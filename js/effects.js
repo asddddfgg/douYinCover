@@ -1117,6 +1117,9 @@ function initEffectsManagerPanel() {
 }
 
 // 版本化自定义特效备份：规范化 JSON 后计算 SHA-256，禁止弱哈希降级。
+const MAX_CUSTOM_EFFECTS_BACKUP_BYTES = 64 * 1024 * 1024;
+const MAX_CUSTOM_EFFECT_RECORD_BYTES = 8 * 1024 * 1024;
+
 function canonicalizeEffectsBackupValue(value) {
     if (Array.isArray(value)) return '[' + value.map(canonicalizeEffectsBackupValue).join(',') + ']';
     if (value && typeof value === 'object') {
@@ -1179,6 +1182,7 @@ function validateCustomEffectsBackupRecords(effects) {
     if (!Array.isArray(effects) || effects.length > 1000) {
         throw new Error('特效备份数量无效或超过 1000 项限制；未写入任何特效。');
     }
+    let totalBytes = 0;
     effects.forEach((item, index) => {
         if (!item || typeof item !== 'object' || Array.isArray(item) ||
             typeof item.id !== 'string' || !item.id.trim() || item.id.length > 200 ||
@@ -1196,6 +1200,14 @@ function validateCustomEffectsBackupRecords(effects) {
         if (item.compatibility !== undefined &&
             (!item.compatibility || typeof item.compatibility !== 'object' || Array.isArray(item.compatibility))) {
             throw new Error('第 ' + (index + 1) + ' 项兼容性元数据格式无效；整个备份已拒绝。');
+        }
+        const recordBytes = new TextEncoder().encode(JSON.stringify(item)).byteLength;
+        if (recordBytes > MAX_CUSTOM_EFFECT_RECORD_BYTES) {
+            throw new Error('第 ' + (index + 1) + ' 项特效定义超过 8 MiB 限制；整个备份已拒绝。');
+        }
+        totalBytes += recordBytes;
+        if (totalBytes > MAX_CUSTOM_EFFECTS_BACKUP_BYTES) {
+            throw new Error('特效备份载荷超过 64 MiB 限制；整个备份已拒绝。');
         }
     });
     return effects;
@@ -1265,6 +1277,9 @@ function prepareCustomEffectsImportBatch(newItems, customList, legacy) {
 async function parseCustomEffectsImport(text) {
     if (typeof text !== 'string' || !text.trim()) {
         throw new Error('请选择有效的特效 JSON 内容。');
+    }
+    if (text.length > MAX_CUSTOM_EFFECTS_BACKUP_BYTES) {
+        throw new Error('特效 JSON 超过 64 MiB 导入限制；未解析或写入。');
     }
     const parsed = JSON.parse(text);
     if (Array.isArray(parsed)) {
