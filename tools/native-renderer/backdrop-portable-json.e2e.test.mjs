@@ -255,6 +255,51 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.equal(crossTypedIdRejected, true,
       'a validly re-hashed CSS item must not impersonate an image portable ID');
 
+    const malformedAssetsRejected = await page.evaluate(async originalText => {
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      const rehash = async archive => {
+        for (const list of [archive.payload.images, archive.payload.css]) {
+          for (const item of list) {
+            const copy = { ...item }; delete copy.integritySha256;
+            item.integritySha256 = await digest(copy);
+          }
+        }
+        archive.sha256 = await digest({
+          format: archive.format, version: archive.version, category: archive.category,
+          count: archive.count, manifest: archive.manifest,
+          imageDigests: archive.payload.images.map(item => item.integritySha256),
+          cssDigests: archive.payload.css.map(item => item.integritySha256)
+        });
+        return JSON.stringify(archive);
+      };
+      const duplicate = JSON.parse(originalText);
+      duplicate.payload.images[1].portableId = duplicate.payload.images[0].portableId;
+      const duplicateRejected = await window.BackdropPortableJson.importJson(await rehash(duplicate))
+        .then(() => false, error => /重复的可移植素材标识/.test(error.message));
+      const externalSvg = JSON.parse(originalText);
+      externalSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/remote.png"/></svg>'
+      );
+      const externalSvgRejected = await window.BackdropPortableJson.importJson(await rehash(externalSvg))
+        .then(() => false, error => /外部资源或脚本引用/.test(error.message));
+      const unsafeCss = JSON.parse(originalText);
+      unsafeCss.payload.css[0].css = 'background-image: url(https://example.invalid/remote.png);';
+      const unsafeCssRejected = await window.BackdropPortableJson.importJson(await rehash(unsafeCss))
+        .then(() => false, error => /不允许的 CSS 语法|不允许的 CSS 属性值/.test(error.message));
+      return { duplicateRejected, externalSvgRejected, unsafeCssRejected };
+    }, archiveText);
+    assert.deepEqual(malformedAssetsRejected, {
+      duplicateRejected: true, externalSvgRejected: true, unsafeCssRejected: true
+    }, 'duplicate IDs, SVG external resources and unsafe CSS must fail before import writes');
+
     const quotaFailure = await page.evaluate(async text => {
       const originalSetItem = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
