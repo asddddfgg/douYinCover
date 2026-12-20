@@ -98,12 +98,12 @@ test('strict color toggle controls effect parameter rewriting', () => {
   assert.deepEqual(JSON.parse(JSON.stringify(relaxedResult.changes)), []);
 });
 
-function loadBackdropBrand(strictColors) {
+function loadBackdropBrand(strictColors, activeColors = ['#00AAFF']) {
   const window = {
     BrandManager: {
       isStrictColors: () => strictColors,
-      getActiveColors: () => ['#00AAFF'],
-      getAllColors: () => ['#00AAFF']
+      getActiveColors: () => activeColors,
+      getAllColors: () => activeColors
     }
   };
   const context = vm.createContext({ window, console });
@@ -123,6 +123,15 @@ test('strict color toggle controls backdrop color normalization without removing
   const strictResult = strict.resolve(strictLayer, ['#00AAFF']);
   assert.equal(strictResult.backdrop.color, '#00AAFF');
   assert.equal(strictResult.backdrop.type, 'custom');
+});
+
+test('strict color mode keeps custom backdrops but maps their colors to neutrals when the brand palette is empty', () => {
+  const strict = loadBackdropBrand(true, []);
+  const layer = { color: '#000000', backdrop: { type: 'custom', color: '#FF0000' } };
+  const result = strict.resolve(layer, []);
+  assert.equal(result.backdrop.type, 'custom');
+  assert.ok(['#000000', '#808080', '#FFFFFF'].includes(result.backdrop.color));
+  assert.equal(result.changes.length, 1);
 });
 
 function loadAiSpecSanitizer() {
