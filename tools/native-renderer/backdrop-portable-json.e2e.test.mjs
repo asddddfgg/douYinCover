@@ -38,7 +38,7 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
       const imageData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
       const imageId = await window.BackdropDB.addBackdrop('可移植图片底衬', imageData, false);
       const maskId = await window.BackdropDB.addBackdrop('可移植透明蒙版', imageData, true);
-      const svgData = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M0%200h10v10H0z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E';
+      const svgData = 'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2210%22%20height%3D%2210%22%20viewBox%3D%220%200%2010%2010%22%3E%3Cpath%20d%3D%22M0%200h10v10H0z%22%20fill%3D%22%23fff%22%2F%3E%3C%2Fsvg%3E';
       const svgId = await window.BackdropDB.addBackdrop('可移植 SVG 形状蒙版', svgData, true);
       const cssId = 'bcs-portable-source-0001';
       await window.CustomBackdropStyleDB.put({
