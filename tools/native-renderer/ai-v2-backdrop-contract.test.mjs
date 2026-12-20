@@ -287,3 +287,47 @@ test('AI V2 none application succeeds even when the backdrop library is unavaila
   assert.equal(result.ok, true);
   assert.equal(live.pages.some(page => page._planLabel === 'A'), true);
 });
+
+
+test('AI V2 cache invalidates when a real backdrop candidate name changes and reuses an unchanged prompt', async () => {
+  const { window } = await load({
+    getCandidates: lookup => [{
+      id: 'image:12',
+      kind: 'image',
+      name: lookup === 1 ? '原始图片底衬' : '已改名图片底衬'
+    }]
+  });
+  let providerCalls = 0;
+  const provider = {
+    generate: async () => {
+      providerCalls++;
+      return JSON.stringify(makeSpec({ type: 'custom', id: 'image:12', kind: 'image' }));
+    }
+  };
+  const input = {
+    text: '缓存名称一致性测试',
+    brand: { brandId: 'brand-test', palette: {
+      background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
+      primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'
+    } },
+    provider,
+    repair: false,
+    localFallback: false
+  };
+
+  const first = await window.AiV2Orchestrator.run(input);
+  assert.equal(first.ok, true, JSON.stringify(first.errors));
+  assert.equal(first.cached, false);
+  assert.equal(first.backdropCandidates[0].name, '原始图片底衬');
+
+  const renamed = await window.AiV2Orchestrator.run(input);
+  assert.equal(renamed.ok, true, JSON.stringify(renamed.errors));
+  assert.equal(renamed.cached, false);
+  assert.equal(renamed.backdropCandidates[0].name, '已改名图片底衬');
+
+  const unchanged = await window.AiV2Orchestrator.run(input);
+  assert.equal(unchanged.ok, true, JSON.stringify(unchanged.errors));
+  assert.equal(unchanged.cached, true);
+  assert.equal(unchanged.backdropCandidates[0].name, '已改名图片底衬');
+  assert.equal(providerCalls, 2);
+});
