@@ -140,13 +140,16 @@
     return null;
   }
 
-  /** 把特效颜色参数补成/替换成品牌色；缺省参数也处理，避免渲染器吃默认金色 */
+  /** 严格色彩模式下把特效颜色参数补成/替换成品牌色；关闭时原样保留。 */
   function resolveEffectParams(effectId, params, pal) {
     var list = pal && pal.length ? pal : palette();
     var defs = effectDef(effectId);
     var out = Object.assign({}, params || {});
     var changes = [];
     if (!defs || !list.length) return { params: out, changes: changes };
+    var brand = w.BrandManager;
+    var strictColors = !brand || typeof brand.isStrictColors !== 'function' || brand.isStrictColors();
+    if (!strictColors) return { params: out, changes: changes };
     Object.keys(defs).forEach(function (k) {
       var meta = defs[k] || {};
       if (meta.type !== 'color') return;

@@ -16,7 +16,8 @@ window.__AI_SPEC_READY__ = true;
      BrandManager.getActiveBgPresets()
      BrandManager.isStrictColors() / isStrictFonts()
    换品牌色 = 改数据不改代码，校验 / 契约 / 画布全链路自动跟随。
-   特效 / 底衬 / 贴纸 / 上传素材永远不受品牌约束。
+   特效 / 底衬 / 贴纸 / 上传素材的可用性永远不受品牌约束；
+   严格色彩模式只约束它们的颜色值，不过滤或丢弃素材机制。
    ============================================================ */
 
 /* ============================================================
@@ -58,9 +59,9 @@ function collectBrandPalette(spec) {
 }
 
 /**
- * 统一品牌色守卫：特效参数默认色 / 渲染 CSS 硬编码色 / 行内 span 颜色
- * - strict=true：硬编码强色 / 行内非品牌色 → errors
- * - strict=false：特效参数品牌化；硬编码特效禁用；行内颜色替换为最近品牌色
+ * 统一品牌色守卫：
+ * - strict=true：颜色值按品牌色规则校验/归一化；特效、底衬、贴纸、上传素材机制保留
+ * - strict=false：保留原始颜色值，不因颜色元数据禁用特效或替换素材
  * 预览、质量分、应用前都应调用它，避免“预览金色、应用才变”的错觉。
  */
 function sanitizeSpecBrand(spec, options) {

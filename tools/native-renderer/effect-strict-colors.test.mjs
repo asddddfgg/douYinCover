@@ -7,6 +7,8 @@ import vm from 'node:vm';
 const effectsSource = await readFile(fileURLToPath(new URL('../../js/effects.js', import.meta.url)), 'utf8');
 const guardSource = await readFile(fileURLToPath(new URL('../../js/effect-brand-guard.js', import.meta.url)), 'utf8');
 const stackSource = await readFile(fileURLToPath(new URL('../../js/effect-stack.js', import.meta.url)), 'utf8');
+const backdropSource = await readFile(fileURLToPath(new URL('../../js/backdrop-brand.js', import.meta.url)), 'utf8');
+const aiSpecSource = await readFile(fileURLToPath(new URL('../../js/ai-spec.js', import.meta.url)), 'utf8');
 
 function loadEffectRenderer(strictColors) {
   const effect = {
@@ -70,4 +72,113 @@ test('effect stack keeps renderable effects even when their color metadata is no
   const context = vm.createContext({ window });
   vm.runInContext(stackSource, context, { filename: 'effect-stack.js' });
   assert.deepEqual(window.EffectStack.listPresets().map(item => item.id), ['effect-fire']);
+});
+
+
+test('strict color toggle controls effect parameter rewriting', () => {
+  const strict = loadEffectRenderer(true);
+  const strictResult = strict.EffectBrandGuard.resolveEffectParams('effect-fire', {}, ['#00AAFF']);
+  assert.equal(strictResult.params.c1, '#00AAFF');
+
+  const relaxed = loadEffectRenderer(false);
+  const relaxedResult = relaxed.EffectBrandGuard.resolveEffectParams('effect-fire', {}, ['#00AAFF']);
+  assert.equal(Object.prototype.hasOwnProperty.call(relaxedResult.params, 'c1'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(relaxedResult.changes)), []);
+});
+
+function loadBackdropBrand(strictColors) {
+  const window = {
+    BrandManager: {
+      isStrictColors: () => strictColors,
+      getActiveColors: () => ['#00AAFF'],
+      getAllColors: () => ['#00AAFF']
+    }
+  };
+  const context = vm.createContext({ window, console });
+  vm.runInContext(backdropSource, context, { filename: 'backdrop-brand.js' });
+  return window.BackdropBrand;
+}
+
+test('strict color toggle controls backdrop color normalization without removing the backdrop', () => {
+  const relaxed = loadBackdropBrand(false);
+  const relaxedLayer = { color: '#000000', backdrop: { type: 'custom', color: '#FF0000' } };
+  const relaxedResult = relaxed.resolve(relaxedLayer, ['#00AAFF']);
+  assert.equal(relaxedResult.backdrop.color, '#FF0000');
+  assert.equal(relaxedResult.changes.length, 0);
+
+  const strict = loadBackdropBrand(true);
+  const strictLayer = { color: '#000000', backdrop: { type: 'custom', color: '#FF0000' } };
+  const strictResult = strict.resolve(strictLayer, ['#00AAFF']);
+  assert.equal(strictResult.backdrop.color, '#00AAFF');
+  assert.equal(strictResult.backdrop.type, 'custom');
+});
+
+function loadAiSpecSanitizer() {
+  let contentAuditCalls = 0;
+  let backdropCalls = 0;
+  const guard = {
+    parseColor: value => ({ hex: String(value).toUpperCase() }),
+    acceptable: (hex, palette) => palette.includes(hex),
+    nearest: () => ({ hex: '#00AAFF' }),
+    auditEffect: () => ({ resolved: { retained: true }, changes: [], offenders: [] }),
+    auditContent: () => {
+      contentAuditCalls++;
+      return { offenders: [{ raw: '#FF0000', nearest: '#00AAFF' }] };
+    },
+    replaceContentColors: content => ({ text: content.replace(/#FF0000/g, '#00AAFF') })
+  };
+  const backdropBrand = {
+    resolve: (layer, palette, strict) => {
+      backdropCalls++;
+      return {
+        backdrop: Object.assign({}, layer.backdrop, { color: '#00AAFF' }),
+        changes: [{ key: 'color', from: layer.backdrop.color, to: '#00AAFF' }]
+      };
+    }
+  };
+  const textMark = { migrateSpec: () => {} };
+  const effectPrefs = { getNoStroke: () => false };
+  const window = {
+    EffectBrandGuard: guard,
+    TextMarkModel: textMark,
+    BackdropBrand: backdropBrand,
+    EffectPrefs: effectPrefs
+  };
+  const context = vm.createContext({
+    window, EffectBrandGuard: guard, TextMarkModel: textMark,
+    BackdropBrand: backdropBrand, EffectPrefs: effectPrefs, console
+  });
+  const start = aiSpecSource.indexOf('function sanitizeSpecBrand(');
+  const end = aiSpecSource.indexOf('function validateSpec(', start);
+  assert.ok(start >= 0 && end > start, 'AI V1 brand sanitizer must remain present');
+  vm.runInContext(
+    aiSpecSource.slice(start, end) + ';window.__sanitizeSpecBrand = sanitizeSpecBrand;',
+    context,
+    { filename: 'ai-spec-brand-sanitizer.js' }
+  );
+  return { window, contentAuditCalls: () => contentAuditCalls, backdropCalls: () => backdropCalls };
+}
+
+test('AI V1 strict color mode off preserves colors, backdrops, inline colors and effect selection', () => {
+  const harness = loadAiSpecSanitizer();
+  const spec = { pages: [{ layers: [{
+    type: 'text',
+    content: '<span style="color:#FF0000">测试</span>',
+    color: '#FF0000',
+    bgColor: '#00FF00',
+    textMark: { color: '#FF0000' },
+    backdrop: { type: 'custom', color: '#FF0000' },
+    effectClass: 'effect-fire',
+    effectParams: {}
+  }] }] };
+  const layer = spec.pages[0].layers[0];
+  harness.window.__sanitizeSpecBrand(spec, { palette: ['#00AAFF'], strict: false });
+  assert.equal(layer.color, '#FF0000');
+  assert.equal(layer.bgColor, '#00FF00');
+  assert.equal(layer.textMark.color, '#FF0000');
+  assert.equal(layer.backdrop.color, '#FF0000');
+  assert.equal(layer.content, '<span style="color:#FF0000">测试</span>');
+  assert.equal(layer.effectClass, 'effect-fire');
+  assert.equal(harness.contentAuditCalls(), 0);
+  assert.equal(harness.backdropCalls(), 0);
 });
