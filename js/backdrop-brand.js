@@ -105,10 +105,14 @@
   function isExactBrand(color, colors) {
     return !!color && colors.indexOf(String(color).toUpperCase()) >= 0;
   }
-  function resolve(layer, explicitColors) {
+  function resolve(layer, explicitColors, strictOverride) {
     var bd = layer && layer.backdrop;
     var out = { backdrop: bd, changes: [] };
-    if (!bd || !bd.type || bd.type === 'none') return out;
+    var bm = w.BrandManager;
+    var strictColors = typeof strictOverride === 'boolean'
+      ? strictOverride
+      : (!bm || typeof bm.isStrictColors !== 'function' || bm.isStrictColors());
+    if (!strictColors || !bd || !bd.type || bd.type === 'none') return out;
     var data = info(explicitColors);
     if (!data.colors.length) return out;
     var next = Object.assign({}, bd);

@@ -82,6 +82,8 @@ function sanitizeSpecBrand(spec, options) {
             if (!layer || layer.type !== 'text') return;
             const lw = where + ' 图层 ' + (li + 1);
             try {
+                // 严格色彩模式只处理颜色值；关闭时不改动文字、色块、底衬或行内颜色。
+                if (strict) {
                 // 图层文字色 / 色块底色 / 底衬色：大面积颜色必须精确品牌色或中性色
                 ['color', 'bgColor', 'backdrop.color', 'textMark.color'].forEach(key => {
                     let val;
@@ -105,6 +107,7 @@ function sanitizeSpecBrand(spec, options) {
                     else layer[key] = near.hex;
                     out.warnings.push(msg + '；已替换为品牌色');
                 });
+                }
 
                 if (layer.effectClass) {
                     const current = (layer.effectParams && layer.effectParams[layer.effectClass]) || {};
@@ -123,7 +126,7 @@ function sanitizeSpecBrand(spec, options) {
                             : '；严格色彩模式已关闭，保留特效原色'));
                     }
                 }
-                if (layer.content) {
+                if (strict && layer.content) {
                     const ca = EffectBrandGuard.auditContent(layer.content, out.palette);
                     if (ca.offenders.length) {
                         const msg = lw + '：文字内容含非品牌色 ' +
@@ -134,8 +137,8 @@ function sanitizeSpecBrand(spec, options) {
                     }
                 }
                 // 自定义底衬颜色由 BackdropBrand 解析；整层文字标记颜色在 textMark.color 独立处理。
-                if (window.BackdropBrand && layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
-                    const bd = BackdropBrand.resolve(layer, out.palette);
+                if (strict && window.BackdropBrand && layer.backdrop && layer.backdrop.type && layer.backdrop.type !== 'none') {
+                    const bd = BackdropBrand.resolve(layer, out.palette, strict);
                     if (bd.changes.length) {
                         layer.backdrop = bd.backdrop;
                         out.warnings.push(lw + '：底衬颜色已按品牌色解析（' +
