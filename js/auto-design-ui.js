@@ -176,7 +176,7 @@
             (snap && snap.presets ? snap.presets : []).forEach(function (p) {
                 if (!p || !p.id) return;
                 if (p.status !== 'renderable' || p.renderable === false) return;
-                if (p.brandSafe === false || p.category !== 'glyph') return;
+                if (p.category !== 'glyph') return;
                 // 背景框类特效会给文字加底块，压在标题上会盖住字，排除
                 try {
                     if (typeof w.isEffectBgBox === 'function' && w.isEffectBgBox(p.id, {})) return;

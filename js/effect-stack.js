@@ -101,7 +101,7 @@
     try {
       var snap = (w.VisualRegistry && w.VisualRegistry.getSnapshot) ? w.VisualRegistry.getSnapshot() : { presets: [] };
       return (snap.presets || []).filter(function (p) {
-        return p && p.status === 'renderable' && p.brandSafe !== false;
+        return p && p.status === 'renderable';
       }).map(function (p) {
         return {
           id: p.id,

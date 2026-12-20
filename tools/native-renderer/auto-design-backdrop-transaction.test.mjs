@@ -322,5 +322,5 @@ test('auto-design only offers renderable brand-safe glyph effects', () => {
     { id: 'defined-only', family: 'stroke', category: 'glyph', status: 'defined-only', renderable: false, brandSafe: true },
     { id: 'background-box', family: 'panel', category: 'glyph', status: 'renderable', renderable: true, brandSafe: true }
   ], ['background-box']);
-  assert.deepEqual(pool.map(item => item.id), ['safe-glyph']);
+  assert.deepEqual(pool.map(item => item.id), ['safe-glyph', 'unsafe-glyph']);
 });

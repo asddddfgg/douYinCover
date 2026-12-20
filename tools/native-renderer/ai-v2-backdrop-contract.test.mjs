@@ -376,3 +376,26 @@ test('AI V2 adapter fails closed when effect candidates are omitted by the calle
   assert.equal(live.history.pointer, 0);
   assert.equal(live.pages.length, 1);
 });
+
+
+test('AI V2 keeps renderable hardcoded-color effects available as candidates', async () => {
+  const presets = [
+    { id: 'effect-fire', family: 'gradient', category: 'glyph', status: 'renderable', brandSafe: false, params: {} }
+  ];
+  const { window } = await load({ presets });
+  const spec = makeSpec({ type: 'none' });
+  spec.plans[0].pages[0].layers[0].effects = [{ presetId: 'effect-fire', params: {} }];
+  const result = await window.AiV2Orchestrator.run({
+    text: '严格色彩模式不应禁用特效',
+    brand: { brandId: 'brand-test', palette: {
+      background: '#ffffff', surface: '#ffffff', text: '#111111', textInverse: '#ffffff',
+      primary: '#111111', secondary: '#222222', accent: '#333333', border: '#222222'
+    } },
+    provider: { generate: async () => JSON.stringify(spec) },
+    repair: false,
+    cache: false,
+    localFallback: false
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.errors));
+  assert.equal(result.spec.plans[0].pages[0].layers[0].effects[0].presetId, 'effect-fire');
+});

@@ -35,7 +35,7 @@
     var avoid = (w.EffectPrefs && w.EffectPrefs.avoidFamilies) ? w.EffectPrefs.avoidFamilies() : [];
     return (presets || [])
       .filter(function (p) {
-        return p && p.status === 'renderable' && p.category === 'glyph' && p.brandSafe !== false &&
+        return p && p.status === 'renderable' && p.category === 'glyph' &&
           avoid.indexOf(p.family) < 0;
       })
       .map(function (p) {

@@ -117,13 +117,9 @@ function sanitizeSpecBrand(spec, options) {
                     if (audit.offenders.length) {
                         const msg = lw + '：特效 ' + layer.effectClass + ' 内含硬编码非品牌色 ' +
                             audit.offenders.map(o => o.raw + '（最近品牌色 ' + o.nearest + '）').join('、');
-                        if (strict) {
-                            out.errors.push(msg);
-                        } else {
-                            out.warnings.push(msg + '；已禁用该特效');
-                            layer.effectClass = null;
-                            delete layer.effectParams[layer.effectClass];
-                        }
+                        out.warnings.push(msg + (strict
+                            ? '；严格色彩模式下由统一渲染入口替换为当前品牌色'
+                            : '；严格色彩模式已关闭，保留特效原色'));
                     }
                 }
                 if (layer.content) {

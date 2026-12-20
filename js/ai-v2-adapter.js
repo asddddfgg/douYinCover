@@ -92,9 +92,8 @@
       var resolved = f.params || {};
       if (w.EffectBrandGuard && typeof w.EffectBrandGuard.auditEffect === 'function') {
         var audit = w.EffectBrandGuard.auditEffect(f.presetId, resolved, palList);
-        // 硬编码非品牌色（如 effect-viral 的红光）：防御性跳过，不让它污染成品
-        if (!audit.ok) return;
-        resolved = audit.resolved;
+        // 颜色由统一 renderEffectCss 在严格模式下归一化；不得因此丢弃用户选择的特效。
+        resolved = audit.resolved || resolved;
       }
       if (ids.indexOf(f.presetId) < 0) ids.push(f.presetId);
       params[f.presetId] = resolved;

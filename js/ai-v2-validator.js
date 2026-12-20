@@ -391,10 +391,6 @@
                 add(fp + '.presetId', 'E_FX_NOT_RENDERABLE', '该 preset 尚未完成渲染，不能使用：' + f.presetId);
                 return;
               }
-              if (preset.brandSafe === false) {
-                add(fp + '.presetId', 'E_FX_NOT_BRAND_SAFE', '该 preset 含硬编码非品牌色，不能使用：' + f.presetId);
-                return;
-              }
               if (f.family !== undefined && f.family !== preset.family) {
                 add(fp + '.family', 'E_FX_FAMILY', 'family 与注册表不一致：' + f.family + ' ≠ ' + preset.family);
               }

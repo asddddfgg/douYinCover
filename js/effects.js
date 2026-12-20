@@ -160,6 +160,22 @@ function getDefaultParams(eff) {
     return out;
 }
 
+// 严格色彩模式只改颜色值，不禁用任何特效机制；渲染与导出共用本入口。
+function normalizeStrictEffectColors(css) {
+    const brand = window.BrandManager;
+    const guard = window.EffectBrandGuard;
+    if (!css || !brand || typeof brand.isStrictColors !== 'function' || !brand.isStrictColors()) return css;
+    if (!guard || typeof guard.replaceColorTokens !== 'function' ||
+        typeof brand.getActiveColors !== 'function') return css;
+    const palette = brand.getActiveColors();
+    if (!Array.isArray(palette) || !palette.length) return css;
+    try {
+        return guard.replaceColorTokens(css, palette, 0).text;
+    } catch (e) {
+        return css;
+    }
+}
+
 // 根据特效 id + 用户参数生成 CSS（统一入口）
 function renderEffectCss(effectId, userParams) {
     if (!effectId) return '';
@@ -169,9 +185,8 @@ function renderEffectCss(effectId, userParams) {
         if (!eff) return '';
         // 合并：default + 用户覆盖
         const merged = Object.assign({}, getDefaultParams(eff), userParams || {});
-        if (eff.template) return renderTemplate(eff.template, merged);
-        if (eff.css) return eff.css;   // 兼容万一还有老格式
-        return '';
+        const css = eff.template ? renderTemplate(eff.template, merged) : (eff.css || '');
+        return normalizeStrictEffectColors(css);
     } catch (e) { return ''; }
 }
 

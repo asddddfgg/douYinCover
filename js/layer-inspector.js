@@ -153,7 +153,7 @@
       return out.join('');
     };
     var rows = stack.map(function (x, i) {
-      var bad = x.status !== 'renderable' || x.brandSafe === false;
+      var bad = x.status !== 'renderable';
       var hasAlt = replaceable.some(function (p) { return p.id !== x.id; });
       return '<div class="li-row">' +
         '<div class="li-row-main"><b>' + esc(x.name || x.id) + '</b> <code>' + esc(x.id) + '</code>' +
