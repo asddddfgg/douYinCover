@@ -407,7 +407,8 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       unsafeCss.payload.css[0].css = 'background-image: url(https://example.invalid/remote.png);';
       const unsafeCssRejected = await window.BackdropPortableJson.importJson(await rehash(unsafeCss))
         .then(() => false, error => /不允许的 CSS 语法|不允许的 CSS 属性值/.test(error.message));
-      return { duplicateRejected, externalSvgRejected, unsafeCssRejected };
+      return { duplicateRejected, externalSvgRejected, externalUseSvgRejected,
+        missingLocalSvgRejected, unsafeCssRejected };
     }, archiveText);
     assert.deepEqual(malformedAssetsRejected, {
       duplicateRejected: true, externalSvgRejected: true, externalUseSvgRejected: true,
