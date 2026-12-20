@@ -1062,7 +1062,7 @@ function initEffectsManagerPanel() {
             const importData = await parseCustomEffectsImport(rawText);
             const newItems = importData.effects;
             if (!Array.isArray(newItems)) throw new Error('导入的数据必须是数组或有效的特效备份文件。');
-            if (!window.EffectsDB || typeof EffectsDB.putEffectsBatch !== 'function') {
+            if (!window.EffectsDB || typeof EffectsDB.addEffectsBatch !== 'function') {
                 throw new Error('当前版本不支持安全的批量保存，请刷新页面后重试。');
             }
             const customList = await EffectsDB.getAllEffects();
@@ -1072,7 +1072,7 @@ function initEffectsManagerPanel() {
             const countRenamed = prepared.countRenamed;
             const countSkipped = prepared.countSkipped;
 
-            if (pending.length) await EffectsDB.putEffectsBatch(pending);
+            if (pending.length) await EffectsDB.addEffectsBatch(pending);
             window.__effectsCustomListCache = customList.concat(pending);
             input.value = '';
             renderEffectsGrid();
