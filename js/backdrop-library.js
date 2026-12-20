@@ -92,16 +92,17 @@
             return true;
         });
     }
-    async function getBackdropById(id) {
+    async function getBackdropById(id, options) {
+        const includeHidden = !!(options && options.includeHidden);
         const parsed = parseId(id);
         if (!parsed) return null;
         if (parsed.kind === 'image') {
             if (!w.BackdropDB || typeof w.BackdropDB.getBackdropById !== 'function') fail('图片底衬库尚未就绪');
-            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId), true);
+            return publicImage(await w.BackdropDB.getBackdropById(parsed.sourceId), includeHidden);
         }
         await ensureWorkshopReady();
         const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
-        return publicCss(item, true);
+        return publicCss(item, includeHidden);
     }
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
