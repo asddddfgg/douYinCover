@@ -100,7 +100,9 @@
     const binaryLength = decoded.length;
     decoded = null;
     if (binaryLength > MAX_ITEM_BYTES) fail('图片/蒙版底衬超过单项大小限制。');
+    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
     return {
+      ...metadata,
       name: item.name.slice(0, 200), dataUrl: item.dataUrl, isMask: item.isMask === true,
       version: Math.max(1, Number(item.version) || 1),
       createdAt: Number(item.createdAt) || Date.now(),
@@ -118,8 +120,9 @@
       format: 'douyin-custom-backdrop', version: 1, name: item.name,
       css: item.css, before: item.before || '', after: item.after || ''
     }))[0];
+    const metadata = { ...item }; delete metadata.id; delete metadata.integritySha256; delete metadata.backupArchived;
     return {
-      ...item,
+      ...metadata,
       id: 'bcs-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12),
       format: 'douyin-custom-backdrop', version: 1, name: clean.name,
       css: clean.css, before: clean.before || '', after: clean.after || '',
@@ -180,7 +183,13 @@
       fail('底衬归档格式、类别或清单无效，未写入素材库。');
     if (parsed.count > MAX_ITEMS) fail('底衬数量超过导入限制。');
     const payload = parsed.payload;
-    if (await sha256(payload) !== parsed.sha256) fail('SHA-256 校验失败，文件已损坏或被修改。');
+    const expectedArchiveDigest = await sha256({
+      format: FORMAT, version: VERSION, category: 'backdrops', count: parsed.count,
+      manifest: parsed.manifest,
+      imageDigests: payload.images.map(item => item && item.integritySha256),
+      cssDigests: payload.css.map(item => item && item.integritySha256)
+    });
+    if (expectedArchiveDigest !== parsed.sha256) fail('归档 SHA-256 校验失败，文件可能已损坏或被修改。');
     const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬');
     const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬');
     let total = 0;
