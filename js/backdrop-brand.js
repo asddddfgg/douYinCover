@@ -114,10 +114,12 @@
       : (!bm || typeof bm.isStrictColors !== 'function' || bm.isStrictColors());
     if (!strictColors || !bd || !bd.type || bd.type === 'none') return out;
     var data = info(explicitColors);
-    if (!data.colors.length) return out;
+    // An empty brand palette still means strict mode: preserve the backdrop mechanism,
+    // but constrain its color to an explicit neutral fallback.
+    var colors = data.colors.length ? data.colors : ['#000000', '#808080', '#FFFFFF'];
     var next = Object.assign({}, bd);
-    if (!isExactBrand(next.color, data.colors)) {
-      var fallback = defaultColor(next.type, layer, explicitColors);
+    if (!isExactBrand(next.color, colors)) {
+      var fallback = defaultColor(next.type, layer, colors);
       if (fallback) {
         out.changes.push({ key: 'color', from: next.color || '缺省', to: fallback });
         next.color = fallback;
