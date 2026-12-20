@@ -12,8 +12,11 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
   const dbSource = await readFile(path.resolve(process.cwd(), '../../js/db.js'), 'utf8');
   const start = source.indexOf('// 版本化自定义特效备份：');
   const end = source.indexOf('function showCopyableFormatModal()', start);
-  assert.ok(start >= 0 && end > start, 'backup helpers must remain present in effects.js');
-  const helpers = source.slice(start, end);
+  const migrationStart = source.indexOf('function autoExtractParamsFromCss(');
+  const migrationEnd = source.indexOf('\\nfunction getPinnedEffectsList()', migrationStart);
+  assert.ok(start >= 0 && end > start && migrationStart >= 0 && migrationEnd > migrationStart,
+    'backup and CSS migration helpers must remain present in effects.js');
+  const helpers = source.slice(migrationStart, migrationEnd) + source.slice(start, end);
   const dbStart = dbSource.indexOf('const EffectsDB = (function () {');
   const dbEndMarker = 'window.EffectsDB = EffectsDB;';
   const dbEnd = dbSource.indexOf(dbEndMarker, dbStart) + dbEndMarker.length;
@@ -88,6 +91,14 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       ];
       const duplicateIdEnvelope = await makeEnvelope(duplicateIdRecords);
       const duplicateIdsValidated = (await parseCustomEffectsImport(JSON.stringify(duplicateIdEnvelope))).effects.length;
+      const cssOnlyEnvelope = await makeEnvelope([{
+        id: 'legacy-css-effect', name: 'Legacy CSS effect',
+        css: 'color:#ffffff;text-shadow:0 2px 4px #000000;'
+      }]);
+      const parsedCssOnly = await parseCustomEffectsImport(JSON.stringify(cssOnlyEnvelope));
+      const migratedCssOnly = prepareCustomEffectsImportBatch(parsedCssOnly.effects, [], false);
+      const cssOnlyMigrated = typeof migratedCssOnly.pending[0]?.template === 'string' &&
+        migratedCssOnly.pending[0].legacyCss.includes('text-shadow');
       return {
         validLegacy: valid.legacy,
         schemaVersion: valid.schemaVersion,
@@ -98,7 +109,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
           !!valid.effects[0].compatibility && valid.effects[0].extension.preserved,
         digestLength: sha256.length,
         tamperRejected, countRejected, legacyAccepted: legacy.legacy,
-        missingTemplateRejected, invalidParamsRejected, invalidTagsRejected, duplicateIdsValidated
+        missingTemplateRejected, invalidParamsRejected, invalidTagsRejected, duplicateIdsValidated, cssOnlyMigrated
       };
     });
     assert.equal(result.validLegacy, false);
@@ -116,6 +127,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(result.invalidParamsRejected, true, 'versioned backups must reject malformed parameter metadata');
     assert.equal(result.invalidTagsRejected, true, 'versioned backups must reject malformed tags');
     assert.equal(result.duplicateIdsValidated, 2, 'duplicate source IDs remain available for deterministic conflict versioning during import');
+    assert.equal(result.cssOnlyMigrated, true, 'valid legacy CSS-only records in a complete backup must migrate instead of being rejected');
     const persisted = await page.evaluate(async () => {
       await EffectsDB.clearAll();
       const existing = {
