@@ -283,6 +283,7 @@
       const [imageDb, cssDb] = await Promise.all([
         openExisting(IMAGE_DB, IMAGE_STORE), openExisting(CSS_DB, CSS_STORE)
       ]);
+      let committed = false;
       try {
         if (!w.crypto || typeof w.crypto.randomUUID !== 'function') fail('当前浏览器无法生成安全的导入操作编号。');
         const importId = w.crypto.randomUUID();
