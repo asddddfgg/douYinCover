@@ -35,11 +35,17 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         semantics: { family: 'glow' }, tags: ['light', 'custom'],
         compatibility: { renderer: 2 }, extension: { preserved: true }
       }];
-      const sha256 = await digestEffectsBackup(effects);
-      const envelope = {
-        format: 'douyin-custom-effects-backup', version: 1,
-        exportedAt: new Date().toISOString(), count: effects.length, effects, sha256
-      };
+      async function makeEnvelope(records) {
+        const unsigned = {
+          format: 'douyin-custom-effects-backup', version: 2, category: 'effects',
+          createdAt: new Date().toISOString(), description: 'portable effect fixture',
+          count: records.length, manifest: { effects: records.length, dependencies: 0 },
+          dependencies: [], effects: records
+        };
+        return { ...unsigned, sha256: await digestEffectsBackup(unsigned) };
+      }
+      const envelope = await makeEnvelope(effects);
+      const sha256 = envelope.sha256;
       const valid = await parseCustomEffectsImport(JSON.stringify(envelope));
       const changed = JSON.parse(JSON.stringify(envelope));
       changed.effects[0].extension.preserved = false;
@@ -51,13 +57,19 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
       try { await parseCustomEffectsImport(JSON.stringify(wrongCount)); }
       catch (_) { countRejected = true; }
       const legacy = await parseCustomEffectsImport(JSON.stringify(effects));
+      const v1Envelope = { format: 'douyin-custom-effects-backup', version: 1, exportedAt: new Date().toISOString(), count: effects.length, effects, sha256: await digestEffectsBackup(effects) };
+      const v1Compatible = await parseCustomEffectsImport(JSON.stringify(v1Envelope));
+      const metadataTamper = { ...envelope, description: 'tampered description' };
+      let metadataTamperRejected = false;
+      try { await parseCustomEffectsImport(JSON.stringify(metadataTamper)); }
+      catch (error) { metadataTamperRejected = /SHA-256/.test(error.message); }
+      const wrongCategory = { ...envelope, category: 'backdrops' };
+      let categoryRejected = false;
+      try { await parseCustomEffectsImport(JSON.stringify(wrongCategory)); }
+      catch (_) { categoryRejected = true; }
       async function rejectsRecord(record) {
         const records = [record];
-        const candidate = {
-          format: 'douyin-custom-effects-backup', version: 1,
-          exportedAt: new Date().toISOString(), count: records.length,
-          effects: records, sha256: await digestEffectsBackup(records)
-        };
+        const candidate = await makeEnvelope(records);
         try { await parseCustomEffectsImport(JSON.stringify(candidate)); return false; }
         catch (_) { return true; }
       }
@@ -74,14 +86,13 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
         effects[0],
         { ...effects[0], name: 'Glow duplicate', template: 'color:{color}; opacity:0.5;' }
       ];
-      const duplicateIdEnvelope = {
-        format: 'douyin-custom-effects-backup', version: 1,
-        exportedAt: new Date().toISOString(), count: duplicateIdRecords.length,
-        effects: duplicateIdRecords, sha256: await digestEffectsBackup(duplicateIdRecords)
-      };
+      const duplicateIdEnvelope = await makeEnvelope(duplicateIdRecords);
       const duplicateIdsValidated = (await parseCustomEffectsImport(JSON.stringify(duplicateIdEnvelope))).effects.length;
       return {
         validLegacy: valid.legacy,
+        schemaVersion: valid.schemaVersion,
+        v1SchemaVersion: v1Compatible.schemaVersion,
+        metadataTamperRejected, categoryRejected,
         validCount: valid.effects.length,
         preservedFields: !!valid.effects[0].semantics && !!valid.effects[0].tags &&
           !!valid.effects[0].compatibility && valid.effects[0].extension.preserved,
@@ -92,6 +103,10 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     });
     assert.equal(result.validLegacy, false);
     assert.equal(result.validCount, 1);
+    assert.equal(result.schemaVersion, 2, 'new portable effect archives must use schema v2');
+    assert.equal(result.v1SchemaVersion, 1, 'previously exported v1 archives must remain importable');
+    assert.equal(result.metadataTamperRejected, true, 'archive digest must cover metadata as well as effect records');
+    assert.equal(result.categoryRejected, true, 'effect archive category must be explicit and validated');
     assert.equal(result.preservedFields, true, 'full custom effect fields must survive import validation');
     assert.equal(result.digestLength, 64);
     assert.equal(result.tamperRejected, true, 'modified backup must fail SHA-256 verification');
