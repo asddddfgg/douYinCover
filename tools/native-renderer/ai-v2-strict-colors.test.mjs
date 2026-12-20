@@ -89,6 +89,8 @@ test('AI V2 accepts legal non-brand text, container, shape and emphasis colors o
   });
   const layers = pages[0].layers;
   assert.ok(layers.some(layer => layer.type === 'text' && layer.color === '#000000'));
+  assert.ok(layers.some(layer => layer.type === 'text' && layer.bgColor === '#123456'));
+  assert.ok(layers.some(layer => layer.type === 'text' && /color:#000000/.test(layer.content)));
   assert.ok(layers.some(layer => layer.type === 'shape' && layer.fill === '#FF0000'));
 });
 
@@ -143,4 +145,56 @@ test('AI V2 brand adapter defaults strictColors to enabled when BrandManager is 
   const context = loadAiV2();
   const snapshot = context.AIV2Brand.getSnapshot();
   assert.equal(snapshot.strictColors, true);
+});
+
+test('AI V2 keeps free effect parameter colors and resolves brand roles in strict mode', () => {
+  const context = loadAiV2();
+  const preset = {
+    id: 'effect-gradient',
+    family: 'gradient-fill',
+    category: 'glyph',
+    status: 'renderable',
+    params: {
+      color1: { type: 'color', default: '#ff7e5f' },
+      color2: { type: 'color', default: '#feb47b' },
+      angle: { type: 'number', default: 135, min: 0, max: 360 }
+    }
+  };
+  context.VisualRegistry = { getSnapshot: () => ({ presets: [preset], version: 'test-effects' }) };
+  context.getEffectParamsDef = () => preset.params;
+
+  const freeSpec = freeColorSpec(context);
+  const freeTitle = freeSpec.plans[0].pages[0].layers.find(layer => layer.role === 'headline');
+  freeTitle.effects = [{
+    presetId: 'effect-gradient',
+    family: 'gradient-fill',
+    category: 'glyph',
+    params: { color1: '#123456', color2: '#654321', angle: 135 }
+  }];
+  const candidate = [{ id: 'effect-gradient', family: 'gradient-fill', category: 'glyph', params: preset.params }];
+  const freeResult = context.AiV2Validator.validate(freeSpec, {
+    palette: palette(), strictColors: false, effectCandidates: candidate
+  });
+  assert.equal(freeResult.ok, true, JSON.stringify(freeResult.errors));
+  const freePages = context.AiV2Adapter.toAppPages(freeResult.spec.plans[0], palette(), { strictColors: false });
+  const freeLayer = freePages[0].layers.find(layer => layer.type === 'text' && layer.effectClasses.includes('effect-gradient'));
+  assert.equal(freeLayer.effectParams['effect-gradient'].color1, '#123456');
+  assert.equal(freeLayer.effectParams['effect-gradient'].color2, '#654321');
+
+  const strictSpec = freeColorSpec(context);
+  const strictTitle = strictSpec.plans[0].pages[0].layers.find(layer => layer.role === 'headline');
+  strictTitle.effects = [{
+    presetId: 'effect-gradient',
+    family: 'gradient-fill',
+    category: 'glyph',
+    params: { color1: 'primary', color2: 'accent', angle: 135 }
+  }];
+  const strictResult = context.AiV2Validator.validate(strictSpec, {
+    palette: palette(), strictColors: true, effectCandidates: candidate
+  });
+  assert.equal(strictResult.ok, true, JSON.stringify(strictResult.errors));
+  const strictPages = context.AiV2Adapter.toAppPages(strictResult.spec.plans[0], palette(), { strictColors: true });
+  const strictLayer = strictPages[0].layers.find(layer => layer.type === 'text' && layer.effectClasses.includes('effect-gradient'));
+  assert.equal(strictLayer.effectParams['effect-gradient'].color1, '#112233');
+  assert.equal(strictLayer.effectParams['effect-gradient'].color2, '#778899');
 });
