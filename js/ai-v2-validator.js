@@ -173,16 +173,17 @@
           // 底衬只允许语义明确的标题文字层引用本机候选；模型无权提交素材载荷。
           if (layer.backdrop !== undefined) {
             var br = layer.backdrop;
-            if (layer.type !== 'text' || ['headline', 'subheadline'].indexOf(layer.role) < 0) {
-              add(lp + '.backdrop', 'E_BACKDROP_TARGET', '只有 headline/subheadline 文字层可以使用底衬');
-            }
             if (!obj(br)) {
               add(lp + '.backdrop', 'E_BACKDROP_REF', '底衬引用必须为对象');
             } else if (br.type === 'none') {
+              if (layer.type !== 'text') add(lp + '.backdrop', 'E_BACKDROP_TARGET', '只有文字层可以声明 none 底衬状态');
               if (Object.keys(br).some(function (k) { return k !== 'type'; })) {
                 add(lp + '.backdrop', 'E_BACKDROP_NONE', 'none 不得携带素材字段');
               }
             } else if (br.type === 'custom') {
+              if (layer.type !== 'text' || ['headline', 'subheadline'].indexOf(layer.role) < 0) {
+                add(lp + '.backdrop', 'E_BACKDROP_TARGET', '只有 headline/subheadline 文字层可以应用底衬');
+              }
               var idOk = typeof br.id === 'string' &&
                 (/^image:(?:0|[1-9]\\d*)$/.test(br.id) || /^css:bcs-[a-z0-9-]{8,80}$/i.test(br.id));
               var kindOk = ['image', 'mask', 'css'].indexOf(br.kind) >= 0;
