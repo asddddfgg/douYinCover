@@ -7,7 +7,7 @@
    原则：
      ✅ 没有 Provider 时明确返回“回退本地”，不假装自动调用免费网站
      ✅ Provider 只负责生成 JSON；校验/排版/应用仍由本地掌控
-     ✅ 缓存 key = 文案 + 品牌 + 注册表版本 + 提示词版本 + seed
+     ✅ 缓存 key = 完整提示词 + 注册表版本 + 提示词版本 + seed
    ============================================================ */
 (function (w) {
   'use strict';
@@ -130,9 +130,9 @@
       backdropCandidates: backdropCandidates, budgets: budgets
     });
     var seed = Number.isFinite(Number(input.seed)) ? Number(input.seed) : 0;
-    var brandId = (input.brand && input.brand.brandId) || '';
-    var backdropKey = backdropCandidates.map(function (item) { return item.id + ':' + item.kind; }).sort().join(',');
-    var key = hash([text, brandId, registry.version || '', backdropKey, w.AiV2Prompt.PROMPT_VERSION, seed].join('|'));
+    // Cache identity must cover every model-visible prompt input, including backdrop names.
+    // Hashing the final prompt avoids stale hits when a candidate keeps its ID/kind but changes its name.
+    var key = hash([prompt, registry.version || '', w.AiV2Prompt.PROMPT_VERSION, seed].join('|'));
     var base = {
       analysis: analysis, candidates: candidates, backdropCandidates: backdropCandidates, budgets: budgets,
       prompt: prompt, cacheKey: key, seed: seed
