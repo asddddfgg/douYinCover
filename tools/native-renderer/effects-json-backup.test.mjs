@@ -9,10 +9,16 @@ import { chromium } from 'playwright';
 
 test('versioned custom-effects JSON backup verifies SHA-256 and rejects tampering', { timeout: 60000 }, async () => {
   const source = await readFile(path.resolve(process.cwd(), '../../js/effects.js'), 'utf8');
+  const dbSource = await readFile(path.resolve(process.cwd(), '../../js/db.js'), 'utf8');
   const start = source.indexOf('// 版本化自定义特效备份：');
   const end = source.indexOf('function showCopyableFormatModal()', start);
   assert.ok(start >= 0 && end > start, 'backup helpers must remain present in effects.js');
   const helpers = source.slice(start, end);
+  const dbStart = dbSource.indexOf('const EffectsDB = (function () {');
+  const dbEndMarker = 'window.EffectsDB = EffectsDB;';
+  const dbEnd = dbSource.indexOf(dbEndMarker, dbStart) + dbEndMarker.length;
+  assert.ok(dbStart >= 0 && dbEnd > dbStart, 'real EffectsDB implementation must remain available');
+  const effectsDbModule = dbSource.slice(dbStart, dbEnd);
   const root = await mkdtemp(path.join(os.tmpdir(), 'effects-json-backup-'));
   const html = path.join(root, 'fixture.html');
   const browser = await chromium.launch({ headless: true });
@@ -20,6 +26,7 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>effects JSON backup</title>');
     const page = await browser.newPage();
     await page.goto(pathToFileURL(html).href);
+    await page.addScriptTag({ content: 'async function withEffectsWriteLock(task) { return task(); }\\n' + effectsDbModule });
     await page.addScriptTag({ content: helpers });
     const result = await page.evaluate(async () => {
       const effects = [{
@@ -94,6 +101,57 @@ test('versioned custom-effects JSON backup verifies SHA-256 and rejects tamperin
     assert.equal(result.invalidParamsRejected, true, 'versioned backups must reject malformed parameter metadata');
     assert.equal(result.invalidTagsRejected, true, 'versioned backups must reject malformed tags');
     assert.equal(result.duplicateIdsValidated, 2, 'duplicate source IDs remain available for deterministic conflict versioning during import');
+    const persisted = await page.evaluate(async () => {
+      await EffectsDB.clearAll();
+      const existing = {
+        id: 'custom-glow', name: 'Existing Glow', template: 'color:{color};',
+        params: { color: { type: 'color', default: '#fff' } },
+        semantics: { family: 'glow' }, tags: ['existing']
+      };
+      await EffectsDB.putEffect(existing);
+      const incoming = [
+        { ...existing, name: 'Glow changed', template: 'color:{color}; opacity:0.5;', extension: { source: 'portable' } },
+        { ...existing, name: 'Glow changed again', template: 'color:{color}; filter:blur(2px);' },
+        { id: 'custom-outline', name: 'Outline', template: 'outline:{width};', params: { width: { type: 'number', default: 2 } }, compatibility: { renderer: 2 } },
+        { ...existing, name: 'Existing Glow duplicate' }
+      ];
+      const prepared = prepareCustomEffectsImportBatch(incoming, await EffectsDB.getAllEffects(), false);
+      await EffectsDB.putEffectsBatch(prepared.pending);
+      const afterImport = await EffectsDB.getAllEffects();
+      const original = afterImport.find(item => item.id === 'custom-glow');
+      const versions = afterImport.filter(item => item.id.startsWith('custom-glow_v')).map(item => item.id).sort();
+      const importedOutline = afterImport.find(item => item.id === 'custom-outline');
+      const beforeFailureIds = afterImport.map(item => item.id).sort();
+      const originalPut = IDBObjectStore.prototype.put;
+      let transactionRejected = false;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (value && value.id === 'abort-import') throw new DOMException('simulated write failure', 'QuotaExceededError');
+        return originalPut.call(this, value, key);
+      };
+      try {
+        await EffectsDB.putEffectsBatch([
+          { id: 'must-rollback', name: 'Must rollback', template: 'x:{};' },
+          { id: 'abort-import', name: 'Abort', template: 'x:{};' }
+        ]);
+      } catch (_) { transactionRejected = true; }
+      finally { IDBObjectStore.prototype.put = originalPut; }
+      const afterFailure = await EffectsDB.getAllEffects();
+      return {
+        prepared: { added: prepared.countAdded, renamed: prepared.countRenamed, skipped: prepared.countSkipped, pending: prepared.pending.length },
+        originalUnchanged: original.template === existing.template && original.name === existing.name,
+        versions, importedOutline: !!importedOutline && importedOutline.compatibility.renderer === 2,
+        extensionPreserved: afterImport.find(item => item.id === 'custom-glow_v2')?.extension?.source === 'portable',
+        transactionRejected,
+        rollbackClean: beforeFailureIds.join('|') === afterFailure.map(item => item.id).sort().join('|')
+      };
+    });
+    assert.deepEqual(persisted.prepared, { added: 1, renamed: 2, skipped: 1, pending: 3 });
+    assert.equal(persisted.originalUnchanged, true, 'conflicting imports must never overwrite existing effects');
+    assert.deepEqual(persisted.versions, ['custom-glow_v2', 'custom-glow_v3']);
+    assert.equal(persisted.importedOutline, true, 'new effect and compatibility metadata must persist');
+    assert.equal(persisted.extensionPreserved, true, 'future extension fields must persist');
+    assert.equal(persisted.transactionRejected, true, 'a failed IndexedDB write must reject the whole batch');
+    assert.equal(persisted.rollbackClean, true, 'failed batch must leave no partial effect records');
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
