@@ -134,6 +134,38 @@ test('portable backdrop JSON round-trips full image/mask and CSS payloads with n
     assert.equal(importedReferences.imageRef, importedReferences.imageId, 'project must save the new image runtime ID');
     assert.equal(importedReferences.cssRef, importedReferences.cssId, 'project must save the new CSS runtime ID');
 
+    await page.reload();
+    await page.addScriptTag({ content: dbSource });
+    await page.addScriptTag({ content: projectSource });
+    await page.evaluate(() => { window.ProjectDB = ProjectDB; });
+    await page.addScriptTag({ content: workshopSource });
+    await page.evaluate(async () => {
+      await window.CustomBackdropWorkshop.load();
+      window.__backdropWorkshopReady = Promise.resolve(true);
+    });
+    await page.addScriptTag({ content: librarySource });
+    await page.addScriptTag({ content: portableSource });
+    const reopenedProject = await page.evaluate(async projectId => {
+      const project = await window.ProjectDB.get(projectId);
+      const imageLayer = project.data.pages[0].layers[0];
+      const cssLayer = project.data.pages[0].layers[1];
+      const image = await window.BackdropLibrary.getBackdropById('image:' + imageLayer.backdrop.customId);
+      const css = await window.BackdropLibrary.getBackdropById('css:' + cssLayer.backdrop.customStyleId);
+      const img = document.createElement('img'); img.src = image.dataUrl; await img.decode();
+      const probe = document.createElement('div'); probe.style.cssText = css.css; document.body.appendChild(probe);
+      const result = {
+        imageDecoded: img.naturalWidth === 1 && img.naturalHeight === 1,
+        cssColor: getComputedStyle(probe).backgroundColor,
+        imageRef: imageLayer.backdrop.customId,
+        cssRef: cssLayer.backdrop.customStyleId
+      };
+      probe.remove(); return result;
+    }, 'portable-backdrop-roundtrip-project');
+    assert.equal(reopenedProject.imageDecoded, true, 'saved project must resolve imported image after a full page reload');
+    assert.equal(reopenedProject.cssColor, 'rgb(12, 34, 56)', 'saved project must resolve imported CSS after a full page reload');
+    assert.equal(reopenedProject.imageRef, importedReferences.imageId);
+    assert.equal(reopenedProject.cssRef, importedReferences.cssId);
+
     // Simulate a page interruption after one or both IndexedDB writes, before commit confirmation.
     const interrupted = await page.evaluate(async () => {
       const imageData = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=';
