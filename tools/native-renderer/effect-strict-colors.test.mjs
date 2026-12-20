@@ -107,6 +107,7 @@ function loadBackdropBrand(strictColors, activeColors = ['#00AAFF']) {
     }
   };
   const context = vm.createContext({ window, console });
+  vm.runInContext(guardSource, context, { filename: 'effect-brand-guard.js' });
   vm.runInContext(backdropSource, context, { filename: 'backdrop-brand.js' });
   return window.BackdropBrand;
 }
@@ -123,6 +124,23 @@ test('strict color toggle controls backdrop color normalization without removing
   const strictResult = strict.resolve(strictLayer, ['#00AAFF']);
   assert.equal(strictResult.backdrop.color, '#00AAFF');
   assert.equal(strictResult.backdrop.type, 'custom');
+});
+
+test('backdrop and effect strict-color checks share the same neutral-color classification', () => {
+  const strict = loadBackdropBrand(true, []);
+  // This muted green was previously accepted by BackdropBrand's HSL saturation
+  // threshold but rejected by EffectBrandGuard's relative-saturation threshold.
+  const layer = { color: '#112233', backdrop: { type: 'custom', color: '#4B5F4B' } };
+  const result = strict.resolve(layer, []);
+  assert.equal(result.backdrop.type, 'custom');
+  assert.equal(result.changes.length, 1, 'a non-neutral tinted color must be normalized');
+  assert.ok(['#000000', '#808080', '#FFFFFF'].includes(result.backdrop.color));
+
+  for (const color of ['#000000', '#808080', '#FFFFFF']) {
+    const neutral = strict.resolve({ color: '#112233', backdrop: { type: 'custom', color } }, []);
+    assert.equal(neutral.backdrop.color, color);
+    assert.equal(neutral.changes.length, 0);
+  }
 });
 
 test('strict color mode keeps custom backdrops but maps their colors to neutrals when the brand palette is empty', () => {

@@ -107,7 +107,16 @@
   }
   function isNeutral(color) {
     if (!isValidHex(color)) return false;
-    var lum = luminance(color), sat = saturation(color);
+    // 特效和底衬必须使用同一套中性色判定，避免同一颜色在两个素材类别中
+    // 得到不同的严格色彩结论。EffectBrandGuard 是主应用中的先加载模块。
+    if (w.EffectBrandGuard && typeof w.EffectBrandGuard.isNeutral === 'function') {
+      return w.EffectBrandGuard.isNeutral(color);
+    }
+    // 独立加载/测试时的安全回退与 EffectBrandGuard.isNeutral 保持同一阈值。
+    var c = hexToRgb(color);
+    var max = Math.max(c.r, c.g, c.b), min = Math.min(c.r, c.g, c.b);
+    var sat = max === 0 ? 0 : (max - min) / max;
+    var lum = (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255;
     return sat <= 0.12 || lum <= 0.10 || lum >= 0.93;
   }
   function resolve(layer, explicitColors, strictOverride) {
