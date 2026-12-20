@@ -1299,6 +1299,22 @@
      * @param {object} [opts] title / brand{colors,bgPresets,brandName,fonts} / fontFamily /
      *                        measureFactory / effects / charsPerPage
      */
+    function normalizeBackdropCandidates(items) {
+        var seen = {};
+        var result = [];
+        (Array.isArray(items) ? items : []).forEach(function (item) {
+            if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim()) return;
+            var kind = item.kind;
+            var validImage = /^image:(?:0|[1-9]\\d*)$/.test(item.id) && (kind === 'image' || kind === 'mask');
+            var validCss = /^css:bcs-[a-z0-9-]{8,80}$/i.test(item.id) && kind === 'css';
+            if (!validImage && !validCss) return;
+            if (seen[item.id]) return;
+            seen[item.id] = true;
+            result.push({ id: item.id, kind: kind, name: item.name.trim() });
+        });
+        return result;
+    }
+
     function buildAll(raw, opts) {
         opts = opts || {};
         var brand = opts.brand || {};
@@ -1320,6 +1336,7 @@
         ['A', 'B', 'C'].forEach(function (id) {
             plans[id] = buildPlan(id, analysis, theme, ctxOpts, opts);
         });
+        var backdropCandidates = normalizeBackdropCandidates(opts.backdropCandidates);
         var validation = validatePlans(plans, {
             colors: theme.colors,
             sentences: analysis.sentences,
@@ -1334,6 +1351,7 @@
             analysis: analysis,
             theme: theme,
             plans: plans,
+            backdropCandidates: backdropCandidates,
             validation: validation
         };
     }
