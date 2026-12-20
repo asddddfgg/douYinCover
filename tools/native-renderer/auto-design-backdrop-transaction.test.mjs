@@ -7,7 +7,7 @@ import vm from 'node:vm';
 const sourcePath = fileURLToPath(new URL('../../js/auto-design-ui.js', import.meta.url));
 const source = await readFile(sourcePath, 'utf8');
 
-function loadTransactionHelpers(library) {
+function loadTransactionHelpers(library, options = {}) {
   const start = source.indexOf('    async function applySelectedBackdropToPlans(plans, backdropId, candidates) {');
   const end = source.indexOf('    async function apply() {', start);
   assert.ok(start >= 0 && end > start, 'auto-design transaction helper block must exist');
@@ -16,13 +16,27 @@ function loadTransactionHelpers(library) {
     pages: [{ id: 'original', layers: [{ id: 'text-1', type: 'text', content: 'untouched' }] }],
     currentPageId: 'original',
     background: { presetId: 'plain' },
-    saveState() { calls.saves++; }
+    selectedLayerId: 'selected-before',
+    selectedLayerIds: ['selected-before'],
+    editingLayerId: 'editing-before',
+    history: { stack: [{ id: 'before' }], pointer: 0 },
+    saveState() {
+      calls.saves++;
+      if (options.mutateHistoryBeforeSaveError) {
+        this.history.stack.push({ id: 'partial-save' });
+        this.history.pointer++;
+      }
+      if (options.saveError) throw options.saveError;
+    }
   };
   const state = { transitionSeq: 1, appliedCache: {}, currentPlanId: null };
   const w = {
     state: liveState,
     BackdropLibrary: library,
-    renderAll() { calls.renders++; }
+    renderAll() {
+      calls.renders++;
+      if (options.renderError) throw options.renderError;
+    }
   };
   const context = vm.createContext({ state, w, calls });
   vm.runInContext(source.slice(start, end), context, { filename: sourcePath });
@@ -195,4 +209,44 @@ test('auto-design apply and A/B/C switching both use the shared async transactio
   assert.match(tabsSource, /await prepareAndCommitAutoDesignPages\(pages, id, snapshot, sequence\)/);
   assert.match(source, /async function verifyAndFix\(expectedSnapshot\)/);
   assert.match(source, /expectedSnapshot && !isAutoDesignCanvasUnchanged\(expectedSnapshot\)/);
+});
+
+test('auto-design rolls back the live canvas and undo history when render or save fails', async () => {
+  for (const options of [
+    { renderError: new Error('render failed') },
+    { saveError: new Error('save failed'), mutateHistoryBeforeSaveError: true }
+  ]) {
+    const originalPages = [{ id: 'original', layers: [{ id: 'text-1', type: 'text', content: 'untouched' }] }];
+    const { context, state, w, liveState } = loadTransactionHelpers({
+      async applyBackdropToLayer(layer) {
+        layer.backdrop.appliedByLibrary = true;
+        return true;
+      }
+    }, options);
+    liveState.pages = originalPages;
+    const snapshot = context.captureAutoDesignCanvasState();
+    const pages = [{
+      id: 'prepared',
+      layers: [{ id: 'target', type: 'text', backdrop: { type: 'custom', customId: 17 } }]
+    }];
+
+    await assert.rejects(
+      context.prepareAndCommitAutoDesignPages(pages, 'A', snapshot, 1),
+      /render failed|save failed/
+    );
+    assert.equal(w.state.pages, originalPages, 'rollback restores the original page array reference');
+    assert.equal(w.state.currentPageId, 'original');
+    assert.equal(w.state.selectedLayerId, 'selected-before');
+    assert.deepEqual(w.state.selectedLayerIds, ['selected-before']);
+    assert.equal(w.state.editingLayerId, 'editing-before');
+    assert.deepEqual(w.state.history.stack, [{ id: 'before' }]);
+    assert.equal(w.state.history.pointer, 0);
+    assert.equal(state.currentPlanId, null);
+    assert.equal(Object.hasOwn(state.appliedCache, 'A'), false);
+  }
+});
+
+test('backdrop selection changes invalidate an in-flight auto-design generation', () => {
+  assert.match(source, /dom\.backdrop\.addEventListener\('change', function \(\) \{ generate\(\); \}\)/);
+  assert.match(source, /if \(request !== state\.backdropRefreshSeq\) return \[\];/);
 });
