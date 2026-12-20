@@ -402,10 +402,10 @@ console.log('[Exporter] module ready');
 // ?3 ?A：_isBgBoxEffectClass / isBgBoxLayer
 // ============================================================
 
-function _isBgBoxEffectClass(effectClass) {
-    // 判定逻辑唯一实现?effects.js ?isEffectBgBox（带 CSS 级缓存）
+function _isBgBoxEffectClass(effectClass, userParams) {
+    // 判定逻辑唯一实现：effects.js → isEffectBgBox（带 CSS 级缓存）
     if (!effectClass) return false;
-    if (typeof window.isEffectBgBox === 'function') return window.isEffectBgBox(effectClass);
+    if (typeof window.isEffectBgBox === 'function') return window.isEffectBgBox(effectClass, userParams || {});
     return false;
 }
 
@@ -424,7 +424,8 @@ function isBgBoxLayer(node) {
     const layerId = layerEl.dataset.id;
     const layer = (state.findLayerById ? state.findLayerById(layerId) : null) ||
         (state.layers ? state.layers.find(l => l.id === layerId) : null);
-    return _getLayerEffectIdsForExport(layer).some(_isBgBoxEffectClass);
+    return _getLayerEffectIdsForExport(layer).some(id =>
+        _isBgBoxEffectClass(id, layer.effectParams && layer.effectParams[id]));
 }
 
 console.log('[Exporter] module ready');
@@ -1709,7 +1710,8 @@ function _buildOnCloneForExport(originalCanvasNode) {
             const effectIds = _getLayerEffectIdsForExport(layer);
             if (!effectIds.length) return;
             const riskyEffectId = effectIds.find(id => _needsRasterize(id)) || null;
-            const hasBgBoxEffect = effectIds.some(_isBgBoxEffectClass);
+            const hasBgBoxEffect = effectIds.some(id =>
+                _isBgBoxEffectClass(id, layer.effectParams && layer.effectParams[id]));
             if (!riskyEffectId && !hasBgBoxEffect) return;
             const clonedLayer = _findClonedLayer(clonedCanvasEl, layerId);
             if (!clonedLayer) return;
