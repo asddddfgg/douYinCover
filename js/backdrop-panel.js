@@ -152,17 +152,21 @@ async function renderCustomBackdropGrid(grid) {
         for (const entry of imageEntries) {
             const item = await BackdropLibrary.getBackdropById(entry.id);
             if (!item) continue;
-            backdropCache[item.id] = item.dataUrl;
+            // getBackdropById 返回规范对象：item.id 是带前缀的规范 ID（如 "image:1"），
+            // item.sourceId 才是底层数据库的裸数字 ID。图层引用 / 缓存键 / 删除接口
+            // 都使用裸数字 ID，只有统一库的 apply 接口使用规范 ID，不能混用。
+            const rawId = item.sourceId;
+            backdropCache[rawId] = item.dataUrl;
             const card = document.createElement('div');
             card.className = 'backdrop-card';
             card.dataset.backdropType = 'custom';
-            card.dataset.customId = item.id;
+            card.dataset.customId = String(rawId);
             card.setAttribute('draggable', 'false');
             card.addEventListener('dragstart', (e) => e.preventDefault());
 
             const currentLayer = state.getSelectedLayer();
             if (currentLayer && currentLayer.backdrop && currentLayer.backdrop.type === 'custom'
-                && String(currentLayer.backdrop.customId) === String(item.id)) {
+                && String(currentLayer.backdrop.customId) === String(rawId)) {
                 card.classList.add('active');
             }
 
@@ -188,8 +192,8 @@ async function renderCustomBackdropGrid(grid) {
                     return;
                 }
                 // 只从新素材目录隐藏；保留 IndexedDB 记录及 AssetRegistry 资产供历史作品解析。
-                await BackdropDB.markBackdropDeleted(item.id);
-                delete backdropCache[item.id];
+                await BackdropDB.markBackdropDeleted(rawId);
+                delete backdropCache[rawId];
                 renderBackdropGrid();
             });
 
@@ -204,7 +208,8 @@ async function renderCustomBackdropGrid(grid) {
                     return;
                 }
                 try {
-                    const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, 'image:' + item.id);
+                    // 统一库接口使用规范 ID（item.id 已形如 "image:1"），不要再拼前缀。
+                    const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, item.id);
                     if (!applied) {
                         alert('应用期间原图层已移除或底衬已变化，本次操作未写入项目。');
                         return;
