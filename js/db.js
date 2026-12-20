@@ -179,7 +179,7 @@ const BackdropDB = (function () {
 
         return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName };
 })();
-
+window.BackdropDB = BackdropDB;
 
 
 // ============================================================
