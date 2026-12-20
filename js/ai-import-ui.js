@@ -1617,6 +1617,7 @@ const AiImportUI = (function () {
                     const applied = await AiV2Adapter.apply(result.spec, id, {
                         mode: mode,
                         palette: brand,
+                        strictColors: brand.strictColors !== false,
                         original: original,
                         fonts: brand.fonts || [],
                         backdropCandidates: result.backdropCandidates || [],
