@@ -413,16 +413,43 @@ const AiImportUI = (function () {
                         ' 套），未切换方案、未修改当前画布。请修正错误后重新导入。', 'error');
                     return;
                 }
-                validCandidates.forEach(({ item, index }) => {
-                    const label = String.fromCharCode(65 + index);
+                for (const candidate of validCandidates) {
+                    const item = candidate.item;
+                    const label = String.fromCharCode(65 + candidate.index);
                     let normalized = [];
                     try {
+                        if (typeof validateCustomBackdropRefs !== 'function' ||
+                            typeof applySpecBackdropRefsThroughLibrary !== 'function') {
+                            throw new Error('统一自定义底衬校验/应用接口未就绪');
+                        }
+                        // 语法校验无法证明素材真实存在；每个候选必须重新查询本机目录。
+                        const backdropRefErrors = await validateCustomBackdropRefs(item.spec);
+                        if (backdropRefErrors.length) {
+                            rejectedCandidates.push({ label, errors: backdropRefErrors });
+                            continue;
+                        }
                         if (typeof autoFitToSafeArea === 'function') {
                             try { autoFitToSafeArea(item.spec, {}); } catch (e) {}
                         }
                         syncHeights(item.spec);
                         normalized = (item.spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
-                    } catch (e) { normalized = []; }
+                        if (!normalized.length) {
+                            rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
+                            continue;
+                        }
+                        // 必须先在临时图层上通过统一 BackdropLibrary 应用，不能把 AI 原始引用直接写进画布。
+                        const backdropApplyErrors = await applySpecBackdropRefsThroughLibrary(normalized);
+                        if (backdropApplyErrors.length) {
+                            rejectedCandidates.push({ label, errors: backdropApplyErrors });
+                            continue;
+                        }
+                    } catch (error) {
+                        rejectedCandidates.push({
+                            label,
+                            errors: [error && error.message ? error.message : '方案底衬校验/应用失败']
+                        });
+                        continue;
+                    }
                     normalized.forEach(p => { p._planLabel = label; });
                     // ✅ 页码：单页不加；多页每页加 "01 / 07"
                     try {
@@ -432,9 +459,12 @@ const AiImportUI = (function () {
                     } catch (e) {}
                     plansByLabel[label] = normalized;
                     planMeta.push({ label, pageCount: normalized.length, quality: item.quality });
-                });
+                }
                 const totalPages = Object.keys(plansByLabel).reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
-                if (totalPages === 0) { showResult('❌ 三套方案页为空，无法应用', 'error'); return; }
+                if (!planMeta.length || totalPages === 0) {
+                    showResult('❌ 候选方案均未通过品牌/底衬完整校验，未切换方案、未修改当前画布。请修正错误后重新导入。', 'error');
+                    return;
+                }
                 try {
                     window.__aiSpecBackup = {
                         appliedAt: Date.now(),
