@@ -1149,14 +1149,16 @@
             '恢复版本：' + formatHistoryVersion(meta) + '\n' +
             '会影响：恢复备份中的样式包，并补齐这些样式包实际引用的自定义特效、图片/形状底衬、CSS底衬和背景图片。\n' +
             '不会影响：其他类别和作品数据不会被改动；当前独有的风格包和分类会保留；已有资源不会被覆盖——同内容资源优先复用，同ID但内容不同的资源不会覆盖当前资源，而是作为新资源补齐并自动更新样式包引用。\n' + protectHint));
-    if (!window.confirm(confirmMessage)) return;
-    const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     state.activeOperation = { type: 'restore', fileName: meta.fileName };
     setButtons();
     let directory = null;
     try {
-      directory = await permissionRequest;
+      // Revalidate the persisted directory grant before showing a destructive
+      // confirmation or opening any archive handle. The request is initiated
+      // synchronously from this click path, preserving the browser user gesture.
+      directory = await requestDirectoryPermission(state.directory);
+      if (!window.confirm(confirmMessage)) return;
       const fileHandle = await directory.getFileHandle(meta.fileName);
       const file = await fileHandle.getFile();
       status.textContent = isCleanupOnly
@@ -1337,22 +1339,25 @@
       '备份说明：' + description + '\n' +
       '文件：' + meta.fileName + '\n' +
       '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。' + protectionWarning;
-    if (!window.confirm(confirmMessage)) return;
-    const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
     state.activeOperation = { type: 'delete', fileName: meta.fileName };
     setButtons();
     try {
-      let directory;
+      let directory = null;
       try {
-        directory = await permissionRequest;
+        // A revoked grant must stop the action before confirmation or file access.
+        directory = await requestDirectoryPermission(state.directory);
+        if (!window.confirm(confirmMessage)) return;
         if (!globalThis.LocalBackupCenterDelete ||
             typeof globalThis.LocalBackupCenterDelete.deleteBackupFiles !== 'function') {
           throw new Error('安全删除组件未加载，已停止删除。');
         }
         await LocalBackupCenterDelete.deleteBackupFiles(directory, meta);
       } catch (error) {
-        try { await refreshHistoryWithPermission(state.directory, true); } catch (_) {}
+        // Do not scan a directory after the permission check itself failed.
+        if (directory) {
+          try { await refreshHistoryWithPermission(directory, true); } catch (_) {}
+        }
         status.textContent = '删除备份未完成：' + error.message +
           '\n如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。';
         return;
