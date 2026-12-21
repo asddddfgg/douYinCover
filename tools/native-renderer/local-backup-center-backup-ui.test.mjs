@@ -255,6 +255,9 @@ test('UI-04: manual custom-backdrop backup stores its note and exposes one histo
     assert.equal((await exportCalls(page))[0].description, '渐变底衬合集');
     assert.equal(await panel.locator('div[data-file-name]').count(), 1);
     assert.match(await panel.locator('div[data-file-name]').first().innerText(), /渐变底衬合集/);
+    const createdRow = panel.locator('div[data-file-name]').first();
+    await createdRow.locator('details summary').click();
+    assert.match(await createdRow.locator('details').innerText(), /校验状态：已通过验证/);
     const metas = await page.evaluate(() => Array.from(window.__dir.files.entries())
       .filter(([name]) => name.endsWith('.meta.json'))
       .map(([, bytes]) => JSON.parse(new TextDecoder().decode(bytes))));
@@ -308,6 +311,10 @@ test('UI-04: subsequent manual backups never modify an earlier archive or index'
     assert.equal(await panel.locator('div[data-file-name]').count(), 2);
     const rows = panel.locator('div[data-file-name]');
     assert.match(await rows.nth(0).innerText(), /第二份底衬/);
+    const firstRow = panel.locator('div[data-file-name="' + first.fileName + '"]');
+    await firstRow.locator('details summary').click();
+    assert.match(await firstRow.locator('details').innerText(), /校验状态：备份文件存在，本次刷新未重新验证/);
+    assert.doesNotMatch(await firstRow.locator('details').innerText(), /校验状态：已通过验证/);
     await panel.locator('select[aria-label="历史版本按时间排序"]').selectOption('oldest');
     assert.match(await rows.nth(0).innerText(), /第一份底衬/);
     await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('第二份');

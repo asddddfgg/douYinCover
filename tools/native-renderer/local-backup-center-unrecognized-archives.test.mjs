@@ -308,6 +308,40 @@ test('UI-05B-01: normal backups with matching sidecars show no unrecognized warn
   });
 });
 
+test('UI-05B-01: a non-empty archive with a stale verified sidecar is never shown as currently verified', { timeout: 30000 }, async () => {
+  const meta = makeMeta('backdrops', VALID_BACKDROPS, '旧索引标记已验证但归档已损坏', {
+    verified: true,
+    verifiedAt: '2026-12-17T10:05:00.000Z'
+  });
+  const spec = mergeSpecs([
+    sidecarBackedAnomaly(VALID_BACKDROPS, meta, 'non-empty-corrupt-archive')
+  ], {
+    verifyResponses: {
+      [VALID_BACKDROPS]: { valid: false, headerIntegrity: 'none', header: {} }
+    }
+  });
+  await withPage(spec, async page => {
+    const panel = await openPanel(page);
+    await chooseFolder(page, panel);
+    const row = panel.locator('div[data-file-name="' + VALID_BACKDROPS + '"]');
+    await row.waitFor();
+    await row.locator('details summary').click();
+    const details = await row.locator('details').innerText();
+    assert.match(details, /校验状态：备份文件存在，本次刷新未重新验证；恢复时会完整校验/);
+    assert.doesNotMatch(details, /校验状态：已通过验证/);
+    const before = await snapshotFiles(page);
+    await row.getByRole('button', { name: '验证' }).click();
+    await page.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && node.textContent.startsWith('备份验证失败：');
+    });
+    const state = await readState(page);
+    assert.deepEqual(state.verifyCalls, [VALID_BACKDROPS]);
+    assert.equal(state.writes.length, 0, '损坏归档不得把旧 verified 标记重新写回 sidecar');
+    assert.deepEqual(await snapshotFiles(page), before, '失败验证不得修改归档或 sidecar');
+  });
+});
+
 test('UI-05B-01: unrelated files are ignored without any warning', { timeout: 30000 }, async () => {
   const spec = mergeSpecs([validBackupSpec('effects', VALID_EFFECTS, '正常特效备份')], {
     files: [

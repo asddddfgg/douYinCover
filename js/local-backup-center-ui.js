@@ -720,9 +720,14 @@
       '\n说明：' + (meta.description || '（未填写）');
   }
 
-  async function finishBackup(directory, successMessage) {
+  async function finishBackup(directory, successMessage, verifiedMeta = null) {
     try {
       await refreshHistoryWithPermission(directory, true);
+      if (verifiedMeta && verifiedMeta.category === 'backdrops') {
+        const refreshedMeta = state.history.find(item => item.fileName === verifiedMeta.fileName);
+        if (refreshedMeta) Object.assign(refreshedMeta, verifiedMeta);
+        renderHistory();
+      }
       status.textContent = successMessage;
     } catch (error) {
       const reason = error && error.message ? error.message : String(error);
@@ -769,7 +774,7 @@
       status.textContent = '正在备份底衬图片、形状遮罩和 CSS 材质……请暂时不要在其他设计器窗口修改底衬。';
       const created = await createBackdropsBackup(directory, note.value, false);
       note.value = '';
-      await finishBackup(directory, backupSuccessMessage('底衬', created.meta));
+      await finishBackup(directory, backupSuccessMessage('底衬', created.meta), created.meta);
     } catch (error) {
       status.textContent = backupFailureMessage('底衬', error);
     } finally {
@@ -881,7 +886,8 @@
             size = archiveFile.size;
           } catch (_) {}
           indexedArchives.add(meta.fileName);
-          items.push({ ...meta, exists, actualByteLength: size, metaFileName: name });
+          // A sidecar's verified bit is historical metadata, not proof that the current archive bytes still match.
+          items.push({ ...meta, verified: false, exists, actualByteLength: size, metaFileName: name });
         } catch (_) {
           unreadableSidecars++;
         }
@@ -1041,7 +1047,7 @@
       detailBody.append(
         el('div', {}, '类型：' + (meta.isProtection ? '恢复前保护点' : '普通备份')),
         el('div', {}, '校验状态：' + (meta.exists
-          ? (meta.verified === true ? '已通过验证，恢复时仍会再次完整校验' : '备份文件存在，恢复时会完整校验')
+          ? (meta.verified === true ? '已通过验证，恢复时仍会再次完整校验' : '备份文件存在，本次刷新未重新验证；恢复时会完整校验')
           : '备份文件缺失或为空')),
         el('div', {}, '记录数量：' + (meta.recordCount || 0) + '条')
       );
@@ -1063,6 +1069,7 @@
     try {
       let directory;
       let successMessage;
+      let verifiedMeta = null;
       try {
         directory = await permissionRequest;
         const fileHandle = await directory.getFileHandle(meta.fileName);
@@ -1074,8 +1081,9 @@
             result.header.categoryBackup?.description !== meta.description) {
           throw new Error('归档内容与历史索引不一致或完整性验证失败。');
         }
-        const next = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
-        await writeJsonFile(directory, meta.metaFileName, next);
+        verifiedMeta = { ...meta, verified: true, verifiedAt: new Date().toISOString(), recordCount: result.recordCount, chunkCount: result.chunkCount };
+        await writeJsonFile(directory, meta.metaFileName, verifiedMeta);
+        Object.assign(meta, verifiedMeta);
         successMessage = '验证通过：' + meta.fileName + '，共' + result.recordCount + '条记录。';
       } catch (error) {
         status.textContent = '备份验证失败：' + error.message;
@@ -1090,6 +1098,9 @@
       } catch (refreshError) {
         refreshFailure = refreshError && refreshError.message ? refreshError.message : String(refreshError);
       }
+      const refreshedMeta = state.history.find(item => item.fileName === meta.fileName);
+      if (refreshedMeta && verifiedMeta) Object.assign(refreshedMeta, verifiedMeta);
+      renderHistory();
       status.textContent = successMessage + (refreshFailure
         ? '\n历史列表刷新失败：' + refreshFailure + '。请点击“刷新历史记录”查看。'
         : '');
