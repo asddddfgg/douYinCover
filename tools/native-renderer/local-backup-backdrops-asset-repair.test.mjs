@@ -21,6 +21,10 @@ const IDB_TRACKER = `
     request.addEventListener('success', () => {
       const db = request.result;
       rec.actualVersion = db.version;
+      // Keep the handle so a test teardown can deterministically close every
+      // connection before deleting the database. This avoids a close/delete
+      // race without ever ignoring a blocked deletion.
+      Object.defineProperty(rec, 'db', { value: db, enumerable: false });
       db.addEventListener('versionchange', () => {
         log.push({ event: 'versionchange', name, at: Date.now() });
       });
@@ -44,6 +48,17 @@ const IDB_TRACKER = `
   };
   window.__idbBlockedReport = function () {
     return log.filter(r => r.event === 'delete-blocked');
+  };
+  // Deterministic teardown: close every tracked connection for a database
+  // before a test deliberately deletes it. A later blocked delete is still a
+  // hard failure and reports the remaining open stacks.
+  window.__idbCloseTracked = function (name) {
+    let closed = 0;
+    for (const rec of log) {
+      if (rec.name !== name || rec.closed || !rec.db) continue;
+      try { rec.db.close(); rec.closed = true; rec.closedAt = Date.now(); closed++; } catch (_) {}
+    }
+    return closed;
   };
 })();
 `;
@@ -126,6 +141,7 @@ window.__qa = {
     // A blocked delete is a FAILURE, not success. Previously onblocked resolved
     // and silently masked an undeleted database, which made restore see an
     // unexpected live database state. Report the still-open connections.
+    if (window.__idbCloseTracked) window.__idbCloseTracked(name);
     await new Promise((resolve, reject) => {
       const request = indexedDB.deleteDatabase(name);
       request.onsuccess = () => resolve();
@@ -133,8 +149,8 @@ window.__qa = {
       request.onblocked = () => {
         const blocked = (window.__idbBlockedReport ? window.__idbBlockedReport() : []).slice(-1)[0];
         const detail = blocked && blocked.openConns && blocked.openConns.length
-          ? '；仍打开的连接：' + blocked.openConns.map(c => c.name + ' v' + c.version).join(', ')
-          : '';
+          ? '；仍打开的连接：' + blocked.openConns.map(c => c.name + ' v' + c.version + ' @ ' + (c.stack || '无堆栈')).join(' | ')
+          : '；未追踪到已打开的连接，请检查未包装的打开路径';
         reject(new Error('删除数据库被阻塞：' + name + detail));
       };
     });
