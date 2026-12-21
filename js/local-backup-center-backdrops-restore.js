@@ -877,9 +877,7 @@
     // IndexedDB.databases() is a useful namespace hint, not a complete source
     // of truth. Reconcile the durable ownership registry independently so a
     // partially enumerated database list cannot hide a stage from this operation.
-    let listed = [];
-    try { listed = await BackdropPhase0Quarantine.list(); }
-    catch (_) { /* registry enumeration below remains authoritative for owned stages */ }
+    const listed = await BackdropPhase0Quarantine.list();
     const registered = await BackdropPhase0Quarantine.listOwnershipRecords();
     const candidates = new Map();
     for (const name of listed) candidates.set(name, null);
