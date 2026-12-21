@@ -410,13 +410,14 @@ test('empty orphan archive is reported accurately and does not block a later rea
       const backdropMetas = meta.metas.filter(item => item.category === 'backdrops');
       return {
         backdropMetaCount: backdropMetas.length,
-        backdropArchiveSize: backdropMetas[0] ? window.__dir._files.get(backdropMetas[0].fileName)?.byteLength : 0,
+        backdropArchiveSize: backdropMetas.find(item => item.description === 'QA05后续正常底衬备份')
+          ? window.__dir._files.get(backdropMetas.find(item => item.description === 'QA05后续正常底衬备份').fileName)?.byteLength : 0,
         orphanStillExists: window.__dir._files.has('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak'),
         orphanSize: window.__dir._files.get('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
         removeCalls: window.__dir._removeCalls.slice()
       };
     });
-    assert.equal(afterBackup.backdropMetaCount, 1);
+    assert.equal(afterBackup.backdropMetaCount, 2, '原有历史与新备份均须保留');
     assert.ok(afterBackup.backdropArchiveSize > 0, '后续正常备份归档必须写入非空内容');
     assert.equal(afterBackup.orphanStillExists, true, '空归档不得被自动删除');
     assert.equal(afterBackup.orphanSize, 0);
@@ -426,7 +427,7 @@ test('empty orphan archive is reported accurately and does not block a later rea
     const refreshedStatus = await panel.getByRole('status').innerText();
     assert.match(refreshedStatus, /有1个未完成或空归档文件无法验证/);
     assert.doesNotMatch(refreshedStatus, /索引文件无法读取/);
-    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 2, '后续正常备份应出现在历史中');
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 2, '两份有效底衬历史均应出现在列表中');
   });
 });
 
