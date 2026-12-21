@@ -602,23 +602,53 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
         const request = indexedDB.open('douyin_custom_backdrop_styles_db');
         request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
       });
+      const importId = '123e4567-e89b-42d3-a456-426614174000';
+      const canonical = value => {
+        if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+        if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+          .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+        return JSON.stringify(value);
+      };
+      const digest = async value => Array.from(new Uint8Array(await crypto.subtle.digest(
+        'SHA-256', new TextEncoder().encode(canonical(value))
+      )), byte => byte.toString(16).padStart(2, '0')).join('');
+      const ownedValue = row => {
+        const copy = { ...row };
+        delete copy.id; delete copy.portableArchiveSha256; delete copy.portableItemSha256;
+        delete copy.portableImportId; delete copy.integritySha256;
+        return copy;
+      };
+      const imageRow = await new Promise((resolve, reject) => {
+        const tx = imageDb.transaction('backdrops', 'readonly'), req = tx.objectStore('backdrops').get(imageId);
+        req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+      });
+      imageRow.portableId = 'image-000001';
+      imageRow.portableArchiveSha256 = 'a'.repeat(64);
+      imageRow.portableImportId = importId;
+      imageRow.portableItemSha256 = await digest(ownedValue(imageRow));
       await new Promise((resolve, reject) => {
         const tx = imageDb.transaction('backdrops', 'readwrite');
-        const store = tx.objectStore('backdrops'), req = store.get(imageId);
-        req.onsuccess = () => { const row = req.result; row.portableImportId = 'interrupted-e2e'; store.put(row); };
+        tx.objectStore('backdrops').put(imageRow);
         tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       });
+      const cssRow = await new Promise((resolve, reject) => {
+        const tx = cssDb.transaction('styles', 'readonly'), req = tx.objectStore('styles').get(cssId);
+        req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+      });
+      cssRow.portableId = 'css-000001';
+      cssRow.portableArchiveSha256 = 'a'.repeat(64);
+      cssRow.portableImportId = importId;
+      cssRow.portableItemSha256 = await digest(ownedValue(cssRow));
       await new Promise((resolve, reject) => {
         const tx = cssDb.transaction('styles', 'readwrite');
-        const store = tx.objectStore('styles'), req = store.get(cssId);
-        req.onsuccess = () => { const row = req.result; row.portableImportId = 'interrupted-e2e'; store.put(row); };
+        tx.objectStore('styles').put(cssRow);
         tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
       });
       imageDb.close(); cssDb.close();
       localStorage.setItem('douyin_backdrop_portable_import_v1', JSON.stringify({
-        version: 1, id: 'interrupted-e2e', phase: 'applying'
+        version: 1, id: importId, phase: 'applying'
       }));
-      return { imageId, cssId };
+      return { imageId, cssId, imageItemSha256: imageRow.portableItemSha256 };
     });
     const writesBlockedDuringRecovery = await page.evaluate(async () => {
       const image = await window.BackdropDB.addBackdrop('恢复期间不应写入的图片', 'data:image/png;base64,AAAA', false)
@@ -631,6 +661,37 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     });
     assert.deepEqual(writesBlockedDuringRecovery, { image: true, css: true },
       'ordinary image and CSS writes must be blocked while the cross-database import journal is unresolved');
+    const tamperedRecoveryRejected = await page.evaluate(async ids => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readwrite');
+        const store = tx.objectStore('backdrops'), req = store.get(ids.imageId);
+        req.onsuccess = () => { const row = req.result; row.portableItemSha256 = '0'.repeat(64); store.put(row); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      const rejected = await window.BackdropPortableJson.exportJson()
+        .then(() => false, error => /完整性校验失败/.test(error.message));
+      const stillPresent = await window.BackdropDB.getBackdropById(ids.imageId);
+      const journalRetained = localStorage.getItem('douyin_backdrop_portable_import_v1') !== null;
+      const restoreDb = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = restoreDb.transaction('backdrops', 'readwrite');
+        const store = tx.objectStore('backdrops'), req = store.get(ids.imageId);
+        req.onsuccess = () => { const row = req.result; row.portableItemSha256 = ids.imageItemSha256; store.put(row); };
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+      });
+      restoreDb.close();
+      return { rejected, stillPresent: !!stillPresent, journalRetained };
+    }, interrupted);
+    assert.deepEqual(tamperedRecoveryRejected, { rejected: true, stillPresent: true, journalRetained: true },
+      'a tampered ownership digest must never authorize cleanup of an imported row');
     const recoveryDownload = page.waitForEvent('download');
     await page.evaluate(() => window.BackdropPortableJson.exportJson());
     await recoveryDownload;

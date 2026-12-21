@@ -37,6 +37,17 @@
     delete copy.integritySha256;
     return copy;
   }
+  async function verifyOwnedImportRows(rows, importId, prefix, label) {
+    const pattern = new RegExp('^' + prefix + '-[0-9]{6}$');
+    for (const row of rows) {
+      if (!row || row.portableImportId !== importId || !pattern.test(row.portableId || '') ||
+          !/^[a-f0-9]{64}$/.test(row.portableArchiveSha256 || '') ||
+          !/^[a-f0-9]{64}$/.test(row.portableItemSha256 || ''))
+        fail(label + '导入现场所有权无法确认，已保留现场。');
+      if (await sha256(portableStoredValue(row)) !== row.portableItemSha256)
+        fail(label + '导入现场完整性校验失败，已保留现场。');
+    }
+  }
   function withLock(task) {
     const locks = w.navigator && w.navigator.locks;
     if (!locks || typeof locks.request !== 'function') fail('当前浏览器缺少安全写入锁，已停止导入。');
@@ -118,6 +129,9 @@
       ]);
       const imageRows = images.filter(item => item && item.portableImportId === journal.id);
       const cssRows = css.filter(item => item && item.portableImportId === journal.id);
+      // A journal ID alone is not deletion authority: verify every marked row first.
+      await verifyOwnedImportRows(imageRows, journal.id, 'image', '图片/蒙版底衬');
+      await verifyOwnedImportRows(cssRows, journal.id, 'css', 'CSS 底衬');
       if (journal.phase === 'applying') {
         if (imageRows.length) await writeRows(imageDb, IMAGE_STORE, imageRows.map(item => item.id), 'delete');
         if (cssRows.length) await writeRows(cssDb, CSS_STORE, cssRows.map(item => item.id), 'delete');
@@ -159,7 +173,8 @@
     let source;
     try { source = decodeURIComponent(dataUrl.slice(prefix.length)); }
     catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬编码无效。'); }
-    if (source.length > MAX_ITEM_BYTES) fail('SVG 底衬超过单项大小限制。');
+    if (source.length > MAX_ITEM_BYTES || new TextEncoder().encode(source).byteLength > MAX_ITEM_BYTES)
+      fail('SVG 底衬超过单项大小限制。');
     let doc;
     try { doc = new w.DOMParser().parseFromString(source, 'image/svg+xml'); }
     catch (_) { fail('第 ' + (index + 1) + ' 个 SVG 底衬无法解析。'); }
@@ -204,6 +219,17 @@
     }
     return source;
   }
+  function imagePayloadByteLength(dataUrl, index) {
+    if (typeof dataUrl !== 'string') fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
+    if (/^data:image\/svg\+xml;utf8,/i.test(dataUrl))
+      return new TextEncoder().encode(validateSvgDataUrl(dataUrl, index)).byteLength;
+    if (!(/^data:image\/(?:png|jpeg|jpg|webp|gif|apng|avif|bmp|x-icon|vnd\.microsoft\.icon);base64,[A-Za-z0-9+/]+={0,2}$/i.test(dataUrl) ||
+          /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/i.test(dataUrl)))
+      fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
+    const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+    return Math.floor(encoded.length * 3 / 4) - padding;
+  }
   async function validateImage(item, index) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
         typeof item.name !== 'string' || !item.name.trim() ||
@@ -212,6 +238,8 @@
           /^data:image\/svg\+xml;utf8,/i.test(item.dataUrl) ||
           /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/i.test(item.dataUrl)))
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
+    if (imagePayloadByteLength(item.dataUrl, index) > MAX_ITEM_BYTES)
+      fail('图片/蒙版底衬超过单项大小限制。');
     const comma = item.dataUrl.indexOf(',');
     if (/^data:image\/svg\+xml;utf8,/i.test(item.dataUrl)) {
       validateSvgDataUrl(item.dataUrl, index);
@@ -299,6 +327,10 @@
           copy.portableId = 'css-' + String(index + 1).padStart(6, '0'); return copy;
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
+        for (let index = 0; index < images.length; index++) {
+          if (imagePayloadByteLength(images[index].dataUrl, index) > MAX_ITEM_BYTES)
+            fail('图片/蒙版底衬超过单项大小限制，无法生成可重新导入的归档。');
+        }
         const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
         const encodedSize = images.reduce((sum, item) => sum + new TextEncoder().encode(item.dataUrl).byteLength, 0) +
           css.reduce((sum, item) => sum + new TextEncoder().encode(canonical(item)).byteLength, 0);
