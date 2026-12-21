@@ -221,8 +221,9 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   };
   const validateFnSource = aiSpecSource.slice(validateStart, applyStart) +
     '\nthis.__validateCustomBackdropRefs = validateCustomBackdropRefs;';
-  vm.runInNewContext(validateFnSource, { window: aiApplyWindow });
-  const validateRefs = aiApplyWindow.__validateCustomBackdropRefs;
+  const validateContext = { window: aiApplyWindow };
+  vm.runInNewContext(validateFnSource, validateContext);
+  const validateRefs = validateContext.__validateCustomBackdropRefs;
   const validSpec = { pages: [{ layers: [
     { type: 'text', backdrop: { type: 'custom', customId: 7 } },
     { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
@@ -240,8 +241,9 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
 
   const applyFnSource = aiSpecSource.slice(applyStart, coverApplyStart) +
     '\nthis.__applySpecBackdropRefsThroughLibrary = applySpecBackdropRefsThroughLibrary;';
-  vm.runInNewContext(applyFnSource, { window: aiApplyWindow });
-  const applyRefs = aiApplyWindow.__applySpecBackdropRefsThroughLibrary;
+  const applyContext = { window: aiApplyWindow };
+  vm.runInNewContext(applyFnSource, applyContext);
+  const applyRefs = applyContext.__applySpecBackdropRefsThroughLibrary;
   const aiPages = [{ layers: [
     { type: 'text', backdrop: { type: 'custom', customId: 7 } },
     { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
