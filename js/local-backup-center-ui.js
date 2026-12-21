@@ -112,8 +112,7 @@
     style: 'white-space:pre-wrap;overflow-wrap:anywhere;margin:12px 0;color:#334155;'
   }, '请先选择保存位置，再点击“立即备份”。');
 
-  // UI-04: backup creation follows one plain sequence:
-  // 1) choose category -> 2) choose save folder -> 3) optional note -> 立即备份.
+  // UI-04: choose the save folder, add an optional note, then create a custom-backdrop backup.
   const stepTitleStyle = 'margin:18px 0 8px;font-size:16px;';
   const categoryTitle = el('h3', { style: stepTitleStyle }, '1. 备份类别：底衬');
   const category = el('div', {
@@ -149,10 +148,11 @@
   const historyControls = el('div', {
     style: 'display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0 10px;'
   });
-  const historyFilterLabel = el('label', {
-    style: 'display:flex;align-items:center;gap:6px;color:#475569;font-size:13px;'
-  }, '类别');
-  const historyFilter = el('select', {
+  const historySearch = el('input', {
+    type: 'search',
+    'aria-label': '搜索备份说明关键词',
+    placeholder: '搜索备份说明关键词',
+    style: 'min-width:200px;flex:1 1 220px;padding:8px 10px;border:1px solid #94a3b8;border-radius:7px;font:13px/1.4 system-ui,sans-serif;'
   });
   const historySortLabel = el('label', {
     style: 'display:flex;align-items:center;gap:6px;color:#475569;font-size:13px;'
@@ -167,10 +167,6 @@
   );
   historySortLabel.append(historySort);
   historyControls.append(historySearch, historySortLabel);
-  historyFilter.addEventListener('change', () => {
-    state.historyFilter = 'backdrops';
-    renderHistory();
-  });
   historySearch.addEventListener('input', () => {
     state.historyQuery = historySearch.value || '';
     renderHistory();
