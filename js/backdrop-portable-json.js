@@ -367,8 +367,8 @@
         // Older valid CSS rows may predate the portable envelope metadata.
         // Normalize only missing fields on the export copy; reject invalid explicit values.
         css.forEach(item => {
-          if (item.format === undefined) item.format = FORMAT;
-          if (item.version === undefined) item.version = VERSION;
+          if (item.format === undefined) item.format = 'douyin-custom-backdrop';
+          if (item.version === undefined) item.version = 1;
         });
         css.forEach(validatePortableCssFields);
         for (let index = 0; index < images.length; index++) {
