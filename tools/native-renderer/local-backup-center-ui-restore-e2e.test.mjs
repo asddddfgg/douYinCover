@@ -445,8 +445,8 @@ async function openPanelForCategory(page, descriptionText) {
   return panel;
 }
 
-async function seedBackdropsSyntheticState(page) {
-  await page.evaluate(async ({ assetTarget, assetCurrent, assetSentinel, stickerSentinel }) => {
+async function seedBackdropsSyntheticState(page, { includeAlternateVersion = false } = {}) {
+  await page.evaluate(async ({ assetTarget, assetCurrent, assetSentinel, stickerSentinel, includeAlternateVersion }) => {
     const H = window.__lb;
     const targetBackdrops = [{ id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 111 }];
     const targetStyles = [{ id: 'style-target', name: '目标CSS材质', css: '.target{}', createdAt: 111 }];
@@ -457,6 +457,21 @@ async function seedBackdropsSyntheticState(page) {
     localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
     const target = await H.makeCategoryArchive('backdrops', '目标底衬版本', false);
     const meta = H.categoryMeta('backdrops', target, false);
+    let alternate = null;
+    let alternateMeta = null;
+    if (includeAlternateVersion) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      await H.putRows('douyin_backdrops_db', 'backdrops', [
+        { id: 1, name: '另一个历史图片底衬', dataUrl: 'data:image/png;base64,ALTERNATE', isMask: false, createdAt: 166 }
+      ], { keyPath: 'id', autoIncrement: true }, true);
+      await H.putRows('douyin_custom_backdrop_styles_db', 'styles', [
+        { id: 'style-alternate', name: '另一个历史CSS材质', css: '.alternate{}', createdAt: 166 }
+      ], { keyPath: 'id' }, true);
+      localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
+      alternate = await H.makeCategoryArchive('backdrops', '另一个历史底衬版本', false);
+      alternate.fileName = '20261217-100001-backdrops-alternate.dycbak';
+      alternateMeta = H.categoryMeta('backdrops', alternate, false);
+    }
     await H.putRows('douyin_backdrops_db', 'backdrops', currentBackdrops, { keyPath: 'id', autoIncrement: true }, true);
     await H.putRows('douyin_custom_backdrop_styles_db', 'styles', currentStyles, { keyPath: 'id' }, true);
     localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetCurrent }));
@@ -469,12 +484,14 @@ async function seedBackdropsSyntheticState(page) {
     await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [] }]);
     window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
     H.seedDirWithArchive(window.__dir, target, meta);
+    if (alternate && alternateMeta) H.seedDirWithArchive(window.__dir, alternate, alternateMeta);
     window.showDirectoryPicker = async () => window.__dir;
     window.__confirmMessages = [];
     window.confirm = message => { window.__confirmMessages.push(message); return true; };
   }, {
     assetTarget: BACKDROP_ASSET_TARGET, assetCurrent: BACKDROP_ASSET_CURRENT,
-    assetSentinel: BACKDROP_ASSET_SENTINEL, stickerSentinel: STICKER_ASSET_SENTINEL
+    assetSentinel: BACKDROP_ASSET_SENTINEL, stickerSentinel: STICKER_ASSET_SENTINEL,
+    includeAlternateVersion
   });
 }
 
@@ -542,9 +559,13 @@ async function installBackdropMapFailureHook(page) {
 
 test('backdrop history UI restores the selected dated version and verifies its protection point', { timeout: 120000 }, async () => {
   await withRestorePage(async page => {
-    await seedBackdropsSyntheticState(page);
+    await seedBackdropsSyntheticState(page, { includeAlternateVersion: true });
     await loadModules(page, { includeUi: true });
     const panel = await openPanelForCategory(page, '目标底衬版本');
+    const historyRows = panel.locator('div[data-category="backdrops"]');
+    assert.equal(await historyRows.count(), 2, 'two distinct historical versions must be visible together');
+    assert.match(await historyRows.nth(0).innerText(), /另一个历史底衬版本/, 'the newer decoy version must sort first');
+    assert.match(await historyRows.nth(1).innerText(), /目标底衬版本/, 'the selected older version must remain independently selectable');
     const targetRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '目标底衬版本' });
     assert.equal(await targetRow.count(), 1, 'the selected historical version must be listed exactly once');
     await targetRow.getByRole('button', { name: '恢复', exact: true }).click();
