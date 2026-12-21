@@ -397,7 +397,7 @@ test('empty orphan archive is reported accurately and does not block a later rea
     }));
     assert.equal(before.orphanSize, 0);
     assert.equal(before.deleteCount, 1, '只有有效目标备份进入历史');
-        await panel.locator('textarea').fill('QA05后续正常底衬备份');
+    await panel.locator('textarea').fill('QA05后续正常底衬备份');
     await panel.getByRole('button', { name: '立即备份底衬' }).click();
     await waitForRestoreStatus(page, '底衬备份成功');
     await page.waitForFunction(() => {
@@ -436,12 +436,11 @@ const BACKDROP_ASSET_SENTINEL = 'backdrop-1700000000005-666666';
 const STICKER_ASSET_SENTINEL = 'sticker-1700000000002-333333';
 const SENTINEL_ASSET_IDS = [BACKDROP_ASSET_SENTINEL, STICKER_ASSET_SENTINEL];
 
-async function openPanelForCategory(page, descriptionText, categoryButton) {
+async function openPanelForCategory(page, descriptionText) {
   await page.getByRole('button', { name: '本地备份中心' }).click();
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
   await panel.getByText(descriptionText).waitFor();
-  await panel.getByRole('button', { name: categoryButton, exact: true }).click();
   return panel;
 }
 
@@ -605,7 +604,7 @@ test('backdrop history UI restores the selected dated version and verifies its p
   await withRestorePage(async page => {
     await seedBackdropsSyntheticState(page);
     await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    const panel = await openPanelForCategory(page, '目标底衬版本');
     const targetRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '目标底衬版本' });
     assert.equal(await targetRow.count(), 1, 'the selected historical version must be listed exactly once');
     await targetRow.getByRole('button', { name: '恢复', exact: true }).click();
@@ -636,7 +635,7 @@ test('backdrop restore failure auto-rolls back, compensates created assets and a
   await withRestorePage(async page => {
     await seedBackdropsSyntheticState(page);
     await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    const panel = await openPanelForCategory(page, '目标底衬版本');
     await installBackdropMapFailureHook(page);
     await page.evaluate(() => { window.__failBackdropMapOnce = true; });
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
@@ -689,7 +688,7 @@ test('backdrop rollback-required keeps journal and quarantine, auto-refreshes hi
   await withRestorePage(async page => {
     await seedBackdropsSyntheticState(page);
     await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    const panel = await openPanelForCategory(page, '目标底衬版本');
     await installBackdropMapFailureHook(page);
     await page.evaluate(() => { window.__failBackdropMap = true; });
     await panel.getByRole('button', { name: '恢复', exact: true }).click();
@@ -771,7 +770,7 @@ test('history refresh failure after restore failure preserves original error, jo
   await withRestorePage(async page => {
     await seedBackdropsSyntheticState(page);
     await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    const panel = await openPanelForCategory(page, '目标底衬版本');
     await installBackdropMapFailureHook(page);
     await page.evaluate(() => {
       window.__failBackdropMap = true;
