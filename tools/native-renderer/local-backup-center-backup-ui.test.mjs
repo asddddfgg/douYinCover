@@ -299,6 +299,18 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
     assert.equal(afterEmpty.metas[0].category, 'backdrops');
     assert.equal(afterEmpty.metas[0].description, '');
     assert.equal(afterEmpty.metas[0].isProtection, false);
+    const firstBackdropSnapshot = await page.evaluate(() => {
+      const meta = Array.from(window.__dir.files.entries())
+        .filter(([name]) => name.endsWith('.meta.json'))
+        .map(([name, bytes]) => JSON.parse(new TextDecoder().decode(bytes)))
+        .find(item => item.category === 'backdrops');
+      return {
+        fileName: meta.fileName,
+        backupId: meta.backupId,
+        archiveBytes: Array.from(window.__dir.files.get(meta.fileName)),
+        sidecarBytes: Array.from(window.__dir.files.get(meta.fileName + '.meta.json'))
+      };
+    });
     assert.equal(afterEmpty.files.length, 2, '一次备份只生成一个归档与一个索引');
     const rows = panel.locator('div[data-file-name]');
     assert.equal(await rows.count(), 1);
@@ -335,6 +347,34 @@ test('UI-04: granted folder enables backup, empty/filled notes are handled corre
     });
     assert.deepEqual(metas.map(item => item.category).sort(), ['backdrops', 'backdrops', 'effects']);
     assert.equal(metas.find(item => item.category === 'effects').description, '金色描边特效 批次1');
+    const persistedSnapshots = await page.evaluate(({ firstFileName, firstBackupId }) => {
+      const firstMeta = JSON.parse(new TextDecoder().decode(window.__dir.files.get(firstFileName + '.meta.json')));
+      const secondMeta = Array.from(window.__dir.files.entries())
+        .filter(([name]) => name.endsWith('.meta.json'))
+        .map(([name, bytes]) => JSON.parse(new TextDecoder().decode(bytes)))
+        .find(item => item.category === 'backdrops' && item.backupId !== firstBackupId);
+      return {
+        firstExists: window.__dir.files.has(firstFileName),
+        firstBackupId: firstMeta.backupId,
+        firstArchiveBytes: Array.from(window.__dir.files.get(firstFileName)),
+        firstSidecarBytes: Array.from(window.__dir.files.get(firstFileName + '.meta.json')),
+        secondFileName: secondMeta.fileName,
+        secondBackupId: secondMeta.backupId,
+        secondArchiveBytes: Array.from(window.__dir.files.get(secondMeta.fileName))
+      };
+    }, { firstFileName: firstBackdropSnapshot.fileName, firstBackupId: firstBackdropSnapshot.backupId });
+    assert.equal(persistedSnapshots.firstExists, true, '创建后续备份不得删除第一份历史归档');
+    assert.equal(persistedSnapshots.firstBackupId, firstBackdropSnapshot.backupId);
+    assert.deepEqual(persistedSnapshots.firstArchiveBytes, firstBackdropSnapshot.archiveBytes,
+      '第二次手动备份后，磁盘中的第一份归档字节必须保持不变');
+    assert.deepEqual(persistedSnapshots.firstSidecarBytes, firstBackdropSnapshot.sidecarBytes,
+      '第二次手动备份后，第一份历史索引必须保持不变');
+    assert.notEqual(persistedSnapshots.secondFileName, firstBackdropSnapshot.fileName,
+      '每次手动备份必须创建独立归档文件');
+    assert.notEqual(persistedSnapshots.secondBackupId, firstBackdropSnapshot.backupId,
+      '每次手动备份必须拥有独立备份身份');
+    assert.notDeepEqual(persistedSnapshots.secondArchiveBytes, firstBackdropSnapshot.archiveBytes,
+      '后续备份必须写入新的归档内容而不是覆盖历史文件');
 
     // UI-02: filter / search / sort keep working on the refreshed history.
     const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
