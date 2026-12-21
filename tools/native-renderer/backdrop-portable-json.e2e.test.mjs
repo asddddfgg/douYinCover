@@ -85,7 +85,7 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       const originalDecode = Image.prototype.decode;
       let decodeCalls = 0;
       TextEncoder.prototype.encode = function (value) {
-        if (typeof value === 'string' && value.startsWith('data:image/png;base64,')) {
+        if (typeof value === 'string' && value.includes('data:image/png;base64,')) {
           return { byteLength: 256 * 1024 * 1024 + 1 };
         }
         return originalEncode.call(this, value);
@@ -413,13 +413,27 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       unsafeCss.payload.css[0].css = 'background-image: url(https://example.invalid/remote.png);';
       const unsafeCssRejected = await window.BackdropPortableJson.importJson(await rehash(unsafeCss))
         .then(() => false, error => /不允许的 CSS 语法|不允许的 CSS 属性值/.test(error.message));
+      const invalidImageVersion = JSON.parse(originalText);
+      invalidImageVersion.payload.images[0].version = '1';
+      const invalidImageVersionRejected = await window.BackdropPortableJson.importJson(await rehash(invalidImageVersion))
+        .then(() => false, error => /字段类型或取值无效/.test(error.message));
+      const invalidCssPseudo = JSON.parse(originalText);
+      invalidCssPseudo.payload.css[0].before = { content: '"bad"' };
+      const invalidCssPseudoRejected = await window.BackdropPortableJson.importJson(await rehash(invalidCssPseudo))
+        .then(() => false, error => /字段类型或取值无效/.test(error.message));
+      const invalidBase64 = JSON.parse(originalText);
+      invalidBase64.payload.images[0].dataUrl = 'data:image/png;base64,%%%';
+      const invalidBase64Rejected = await window.BackdropPortableJson.importJson(await rehash(invalidBase64))
+        .then(() => false, error => /图片\/蒙版底衬数据无效/.test(error.message));
       return { duplicateRejected, externalSvgRejected, externalUseSvgRejected, rootAttributeSvgRejected,
-        missingLocalSvgRejected, unsafeCssRejected };
+        missingLocalSvgRejected, unsafeCssRejected, invalidImageVersionRejected, invalidCssPseudoRejected,
+        invalidBase64Rejected };
     }, archiveText);
     assert.deepEqual(malformedAssetsRejected, {
       duplicateRejected: true, externalSvgRejected: true, externalUseSvgRejected: true, rootAttributeSvgRejected: true,
-      missingLocalSvgRejected: true, unsafeCssRejected: true
-    }, 'duplicate IDs, SVG external resources and unsafe CSS must fail before import writes');
+      missingLocalSvgRejected: true, unsafeCssRejected: true, invalidImageVersionRejected: true,
+      invalidCssPseudoRejected: true, invalidBase64Rejected: true
+    }, 'duplicate IDs, SVG external resources, unsafe CSS, malformed Base64 and metadata types must fail before import writes');
 
     const quotaFailure = await page.evaluate(async text => {
       const originalSetItem = Storage.prototype.setItem;

@@ -151,7 +151,37 @@
     for (const item of items) result.push({ ...item, integritySha256: await sha256(item) });
     return result;
   }
-  async function verifyItemDigests(items, label, expectedPrefix, allowedFields) {
+  function validatePortableTimestamp(value, label, index) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0))
+      fail(label + '第 ' + (index + 1) + ' 项时间字段无效。');
+  }
+  function validatePortableImageFields(item, index) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        typeof item.name !== 'string' || !item.name.trim() || item.name.length > 200 ||
+        typeof item.dataUrl !== 'string' ||
+        (item.isMask !== undefined && typeof item.isMask !== 'boolean') ||
+        (item.version !== undefined && (!Number.isSafeInteger(item.version) || item.version < 1)) ||
+        (item.backupArchived !== undefined && typeof item.backupArchived !== 'boolean'))
+      fail('图片/蒙版底衬第 ' + (index + 1) + ' 项字段类型或取值无效。');
+    validatePortableTimestamp(item.createdAt, '图片/蒙版底衬', index);
+    validatePortableTimestamp(item.updatedAt, '图片/蒙版底衬', index);
+    validatePortableTimestamp(item.deletedAt, '图片/蒙版底衬', index);
+  }
+  function validatePortableCssFields(item, index) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        item.format !== 'douyin-custom-backdrop' || item.version !== 1 ||
+        typeof item.name !== 'string' || !item.name.trim() || item.name.length > 40 ||
+        typeof item.css !== 'string' ||
+        (item.before !== undefined && typeof item.before !== 'string') ||
+        (item.after !== undefined && typeof item.after !== 'string') ||
+        (item.revision !== undefined && (!Number.isSafeInteger(item.revision) || item.revision < 1)) ||
+        (item.backupArchived !== undefined && typeof item.backupArchived !== 'boolean'))
+      fail('CSS 底衬第 ' + (index + 1) + ' 项字段类型或取值无效。');
+    validatePortableTimestamp(item.createdAt, 'CSS 底衬', index);
+    validatePortableTimestamp(item.updatedAt, 'CSS 底衬', index);
+    validatePortableTimestamp(item.deletedAt, 'CSS 底衬', index);
+  }
+  async function verifyItemDigests(items, label, expectedPrefix, allowedFields, validateFields, budget) {
     const clean = [];
     const allowed = new Set(allowedFields);
     const portableIdPattern = new RegExp('^' + expectedPrefix + '-[0-9]{6}$');
@@ -162,6 +192,10 @@
         fail(label + '第 ' + (index + 1) + ' 项可移植标识或 SHA-256 无效。');
       const unknown = Object.keys(item).filter(key => !allowed.has(key));
       if (unknown.length) fail(label + '第 ' + (index + 1) + ' 项包含不支持的字段：' + unknown[0]);
+      validateFields(item, index);
+      budget.bytes += new TextEncoder().encode(canonical(item)).byteLength;
+      if (budget.bytes > MAX_TOTAL_BYTES)
+        fail('底衬 JSON 归档超过总载荷大小限制，未解码图片或写入素材库。');
       const copy = { ...item }; delete copy.integritySha256;
       if (await sha256(copy) !== item.integritySha256) fail(label + '第 ' + (index + 1) + ' 项 SHA-256 校验失败。');
       clean.push(copy);
@@ -227,6 +261,8 @@
           /^data:image\/svg\+xml;base64,[A-Za-z0-9+/]+={0,2}$/i.test(dataUrl)))
       fail('第 ' + (index + 1) + ' 个图片/蒙版底衬数据无效。');
     const encoded = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    if (encoded.length % 4 !== 0)
+      fail('第 ' + (index + 1) + ' 个图片/蒙版底衬 Base64 长度无效。');
     const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
     return Math.floor(encoded.length * 3 / 4) - padding;
   }
@@ -327,13 +363,16 @@
           copy.portableId = 'css-' + String(index + 1).padStart(6, '0'); return copy;
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
+        images.forEach(validatePortableImageFields);
+        css.forEach(validatePortableCssFields);
         for (let index = 0; index < images.length; index++) {
           if (imagePayloadByteLength(images[index].dataUrl, index) > MAX_ITEM_BYTES)
             fail('图片/蒙版底衬超过单项大小限制，无法生成可重新导入的归档。');
         }
         const payload = { images: await addItemDigests(images), css: await addItemDigests(css) };
-        const encodedSize = images.reduce((sum, item) => sum + new TextEncoder().encode(item.dataUrl).byteLength, 0) +
-          css.reduce((sum, item) => sum + new TextEncoder().encode(canonical(item)).byteLength, 0);
+        const encodedSize = [...payload.images, ...payload.css].reduce(
+          (sum, item) => sum + new TextEncoder().encode(canonical(item)).byteLength, 0
+        );
         if (encodedSize > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
         const envelope = {
           format: FORMAT, version: VERSION, category: 'backdrops',
@@ -384,28 +423,20 @@
       cssDigests: payload.css.map(item => item && item.integritySha256)
     });
     if (expectedArchiveDigest !== parsed.sha256) fail('归档 SHA-256 校验失败，文件可能已损坏或被修改。');
+    const payloadBudget = { bytes: 0 };
     const verifiedImages = await verifyItemDigests(payload.images, '图片/蒙版底衬', 'image', [
       'portableId', 'integritySha256', 'name', 'dataUrl', 'isMask', 'version',
       'createdAt', 'updatedAt', 'deletedAt', 'backupArchived'
-    ]);
+    ], validatePortableImageFields, payloadBudget);
     const verifiedCss = await verifyItemDigests(payload.css, 'CSS 底衬', 'css', [
       'portableId', 'integritySha256', 'format', 'version', 'name', 'css', 'before',
       'after', 'createdAt', 'updatedAt', 'revision', 'deletedAt', 'backupArchived'
-    ]);
+    ], validatePortableCssFields, payloadBudget);
     const portableIds = [...verifiedImages, ...verifiedCss].map(item => item.portableId);
     if (new Set(portableIds).size !== portableIds.length)
       fail('底衬归档包含重复的可移植素材标识，未写入素材库。');
-    // Reject oversized archives before any image decoder can allocate pixel buffers.
-    // Count the encoded payload representation, matching the exporter limit.
-    let encodedPayloadBytes = 0;
-    for (const item of verifiedImages) {
-      encodedPayloadBytes += new TextEncoder().encode(item.dataUrl).byteLength;
-      if (encodedPayloadBytes > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
-    }
-    for (const item of verifiedCss) {
-      encodedPayloadBytes += new TextEncoder().encode(canonical(item)).byteLength;
-      if (encodedPayloadBytes > MAX_TOTAL_BYTES) fail('底衬 JSON 归档超过总载荷大小限制。');
-    }
+    // Full canonical item sizes (including metadata and item digests) were
+    // bounded before hashing and, critically, before any image decoder runs.
     const images = [];
     for (let index = 0; index < verifiedImages.length; index++) {
       images.push(await validateImage(verifiedImages[index], index));
