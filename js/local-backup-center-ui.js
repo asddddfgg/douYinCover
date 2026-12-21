@@ -61,8 +61,8 @@
     } else {
       hint = '\n本次恢复已生成恢复前保护点，但未能取得它的唯一标识。请在历史记录中展开“详情”，核对“类型：恢复前保护点”和“文件：”一栏，确认本次生成的保护版本后再点击“撤销恢复”。';
     }
-    if (state.historyFilter !== 'all' || state.historyQuery.trim()) {
-      hint += '\n提示：当前有类别筛选或搜索条件，如果历史记录里看不到该保护点，请先把类别切回“全部”并清空搜索关键词。';
+    if (state.historyQuery.trim()) {
+      hint += '\n提示：当前有搜索条件，如果历史记录里看不到该保护点，请先清空搜索关键词。';
     }
     return hint;
   }
@@ -116,10 +116,6 @@
   // 1) choose category -> 2) choose save folder -> 3) optional note -> 立即备份.
   const stepTitleStyle = 'margin:18px 0 8px;font-size:16px;';
   const categoryTitle = el('h3', { style: stepTitleStyle }, '1. 备份类别：底衬');
-  const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
-  const backdropsTab = button('底衬', () => selectCategory('backdrops'), true);
-  backdropsTab.setAttribute('aria-pressed', 'true');
-  categoryTabs.append(backdropsTab);
   const category = el('div', {
     style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
   });
@@ -157,16 +153,6 @@
     style: 'display:flex;align-items:center;gap:6px;color:#475569;font-size:13px;'
   }, '类别');
   const historyFilter = el('select', {
-    'aria-label': '按备份类别筛选历史版本',
-    style: 'padding:8px 10px;border:1px solid #94a3b8;border-radius:7px;background:#fff;color:#172033;font:13px/1.4 system-ui,sans-serif;'
-  });
-  historyFilter.append(el('option', { value: 'backdrops' }, '底衬'));
-  historyFilterLabel.append(historyFilter);
-  const historySearch = el('input', {
-    type: 'search',
-    'aria-label': '搜索备份说明关键词',
-    placeholder: '搜索备份说明关键词',
-    style: 'min-width:200px;flex:1 1 220px;padding:8px 10px;border:1px solid #94a3b8;border-radius:7px;font:13px/1.4 system-ui,sans-serif;'
   });
   const historySortLabel = el('label', {
     style: 'display:flex;align-items:center;gap:6px;color:#475569;font-size:13px;'
@@ -180,7 +166,7 @@
     el('option', { value: 'oldest' }, '最早在前')
   );
   historySortLabel.append(historySort);
-  historyControls.append(historyFilterLabel, historySearch, historySortLabel);
+  historyControls.append(historySearch, historySortLabel);
   historyFilter.addEventListener('change', () => {
     state.historyFilter = 'backdrops';
     renderHistory();
@@ -189,11 +175,6 @@
     state.historyQuery = historySearch.value || '';
     renderHistory();
   });
-  historySort.addEventListener('change', () => {
-    state.historySort = historySort.value === 'oldest' ? 'oldest' : 'newest';
-    renderHistory();
-  });
-  const history = el('div', { style: 'display:grid;gap:8px;' });
   // UI-05B-01: unrecognized backup files are reported here with plain language. File names stay
   // inside a collapsed details block so technical details never crowd the main history view.
   const scanAnomalyNotice = el('div', {
@@ -511,13 +492,6 @@
             journal.protectionFileName + '\n请先选择原备份文件夹；若历史记录未显示，点击“刷新历史记录”，找到“' + pendingLabel + '恢复保护点”并点击“恢复保护点”。'));
     setButtons();
     renderHistory();
-  }
-
-  function selectCategory(categoryName) {
-    if (state.busy || categoryName !== 'backdrops') return;
-    state.category = 'backdrops';
-    backupButton.textContent = '立即备份底衬';
-    backdropsTab.setAttribute('aria-pressed', 'true');
   }
 
   function backupSelectedCategory() {
