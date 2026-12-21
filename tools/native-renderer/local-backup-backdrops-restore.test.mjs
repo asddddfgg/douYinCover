@@ -815,7 +815,32 @@ test('retry reconciles registered staging databases when a post-stage journal wr
         .filter(name => name.startsWith('__phase0_restore__'));
       const liveAfterFailure = await readLive();
       const protection = protectionHolder.meta;
-      const retry = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+      // Simulate a browser that omits an existing isolated database from
+      // indexedDB.databases(). The ownership registry must still reconcile it
+      // into the journal; cleanup must fail closed on the inconsistent view.
+      const omittedStage = stagedAfterFailure[0];
+      const nativeDatabases = indexedDB.databases;
+      Object.defineProperty(indexedDB, 'databases', {
+        configurable: true,
+        value: async function() {
+          return (await nativeDatabases.call(indexedDB)).filter(item => item.name !== omittedStage);
+        }
+      });
+      let partialEnumerationResult = null, partialEnumerationError = '';
+      try {
+        partialEnumerationResult = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+          storage: localStorage,
+          expectedBackupId: protection.backupId,
+          expectedDescription: protection.description,
+          expectedFileName: protection.fileName,
+          isJournalRecovery: true
+        });
+      } catch (error) { partialEnumerationError = error.message; }
+      finally { delete indexedDB.databases; }
+      const journalAfterPartialEnumeration = JSON.parse(localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+      const liveAfterPartialEnumeration = await readLive();
+      const retry = await LocalBackupCenterBackdropsRestore.restoreBackupsFrom?.(protection.file);
+      const finalRetry = retry || await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
         storage: localStorage,
         expectedBackupId: protection.backupId,
         expectedDescription: protection.description,
@@ -829,7 +854,12 @@ test('retry reconciles registered staging databases when a post-stage journal wr
         firstError, journalWrites,
         journalNamesAfterFailure: journalAfterFailure.stageDatabaseNames,
         stagedAfterFailure, liveAfterFailure: liveAfterFailure.name,
-        retryRestored: retry.restored, retryRecovery: retry.recovery,
+        partialEnumerationError,
+        partialEnumerationPendingCleanup: partialEnumerationResult && partialEnumerationResult.pendingCleanup,
+        partialEnumerationWarnings: partialEnumerationResult && partialEnumerationResult.cleanupWarnings,
+        journalNamesAfterPartialEnumeration: journalAfterPartialEnumeration.stageDatabaseNames,
+        liveAfterPartialEnumeration: liveAfterPartialEnumeration.name,
+        retryRestored: finalRetry.restored, retryRecovery: finalRetry.recovery,
         stagedAfterRetry, liveAfterRetry: liveAfterRetry.name,
         journalAfterRetry: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
       };
@@ -839,6 +869,13 @@ test('retry reconciles registered staging databases when a post-stage journal wr
     assert.ok(result.stagedAfterFailure.length > 0, 'fault injection must leave a registered isolated stage');
     assert.deepEqual(result.journalNamesAfterFailure, [], 'the failed journal update must leave the initial journal unchanged');
     assert.equal(result.liveAfterFailure, '当前保护版本', 'live backdrop must remain unchanged before retry');
+    assert.equal(result.partialEnumerationError, '');
+    assert.equal(result.partialEnumerationPendingCleanup, true,
+      'an incomplete database listing must retain the finalized journal and report pending cleanup');
+    assert.ok(result.partialEnumerationWarnings.some(message => /枚举结果与实际打开结果不一致/.test(message)));
+    assert.ok(result.journalNamesAfterPartialEnumeration.includes(result.stagedAfterFailure[0]),
+      'ownership-registry reconciliation must persist the stage omitted by indexedDB.databases()');
+    assert.equal(result.liveAfterPartialEnumeration, '当前保护版本');
     assert.equal(result.retryRestored, true);
     assert.equal(result.retryRecovery, true);
     assert.deepEqual(result.stagedAfterRetry, [], 'retry must clean both orphaned and newly-created owned stages');

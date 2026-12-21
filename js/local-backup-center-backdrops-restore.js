@@ -874,14 +874,30 @@
 
 
   async function recoverJournalOwnedStages(storage, journal) {
-    const listed = await BackdropPhase0Quarantine.list();
+    // IndexedDB.databases() is a useful namespace hint, not a complete source
+    // of truth. Reconcile the durable ownership registry independently so a
+    // partially enumerated database list cannot hide a stage from this operation.
+    let listed = [];
+    try { listed = await BackdropPhase0Quarantine.list(); }
+    catch (_) { /* registry enumeration below remains authoritative for owned stages */ }
+    const registered = await BackdropPhase0Quarantine.listOwnershipRecords();
+    const candidates = new Map();
+    for (const name of listed) candidates.set(name, null);
+    for (const record of registered) {
+      if (!record || record.operationId !== journal.operationId) continue;
+      if (typeof record.name !== 'string' || !BackdropPhase0Quarantine.isManagedName(record.name)) {
+        fail('发现与本次恢复关联的隔离现场，但登记名称无效；为保护数据，已停止续办。');
+      }
+      candidates.set(record.name, record);
+    }
+
     const names = journal.stageDatabaseNames.slice();
     const ownership = journal.stageOwnership.map(item => ({ ...item }));
     const known = new Set(names);
     let discovered = false;
-    for (const name of listed) {
+    for (const [name, registeredRecord] of candidates) {
       if (known.has(name)) continue;
-      const record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+      const record = registeredRecord || await BackdropPhase0Quarantine.readOwnershipRecord(name);
       if (!record || record.operationId !== journal.operationId) continue;
       if (record.version !== 1 || record.name !== name ||
           typeof record.ownerToken !== 'string' ||

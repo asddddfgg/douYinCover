@@ -142,6 +142,23 @@
     } finally { db.close(); }
   }
 
+  async function listOwnershipRecords() {
+    const db = await openRegistry(false);
+    if (!db) return [];
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(REGISTRY_STORE, 'readonly');
+        const request = tx.objectStore(REGISTRY_STORE).getAll();
+        let records = [];
+        request.onsuccess = () => { records = request.result || []; };
+        request.onerror = () => reject(request.error || new Error('枚举隔离库所有权记录失败。'));
+        tx.oncomplete = () => resolve(records);
+        tx.onerror = () => reject(tx.error || new Error('枚举隔离库所有权记录事务失败。'));
+        tx.onabort = () => reject(tx.error || new Error('枚举隔离库所有权记录事务中止。'));
+      });
+    } finally { db.close(); }
+  }
+
   async function removeOwnershipRecord(name, ownerToken) {
     const db = await openRegistry(false);
     if (!db) return false;
@@ -556,7 +573,7 @@
   }
 
   globalThis.BackdropPhase0Quarantine = Object.freeze({
-    list, deleteOne, registerOwnership, readOwnershipRecord, setStageFingerprint, deleteOwned, deleteOwnedBatch,
+    list, deleteOne, registerOwnership, readOwnershipRecord, listOwnershipRecords, setStageFingerprint, deleteOwned, deleteOwnedBatch,
     existsExact,
     isManagedName: name => typeof name === 'string' && NAME_PATTERN.test(name)
   });
