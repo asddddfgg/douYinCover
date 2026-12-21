@@ -167,6 +167,10 @@
   );
   historySortLabel.append(historySort);
   historyControls.append(historySearch, historySortLabel);
+  historySort.addEventListener('change', () => {
+    state.historySort = historySort.value === 'oldest' ? 'oldest' : 'newest';
+    renderHistory();
+  });
   historySearch.addEventListener('input', () => {
     state.historyQuery = historySearch.value || '';
     renderHistory();
