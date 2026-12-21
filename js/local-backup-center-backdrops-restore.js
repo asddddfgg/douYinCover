@@ -92,6 +92,40 @@
     });
   }
 
+  async function readDatabaseSchema(databaseName) {
+    const db = await openExistingDb(databaseName);
+    if (!db) return null;
+    try {
+      const storeNames = Array.from(db.objectStoreNames).sort();
+      const stores = [];
+      for (const storeName of storeNames) {
+        const tx = db.transaction(storeName, 'readonly');
+        const store = tx.objectStore(storeName);
+        const indexes = Array.from(store.indexNames).sort().map(indexName => {
+          const index = store.index(indexName);
+          return {
+            name: index.name,
+            keyPath: index.keyPath,
+            unique: index.unique,
+            multiEntry: index.multiEntry
+          };
+        });
+        stores.push({
+          name: store.name,
+          keyPath: store.keyPath,
+          autoIncrement: store.autoIncrement,
+          indexes
+        });
+        await new Promise((resolve, reject) => {
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error || new Error('读取底衬数据库结构失败。'));
+          tx.onabort = () => reject(tx.error || new Error('读取底衬数据库结构事务中止。'));
+        });
+      }
+      return { version: db.version, stores };
+    } finally { db.close(); }
+  }
+
   async function readStoreKeys(databaseName, storeName) {
     const db = await openExistingDb(databaseName);
     if (!db) return [];
@@ -644,6 +678,16 @@
       [backdropStageDb, BACKDROP_DB, BACKDROP_STORE],
       [styleStageDb, STYLE_DB, STYLE_STORE]
     ]) {
+      const [stageSchema, liveSchema] = await Promise.all([
+        readDatabaseSchema(stageDb),
+        readDatabaseSchema(liveDb)
+      ]);
+      if (!stageSchema || !liveSchema) {
+        fail('底衬数据库存在状态发生变化，可能有其他窗口正在编辑；已取消恢复：' + liveDb);
+      }
+      if (stable(stageSchema) !== stable(liveSchema)) {
+        fail('底衬数据库结构发生变化，可能有其他窗口或程序正在修改；已取消恢复：' + liveDb);
+      }
       const [stageKeys, liveKeys] = await Promise.all([
         readStoreKeys(stageDb, storeName),
         readStoreKeys(liveDb, storeName)
@@ -1432,6 +1476,7 @@
 
   globalThis.LocalBackupCenterBackdropsRestore = Object.freeze({
     restoreBackdropsFrom,
-    applyStage
+    applyStage,
+    assertLiveMatchesStage
   });
 })();

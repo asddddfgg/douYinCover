@@ -1011,3 +1011,55 @@ test('oversized asset-repair journal aborts before live writes and safely cleans
     assert.equal(result.journal, null);
   });
 });
+
+
+test('backdrop restore: live database absence and schema drift fail closed before any restore write', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, storeName, keyPath, autoIncrement, rows = []) => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open(name, 1);
+          request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath, autoIncrement });
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+          tx.onabort = () => reject(tx.error || new Error('seed aborted'));
+        });
+        db.close();
+      };
+      const stageBackdrop = '__phase0_restore__schema_stage_backdrop';
+      const stageStyle = '__phase0_restore__schema_stage_style';
+      const stageSettings = '__phase0_restore__schema_stage_settings';
+      await seed(stageBackdrop, 'backdrops', 'id', true);
+      await seed(stageStyle, 'styles', 'id', false);
+      await seed(stageSettings, 'settings', 'key', false, [
+        { key: 'douyin_backdrop_asset_map', present: false, value: null }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', 'id', false);
+      const stage = {
+        valid: true,
+        databases: [
+          { sourceName: 'douyin_backdrops_db', name: stageBackdrop },
+          { sourceName: 'douyin_custom_backdrop_styles_db', name: stageStyle },
+          { sourceName: '__local_backup_center_settings__', name: stageSettings }
+        ]
+      };
+      let missingError = '';
+      try { await LocalBackupCenterBackdropsRestore.assertLiveMatchesStage(stage, localStorage); }
+      catch (error) { missingError = error.message; }
+      await seed('douyin_backdrops_db', 'backdrops', 'otherId', true);
+      let schemaError = '';
+      try { await LocalBackupCenterBackdropsRestore.assertLiveMatchesStage(stage, localStorage); }
+      catch (error) { schemaError = error.message; }
+      return { missingError, schemaError };
+    });
+    assert.match(result.missingError, /数据库存在状态发生变化/);
+    assert.match(result.schemaError, /数据库结构发生变化/);
+  });
+});
+
