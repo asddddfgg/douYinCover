@@ -585,8 +585,12 @@ test('QA-01: shared assetId across two backdrops is repaired once and shared map
       });
       const assetsAfterSecond = await q.all('douyin_assets_db', 'assets');
 
-      // 同一资产ID对应不同内容：预检必须拒绝
-      await q.delDb('douyin_assets_db');
+      // 同一资产ID对应不同内容：预检必须拒绝。
+      // Clear the asset records instead of dropping the database: this case only
+      // needs a clean asset store, and dropping a just-closed DB can race with
+      // Chromium's connection teardown on Linux. Deletion semantics are covered
+      // by the dedicated "creates douyin_assets_db" case below.
+      await q.clearStore('douyin_assets_db', 'assets');
       await q.delDb('douyin_backdrops_db');
       await q.seed('douyin_backdrops_db', 'backdrops', 'id', true, [
         { id: 1, name: '共享一', dataUrl: 'data:image/png;base64,ONE', isMask: false, createdAt: 1 },
