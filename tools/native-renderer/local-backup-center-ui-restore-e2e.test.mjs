@@ -469,7 +469,7 @@ async function seedBackdropsSyntheticState(page, { includeAlternateVersion = fal
       ], { keyPath: 'id' }, true);
       localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
       alternate = await H.makeCategoryArchive('backdrops', '另一个历史底衬版本', false);
-      alternate.fileName = '20261217-100001-backdrops-alternate.dycbak';
+      alternate.fileName = '20261217-100001-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
       alternateMeta = H.categoryMeta('backdrops', alternate, false);
     }
     await H.putRows('douyin_backdrops_db', 'backdrops', currentBackdrops, { keyPath: 'id', autoIncrement: true }, true);
