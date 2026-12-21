@@ -230,7 +230,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     { type: 'text', backdrop: null },
     { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
   ] }] };
-  assert.deepEqual(await validateRefs(validSpec), [],
+  assert.deepEqual(Array.from(await validateRefs(validSpec)), [],
     'AI may reference existing image/CSS custom backdrops and may omit backdrop; non-text layers are not backdrop targets');
   const missingRefErrors = await validateRefs({ pages: [{ layers: [
     { type: 'text', backdrop: { type: 'custom', customId: 404 } }
@@ -250,7 +250,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     { type: 'text', backdrop: { type: 'none' } },
     { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
   ] }];
-  assert.deepEqual(await applyRefs(aiPages), [],
+  assert.deepEqual(Array.from(await applyRefs(aiPages)), [],
     'AI application must route image, CSS, and none through the unified library');
   assert.equal(aiRefs.includes('apply:image:7'), true);
   assert.equal(aiRefs.includes('apply:css:bcs-12345678'), true);
