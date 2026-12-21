@@ -97,6 +97,7 @@
       const tx = db.transaction(storeName, 'readonly'), req = tx.objectStore(storeName).getAll();
       req.onsuccess = () => resolve(req.result || []);
       req.onerror = () => reject(req.error || new Error('读取底衬数据失败'));
+      tx.onerror = () => reject(tx.error || new Error('读取底衬事务失败'));
       tx.onabort = () => reject(tx.error || new Error('读取底衬事务中止'));
     });
   }
@@ -106,7 +107,7 @@
       try { rows.forEach(row => store[mode](row)); }
       catch (error) { try { tx.abort(); } catch (_) {} reject(error); return; }
       tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error || new Error('底衬写入失败'));
+      tx.onerror = () => reject(tx.error || new Error('底衬写入事务失败'));
       tx.onabort = () => reject(tx.error || new Error('底衬写入已回滚'));
     });
   }
@@ -519,7 +520,7 @@
         const imageTx = imageDb.transaction(IMAGE_STORE, 'readwrite');
         const imageStore = imageTx.objectStore(IMAGE_STORE);
         const imageDone = new Promise((resolve, reject) => {
-          imageTx.oncomplete = resolve; imageTx.onerror = () => reject(imageTx.error);
+          imageTx.oncomplete = resolve; imageTx.onerror = () => reject(imageTx.error || new Error('图片底衬导入事务失败'));
           imageTx.onabort = () => reject(imageTx.error || new Error('图片底衬导入事务中止'));
         });
         imageRows.forEach(row => {
@@ -533,7 +534,7 @@
         await imageDone;
         const cssTx = cssDb.transaction(CSS_STORE, 'readwrite'), cssStore = cssTx.objectStore(CSS_STORE);
         const cssDone = new Promise((resolve, reject) => {
-          cssTx.oncomplete = resolve; cssTx.onerror = () => reject(cssTx.error);
+          cssTx.oncomplete = resolve; cssTx.onerror = () => reject(cssTx.error || new Error('CSS 底衬导入事务失败'));
           cssTx.onabort = () => reject(cssTx.error || new Error('CSS 底衬导入事务中止'));
         });
         cssRows.forEach(row => {
