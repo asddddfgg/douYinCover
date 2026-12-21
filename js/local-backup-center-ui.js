@@ -1,11 +1,11 @@
-/* Local Backup Center UI — new backups expose effects/backdrops only; old style-pack history and pending recovery remain compatibility-only. */
+/* Local Backup Center UI — new backup creation and visible history are limited to custom backdrops. Legacy recovery journals remain compatibility-only. */
 (() => {
   'use strict';
 
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'backdrops', pendingJournal: null, historyFilter: 'backdrops', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], busy: false, lastProtection: null, pendingJournal: null, historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -115,7 +115,7 @@
   // UI-04: backup creation follows one plain sequence:
   // 1) choose category -> 2) choose save folder -> 3) optional note -> 立即备份.
   const stepTitleStyle = 'margin:18px 0 8px;font-size:16px;';
-  const categoryTitle = el('h3', { style: stepTitleStyle }, '1. 选择备份类别');
+  const categoryTitle = el('h3', { style: stepTitleStyle }, '1. 备份类别：底衬');
   const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
   const backdropsTab = button('底衬', () => selectCategory('backdrops'), true);
   backdropsTab.setAttribute('aria-pressed', 'true');
@@ -139,7 +139,7 @@
     id: 'local-backup-center-note',
     rows: '3',
     maxlength: '500',
-    placeholder: '例如：新增20款金色描边特效，调整文字发光效果',
+    placeholder: '例如：新增5款渐变底衬，调整遮罩和 CSS 材质',
     style: 'display:block;width:100%;box-sizing:border-box;border:1px solid #94a3b8;border-radius:7px;padding:9px;font:14px/1.5 system-ui,sans-serif;'
   });
   const backupButton = button('立即备份底衬', backupSelectedCategory, true);
@@ -970,7 +970,7 @@
     state.unrecognizedBackups = Array.from(unrecognizedArchives);
     renderHistory();
     renderScanAnomalyNotice();
-    folderLine.textContent = '备份位置：' + directory.name + ' · 历史版本：' + items.length + '份';
+    folderLine.textContent = '备份位置：' + directory.name + ' · 历史版本：' + state.history.length + '份';
     const scanWarnings = [];
     if (recoveredOrphans) scanWarnings.push('已自动找回' + recoveredOrphans + '份缺少索引的完整备份。');
     if (incompleteArchives) scanWarnings.push('有' + incompleteArchives + '个未完成或空归档文件无法验证，未将其当作可恢复备份。');
