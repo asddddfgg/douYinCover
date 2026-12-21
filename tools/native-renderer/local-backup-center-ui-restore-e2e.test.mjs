@@ -445,67 +445,6 @@ async function openPanelForCategory(page, descriptionText) {
   return panel;
 }
 
-async function seedEffectsSyntheticState(page) {
-  await page.evaluate(async () => {
-    const H = window.__lb;
-    const targetEffects = [{ id: 'eff-target', name: '目标底衬', template: '<div class="t"></div>', css: '.t{}' }];
-    const currentEffects = [{ id: 'eff-current', name: '当前底衬', css: '.c{}' }];
-    await H.putRows('douyin_effects_db', 'effects', targetEffects, { keyPath: 'id' }, true);
-    localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['target-custom']));
-    localStorage.setItem('douyin_effects_states_v3', JSON.stringify({ 'eff-target': { hidden: false } }));
-    const target = await H.makeCategoryArchive('effects', '目标底衬版本', false);
-    const meta = H.categoryMeta('effects', target, false);
-    await H.putRows('douyin_effects_db', 'effects', currentEffects, { keyPath: 'id' }, true);
-    localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['current-custom']));
-    localStorage.setItem('douyin_effects_states_v3', JSON.stringify({ 'eff-current': { hidden: false } }));
-    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
-    await H.putRows('douyin_backdrops_db', 'backdrops', [{ id: 9, name: 'BACKDROP_UNTOUCHED' }]);
-    await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [] }]);
-    window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
-    H.seedDirWithArchive(window.__dir, target, meta);
-    window.showDirectoryPicker = async () => window.__dir;
-    window.__confirmMessages = [];
-    window.confirm = message => { window.__confirmMessages.push(message); return true; };
-  });
-}
-
-async function collectEffectsState(page) {
-  return await page.evaluate(async () => {
-    const H = window.__lb;
-    const effects = await H.readAll('douyin_effects_db', 'effects');
-    const { names, metas } = H.readDirMeta(window.__dir);
-    const protectionMeta = metas.find(item => item.isProtection);
-    let protectionVerify = null;
-    if (protectionMeta) {
-      const handle = await window.__dir.getFileHandle(protectionMeta.fileName);
-      const file = await handle.getFile();
-      const verified = await BackdropPhase0ArchiveRestore.verify(file);
-      protectionVerify = {
-        valid: verified.valid,
-        headerIntegrity: verified.headerIntegrity,
-        category: verified.header?.categoryBackup?.category,
-        isProtection: verified.header?.categoryBackup?.isProtection,
-        backupIdMatches: verified.header?.categoryBackup?.backupId === protectionMeta.backupId
-      };
-    }
-    return {
-      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
-      confirmMessages: window.__confirmMessages,
-      effects: effects.map(row => ({ id: row.id, name: row.name, hidden: row.hidden === true })).sort((a, b) => a.id.localeCompare(b.id)),
-      customEffects: localStorage.getItem('douyin_custom_effects_v3'),
-      states: localStorage.getItem('douyin_effects_states_v3'),
-      unrelated: localStorage.getItem('douyin_autosave_project_id'),
-      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
-      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
-      backdropSentinel: (await H.readKey('douyin_backdrops_db', 'backdrops', 9))?.name,
-      projectSentinel: (await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel'))?.title,
-      fileNames: names,
-      metas,
-      protectionVerify
-    };
-  });
-}
-
 async function seedBackdropsSyntheticState(page) {
   await page.evaluate(async ({ assetTarget, assetCurrent, assetSentinel, stickerSentinel }) => {
     const H = window.__lb;
