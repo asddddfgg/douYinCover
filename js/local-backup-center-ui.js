@@ -166,6 +166,7 @@
     el('option', { value: 'oldest' }, '最早在前')
   );
   historySortLabel.append(historySort);
+  const history = el('div', { style: 'display:grid;gap:8px;' });
   historyControls.append(historySearch, historySortLabel);
   historySort.addEventListener('change', () => {
     state.historySort = historySort.value === 'oldest' ? 'oldest' : 'newest';
