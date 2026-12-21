@@ -195,6 +195,75 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
   assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
 
+  // Exercise the production AI reference validator and applicator, not just prompt generation.
+  const aiSpecSource = fs.readFileSync(__dirname + '/../js/ai-spec.js', 'utf8');
+  const validateStart = aiSpecSource.indexOf('async function validateCustomBackdropRefs(spec) {');
+  const applyStart = aiSpecSource.indexOf('async function applySpecBackdropRefsThroughLibrary(pages) {');
+  const coverApplyStart = aiSpecSource.indexOf('async function applyCoverSpec(spec, options) {');
+  assert.ok(validateStart >= 0 && applyStart > validateStart && coverApplyStart > applyStart,
+    'AI validation and application functions must remain explicit and testable');
+  const aiRefs = [];
+  const aiApplyWindow = {
+    BackdropLibrary: {
+      async getBackdropById(id) {
+        aiRefs.push(id);
+        return ['image:7', 'css:bcs-12345678'].includes(id) ? { id } : null;
+      },
+      async applyBackdropToLayer(layer, id) {
+        aiRefs.push('apply:' + id);
+        if (id === 'image:404') return false;
+        if (id === 'image:7') layer.backdrop = { type: 'custom', customId: 7 };
+        else if (id === 'css:bcs-12345678') layer.backdrop = { type: 'custom-css', customStyleId: 'bcs-12345678' };
+        else if (id === 'none') delete layer.backdrop;
+        return true;
+      }
+    }
+  };
+  const validateFnSource = aiSpecSource.slice(validateStart, applyStart) +
+    '\nthis.__validateCustomBackdropRefs = validateCustomBackdropRefs;';
+  vm.runInNewContext(validateFnSource, { window: aiApplyWindow });
+  const validateRefs = aiApplyWindow.__validateCustomBackdropRefs;
+  const validSpec = { pages: [{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
+    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
+    { type: 'text', backdrop: null },
+    { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
+  ] }] };
+  assert.deepEqual(await validateRefs(validSpec), [],
+    'AI may reference existing image/CSS custom backdrops and may omit backdrop; non-text layers are not backdrop targets');
+  const missingRefErrors = await validateRefs({ pages: [{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 404 } }
+  ] }] });
+  assert.equal(missingRefErrors.length, 1, 'AI reference to a missing custom backdrop must be rejected');
+  assert.match(missingRefErrors[0], /image:404/);
+  assert.equal(aiRefs.includes('image:404'), true);
+
+  const applyFnSource = aiSpecSource.slice(applyStart, coverApplyStart) +
+    '\nthis.__applySpecBackdropRefsThroughLibrary = applySpecBackdropRefsThroughLibrary;';
+  vm.runInNewContext(applyFnSource, { window: aiApplyWindow });
+  const applyRefs = aiApplyWindow.__applySpecBackdropRefsThroughLibrary;
+  const aiPages = [{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
+    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
+    { type: 'text', backdrop: { type: 'none' } },
+    { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
+  ] }];
+  assert.deepEqual(await applyRefs(aiPages), [],
+    'AI application must route image, CSS, and none through the unified library');
+  assert.equal(aiRefs.includes('apply:image:7'), true);
+  assert.equal(aiRefs.includes('apply:css:bcs-12345678'), true);
+  assert.equal(aiRefs.includes('apply:none'), true);
+  const failedApplyErrors = await applyRefs([{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 404 } }
+  ] }]);
+  assert.equal(failedApplyErrors.length, 1, 'a rejected unified-library apply must fail the AI application');
+  assert.match(failedApplyErrors[0], /应用被更新选择覆盖/);
+  const coverApplySource = aiSpecSource.slice(coverApplyStart);
+  assert.match(coverApplySource, /await validateCustomBackdropRefs\(spec\)/,
+    'AI apply must validate all local references before normalizing or mutating project state');
+  assert.match(coverApplySource, /await applySpecBackdropRefsThroughLibrary\(newPages\)/,
+    'AI apply must use the unified custom backdrop library');
+
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
