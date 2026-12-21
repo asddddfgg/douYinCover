@@ -159,6 +159,80 @@ test('backdrop category backup streams a 30MiB synthetic image record and exclud
   });
 });
 
+test('repeated manual backdrop backups keep immutable dated snapshots and unique identities', { timeout: 90000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db', 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('backdrops', { keyPath: 'id', autoIncrement: true });
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      const put = async rows => new Promise((resolve, reject) => {
+        const tx = db.transaction('backdrops', 'readwrite');
+        rows.forEach(row => tx.objectStore('backdrops').put(row));
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('synthetic backdrop write failed'));
+      });
+      await put([{ id: 1, name: '第一次备份的图片底衬', dataUrl: 'data:image/png;base64,FIRST', isMask: false, createdAt: 100 }]);
+      db.close();
+
+      const makeBackup = async description => {
+        const chunks = [];
+        const sink = { async write(bytes) { chunks.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description });
+        const size = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+        const bytes = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+        const file = new File([bytes], 'snapshot.dycbak', { type: 'application/octet-stream' });
+        const verified = await BackdropPhase0ArchiveRestore.verify(file);
+        return { meta, bytes: Array.from(bytes), valid: verified.valid, integrity: verified.headerIntegrity,
+          header: verified.header.categoryBackup };
+      };
+      const first = await makeBackup('第一次手动版本');
+      const firstFrozen = first.bytes.slice();
+      const db2 = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      await new Promise((resolve, reject) => {
+        const tx = db2.transaction('backdrops', 'readwrite');
+        tx.objectStore('backdrops').put({ id: 1, name: '第二次备份的图片底衬', dataUrl: 'data:image/png;base64,SECOND', isMask: false, createdAt: 200 });
+        tx.objectStore('backdrops').put({ id: 2, name: '第二次新增形状蒙版', dataUrl: 'data:image/svg+xml;base64,SHAPE', isMask: true, createdAt: 201 });
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error || new Error('synthetic backdrop update failed'));
+      });
+      db2.close();
+      const second = await makeBackup('第二次手动版本');
+      return {
+        firstValid: first.valid, firstIntegrity: first.integrity, firstDescription: first.header.description,
+        firstBackupId: first.header.backupId, firstCreatedAt: first.header.createdAt,
+        firstBytesStillIdentical: JSON.stringify(first.bytes) === JSON.stringify(firstFrozen),
+        secondValid: second.valid, secondIntegrity: second.integrity, secondDescription: second.header.description,
+        secondBackupId: second.header.backupId, secondCreatedAt: second.header.createdAt,
+        snapshotsDiffer: JSON.stringify(first.bytes) !== JSON.stringify(second.bytes),
+        distinctIds: first.header.backupId !== second.header.backupId,
+        orderedTimes: Date.parse(second.header.createdAt) >= Date.parse(first.header.createdAt)
+      };
+    });
+    assert.equal(result.firstValid, true);
+    assert.equal(result.firstIntegrity, 'sha256');
+    assert.equal(result.firstDescription, '第一次手动版本');
+    assert.ok(result.firstBackupId);
+    assert.ok(Number.isFinite(Date.parse(result.firstCreatedAt)));
+    assert.equal(result.firstBytesStillIdentical, true, 'creating a later backup must not mutate the earlier archive bytes');
+    assert.equal(result.secondValid, true);
+    assert.equal(result.secondIntegrity, 'sha256');
+    assert.equal(result.secondDescription, '第二次手动版本');
+    assert.ok(result.secondBackupId);
+    assert.equal(result.snapshotsDiffer, true, 'a later backup must capture the later live data');
+    assert.equal(result.distinctIds, true, 'each manual backup must have a unique identity');
+    assert.equal(result.orderedTimes, true, 'backup timestamps must be monotonic for this sequential fixture');
+  });
+});
+
 test('backdrop category backup aborts if the mapping changes during backup', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {

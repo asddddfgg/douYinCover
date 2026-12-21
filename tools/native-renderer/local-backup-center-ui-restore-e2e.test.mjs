@@ -689,6 +689,37 @@ test('effects restore failure rolls back data and auto-refreshes history to show
   });
 });
 
+test('backdrop history UI restores the selected dated version and verifies its protection point', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本', '底衬');
+    const targetRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '目标底衬版本' });
+    assert.equal(await targetRow.count(), 1, 'the selected historical version must be listed exactly once');
+    await targetRow.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+    const state = await collectBackdropsState(page);
+    assert.match(state.status, /底衬恢复成功/);
+    assert.match(state.status, /恢复版本：.+目标底衬版本/);
+    assert.deepEqual(state.backdrops, [{ id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', archived: false }]);
+    assert.deepEqual(state.styles.filter(row => !row.archived).map(row => row.id), ['style-target']);
+    assert.deepEqual(state.map, { '1': BACKDROP_ASSET_TARGET });
+    assert.equal(state.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(state.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(state.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(state.journal, null, 'terminal journal must be removed after cleanup');
+    assert.deepEqual(state.stageDbs, [], 'all isolated restore databases must be cleaned');
+    assert.equal(state.metas.filter(item => item.isProtection).length, 1, 'one real protection point must be retained');
+    assert.deepEqual(state.protectionVerify, {
+      valid: true, headerIntegrity: 'sha256', formatVersion: 3,
+      category: 'backdrops', isProtection: true, backupIdMatches: true
+    });
+    const protectionRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '恢复前保护点 · 底衬' });
+    assert.equal(await protectionRow.count(), 1, 'the protection point must appear in refreshed history');
+    assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+  });
+});
+
 test('backdrop restore failure auto-rolls back, compensates created assets and auto-refreshes history', { timeout: 120000 }, async () => {
   await withRestorePage(async page => {
     await seedBackdropsSyntheticState(page);
