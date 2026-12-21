@@ -731,16 +731,16 @@ test('journal quota failure is rejected before any isolated database is created'
 test('retry reconciles registered staging databases when a post-stage journal write ran out of quota', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
-      const seed = async (name, rows) => {
+      const seed = async (name, storeName, rows, autoIncrement = false) => {
         const request = indexedDB.open(name, 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('backdrops', { keyPath: 'id', autoIncrement: true });
+        request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath: 'id', autoIncrement });
         const db = await new Promise((resolve, reject) => {
           request.onsuccess = () => resolve(request.result);
           request.onerror = () => reject(request.error);
         });
         await new Promise((resolve, reject) => {
-          const tx = db.transaction('backdrops', 'readwrite');
-          rows.forEach(row => tx.objectStore('backdrops').put(row));
+          const tx = db.transaction(storeName, 'readwrite');
+          rows.forEach(row => tx.objectStore(storeName).put(row));
           tx.oncomplete = resolve;
           tx.onerror = () => reject(tx.error);
         });
@@ -772,15 +772,15 @@ test('retry reconciles registered staging databases when a post-stage journal wr
         return { ...meta, fileName, file: new File([bytes], fileName, { type: 'application/octet-stream' }) };
       };
 
-      await seed('douyin_backdrops_db', [
+      await seed('douyin_backdrops_db', 'backdrops', [
         { id: 1, name: '目标版本', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 1 }
       ]);
-      await seed('douyin_custom_backdrop_styles_db', []);
+      await seed('douyin_custom_backdrop_styles_db', 'styles', []);
       localStorage.setItem('douyin_backdrop_asset_map', '{}');
       const target = await archive('quota-retry-target');
       await seed('douyin_backdrops_db', [
         { id: 1, name: '当前保护版本', dataUrl: 'data:image/png;base64,PROTECTED', isMask: false, createdAt: 2 }
-      ]);
+      ], true);
       const protectionHolder = {};
       let journalWrites = 0;
       const failingStorage = {
