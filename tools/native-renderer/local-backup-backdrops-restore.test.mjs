@@ -839,8 +839,7 @@ test('retry reconciles registered staging databases when a post-stage journal wr
       finally { delete indexedDB.databases; }
       const journalAfterPartialEnumeration = JSON.parse(localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
       const liveAfterPartialEnumeration = await readLive();
-      const retry = await LocalBackupCenterBackdropsRestore.restoreBackupsFrom?.(protection.file);
-      const finalRetry = retry || await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+      const finalRetry = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
         storage: localStorage,
         expectedBackupId: protection.backupId,
         expectedDescription: protection.description,
