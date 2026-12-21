@@ -1032,9 +1032,9 @@ test('backdrop restore: live database absence and schema drift fail closed befor
         });
         db.close();
       };
-      const stageBackdrop = '__phase0_restore__schema_stage_backdrop';
-      const stageStyle = '__phase0_restore__schema_stage_style';
-      const stageSettings = '__phase0_restore__schema_stage_settings';
+      const stageBackdrop = '__phase0_restore__schema_backdrop__00000000-0000-4000-8000-000000000041';
+      const stageStyle = '__phase0_restore__schema_style__00000000-0000-4000-8000-000000000042';
+      const stageSettings = '__phase0_restore__schema_settings__00000000-0000-4000-8000-000000000043';
       await seed(stageBackdrop, 'backdrops', 'id', true);
       await seed(stageStyle, 'styles', 'id', false);
       await seed(stageSettings, 'settings', 'key', false, [
