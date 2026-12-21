@@ -225,6 +225,15 @@ test('UI-04: backup center exposes only the custom-backdrop workflow', { timeout
     assert.equal(await panel.locator('select[aria-label="历史版本按时间排序"]').count(), 1);
     assert.equal(await panel.locator('textarea').getAttribute('placeholder'),
       '例如：新增5款渐变底衬，调整遮罩和 CSS 材质');
+    assert.equal(await panel.locator('label[for="local-backup-center-note"]').count(), 1);
+    assert.equal(await panel.locator('textarea').getAttribute('maxlength'), '500');
+    assert.equal(await panel.locator('textarea').getAttribute('required'), null);
+    const area = await backupAreaText(page);
+    assert.equal(/journal|sidecar|manifest|SHA-256|分段|隔离数据库|隔离暂存库|归档协议|策略基线/.test(area), false);
+    assert.equal(await page.locator('#local-backup-center-launcher').count(), 1);
+    assert.equal(await page.locator('#backdrop-phase0-quarantine-launcher').isVisible(), false);
+    assert.equal(await page.locator('#backdrop-phase0-quarantine-launcher').getAttribute('data-ui01-hidden'), 'true');
+    assert.equal(await page.locator('[aria-label="底衬阶段0安全盘点与备份"]').count(), 1);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬', exact: true }).isDisabled(), true);
     await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
     assert.deepEqual(await exportCalls(page), []);
@@ -297,6 +306,13 @@ test('UI-04: subsequent manual backups never modify an earlier archive or index'
     assert.equal(new Set(after.all.map(item => item.backupId)).size, 2);
     assert.equal(new Set(after.all.map(item => item.fileName)).size, 2);
     assert.equal(await panel.locator('div[data-file-name]').count(), 2);
+    const rows = panel.locator('div[data-file-name]');
+    assert.match(await rows.nth(0).innerText(), /第二份底衬/);
+    await panel.locator('select[aria-label="历史版本按时间排序"]').selectOption('oldest');
+    assert.match(await rows.nth(0).innerText(), /第一份底衬/);
+    await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('第二份');
+    assert.equal(await rows.count(), 1);
+    assert.match(await rows.first().innerText(), /第二份底衬/);
   });
 });
 
