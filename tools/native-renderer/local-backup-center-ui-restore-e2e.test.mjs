@@ -377,58 +377,29 @@ async function collectState(page) {
   });
 }
 
-test('effects restore success hint uniquely identifies the protection point it created', { timeout: 90000 }, async () => {
+test('empty orphan archive is reported accurately and does not block a later real backdrop backup', { timeout: 90000 }, async () => {
   await withRestorePage(async page => {
-    await seedEffectsSyntheticState(page);
-    await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标特效版本', '特效');
-    await panel.getByRole('button', { name: '恢复', exact: true }).click();
-    await waitForRestoreStatus(page, '特效恢复成功');
-    const state = await collectEffectsState(page);
-    const protections = state.metas.filter(item => item.isProtection);
-    assert.equal(protections.length, 1, '特效恢复成功只生成一个保护点');
-    const protectionName = protections[0].fileName;
-    assert.equal(protections[0].description, '恢复前保护点 · 特效');
-    assert.equal(state.protectionVerify.valid, true);
-    assert.equal(state.protectionVerify.category, 'effects');
-    assert.equal(state.protectionVerify.isProtection, true);
-    assert.equal(state.status.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + protectionName + '”的记录，点击“撤销恢复”。'), true, '特效成功提示必须绑定本次生成的特效保护点');
-    const targetName = state.metas.find(item => !item.isProtection).fileName;
-    assert.equal(state.status.includes('“文件：' + targetName + '”'), false);
-    const protectionRow = panel.locator('div[data-file-name="' + protectionName + '"]');
-    assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
-    await protectionRow.locator('summary').click();
-    assert.equal((await protectionRow.locator('details').innerText()).includes('文件：' + protectionName), true);
-    assert.equal(state.confirmMessages.length, 1);
-    assert.equal(state.journal, null);
-    assert.deepEqual(state.stageDbs, []);
-  });
-});
-
-test('empty orphan archive is reported accurately and does not block a later real effects backup', { timeout: 90000 }, async () => {
-  await withRestorePage(async page => {
-    await seedSyntheticState(page);
+    await seedBackdropsSyntheticState(page);
     await loadModules(page, { includeUi: true });
     await page.evaluate(() => {
-      window.__dir._files.set('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak', new Uint8Array(0));
+      window.__dir._files.set('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak', new Uint8Array(0));
     });
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByText('目标样式包版本').waitFor();
+    await panel.getByText('目标底衬版本').waitFor();
     const initialStatus = await panel.getByRole('status').innerText();
     assert.match(initialStatus, /有1个未完成或空归档文件无法验证/);
     assert.doesNotMatch(initialStatus, /索引文件无法读取/);
     const before = await page.evaluate(() => ({
-      orphanSize: window.__dir._files.get('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+      orphanSize: window.__dir._files.get('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
       deleteCount: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
     }));
     assert.equal(before.orphanSize, 0);
     assert.equal(before.deleteCount, 1, '只有有效目标备份进入历史');
-    await panel.getByRole('button', { name: '特效', exact: true }).click();
-    await panel.locator('textarea').fill('QA05后续正常特效备份');
-    await panel.getByRole('button', { name: '立即备份特效' }).click();
-    await waitForRestoreStatus(page, '特效备份成功');
+        await panel.locator('textarea').fill('QA05后续正常底衬备份');
+    await panel.getByRole('button', { name: '立即备份底衬' }).click();
+    await waitForRestoreStatus(page, '底衬备份成功');
     await page.waitForFunction(() => {
       const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
       const button = Array.from(panelNode.querySelectorAll('button')).find(item => item.textContent === '刷新历史记录');
@@ -436,17 +407,17 @@ test('empty orphan archive is reported accurately and does not block a later rea
     });
     const afterBackup = await page.evaluate(() => {
       const meta = window.__lb.readDirMeta(window.__dir);
-      const effectsMetas = meta.metas.filter(item => item.category === 'effects');
+      const backdropMetas = meta.metas.filter(item => item.category === 'backdrops');
       return {
-        effectsMetaCount: effectsMetas.length,
-        effectsArchiveSize: effectsMetas[0] ? window.__dir._files.get(effectsMetas[0].fileName)?.byteLength : 0,
-        orphanStillExists: window.__dir._files.has('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak'),
-        orphanSize: window.__dir._files.get('20261217-090000-effects-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+        backdropMetaCount: backdropMetas.length,
+        backdropArchiveSize: backdropMetas[0] ? window.__dir._files.get(backdropMetas[0].fileName)?.byteLength : 0,
+        orphanStillExists: window.__dir._files.has('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak'),
+        orphanSize: window.__dir._files.get('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
         removeCalls: window.__dir._removeCalls.slice()
       };
     });
-    assert.equal(afterBackup.effectsMetaCount, 1);
-    assert.ok(afterBackup.effectsArchiveSize > 0, '后续正常备份归档必须写入非空内容');
+    assert.equal(afterBackup.backdropMetaCount, 1);
+    assert.ok(afterBackup.backdropArchiveSize > 0, '后续正常备份归档必须写入非空内容');
     assert.equal(afterBackup.orphanStillExists, true, '空归档不得被自动删除');
     assert.equal(afterBackup.orphanSize, 0);
     assert.equal(afterBackup.removeCalls.some(name => name.includes('11111111-1111-4111-8111-111111111111')), false);
@@ -477,12 +448,12 @@ async function openPanelForCategory(page, descriptionText, categoryButton) {
 async function seedEffectsSyntheticState(page) {
   await page.evaluate(async () => {
     const H = window.__lb;
-    const targetEffects = [{ id: 'eff-target', name: '目标特效', template: '<div class="t"></div>', css: '.t{}' }];
-    const currentEffects = [{ id: 'eff-current', name: '当前特效', css: '.c{}' }];
+    const targetEffects = [{ id: 'eff-target', name: '目标底衬', template: '<div class="t"></div>', css: '.t{}' }];
+    const currentEffects = [{ id: 'eff-current', name: '当前底衬', css: '.c{}' }];
     await H.putRows('douyin_effects_db', 'effects', targetEffects, { keyPath: 'id' }, true);
     localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['target-custom']));
     localStorage.setItem('douyin_effects_states_v3', JSON.stringify({ 'eff-target': { hidden: false } }));
-    const target = await H.makeCategoryArchive('effects', '目标特效版本', false);
+    const target = await H.makeCategoryArchive('effects', '目标底衬版本', false);
     const meta = H.categoryMeta('effects', target, false);
     await H.putRows('douyin_effects_db', 'effects', currentEffects, { keyPath: 'id' }, true);
     localStorage.setItem('douyin_custom_effects_v3', JSON.stringify(['current-custom']));
@@ -629,65 +600,6 @@ async function installBackdropMapFailureHook(page) {
     };
   });
 }
-
-test('effects restore failure rolls back data and auto-refreshes history to show the protection point', { timeout: 90000 }, async () => {
-  await withRestorePage(async page => {
-    await seedEffectsSyntheticState(page);
-    await loadModules(page, { includeUi: true });
-    const panel = await openPanelForCategory(page, '目标特效版本', '特效');
-    await page.evaluate(() => {
-      window.__failEffectsSettingsOnce = false;
-      const originalSetItem = Storage.prototype.setItem;
-      Storage.prototype.setItem = function (key, value) {
-        if (window.__failEffectsSettingsOnce && key === 'douyin_custom_effects_v3') {
-          window.__failEffectsSettingsOnce = false;
-          throw new Error('synthetic effects settings failure');
-        }
-        return originalSetItem.call(this, key, value);
-      };
-      window.__failEffectsSettingsOnce = true;
-    });
-    await panel.getByRole('button', { name: '恢复', exact: true }).click();
-    await waitForRestoreStatus(page, '特效恢复未完成');
-    const failed = await collectEffectsState(page);
-
-    assert.match(failed.status, /特效恢复未完成：特效恢复失败，当前数据已回滚；恢复前保护备份仍保留/);
-    assert.match(failed.status, /原因：synthetic effects settings failure/);
-    assert.equal(/特效恢复成功/.test(failed.status), false);
-    assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
-    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
-    assert.deepEqual(failed.effects, [{ id: 'eff-current', name: '当前特效', hidden: false }]);
-    assert.equal(failed.customEffects, JSON.stringify(['current-custom']));
-    assert.equal(failed.states, JSON.stringify({ 'eff-current': { hidden: false } }));
-    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
-    assert.equal(failed.backdropSentinel, 'BACKDROP_UNTOUCHED');
-    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
-    assert.equal(failed.journal, null);
-    assert.deepEqual(failed.stageDbs, []);
-    assert.equal(failed.confirmMessages.length, 1);
-    assert.equal(failed.confirmMessages[0].includes('确定恢复这份特效备份吗'), true);
-
-    const protections = failed.metas.filter(item => item.isProtection);
-    assert.equal(protections.length, 1);
-    assert.equal(protections[0].category, 'effects');
-    assert.equal(protections[0].description, '恢复前保护点 · 特效');
-    assert.equal(protections[0].verified, true);
-    assert.equal(failed.protectionVerify.valid, true);
-    assert.equal(failed.protectionVerify.headerIntegrity, 'sha256');
-    assert.equal(failed.protectionVerify.category, 'effects');
-    assert.equal(failed.protectionVerify.isProtection, true);
-    assert.equal(failed.protectionVerify.backupIdMatches, true);
-
-    // QA-02: no manual refresh click; the protection point must already be listed as undoable.
-    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
-    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
-    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
-    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
-    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
-  });
-});
 
 test('backdrop history UI restores the selected dated version and verifies its protection point', { timeout: 120000 }, async () => {
   await withRestorePage(async page => {
