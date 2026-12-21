@@ -517,3 +517,57 @@ test('quarantine ownership: exact existence probe reports missing without creati
     assert.match(failure, /synthetic indexedDB\.open failure/, 'probe errors must not be converted into absence');
   });
 });
+
+
+test('quarantine ownership: unavailable Web Crypto blocks registration and deletion while preserving both stages', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const registerName = '__phase0_restore__cryptomissing__00000000-0000-4000-8000-000000000031';
+    const deleteName = '__phase0_restore__cryptomissing__00000000-0000-4000-8000-000000000032';
+    await seedStage(page, registerName);
+    await seedStage(page, deleteName);
+    const proof = await register(page, deleteName);
+
+    const result = await page.evaluate(async ({ registerName, deleteName, proof, schema }) => {
+      const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+      if (!descriptor || !descriptor.configurable) {
+        throw new Error('globalThis.crypto cannot be safely fault-injected');
+      }
+      let registerError = '';
+      let deleteError = '';
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+      try {
+        try {
+          await BackdropPhase0Quarantine.registerOwnership(registerName, {
+            operationId: 'ownership-crypto-unavailable-register',
+            sourceName: 'synthetic_source_db',
+            schema
+          });
+        } catch (error) {
+          registerError = error && error.message ? error.message : String(error);
+        }
+        try {
+          await BackdropPhase0Quarantine.deleteOwned(deleteName, deleteName, proof);
+        } catch (error) {
+          deleteError = error && error.message ? error.message : String(error);
+        }
+      } finally {
+        Object.defineProperty(globalThis, 'crypto', descriptor);
+      }
+      return {
+        registerError,
+        deleteError,
+        registerStageExists: (await indexedDB.databases()).some(item => item.name === registerName),
+        deleteStageExists: (await indexedDB.databases()).some(item => item.name === deleteName),
+        registerRecord: await BackdropPhase0Quarantine.readOwnershipRecord(registerName),
+        deleteRecord: await BackdropPhase0Quarantine.readOwnershipRecord(deleteName)
+      };
+    }, { registerName, deleteName, proof, schema: SCHEMA });
+
+    assert.match(result.registerError, /缺少安全随机数或SHA-256能力/);
+    assert.match(result.deleteError, /缺少安全随机数或SHA-256能力/);
+    assert.equal(result.registerStageExists, true, 'missing crypto must not remove the unregistered stage');
+    assert.equal(result.deleteStageExists, true, 'missing crypto must not authorize deleting a registered stage');
+    assert.equal(result.registerRecord, null, 'missing crypto must not create an ownership record');
+    assert.ok(result.deleteRecord, 'missing crypto must preserve the existing ownership record');
+  });
+});
