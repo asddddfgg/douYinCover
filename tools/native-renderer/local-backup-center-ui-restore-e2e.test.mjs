@@ -568,6 +568,36 @@ test('backdrop history UI restores the selected dated version and verifies its p
     const protectionRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '恢复前保护点 · 底衬' });
     assert.equal(await protectionRow.count(), 1, 'the protection point must appear in refreshed history');
     assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+
+    // B9: exercise the actual undo action, not just the presence of its button.
+    // Restoring the generated protection point must return the live backdrop
+    // rows and asset mapping to the exact pre-restore state.
+    await protectionRow.getByRole('button', { name: '撤销恢复' }).click();
+    await page.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) &&
+        node.textContent.includes('底衬恢复成功') &&
+        node.textContent.includes('恢复前保护点 · 底衬');
+    });
+    const undone = await collectBackdropsState(page);
+    assert.match(undone.status, /底衬恢复成功/);
+    assert.deepEqual(undone.backdrops.filter(row => !row.archived), [
+      { id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }
+    ]);
+    assert.deepEqual(undone.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(undone.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.ok(undone.assets.some(row => row.id === BACKDROP_ASSET_CURRENT && row.type === 'backdrop'));
+    assert.ok(undone.assets.some(row => row.id === BACKDROP_ASSET_SENTINEL && row.data === 'data:image/png;base64,OTHER'));
+    assert.ok(undone.assets.some(row => row.id === STICKER_ASSET_SENTINEL && row.data === 'data:image/png;base64,STICKER'));
+    assert.equal(undone.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(undone.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(undone.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(undone.journal, null, 'undo must also finalize and clear its journal');
+    assert.deepEqual(undone.stageDbs, [], 'undo must clean all isolated restore databases');
+    assert.equal(undone.metas.filter(item => item.isProtection).length, 2,
+      'the original restore protection point and the undo protection point must both remain available');
+    assert.equal(undone.protectionVerify.valid, true);
+    assert.equal(undone.protectionVerify.headerIntegrity, 'sha256');
   });
 });
 
