@@ -17,30 +17,30 @@ import { chromium } from 'playwright';
 // local-backup-center-opfs.test.mjs.
 
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
-const PROTECTION_FILE = '20261217-120000-style-packs-99999999-9999-4999-8999-999999999999.dycbak';
+const PROTECTION_FILE = '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
 const PENDING_JOURNAL_KEY = 'douyin_local_backup_center_pending_restore_v1';
 const PREFS_DB = 'douyin_local_backup_center_prefs_db';
 
 function buildFixtureItems() {
   return [
     {
-      category: 'effects', backupId: 'ui05a-effects-normal',
-      fileName: '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak',
-      createdAt: '2026-12-17T10:00:00.000Z', description: 'UI-05A 特效备份',
+      category: 'backdrops', backupId: 'ui05a-backdrops-normal',
+      fileName: '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak',
+      createdAt: '2026-12-17T10:00:00.000Z', description: 'UI-05A 底衬备份',
       byteLength: 2048, recordCount: 12, verified: true,
       verifiedAt: '2026-12-17T10:05:00.000Z', isProtection: false
     },
     {
-      category: 'style_packs', backupId: 'ui05a-style-normal',
-      fileName: '20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak',
-      createdAt: '2026-12-17T11:00:00.000Z', description: 'UI-05A 样式包备份',
+      category: 'backdrops', backupId: 'ui05a-style-normal',
+      fileName: '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak',
+      createdAt: '2026-12-17T11:00:00.000Z', description: 'UI-05A 底衬备份',
       byteLength: 1024, recordCount: 3, verified: true,
       verifiedAt: '2026-12-17T11:01:00.000Z', isProtection: false
     },
     {
-      category: 'style_packs', backupId: 'ui05a-style-protection',
-      fileName: '20261217-113000-style-packs-33333333-3333-4333-8333-333333333333.dycbak',
-      createdAt: '2026-12-17T11:30:00.000Z', description: '恢复前保护点 · 样式包',
+      category: 'backdrops', backupId: 'ui05a-style-protection',
+      fileName: '20261217-113000-backdrops-33333333-3333-4333-8333-333333333333.dycbak',
+      createdAt: '2026-12-17T11:30:00.000Z', description: '恢复前保护点 · 底衬',
       byteLength: 1024, recordCount: 2, verified: true,
       verifiedAt: '2026-12-17T11:31:00.000Z', isProtection: true
     }
@@ -169,26 +169,38 @@ async function preparePage(page, items, options = {}) {
       }
     };
 
-    // Restore stubs: style-pack restore returns success with a concrete protection point, or throws
+    // Restore stubs: backdrop restore returns success with a concrete protection point, or throws
     // the real module's rollback/retention failure message when __restoreFail is set.
     window.__restoreCalls = 0;
     window.__restoreFail = false;
-    window.LocalBackupCenterStylePacksRestore = {
+    window.LocalBackupCenterLegacyStylePacksRestore = {
       async restoreStylePacksFrom() {
         window.__restoreCalls++;
         if (window.__restoreFail) {
-          throw new Error('样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
+          throw new Error('底衬恢复失败，已恢复底衬和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。');
         }
         return {
           restored: true,
-          category: 'style_packs',
+          category: 'backdrops',
           protection: { fileName: options.protectionFileName },
           restoredPackCount: 1
         };
       }
     };
-    const unexpected = name => ({ async restoreBackdropsFrom() { window.__restoreCalls++; throw new Error('unexpected ' + name); } });
-    window.LocalBackupCenterBackdropsRestore = unexpected('backdrops');
+    window.LocalBackupCenterBackdropsRestore = {
+      async restoreBackdropsFrom() {
+        window.__restoreCalls++;
+        if (window.__restoreFail) {
+          throw new Error('底衬恢复失败，已恢复底衬和设置的保护版本；保护备份仍保留。');
+        }
+        return {
+          restored: true,
+          category: 'backdrops',
+          protection: { fileName: options.protectionFileName },
+          restoredBackdropCount: 1
+        };
+      }
+    };
     window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects'); } };
   }, { items, options });
 }
@@ -323,7 +335,7 @@ test('UI-05A: verify success + history refresh failure still reports verificatio
     assert.equal(sidecar.verified, true, '刷新失败前验证结果已写回');
     assert.equal(sidecar.recordCount, 7);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false, '结束后必须解除忙状态');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
 
     // Manual refresh afterwards recovers the list without repeating verification.
     await panel.getByRole('button', { name: '刷新历史记录' }).click();
@@ -434,10 +446,10 @@ test('UI-05A: delete failure itself still reports incomplete deletion, keeps pro
     const confirmMessages = await page.evaluate(() => window.__confirmMessages.slice());
     assert.equal(confirmMessages.length, 1);
     assert.equal(confirmMessages[0],
-      '永久删除这份本机样式包备份？\n' +
+      '永久删除这份本机底衬备份？\n' +
       '备份时间：' + protectionTime + '\n' +
-      '备份类别：样式包\n' +
-      '备份说明：恢复前保护点 · 样式包\n' +
+      '备份类别：底衬\n' +
+      '备份说明：恢复前保护点 · 底衬\n' +
       '文件：' + protection.fileName + '\n' +
       '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。\n\n' +
       '注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。');
@@ -475,9 +487,9 @@ test('UI-05A: restore success + history refresh success keeps success message, v
     });
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
-    const status = await waitForStatus(page, panel, '样式包恢复成功');
-    assert.equal(status.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。$'));
+    const status = await waitForStatus(page, panel, '底衬恢复成功');
+    assert.equal(status.startsWith('底衬恢复成功。\n恢复版本：'), true);
+    assert.match(status, new RegExp('^底衬恢复成功。\\n恢复版本：.+ · UI-05A 底衬备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。$'));
     assert.equal(/历史列表刷新失败/.test(status), false);
     const after = await snapshot(page);
     assert.equal(after.restoreCalls, 1);
@@ -498,9 +510,9 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     });
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
-    const status = await waitForStatus(page, panel, '样式包恢复成功');
-    assert.equal(status.startsWith('样式包恢复成功。\n恢复版本：'), true);
-    assert.match(status, new RegExp('^样式包恢复成功。\\n恢复版本：.+ · UI-05A 样式包备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看本次生成的保护点。$'));
+    const status = await waitForStatus(page, panel, '底衬恢复成功');
+    assert.equal(status.startsWith('底衬恢复成功。\n恢复版本：'), true);
+    assert.match(status, new RegExp('^底衬恢复成功。\\n恢复版本：.+ · UI-05A 底衬备份\\n如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + escapeRegExp(PROTECTION_FILE) + '”的记录，点击“撤销恢复”。\\n历史列表刷新失败：synthetic history scan failure。请点击“刷新历史记录”查看本次生成的保护点。$'));
     assert.equal(/恢复未完成/.test(status), false, '刷新失败不得进入恢复失败分支');
     assert.equal(/自动刷新失败/.test(status), false, '刷新失败不得走恢复失败分支的旧提示');
     assert.equal(status.split(PROTECTION_FILE).length - 1, 1, '本次保护点身份必须完整保留且只出现一次');
@@ -511,7 +523,7 @@ test('UI-05A: restore success + history refresh failure keeps success message, p
     assert.deepEqual(after.removeCalls, [], '刷新失败不得删除任何备份或保护点文件');
     assert.equal(after.storage.includes(PENDING_JOURNAL_KEY), false, '不得写入待恢复记录');
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
     const confirmCount = await page.evaluate(() => window.__confirmMessages.length);
     assert.equal(confirmCount, 1);
   });
@@ -524,12 +536,12 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
       window.__confirmDecision = true;
       window.__restoreFail = true;
     });
-    const failureMessage = '样式包恢复失败，已恢复样式包和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。';
+    const failureMessage = '底衬恢复失败，已恢复底衬和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。';
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
-    const status = await waitForStatus(page, panel, '样式包恢复未完成');
-    assert.equal(status, '样式包恢复未完成：' + failureMessage);
-    assert.equal(/样式包恢复成功|如需撤销|历史列表刷新失败/.test(status), false, '恢复失败不得显示成功或撤销指引');
+    const status = await waitForStatus(page, panel, '底衬恢复未完成');
+    assert.equal(status, '底衬恢复未完成：' + failureMessage);
+    assert.equal(/底衬恢复成功|如需撤销|历史列表刷新失败/.test(status), false, '恢复失败不得显示成功或撤销指引');
     const afterFirst = await snapshot(page);
     assert.equal(afterFirst.restoreCalls, 1);
     assert.equal(afterFirst.entriesCalls, 4, '恢复失败后仍按原逻辑尝试刷新一次历史（两轮遍历）');
@@ -539,9 +551,9 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const combined = await waitForStatus(page, panel, '历史列表自动刷新失败');
     assert.equal(combined,
-      '样式包恢复未完成：' + failureMessage + '\n' +
+      '底衬恢复未完成：' + failureMessage + '\n' +
       '历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。');
-    assert.equal(/样式包恢复成功|如需撤销/.test(combined), false);
+    assert.equal(/底衬恢复成功|如需撤销/.test(combined), false);
     const afterSecond = await snapshot(page);
     assert.equal(afterSecond.restoreCalls, 2);
     assert.equal(afterSecond.entriesCalls - afterFirst.entriesCalls, 1, '失败分支的刷新尝试失败一次即止');
@@ -564,7 +576,7 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
     assert.equal(folderLine, '备份位置：Synthetic UI-05A folder');
     const prefs = await readPrefsRecord(page);
     assert.deepEqual(prefs, { dbExists: true, record: { name: 'Synthetic UI-05A folder', hasHandle: true } }, '目录句柄必须保留在设置区');
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), false, '目录句柄已生效，备份入口应可用');
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false, '目录句柄已生效，备份入口应可用');
     assert.equal(await panel.getByRole('button', { name: '选择备份文件夹' }).isDisabled(), false);
     assert.equal(await panel.getByRole('button', { name: '刷新历史记录' }).isDisabled(), false);
     assert.equal(await panel.locator('div[data-file-name]').count(), 0, '首次扫描失败时历史列表保持为空');
@@ -596,7 +608,7 @@ test('UI-05A: folder permission denied writes no preference, no file and reports
     assert.equal(state.entriesCalls, 0, '授权被拒时不得扫描目录');
     assert.deepEqual(state.removeCalls, []);
     assert.equal(state.storage.includes(PENDING_JOURNAL_KEY), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true, '未授权时备份入口必须保持禁用');
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true, '未授权时备份入口必须保持禁用');
     const folderLine = await panel.locator('p').filter({ hasText: '尚未选择' }).textContent();
     assert.equal(folderLine, '尚未选择本机备份文件夹。');
     assert.equal(await panel.locator('div[data-file-name]').count(), 0);
@@ -615,7 +627,7 @@ test('UI-05A: cancelling the folder picker keeps the original cancel behaviour w
     assert.equal(state.createCalls, 0);
     assert.equal(state.entriesCalls, 0);
     assert.deepEqual(state.removeCalls, []);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
     assert.equal(await panel.locator('p').filter({ hasText: '尚未选择' }).textContent(), '尚未选择本机备份文件夹。');
     assert.equal(await panel.locator('div[data-file-name]').count(), 0);
   });
