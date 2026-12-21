@@ -34,6 +34,49 @@ async function withPage(run) {
   }
 }
 
+test('ordinary image and CSS backdrop writes are blocked while the restore lock is held', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      if (!navigator.locks || typeof navigator.locks.request !== 'function') return { supported: false };
+      await BackdropDB.getAllBackdrops();
+      await CustomBackdropStyleDB.getAll();
+
+      let release;
+      let acquiredResolve;
+      const acquired = new Promise(resolve => { acquiredResolve = resolve; });
+      const held = navigator.locks.request('local-backup-center-restore-v1', { mode: 'exclusive' }, async lock => {
+        if (!lock) throw new Error('restore lock was not acquired');
+        await new Promise(resolve => {
+          release = resolve;
+          acquiredResolve();
+        });
+      });
+      await acquired;
+
+      const errors = [];
+      try { await BackdropDB.addBackdrop('锁测试图片底衬', 'data:image/png;base64,LOCK'); }
+      catch (error) { errors.push(error.message); }
+      try { await CustomBackdropStyleDB.put({ id: 'bcs-lock-test', name: '锁测试CSS底衬', css: '.lock-test{}' }); }
+      catch (error) { errors.push(error.message); }
+
+      release();
+      await held;
+      return {
+        supported: true,
+        errors,
+        backdrops: await BackdropDB.getAllBackdrops(),
+        styles: await CustomBackdropStyleDB.getAll()
+      };
+    });
+
+    assert.equal(result.supported, true, 'Chromium must expose Web Locks for the restore safety contract');
+    assert.equal(result.errors.length, 2);
+    assert.ok(result.errors.every(message => message.includes('另一个窗口正在执行底衬恢复或续清理')));
+    assert.deepEqual(result.backdrops, [], 'image backdrop write must not enter IndexedDB while restore holds the lock');
+    assert.deepEqual(result.styles, [], 'CSS backdrop write must not enter IndexedDB while restore holds the lock');
+  });
+});
+
 test('backdrop restore stages safely, restores selected rows, hides current-only items, and preserves project lookups', { timeout: 90000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {

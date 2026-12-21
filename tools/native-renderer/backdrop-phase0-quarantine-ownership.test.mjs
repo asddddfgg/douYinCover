@@ -191,6 +191,61 @@ test('quarantine ownership: corrupted registry schema digest fails closed', { ti
   });
 });
 
+test('quarantine ownership: SHA-256 digest failure blocks registration and deletion without fallback', { timeout: 60000 }, async () => {
+  await withPage(async page => {
+    const registerName = '__phase0_restore__digestfail__00000000-0000-4000-8000-000000000021';
+    const deleteName = '__phase0_restore__digestfail__00000000-0000-4000-8000-000000000022';
+    await seedStage(page, registerName);
+    await seedStage(page, deleteName);
+
+    const result = await page.evaluate(async ({ registerName, deleteName, schema }) => {
+      const proto = Object.getPrototypeOf(crypto.subtle);
+      const original = Object.getOwnPropertyDescriptor(proto, 'digest');
+      if (!original || !original.configurable) throw new Error('SubtleCrypto.digest cannot be safely fault-injected');
+      const failDigest = () => Promise.reject(new Error('synthetic SHA-256 digest failure'));
+      const metadata = name => ({ operationId: 'ownership-digest-failure', sourceName: 'synthetic_source_db', schema });
+
+      let registerError = '';
+      Object.defineProperty(proto, 'digest', { ...original, value: failDigest });
+      try {
+        await BackdropPhase0Quarantine.registerOwnership(registerName, metadata(registerName));
+      } catch (error) {
+        registerError = error.message;
+      } finally {
+        Object.defineProperty(proto, 'digest', original);
+      }
+
+      const proof = await BackdropPhase0Quarantine.registerOwnership(deleteName, metadata(deleteName));
+      let deleteError = '';
+      Object.defineProperty(proto, 'digest', { ...original, value: failDigest });
+      try {
+        await BackdropPhase0Quarantine.deleteOwned(deleteName, deleteName, proof);
+      } catch (error) {
+        deleteError = error.message;
+      } finally {
+        Object.defineProperty(proto, 'digest', original);
+      }
+
+      const names = (await indexedDB.databases()).map(item => item.name);
+      return {
+        registerError,
+        deleteError,
+        registerStageExists: names.includes(registerName),
+        deleteStageExists: names.includes(deleteName),
+        registerRecord: await BackdropPhase0Quarantine.readOwnershipRecord(registerName),
+        deleteRecord: await BackdropPhase0Quarantine.readOwnershipRecord(deleteName)
+      };
+    }, { registerName, deleteName, schema: SCHEMA });
+
+    assert.match(result.registerError, /synthetic SHA-256 digest failure/);
+    assert.match(result.deleteError, /synthetic SHA-256 digest failure/);
+    assert.equal(result.registerStageExists, true, 'digest failure must not guess-delete an unregistered stage');
+    assert.equal(result.deleteStageExists, true, 'digest failure must not authorize deleting a registered stage');
+    assert.equal(result.registerRecord, null, 'failed digest must not create an ownership record');
+    assert.ok(result.deleteRecord, 'failed delete digest must preserve the ownership record for retry');
+  });
+});
+
 test('quarantine ownership: batch preflight prevents partial deletion when any proof is invalid', { timeout: 60000 }, async () => {
   await withPage(async page => {
     const names = [

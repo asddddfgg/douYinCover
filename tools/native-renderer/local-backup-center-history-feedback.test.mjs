@@ -595,6 +595,38 @@ test('UI-05A: folder saved + first history scan failure reports folder selected 
   });
 });
 
+test('UI-05A: revoked folder permission blocks stale history actions without touching backup files', { timeout: 40000 }, async () => {
+  await withPage({}, async ({ page, panel, items }) => {
+    await openWithFolder(page, panel);
+    const before = await snapshot(page);
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+
+    const row = rowByFileName(panel, items[0].fileName);
+    await row.getByRole('button', { name: '验证' }).click();
+    const verifyStatus = await waitForStatus(page, panel, '备份验证失败：');
+    assert.match(verifyStatus, /权限/);
+
+    await row.getByRole('button', { name: '恢复', exact: true }).click();
+    const restoreStatus = await waitForStatus(page, panel, '底衬恢复未完成：');
+    assert.match(restoreStatus, /权限/);
+
+    await row.getByRole('button', { name: '删除备份' }).click();
+    const deleteStatus = await waitForStatus(page, panel, '删除备份未完成：');
+    assert.match(deleteStatus, /权限/);
+
+    const after = await snapshot(page);
+    assert.equal(after.verifyCalls, 0, '权限撤销后不得读取归档进入验证');
+    assert.equal(after.restoreCalls, 0, '权限撤销后不得启动恢复');
+    assert.equal(after.deleteCalls, 0, '权限撤销后不得启动删除');
+    assert.deepEqual(after.removeCalls, [], '权限撤销后不得删除归档或 sidecar');
+    assert.deepEqual(after.writes, [], '权限撤销后不得写入任何备份文件');
+    assert.deepEqual(after.files, before.files, '历史文件必须保持原样');
+    assert.deepEqual(after.storage, before.storage, '权限撤销不得改变本地设置或恢复日志');
+    assert.equal(await page.evaluate(() => window.__confirmMessages.length), 0,
+      '权限未授予时不得进入破坏性操作确认阶段');
+  });
+});
+
 test('UI-05A: folder permission denied writes no preference, no file and reports selection failure', { timeout: 40000 }, async () => {
   await withPage({ permission: 'denied' }, async ({ page, panel }) => {
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
