@@ -873,6 +873,43 @@
   }
 
 
+
+  async function recoverJournalOwnedStages(storage, journal) {
+    const listed = await BackdropPhase0Quarantine.list();
+    const names = journal.stageDatabaseNames.slice();
+    const ownership = journal.stageOwnership.map(item => ({ ...item }));
+    const known = new Set(names);
+    let discovered = false;
+    for (const name of listed) {
+      if (known.has(name)) continue;
+      const record = await BackdropPhase0Quarantine.readOwnershipRecord(name);
+      if (!record || record.operationId !== journal.operationId) continue;
+      if (record.version !== 1 || record.name !== name ||
+          typeof record.ownerToken !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(record.ownerToken) ||
+          typeof record.schemaSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(record.schemaSha256)) {
+        fail('发现与本次恢复关联的隔离现场，但所有权凭证无效；为保护数据，已停止续办。');
+      }
+      names.push(name);
+      ownership.push({
+        name,
+        operationId: record.operationId,
+        ownerToken: record.ownerToken,
+        schemaSha256: record.schemaSha256
+      });
+      known.add(name);
+      discovered = true;
+    }
+    if (!discovered) return journal;
+    const reconciled = { ...journal, stageDatabaseNames: names, stageOwnership: ownership };
+    validateStageOwnership(reconciled.stageDatabaseNames, reconciled.stageOwnership, reconciled.operationId);
+    // Persist and read back the recovered ownership list before creating any
+    // additional stage or attempting cleanup. If quota is still exhausted,
+    // this fails closed and the next retry can rediscover the same registered stages.
+    writePendingJournal(storage, reconciled);
+    return reconciled;
+  }
+
   function readPendingJournal(storage) {
     const raw = storage.getItem(JOURNAL_KEY);
     if (raw === null) return null;
@@ -1102,16 +1139,21 @@
       fail('发现上次未完成的底衬恢复。请先从历史记录中恢复对应的保护版本。');
     }
 
+    let recoveryPendingJournal = pendingJournal;
+    if (isJournalRecovery && pendingJournal.dataFinalized !== true) {
+      recoveryPendingJournal = await recoverJournalOwnedStages(storage, pendingJournal);
+    }
+
     if (isJournalRecovery) {
       // BD-RISK-178 refresh resume: data phase already finalized and durable;
       // only staged cleanup remains. Do not replay the protection snapshot.
-      if (pendingJournal.dataFinalized === true) {
-        const resumed = await resumeFinalizedCleanup(storage, pendingJournal);
+      if (recoveryPendingJournal.dataFinalized === true) {
+        const resumed = await resumeFinalizedCleanup(storage, recoveryPendingJournal);
         return Object.freeze({
           restored: true, recovery: true, resumedCleanup: true, category: 'backdrops',
-          backupId: pendingJournal.targetBackupId || headerMeta.backupId,
-          description: pendingJournal.protectionDescription,
-          protection: { fileName: pendingJournal.protectionFileName },
+          backupId: recoveryPendingJournal.targetBackupId || headerMeta.backupId,
+          description: recoveryPendingJournal.protectionDescription,
+          protection: { fileName: recoveryPendingJournal.protectionFileName },
           cleanupWarnings: resumed.cleanupWarnings, journalWarning: resumed.journalWarning,
           pendingCleanup: resumed.pendingCleanup, pendingFinalize: resumed.pendingFinalize,
           uiWarning: null
@@ -1122,16 +1164,16 @@
       let recoveryApplyStarted = false;
       try {
         recoveryStage = await BackdropPhase0ArchiveRestore.restore(file, {
-          operationId: pendingJournal.operationId,
+          operationId: recoveryPendingJournal.operationId,
           confirm: header => header.categoryBackup?.category === 'backdrops' &&
-            header.categoryBackup?.backupId === pendingJournal.protectionBackupId &&
+            header.categoryBackup?.backupId === recoveryPendingJournal.protectionBackupId &&
             header.categoryBackup?.description === headerMeta.description
         });
         const mergedStages = mergeStageEntries(
-          pendingJournal.stageDatabaseNames, pendingJournal.stageOwnership, recoveryStage, pendingJournal.operationId
+          recoveryPendingJournal.stageDatabaseNames, recoveryPendingJournal.stageOwnership, recoveryStage, recoveryPendingJournal.operationId
         );
         recoveryJournal = {
-          ...pendingJournal,
+          ...recoveryPendingJournal,
           stageDatabaseNames: mergedStages.names,
           stageOwnership: mergedStages.ownership,
           recoveryAttemptedAt: new Date().toISOString()
@@ -1150,7 +1192,7 @@
           category: 'backdrops',
           backupId: headerMeta.backupId,
           description: headerMeta.description,
-          protection: { fileName: pendingJournal.protectionFileName },
+          protection: { fileName: recoveryPendingJournal.protectionFileName },
           ...applied,
           cleanupWarnings: terminal.cleanupWarnings,
           uiWarning,
@@ -1161,7 +1203,7 @@
         });
       } catch (error) {
         if (!recoveryApplyStarted) {
-          try { await cleanupStagesAndRestoreError([recoveryStage], error, pendingJournal.operationId); }
+          try { await cleanupStagesAndRestoreError([recoveryStage], error, recoveryPendingJournal.operationId); }
           catch (_) { /* preserve every uncertain stage as recovery evidence */ }
         }
         if (recoveryJournal && recoveryApplyStarted) {

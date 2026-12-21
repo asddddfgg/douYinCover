@@ -727,6 +727,126 @@ test('journal quota failure is rejected before any isolated database is created'
 });
 
 
+
+test('retry reconciles registered staging databases when a post-stage journal write ran out of quota', { timeout: 120000 }, async () => {
+  await withPage(async page => {
+    const result = await page.evaluate(async () => {
+      const seed = async (name, rows) => {
+        const request = indexedDB.open(name, 1);
+        request.onupgradeneeded = () => request.result.createObjectStore('backdrops', { keyPath: 'id', autoIncrement: true });
+        const db = await new Promise((resolve, reject) => {
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('backdrops', 'readwrite');
+          rows.forEach(row => tx.objectStore('backdrops').put(row));
+          tx.oncomplete = resolve;
+          tx.onerror = () => reject(tx.error);
+        });
+        db.close();
+      };
+      const readLive = async () => {
+        const db = await new Promise((resolve, reject) => {
+          const request = indexedDB.open('douyin_backdrops_db');
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        const value = await new Promise((resolve, reject) => {
+          const tx = db.transaction('backdrops', 'readonly');
+          const request = tx.objectStore('backdrops').get(1);
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error);
+        });
+        db.close();
+        return value;
+      };
+      const archive = async (description, isProtection = false) => {
+        const parts = [];
+        const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+        const meta = await LocalBackupCenterCore.exportBackdropsTo(sink, { storage: localStorage, description, isProtection });
+        const bytes = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+        let offset = 0;
+        for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; }
+        const fileName = 'quota-retry-' + (isProtection ? 'protection' : 'target') + '.dycbak';
+        return { ...meta, fileName, file: new File([bytes], fileName, { type: 'application/octet-stream' }) };
+      };
+
+      await seed('douyin_backdrops_db', [
+        { id: 1, name: '目标版本', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 1 }
+      ]);
+      await seed('douyin_custom_backdrop_styles_db', []);
+      localStorage.setItem('douyin_backdrop_asset_map', '{}');
+      const target = await archive('quota-retry-target');
+      await seed('douyin_backdrops_db', [
+        { id: 1, name: '当前保护版本', dataUrl: 'data:image/png;base64,PROTECTED', isMask: false, createdAt: 2 }
+      ]);
+      const protectionHolder = {};
+      let journalWrites = 0;
+      const failingStorage = {
+        getItem(key) { return localStorage.getItem(key); },
+        removeItem(key) { return localStorage.removeItem(key); },
+        setItem(key, value) {
+          if (key === 'douyin_local_backup_center_pending_restore_v1') {
+            journalWrites++;
+            if (journalWrites === 2 || journalWrites === 3) {
+              throw new DOMException('synthetic quota exceeded after stage creation', 'QuotaExceededError');
+            }
+          }
+          localStorage.setItem(key, value);
+        }
+      };
+      let firstError = '';
+      try {
+        await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(target.file, {
+          storage: failingStorage,
+          expectedBackupId: target.backupId,
+          expectedDescription: target.description,
+          async createProtection() {
+            const protection = await archive('quota-retry-protection', true);
+            protectionHolder.meta = protection;
+            const verified = await BackdropPhase0ArchiveRestore.verify(protection.file);
+            return { ...protection, verified: verified.valid && verified.headerIntegrity === 'sha256', category: 'backdrops' };
+          }
+        });
+      } catch (error) { firstError = error.message; }
+      const journalAfterFailure = JSON.parse(localStorage.getItem('douyin_local_backup_center_pending_restore_v1'));
+      const stagedAfterFailure = (await indexedDB.databases()).map(item => item.name)
+        .filter(name => name.startsWith('__phase0_restore__'));
+      const liveAfterFailure = await readLive();
+      const protection = protectionHolder.meta;
+      const retry = await LocalBackupCenterBackdropsRestore.restoreBackdropsFrom(protection.file, {
+        storage: localStorage,
+        expectedBackupId: protection.backupId,
+        expectedDescription: protection.description,
+        expectedFileName: protection.fileName,
+        isJournalRecovery: true
+      });
+      const stagedAfterRetry = (await indexedDB.databases()).map(item => item.name)
+        .filter(name => name.startsWith('__phase0_restore__'));
+      const liveAfterRetry = await readLive();
+      return {
+        firstError, journalWrites,
+        journalNamesAfterFailure: journalAfterFailure.stageDatabaseNames,
+        stagedAfterFailure, liveAfterFailure: liveAfterFailure.name,
+        retryRestored: retry.restored, retryRecovery: retry.recovery,
+        stagedAfterRetry, liveAfterRetry: liveAfterRetry.name,
+        journalAfterRetry: localStorage.getItem('douyin_local_backup_center_pending_restore_v1')
+      };
+    });
+
+    assert.match(result.firstError, /QuotaExceededError|quota exceeded/i);
+    assert.ok(result.stagedAfterFailure.length > 0, 'fault injection must leave a registered isolated stage');
+    assert.deepEqual(result.journalNamesAfterFailure, [], 'the failed journal update must leave the initial journal unchanged');
+    assert.equal(result.liveAfterFailure, '当前保护版本', 'live backdrop must remain unchanged before retry');
+    assert.equal(result.retryRestored, true);
+    assert.equal(result.retryRecovery, true);
+    assert.deepEqual(result.stagedAfterRetry, [], 'retry must clean both orphaned and newly-created owned stages');
+    assert.equal(result.liveAfterRetry, '当前保护版本', 'retry must restore the verified protection version');
+    assert.equal(result.journalAfterRetry, null);
+  });
+});
+
 test('oversized asset-repair journal aborts before live writes and safely cleans owned stages', { timeout: 120000 }, async () => {
   await withPage(async page => {
     const result = await page.evaluate(async () => {
