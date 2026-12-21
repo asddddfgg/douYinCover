@@ -166,7 +166,8 @@
     if (!doc.documentElement || doc.documentElement.localName !== 'svg' ||
         doc.querySelector('parsererror,script,foreignObject,iframe,object,embed,image,animate,animateTransform,set,style'))
       fail('第 ' + (index + 1) + ' 个 SVG 底衬包含不允许的内容。');
-    const elements = Array.from(doc.querySelectorAll('*'));
+    // Include the SVG root itself: querySelectorAll('*') on the root omits its own attributes.
+    const elements = [doc.documentElement, ...Array.from(doc.documentElement.querySelectorAll('*'))];
     const ids = new Set();
     for (const element of elements) {
       const id = element.getAttribute('id');

@@ -396,7 +396,13 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
         '<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.invalid/remote.svg#shape"/></svg>'
       );
       const externalUseSvgRejected = await window.BackdropPortableJson.importJson(await rehash(externalUseSvg))
-        .then(() => false, error => /外部资源或无效内部引用/.test(error.message));
+        .then(() => false, error => /外部资源或(?:脚本|无效内部)引用/.test(error.message));
+      const rootAttributeSvg = JSON.parse(originalText);
+      rootAttributeSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect width="1" height="1"/></svg>'
+      );
+      const rootAttributeSvgRejected = await window.BackdropPortableJson.importJson(await rehash(rootAttributeSvg))
+        .then(() => false, error => /外部资源或脚本引用/.test(error.message));
       const missingLocalSvg = JSON.parse(originalText);
       missingLocalSvg.payload.images[2].dataUrl = 'data:image/svg+xml;utf8,' + encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg"><use href="#missing-shape"/></svg>'
@@ -407,11 +413,11 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
       unsafeCss.payload.css[0].css = 'background-image: url(https://example.invalid/remote.png);';
       const unsafeCssRejected = await window.BackdropPortableJson.importJson(await rehash(unsafeCss))
         .then(() => false, error => /不允许的 CSS 语法|不允许的 CSS 属性值/.test(error.message));
-      return { duplicateRejected, externalSvgRejected, externalUseSvgRejected,
+      return { duplicateRejected, externalSvgRejected, externalUseSvgRejected, rootAttributeSvgRejected,
         missingLocalSvgRejected, unsafeCssRejected };
     }, archiveText);
     assert.deepEqual(malformedAssetsRejected, {
-      duplicateRejected: true, externalSvgRejected: true, externalUseSvgRejected: true,
+      duplicateRejected: true, externalSvgRejected: true, externalUseSvgRejected: true, rootAttributeSvgRejected: true,
       missingLocalSvgRejected: true, unsafeCssRejected: true
     }, 'duplicate IDs, SVG external resources and unsafe CSS must fail before import writes');
 
