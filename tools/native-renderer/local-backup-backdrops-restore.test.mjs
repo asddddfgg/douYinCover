@@ -1046,7 +1046,7 @@ test('backdrop restore: live database absence and schema drift fail closed befor
         databases: [
           { sourceName: 'douyin_backdrops_db', name: stageBackdrop },
           { sourceName: 'douyin_custom_backdrop_styles_db', name: stageStyle },
-          { sourceName: '__local_backup_center_settings__', name: stageSettings }
+          { sourceName: '__local_backup_center_backdrop_settings__', name: stageSettings }
         ]
       };
       let missingError = '';
