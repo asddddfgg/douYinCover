@@ -774,11 +774,11 @@ test('retry reconciles registered staging databases when a post-stage journal wr
 
       await seed('douyin_backdrops_db', 'backdrops', [
         { id: 1, name: '目标版本', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 1 }
-      ]);
+      ], true);
       await seed('douyin_custom_backdrop_styles_db', 'styles', []);
       localStorage.setItem('douyin_backdrop_asset_map', '{}');
       const target = await archive('quota-retry-target');
-      await seed('douyin_backdrops_db', [
+      await seed('douyin_backdrops_db', 'backdrops', [
         { id: 1, name: '当前保护版本', dataUrl: 'data:image/png;base64,PROTECTED', isMask: false, createdAt: 2 }
       ], true);
       const protectionHolder = {};

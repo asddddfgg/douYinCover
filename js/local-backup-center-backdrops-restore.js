@@ -873,7 +873,6 @@
   }
 
 
-
   async function recoverJournalOwnedStages(storage, journal) {
     const listed = await BackdropPhase0Quarantine.list();
     const names = journal.stageDatabaseNames.slice();
