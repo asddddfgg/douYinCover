@@ -221,7 +221,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   };
   const validateFnSource = aiSpecSource.slice(validateStart, applyStart) +
     '\nthis.__validateCustomBackdropRefs = validateCustomBackdropRefs;';
-  const validateContext = { window: aiApplyWindow };
+  const validateContext = { window: aiApplyWindow, BackdropLibrary: aiApplyWindow.BackdropLibrary };
   vm.runInNewContext(validateFnSource, validateContext);
   const validateRefs = validateContext.__validateCustomBackdropRefs;
   const validSpec = { pages: [{ layers: [
@@ -241,7 +241,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
 
   const applyFnSource = aiSpecSource.slice(applyStart, coverApplyStart) +
     '\nthis.__applySpecBackdropRefsThroughLibrary = applySpecBackdropRefsThroughLibrary;';
-  const applyContext = { window: aiApplyWindow };
+  const applyContext = { window: aiApplyWindow, BackdropLibrary: aiApplyWindow.BackdropLibrary };
   vm.runInNewContext(applyFnSource, applyContext);
   const applyRefs = applyContext.__applySpecBackdropRefsThroughLibrary;
   const aiPages = [{ layers: [
