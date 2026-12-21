@@ -5,7 +5,7 @@
   const PREFS_DB = 'douyin_local_backup_center_prefs_db';
   const PREFS_STORE = 'prefs';
   const DIRECTORY_KEY = 'backupDirectory';
-  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'effects', pendingJournal: null, historyFilter: 'all', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
+  const state = { directory: null, history: [], busy: false, lastProtection: null, category: 'backdrops', pendingJournal: null, historyFilter: 'backdrops', historyQuery: '', historySort: 'newest', unrecognizedBackups: [], activeOperation: null };
   const CATEGORY_TOKENS = Object.freeze({ effects: 'effects', backdrops: 'backdrops', style_packs: 'style-packs' });
 
   function isStandardBackupFileName(category, fileName) {
@@ -117,17 +117,15 @@
   const stepTitleStyle = 'margin:18px 0 8px;font-size:16px;';
   const categoryTitle = el('h3', { style: stepTitleStyle }, '1. 选择备份类别');
   const categoryTabs = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;' });
-  const effectsTab = button('特效', () => selectCategory('effects'), true);
-  const backdropsTab = button('底衬', () => selectCategory('backdrops'));
-  effectsTab.setAttribute('aria-pressed', 'true');
-  backdropsTab.setAttribute('aria-pressed', 'false');
-  categoryTabs.append(effectsTab, backdropsTab);
+  const backdropsTab = button('底衬', () => selectCategory('backdrops'), true);
+  backdropsTab.setAttribute('aria-pressed', 'true');
+  categoryTabs.append(backdropsTab);
   const category = el('div', {
     style: 'border:1px solid #93c5fd;background:#eff6ff;border-radius:9px;padding:12px;margin-bottom:12px;'
   });
   category.append(
     el('p', { style: 'margin:0;color:#475569;' },
-      '将备份：你自定义的特效，以及隐藏、置顶、排序和分类偏好。不包含作品、底衬、贴纸或样式包。')
+      '将备份：你上传的图片底衬、形状遮罩和自定义 CSS 底衬。不包含作品和其他类别数据。')
   );
 
   const folderTitle = el('h3', { style: stepTitleStyle }, '2. 选择保存位置');
@@ -144,7 +142,7 @@
     placeholder: '例如：新增20款金色描边特效，调整文字发光效果',
     style: 'display:block;width:100%;box-sizing:border-box;border:1px solid #94a3b8;border-radius:7px;padding:9px;font:14px/1.5 system-ui,sans-serif;'
   });
-  const backupButton = button('立即备份特效', backupSelectedCategory, true);
+  const backupButton = button('立即备份底衬', backupSelectedCategory, true);
   const backupActions = el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin:10px 0 0;' });
   backupActions.append(backupButton);
 
@@ -162,11 +160,7 @@
     'aria-label': '按备份类别筛选历史版本',
     style: 'padding:8px 10px;border:1px solid #94a3b8;border-radius:7px;background:#fff;color:#172033;font:13px/1.4 system-ui,sans-serif;'
   });
-  historyFilter.append(
-    el('option', { value: 'all' }, '全部'),
-    el('option', { value: 'effects' }, '特效'),
-    el('option', { value: 'backdrops' }, '底衬'),
-  );
+  historyFilter.append(el('option', { value: 'backdrops' }, '底衬'));
   historyFilterLabel.append(historyFilter);
   const historySearch = el('input', {
     type: 'search',
@@ -188,7 +182,7 @@
   historySortLabel.append(historySort);
   historyControls.append(historyFilterLabel, historySearch, historySortLabel);
   historyFilter.addEventListener('change', () => {
-    state.historyFilter = ['effects', 'backdrops'].includes(historyFilter.value) ? historyFilter.value : 'all';
+    state.historyFilter = 'backdrops';
     renderHistory();
   });
   historySearch.addEventListener('input', () => {
@@ -205,7 +199,7 @@
   const scanAnomalyNotice = el('div', {
     style: 'display:none;margin-top:10px;padding:10px;border:1px solid #f59e0b;background:#fffbeb;color:#78350f;border-radius:8px;overflow-wrap:anywhere;'
   });
-  card.append(headingRow, intro, pendingBanner, categoryTitle, categoryTabs, category, folderTitle, folderRow, noteLabel, note,
+  card.append(headingRow, intro, pendingBanner, categoryTitle, category, folderTitle, folderRow, noteLabel, note,
     backupActions, status, historyHeader, historyControls, history, scanAnomalyNotice);
   panel.append(card);
 
@@ -520,29 +514,14 @@
   }
 
   function selectCategory(categoryName) {
-    if (state.busy || !['effects', 'backdrops'].includes(categoryName)) return;
-    state.category = categoryName;
-    const isEffects = categoryName === 'effects';
-    const isBackdrops = categoryName === 'backdrops';
-    const categoryLabel = isEffects ? '特效' : '底衬';
-    const description = isEffects
-      ? '将备份：你自定义的特效，以及隐藏、置顶、排序和分类偏好。不包含作品、底衬或其他类别数据。'
-      : '将备份：你上传的图片底衬、形状遮罩和自定义 CSS 底衬。不包含作品和其他类别数据。';
-    category.replaceChildren(el('p', { style: 'margin:0;color:#475569;' }, description));
-    backupButton.textContent = '立即备份' + categoryLabel;
-    note.placeholder = isEffects
-      ? '例如：新增20款金色描边特效，调整文字发光效果'
-      : '例如：新增5款渐变底衬，修改遮罩和CSS材质';
-    for (const [tab, active] of [[effectsTab,isEffects],[backdropsTab,isBackdrops]]) {
-      tab.style.background = active ? '#1d4ed8' : '#fff';
-      tab.style.color = active ? '#fff' : '#172033';
-      tab.setAttribute('aria-pressed', active ? 'true' : 'false');
-    }
+    if (state.busy || categoryName !== 'backdrops') return;
+    state.category = 'backdrops';
+    backupButton.textContent = '立即备份底衬';
+    backdropsTab.setAttribute('aria-pressed', 'true');
   }
 
   function backupSelectedCategory() {
-    if (state.category === 'backdrops') return backupBackdrops();
-    return backupEffects();
+    return backupBackdrops();
   }
 
   function localTimestamp(date = new Date()) {
@@ -909,6 +888,9 @@
             unrecognizedArchives.add(sidecarArchiveName);
             continue;
           }
+          // Only bottom-backdrop history is exposed in this release. Other legacy sidecars
+          // remain untouched on disk and are deliberately not indexed or offered here.
+          if (meta.category !== 'backdrops') continue;
           // UI-05B-01: a sidecar whose archive name carries no category token, or a different
           // category token, is an unrecognized backup file: never show it as valid history.
           if (categoryFromFileName(meta.fileName) !== meta.category) {
@@ -933,7 +915,7 @@
     // Recover an archive whose write completed but whose sidecar was interrupted.
     for await (const [name, handle] of directory.entries()) {
       if (handle.kind !== 'file' || !name.endsWith('.dycbak') ||
-          (!name.includes('-effects-') && !name.includes('-backdrops-') && !name.includes('-style-packs-')) || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
+          !name.includes('-backdrops-') || indexedArchives.has(name) || sidecarNames.has(name + '.meta.json')) continue;
       let file = null;
       try {
         file = await handle.getFile();
@@ -947,7 +929,7 @@
           invalidArchives++;
           continue;
         }
-        if (!['effects', 'backdrops', 'style_packs'].includes(archiveMeta?.category) ||
+        if (archiveMeta?.category !== 'backdrops' ||
             categoryFromFileName(name) !== archiveMeta.category ||
             typeof archiveMeta.backupId !== 'string' ||
             typeof archiveMeta.createdAt !== 'string' ||
@@ -984,7 +966,7 @@
       }
     }
     items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
-    state.history = items;
+    state.history = items.filter(item => item.category === 'backdrops');
     state.unrecognizedBackups = Array.from(unrecognizedArchives);
     renderHistory();
     renderScanAnomalyNotice();
@@ -1004,7 +986,7 @@
     const query = state.historyQuery.trim().toLowerCase();
     return state.history
       .filter(meta => {
-        if (state.historyFilter !== 'all' && meta.category !== state.historyFilter) return false;
+        if (meta.category !== 'backdrops') return false;
         if (!query) return true;
         const description = typeof meta.description === 'string' ? meta.description : '';
         return description.toLowerCase().includes(query);
@@ -1097,6 +1079,7 @@
   }
 
   async function verifyHistoryItem(meta) {
+    if (meta.category !== 'backdrops') { status.textContent = '当前仅开放底衬备份操作。'; return; }
     if (state.busy || !state.directory) return;
     const permissionRequest = requestDirectoryPermission(state.directory);
     state.busy = true;
@@ -1143,6 +1126,7 @@
   }
 
   async function restoreHistoryItem(meta) {
+    if (meta.category !== 'backdrops') { status.textContent = '当前仅开放底衬历史版本恢复。'; return; }
     if (state.busy || !state.directory || !meta.exists) return;
     const isJournalRecovery = Boolean(state.pendingJournal && !state.pendingJournal.invalid &&
       state.pendingJournal.protectionBackupId === meta.backupId && meta.category === state.pendingJournal.category && meta.isProtection &&
@@ -1349,6 +1333,7 @@
     }
   }
   async function deleteHistoryItem(meta) {
+    if (meta.category !== 'backdrops') { status.textContent = '当前仅开放底衬备份删除。'; return; }
     if (state.busy || !state.directory) return;
     if (state.pendingJournal) {
       status.textContent = '存在未完成的恢复操作，暂时禁止删除历史备份。';
