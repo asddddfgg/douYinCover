@@ -364,6 +364,12 @@
         });
         if (images.length + css.length > MAX_ITEMS) fail('底衬数量超过 JSON 归档限制。');
         images.forEach(validatePortableImageFields);
+        // Older valid CSS rows may predate the portable envelope metadata.
+        // Normalize only missing fields on the export copy; reject invalid explicit values.
+        css.forEach(item => {
+          if (item.format === undefined) item.format = FORMAT;
+          if (item.version === undefined) item.version = VERSION;
+        });
         css.forEach(validatePortableCssFields);
         for (let index = 0; index < images.length; index++) {
           if (imagePayloadByteLength(images[index].dataUrl, index) > MAX_ITEM_BYTES)

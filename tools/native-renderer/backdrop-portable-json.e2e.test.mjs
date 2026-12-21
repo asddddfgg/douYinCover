@@ -74,7 +74,10 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     });
 
     const downloadPromise = page.waitForEvent('download');
-    await page.evaluate(() => window.BackdropPortableJson.exportJson());
+    // Keep a failed export from becoming a secondary unhandled page-close rejection.
+    downloadPromise.catch(() => {});
+    const exportResult = await page.evaluate(() => window.BackdropPortableJson.exportJson());
+    assert.deepEqual(exportResult, { count: 6, images: 4, css: 2 });
     const download = await downloadPromise;
     const downloadPath = await download.path();
     assert.ok(downloadPath, 'export must produce a real JSON download');
@@ -111,6 +114,8 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     assert.equal(archive.format, 'douyin-custom-backdrops-portable');
     assert.equal(archive.category, 'backdrops');
     assert.deepEqual(archive.manifest, { images: 4, css: 2 });
+    assert.ok(archive.payload.css.every(item => item.format === 'douyin-custom-backdrop' && item.version === 1),
+      'legacy CSS database rows must be normalized to the portable schema during export');
     assert.match(archive.sha256, /^[a-f0-9]{64}$/);
     assert.ok(archive.payload.images.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
     assert.ok(archive.payload.css.every(item => /^[a-f0-9]{64}$/.test(item.integritySha256)));
@@ -506,6 +511,39 @@ test('portable backdrop JSON round-trips full payloads idempotently; edits and t
     }));
     assert.deepEqual(afterIndexedDbFailure, { ...beforeTamper, journal: null },
       'failed second-store write must roll back the already committed image-store rows and clear the journal');
+
+    const transactionAbortRollback = await page.evaluate(async text => {
+      const originalTransaction = IDBDatabase.prototype.transaction;
+      let cssAbortInjected = false;
+      IDBDatabase.prototype.transaction = function (storeNames, mode, options) {
+        const tx = originalTransaction.call(this, storeNames, mode, options);
+        if (!cssAbortInjected && this.name === 'douyin_custom_backdrop_styles_db' && mode === 'readwrite') {
+          cssAbortInjected = true;
+          queueMicrotask(() => { try { tx.abort(); } catch (_) {} });
+        }
+        return tx;
+      };
+      try {
+        await window.BackdropPortableJson.importJson(text);
+        return { rejected: false, cssAbortInjected };
+      } catch (error) {
+        return { rejected: true, cssAbortInjected, message: error.message };
+      } finally {
+        IDBDatabase.prototype.transaction = originalTransaction;
+      }
+    }, freshArchiveText);
+    assert.equal(transactionAbortRollback.rejected, true,
+      'an actual CSS IndexedDB transaction abort after image-store commit must reject import');
+    assert.equal(transactionAbortRollback.cssAbortInjected, true,
+      'the fault injector must abort the real CSS database readwrite transaction');
+    const afterTransactionAbort = await page.evaluate(async () => ({
+      images: (await window.BackdropDB.getAllBackdrops()).filter(item =>
+        ['可移植图片底衬', '可移植透明蒙版', '可移植 SVG 形状蒙版', '可移植图片底衬（新归档）'].includes(item.name)).length,
+      css: window.CustomBackdropWorkshop.getAll().filter(item => item.name === '可移植 CSS 底衬').length,
+      journal: localStorage.getItem('douyin_backdrop_portable_import_v1')
+    }));
+    assert.deepEqual(afterTransactionAbort, { ...beforeTamper, journal: null },
+      'an aborted CSS transaction must remove already committed image rows and clear the import journal');
     assert.notEqual(original.imageId, state.images.find(item => item.id !== original.imageId)?.id);
     assert.equal(Math.max(...state.css.map(item => item.revision)), 4,
       'the first import advances the CSS revision once; an identical repeat import must not advance it again');
