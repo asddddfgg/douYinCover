@@ -6,6 +6,48 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 
+// IndexedDB connection tracker. Installed via addEventListener so it never
+// overwrites a business event handler. Records open/close with stacks and
+// reports open connections when a delete is blocked.
+const IDB_TRACKER = `
+(() => {
+  const log = [];
+  window.__idbConns = log;
+  const nativeOpen = indexedDB.open.bind(indexedDB);
+  indexedDB.open = function (name, version) {
+    const rec = { name, version, openedAt: Date.now(), closed: false, stack: new Error('idb.open').stack };
+    log.push(rec);
+    const request = nativeOpen(name, version);
+    request.addEventListener('success', () => {
+      const db = request.result;
+      rec.actualVersion = db.version;
+      db.addEventListener('versionchange', () => {
+        log.push({ event: 'versionchange', name, at: Date.now() });
+      });
+      const nativeClose = db.close.bind(db);
+      db.close = function () {
+        if (!rec.closed) { rec.closed = true; rec.closedAt = Date.now(); }
+        return nativeClose();
+      };
+    });
+    return request;
+  };
+  const nativeDelete = indexedDB.deleteDatabase.bind(indexedDB);
+  indexedDB.deleteDatabase = function (name) {
+    const request = nativeDelete(name);
+    request.addEventListener('blocked', () => {
+      const openConns = log.filter(r => r.name === name && !r.closed && r.actualVersion !== undefined);
+      log.push({ event: 'delete-blocked', name, at: Date.now(),
+        openConns: openConns.map(c => ({ name: c.name, version: c.actualVersion, stack: c.stack })) });
+    });
+    return request;
+  };
+  window.__idbBlockedReport = function () {
+    return log.filter(r => r.event === 'delete-blocked');
+  };
+})();
+`;
+
 const HELPERS = `
 window.__qa = {
   seed: async (name, storeName, keyPath, autoIncrement, rows) => {
@@ -80,10 +122,45 @@ window.__qa = {
       });
     } finally { db.close(); }
   },
-  delDb: async (name) => new Promise(resolve => {
-    const request = indexedDB.deleteDatabase(name);
-    request.onsuccess = request.onerror = request.onblocked = () => resolve();
-  }),
+  delDb: async (name) => {
+    // A blocked delete is a FAILURE, not success. Previously onblocked resolved
+    // and silently masked an undeleted database, which made restore see an
+    // unexpected live database state. Report the still-open connections.
+    await new Promise((resolve, reject) => {
+      const request = indexedDB.deleteDatabase(name);
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error || new Error('删除数据库失败：' + name));
+      request.onblocked = () => {
+        const blocked = (window.__idbBlockedReport ? window.__idbBlockedReport() : []).slice(-1)[0];
+        const detail = blocked && blocked.openConns && blocked.openConns.length
+          ? '；仍打开的连接：' + blocked.openConns.map(c => c.name + ' v' + c.version).join(', ')
+          : '';
+        reject(new Error('删除数据库被阻塞：' + name + detail));
+      };
+    });
+    const names = (await indexedDB.databases()).map(d => d.name);
+    if (names.includes(name)) throw new Error('删除后数据库仍然存在：' + name);
+  },
+  dbExists: async (name) => (await indexedDB.databases()).map(d => d.name).includes(name),
+  // Clear all records but KEEP the database. Real backdrop deletion is a soft
+  // delete that never drops the database, so tests must model "user removed all
+  // backdrops" this way rather than dropping the whole database.
+  clearStore: async (name, storeName) => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open(name, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(storeName, { keyPath: 'id', autoIncrement: true });
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).clear();
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  },
   archive: async (description, isProtection = false) => {
     const parts = [];
     const sink = {
@@ -136,6 +213,7 @@ async function withPage(run) {
   try {
     await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backdrop asset repair</title>');
     const page = await browser.newPage();
+    await page.addInitScript({ content: IDB_TRACKER });
     await page.goto(pathToFileURL(html).href);
     for (const file of [
       'backdrop-phase0-record-codec.js',
@@ -188,8 +266,10 @@ test('QA-01: restore rebuilds missing backdrop assets, keeps sentinels, excludes
       ];
       await q.seedAssets(sentinels);
 
-      // 模拟应用内删除底衬：资产、映射、底衬记录一并删除
-      await q.delDb('douyin_backdrops_db');
+      // 模拟应用内删除底衬：清空记录并清除映射，但保留底衬数据库本身。
+      // 真实产品用软删除 / clear，从不 drop 整个数据库；恢复安全检查要求
+      // live 库存在（B10），因此这里不能用 delDb 删库。
+      await q.clearStore('douyin_backdrops_db', 'backdrops');
       localStorage.setItem('douyin_backdrop_asset_map', '{}');
 
       const protectionRef = {};
@@ -892,7 +972,9 @@ test('QA-01: restore creates douyin_assets_db with AssetRegistry-compatible sche
       localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetId }));
       const target = await q.archive('无资产库目标');
 
-      await q.delDb('douyin_backdrops_db');
+      // 底衬库只清空记录（模拟用户删光底衬），保留库本身以满足恢复安全检查；
+      // assets 库确实可由产品按需新建，因此这里真正删除它以验证重建。
+      await q.clearStore('douyin_backdrops_db', 'backdrops');
       await q.delDb('douyin_assets_db');
       localStorage.setItem('douyin_backdrop_asset_map', '{}');
 

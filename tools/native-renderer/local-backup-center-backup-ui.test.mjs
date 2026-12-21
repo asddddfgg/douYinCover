@@ -235,7 +235,9 @@ test('UI-04: backup center exposes only the custom-backdrop workflow', { timeout
     assert.equal(await page.locator('#backdrop-phase0-quarantine-launcher').getAttribute('data-ui01-hidden'), 'true');
     assert.equal(await page.locator('[aria-label="底衬阶段0安全盘点与备份"]').count(), 1);
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬', exact: true }).isDisabled(), true);
-    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
+    // The button is correctly disabled before a folder is chosen. Force the click
+    // to prove that even a forced interaction cannot produce a backup.
+    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click({ force: true });
     assert.deepEqual(await exportCalls(page), []);
     assert.deepEqual(await dirFiles(page), []);
   });

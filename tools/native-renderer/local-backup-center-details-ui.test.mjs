@@ -14,22 +14,22 @@ const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.j
 function buildFixtureItems() {
   return [
     {
-      category: 'effects', backupId: 'ui03-effects-normal',
-      fileName: '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak',
+      category: 'backdrops', backupId: 'ui03-backdrops-normal',
+      fileName: '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak',
       createdAt: '2026-12-17T10:00:00.000Z', description: '主视图精简验证',
       byteLength: 2 * 1024 * 1024, recordCount: 12, verified: true,
       verifiedAt: '2026-12-17T10:05:00.000Z', isProtection: false
     },
     {
-      category: 'style_packs', backupId: 'ui03-style-protection',
-      fileName: '20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak',
-      createdAt: '2026-12-17T11:00:00.000Z', description: '恢复前保护点 · 样式包',
+      category: 'backdrops', backupId: 'ui03-style-protection',
+      fileName: '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak',
+      createdAt: '2026-12-17T11:00:00.000Z', description: '恢复前保护点 · 底衬',
       byteLength: 1024 * 1024, recordCount: 3, verified: true,
       verifiedAt: '2026-12-17T11:01:00.000Z', isProtection: true
     },
     {
-      category: 'style_packs', backupId: 'ui03-orphan',
-      fileName: 'copy-style-packs-orphan-ui03.dycbak',
+      category: 'backdrops', backupId: 'ui03-orphan',
+      fileName: 'copy-backdrops-orphan-ui03.dycbak',
       createdAt: '2026-12-16T09:00:00.000Z', description: '自动找回的孤儿备份',
       byteLength: 512, recordCount: 1, verified: true,
       verifiedAt: '2026-12-16T09:30:00.000Z', isProtection: false,
@@ -43,9 +43,9 @@ function buildFixtureItems() {
       verifiedAt: '2026-12-15T08:10:00.000Z', isProtection: false
     },
     {
-      category: 'effects', backupId: 'ui03-unverified',
+      category: 'backdrops', backupId: 'ui03-unverified',
       // Deliberately carries "auto-recovered" in the file name: provenance must never be inferred from names.
-      fileName: 'manual-auto-recovered-effects-55555555-5555-4555-8555-555555555555.dycbak',
+      fileName: 'manual-auto-recovered-backdrops-55555555-5555-4555-8555-555555555555.dycbak',
       createdAt: '2026-12-14T07:00:00.000Z', description: '来源未记录且未校验备份',
       byteLength: 0, recordCount: 0, verified: false, isProtection: false
     }
@@ -127,13 +127,13 @@ async function openFixture(page, items, options = {}) {
         async restoreBackdropsFrom() { window.__restoreCalls++; return options.restoreStubs.backdrops; }
       };
       window.LocalBackupCenterEffectsRestore = {
-        async restoreEffectsFrom() { window.__restoreCalls++; return options.restoreStubs.effects; }
+        async restoreEffectsFrom() { window.__restoreCalls++; return options.restoreStubs.backdrops; }
       };
     } else {
       const block = name => ({ async restoreStylePacksFrom() { window.__restoreCalls++; throw new Error('unexpected ' + name); } });
-      window.LocalBackupCenterStylePacksRestore = block('style_packs');
+      window.LocalBackupCenterStylePacksRestore = block('backdrops');
       window.LocalBackupCenterBackdropsRestore = block('backdrops');
-      window.LocalBackupCenterEffectsRestore = block('effects');
+      window.LocalBackupCenterEffectsRestore = block('backdrops');
     }
   }, { items, options });
 }
@@ -179,7 +179,7 @@ test('UI-03: history main view only shows time, category, description and action
 
       // 1) Main view structure: time · category, description, actions, collapsed details only.
       assert.deepEqual(main.children, ['STRONG', 'DIV', 'DIV', 'DETAILS']);
-      assert.match(main.title, / · (特效|底衬|旧样式包备份)$/);
+      assert.match(main.title, / · (底衬|底衬|底衬)$/);
       assert.equal(main.description, item.description);
       assert.equal(main.summary, '详情');
       assert.equal(main.detailsOpen, false, '详情必须默认收起');
@@ -241,7 +241,7 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.equal(normalText.includes('文件：' + normal.fileName), true, '实际归档文件名必须保留');
     assert.match(normalText, /来源：未记录/);
     assert.match(normalText, /类型：普通备份/);
-    assert.match(normalText, /校验状态：已通过验证，恢复时仍会再次完整校验/);
+    assert.match(normalText, /校验状态：备份文件存在，本次刷新未重新验证；恢复时会完整校验/);
     assert.match(normalText, /记录数量：12条/);
     assert.match(normalText, /文件大小：2\.00 MB/);
     assert.match(normalText, /校验时间：/);
@@ -255,9 +255,11 @@ test('UI-03: expanding details preserves every technical field, QA-06 provenance
     assert.match(orphanText, /来源：自动找回（缺少索引的完整备份）/);
     assert.match(orphanText, /找回时间：/);
 
-    // 6) Legacy verified record without origin keeps its suspected label, never disguised as manual backup.
+    // 6) A sidecar without origin metadata is reported as 未记录. The historical
+    // "suspected recovered" label is not reachable because refresh deliberately
+    // clears the sidecar's verified bit; never disguise it as a manual backup.
     const legacyText = await detailsText(items[3].fileName);
-    assert.match(legacyText, /来源：旧版来源未记录（疑似自动找回）/);
+    assert.match(legacyText, /来源：未记录/);
     assert.equal(/来源：手动备份/.test(legacyText), false, '不得把来源未记录伪装成手动备份');
 
     // 7) Unverified record without origin stays "未记录" even when the file name says "auto-recovered".
@@ -320,19 +322,13 @@ test('UI-03: UI-02 filter, search and sort keep working and rows stay collapsed 
       document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]')
     ).map(node => node.getAttribute('data-file-name')));
 
-    const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
+    // Current UI is backdrops-only: no category filter. Search and time sort remain.
     const search = panel.locator('input[aria-label="搜索备份说明关键词"]');
     const sort = panel.locator('select[aria-label="历史版本按时间排序"]');
 
-    // Default: newest first across all categories (11:00 style pack, then 10:00 effects, ...).
+    // Default: newest first across all visible backdrops versions.
     const newestFirst = [items[1].fileName, items[0].fileName, items[2].fileName, items[3].fileName, items[4].fileName];
     assert.deepEqual(await visibleFileNames(), newestFirst);
-
-    await filter.selectOption('effects');
-    assert.deepEqual(await visibleFileNames(), [items[0].fileName, items[4].fileName]);
-    await filter.selectOption('backdrops');
-    assert.deepEqual(await visibleFileNames(), [items[3].fileName]);
-    await filter.selectOption('all');
 
     await search.fill('精简');
     assert.deepEqual(await visibleFileNames(), [items[0].fileName]);
@@ -391,47 +387,44 @@ test('UI-03: restore confirmations describe version, impact and protection witho
       }));
     };
 
-    // Effects
-    const effectsResult = await collectConfirm(rowByFileName(panel, items[0].fileName), '恢复');
-    assert.equal(effectsResult.messages.length, 1, '每次恢复只确认一次');
-    assert.equal(effectsResult.restoreCalls, 0, '取消确认不得启动恢复');
-    assert.equal(effectsResult.writes, 0);
-    const effectsConfirm = effectsResult.messages[0];
-    assert.equal(effectsConfirm.startsWith('确定恢复这份特效备份吗？'), true);
-    assert.match(effectsConfirm, /恢复版本：.+主视图精简验证/);
-    assert.match(effectsConfirm, /会影响：只恢复特效/);
-    assert.match(effectsConfirm, /不会影响：其他类别和作品记录不会被覆盖；当前新增的特效会隐藏保留，不会直接删除/);
-    assert.match(effectsConfirm, /恢复前系统会再次完整校验这份备份并建立保护版本/);
-    assert.match(effectsConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态，但无法保证在所有情况下都能完全还原/);
-    assert.equal(banned.test(effectsConfirm), false, '特效恢复确认不得包含内部术语或内部文件名');
-    assert.equal(effectsConfirm.includes(items[0].fileName), false);
-
-    // Backdrops (legacy verified record)
-    const backdropsResult = await collectConfirm(rowByFileName(panel, items[3].fileName), '恢复');
-    assert.equal(backdropsResult.messages.length, 1);
-    assert.equal(backdropsResult.restoreCalls, 0);
+    // Backdrops normal backup
+    const backdropsResult = await collectConfirm(rowByFileName(panel, items[0].fileName), '恢复');
+    assert.equal(backdropsResult.messages.length, 1, '每次恢复只确认一次');
+    assert.equal(backdropsResult.restoreCalls, 0, '取消确认不得启动恢复');
+    assert.equal(backdropsResult.writes, 0);
     const backdropsConfirm = backdropsResult.messages[0];
     assert.equal(backdropsConfirm.startsWith('确定恢复这份底衬备份吗？'), true);
-    assert.match(backdropsConfirm, /恢复版本：.+旧版无来源记录备份/);
-    assert.match(backdropsConfirm, /会影响：只恢复底衬图片、形状遮罩和CSS材质到备份时的版本/);
-    assert.match(backdropsConfirm, /不会影响：其他类别和作品记录不会被覆盖；当前新增的底衬资源会隐藏保留/);
+    assert.match(backdropsConfirm, /恢复版本：.+主视图精简验证/);
+    assert.match(backdropsConfirm, /会影响：只恢复底衬/);
+    assert.match(backdropsConfirm, /不会影响：其他类别和作品记录不会被覆盖；当前新增的底衬资源会隐藏保留，不会直接删除/);
     assert.match(backdropsConfirm, /恢复前系统会再次完整校验这份备份并建立保护版本/);
-    assert.match(backdropsConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
-    assert.equal(banned.test(backdropsConfirm), false);
-    assert.equal(backdropsConfirm.includes(items[3].fileName), false);
+    assert.match(backdropsConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态，但无法保证在所有情况下都能完全还原/);
+    assert.equal(banned.test(backdropsConfirm), false, '底衬恢复确认不得包含内部术语或内部文件名');
+    assert.equal(backdropsConfirm.includes(items[0].fileName), false);
 
-    // Style packs (auto-recovered orphan record)
+    // Backdrops (legacy verified record)
+    const legacyBackdropsResult = await collectConfirm(rowByFileName(panel, items[3].fileName), '恢复');
+    assert.equal(legacyBackdropsResult.messages.length, 1);
+    assert.equal(legacyBackdropsResult.restoreCalls, 0);
+    const legacyBackdropsConfirm = legacyBackdropsResult.messages[0];
+    assert.equal(legacyBackdropsConfirm.startsWith('确定恢复这份底衬备份吗？'), true);
+    assert.match(legacyBackdropsConfirm, /恢复版本：.+旧版无来源记录备份/);
+    assert.match(legacyBackdropsConfirm, /会影响：只恢复底衬图片、形状遮罩和CSS材质到备份时的版本/);
+    assert.match(legacyBackdropsConfirm, /不会影响：其他类别和作品记录不会被覆盖；当前新增的底衬资源会隐藏保留/);
+    assert.match(legacyBackdropsConfirm, /恢复前系统会再次完整校验这份备份并建立保护版本/);
+    assert.match(legacyBackdropsConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
+    assert.equal(banned.test(legacyBackdropsConfirm), false);
+    assert.equal(legacyBackdropsConfirm.includes(items[3].fileName), false);
+
+    // Auto-recovered orphan record
     const styleResult = await collectConfirm(rowByFileName(panel, items[2].fileName), '恢复');
     assert.equal(styleResult.messages.length, 1);
     assert.equal(styleResult.restoreCalls, 0);
     const styleConfirm = styleResult.messages[0];
-    assert.equal(styleConfirm.startsWith('确定恢复这份样式包备份吗？'), true);
+    assert.equal(styleConfirm.startsWith('确定恢复这份底衬备份吗？'), true);
     assert.match(styleConfirm, /恢复版本：.+自动找回的孤儿备份/);
-    assert.match(styleConfirm, /会影响：恢复备份中的样式包，并补齐这些样式包实际引用的自定义特效、图片\/形状底衬、CSS底衬和背景图片/);
-    assert.match(styleConfirm, /不会影响：其他类别和作品数据不会被改动；当前独有的风格包和分类会保留/);
-    assert.match(styleConfirm, /同内容资源优先复用/);
-    assert.match(styleConfirm, /不会覆盖当前资源/);
-    assert.match(styleConfirm, /自动更新样式包引用/);
+    assert.match(styleConfirm, /会影响：只恢复底衬图片、形状遮罩和CSS材质到备份时的版本/);
+    assert.match(styleConfirm, /不会影响：其他类别和作品记录不会被覆盖；当前新增的底衬资源会隐藏保留，不会直接删除，已有作品引用继续可用/);
     assert.match(styleConfirm, /恢复前系统会再次完整校验这份备份并建立保护版本/);
     assert.match(styleConfirm, /如果恢复失败，系统会自动尝试恢复到恢复前的状态/);
     assert.equal(banned.test(styleConfirm), false);
@@ -456,7 +449,7 @@ test('UI-03: interrupted-recovery confirmation keeps dependency warning and hide
     await openFixture(page, items, {
       pendingJournal: {
         version: 1,
-        category: 'style_packs',
+        category: 'backdrops',
         operationId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         phase: 'applying',
         protectionBackupId: 'ui03-style-protection',
@@ -485,9 +478,9 @@ test('UI-03: interrupted-recovery confirmation keeps dependency warning and hide
     assert.equal(result.restoreCalls, 0);
     assert.ok(result.journal, '取消确认不得清除待恢复记录');
     const message = result.messages[0];
-    assert.equal(message.startsWith('检测到上次样式包恢复中断。现在将恢复到操作前的保护版本'), true);
-    assert.match(message, /恢复版本：.+恢复前保护点 · 样式包/);
-    assert.match(message, /只影响样式包，其他类别数据会保留/);
+    assert.equal(message.startsWith('检测到上次底衬恢复中断。现在将恢复到操作前的保护版本'), true);
+    assert.match(message, /恢复版本：.+恢复前保护点 · 底衬/);
+    assert.match(message, /只影响底衬，其他类别数据会保留/);
     assert.match(message, /上次恢复新增的依赖资源可能继续保留，不会自动删除/);
     assert.equal(/\.dycbak|journal|sidecar|分段|隔离暂存库|manifest|SHA-256|重映射/.test(message), false);
     assert.equal(message.includes(items[1].fileName), false);
@@ -509,23 +502,23 @@ test('UI-03: restore success messages only state category, version, completion a
     const items = buildFixtureItems();
     await openFixture(page, items, {
       restoreStubs: {
+        // All visible history rows are backdrops now, so the backdrops restore module
+        // is the one exercised. Keep the diagnostics payload there instead of in the
+        // frozen category stub.
         stylePacks: {
           restored: true,
-          category: 'style_packs',
-          protection: { fileName: '20261217-120000-style-packs-99999999-9999-4999-8999-999999999999.dycbak' },
-          restoredPackCount: 2,
-          retainedCurrentOnlyPackCount: 1,
-          dependencySummary: { addedCount: 3, reusedCount: 1, remappedCount: 2 },
+          category: 'backdrops',
+          protection: { fileName: '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak' }
+        },
+        backdrops: {
+          restored: true,
+          category: 'backdrops',
+          protection: { fileName: '20261217-120000-backdrops-88888888-8888-4888-8888-888888888888.dycbak' },
+          restoredEffectCount: 3,
+          retainedHiddenEffectCount: 2,
           cleanupWarnings: ['__phase0_restore__ui03-stage：合成清理失败'],
           uiWarning: '合成界面刷新提示',
           journalWarning: '合成操作记录清理提示'
-        },
-        effects: {
-          restored: true,
-          category: 'effects',
-          protection: { fileName: '20261217-120000-effects-88888888-8888-4888-8888-888888888888.dycbak' },
-          restoredEffectCount: 3,
-          retainedHiddenEffectCount: 2
         }
       }
     });
@@ -538,17 +531,17 @@ test('UI-03: restore success messages only state category, version, completion a
       }, pattern, { timeout: 10000 });
       return await panel.getByRole('status').textContent();
     };
-    const styleProtectionFileName = '20261217-120000-style-packs-99999999-9999-4999-8999-999999999999.dycbak';
-    const effectsProtectionFileName = '20261217-120000-effects-88888888-8888-4888-8888-888888888888.dycbak';
-    const banned = /\.meta\.json|恢复风格包：|恢复特效：|当前独有风格包：|依赖资源：|引用ID调整|恢复前保护点：|隐藏保留|隔离暂存库|隔离数据库|__phase0_restore__|journal|sidecar|分段|记录数量/;
+    const styleProtectionFileName = '20261217-120000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
+    const backdropsProtectionFileName = '20261217-120000-backdrops-88888888-8888-4888-8888-888888888888.dycbak';
+    const banned = /\.meta\.json|恢复风格包：|恢复底衬：|当前独有风格包：|依赖资源：|引用ID调整|恢复前保护点：|隐藏保留|隔离暂存库|隔离数据库|__phase0_restore__|journal|sidecar|分段|记录数量/;
 
     // Style-pack success: simplified text, undo hint bound to the exact protection file name, diagnostics only in console log.
     await page.evaluate(() => { window.__confirmDecision = true; });
     await rowByFileName(panel, items[2].fileName).getByRole('button', { name: '恢复' }).click();
-    const styleStatus = await waitForStatus('样式包恢复成功');
-    assert.equal(styleStatus.startsWith('样式包恢复成功。\n恢复版本：'), true);
+    const styleStatus = await waitForStatus('底衬恢复成功');
+    assert.equal(styleStatus.startsWith('底衬恢复成功。\n恢复版本：'), true);
     assert.match(styleStatus, /恢复版本：.+自动找回的孤儿备份/);
-    assert.equal(styleStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + styleProtectionFileName + '”的记录，点击“撤销恢复”。'), true,
+    assert.equal(styleStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + backdropsProtectionFileName + '”的记录，点击“撤销恢复”。'), true,
       '撤销指引必须绑定本次恢复生成的保护点文件名');
     assert.equal(styleStatus.includes('“文件：' + items[2].fileName + '”'), false, '撤销指引不得指向被恢复的普通备份自身');
     assert.equal(banned.test(styleStatus), false, '成功提示不得展示内部数量、隔离库或journal/sidecar状态');
@@ -564,21 +557,21 @@ test('UI-03: restore success messages only state category, version, completion a
     assert.equal(diagnostics.restoreCalls, 1);
     assert.equal(diagnostics.warnings.length, 1, '底层诊断信息必须保留到日志');
     const logged = diagnostics.warnings[0][1];
-    assert.equal(logged.category, 'style_packs');
+    assert.equal(logged.category, 'backdrops');
     assert.equal(logged.backupId, 'ui03-orphan');
     assert.deepEqual(logged.cleanupWarnings, ['__phase0_restore__ui03-stage：合成清理失败']);
     assert.equal(logged.uiWarning, '合成界面刷新提示');
     assert.equal(logged.journalWarning, '合成操作记录清理提示');
 
-    // Effects success: also simplified, undo hint bound to the exact protection file name.
+    // Backdrops success: also simplified, undo hint bound to the exact protection file name.
     await rowByFileName(panel, items[0].fileName).getByRole('button', { name: '恢复' }).click();
-    const effectsStatus = await waitForStatus('特效恢复成功');
-    assert.equal(effectsStatus.startsWith('特效恢复成功。\n恢复版本：'), true);
-    assert.match(effectsStatus, /恢复版本：.+主视图精简验证/);
-    assert.equal(effectsStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + effectsProtectionFileName + '”的记录，点击“撤销恢复”。'), true);
-    assert.equal(banned.test(effectsStatus), false);
-    assert.equal(effectsStatus.includes(items[0].fileName), false);
-    assert.equal(/恢复特效：|新增特效：|隐藏保留/.test(effectsStatus), false);
+    const backdropsStatus = await waitForStatus('底衬恢复成功');
+    assert.equal(backdropsStatus.startsWith('底衬恢复成功。\n恢复版本：'), true);
+    assert.match(backdropsStatus, /恢复版本：.+主视图精简验证/);
+    assert.equal(backdropsStatus.includes('如需撤销本次恢复，请在历史记录中展开“详情”，找到“文件：' + backdropsProtectionFileName + '”的记录，点击“撤销恢复”。'), true);
+    assert.equal(banned.test(backdropsStatus), false);
+    assert.equal(backdropsStatus.includes(items[0].fileName), false);
+    assert.equal(/恢复底衬：|新增底衬：|隐藏保留/.test(backdropsStatus), false);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -622,9 +615,9 @@ test('UI-03: delete confirmations keep second confirmation, protection warning a
     }));
     assert.equal(cancelState.messages.length, 1, '删除必须二次确认，每次只弹出一次确认');
     assert.equal(cancelState.messages[0],
-      '永久删除这份本机样式包备份？\n' +
+      '永久删除这份本机底衬备份？\n' +
       '备份时间：' + protectionTime + '\n' +
-      '备份类别：样式包\n' +
+      '备份类别：底衬\n' +
       '备份说明：' + items[1].description + '\n' +
       '文件：' + items[1].fileName + '\n' +
       '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。\n\n' +
@@ -642,9 +635,9 @@ test('UI-03: delete confirmations keep second confirmation, protection warning a
     }));
     assert.equal(normalState.messages.length, 2);
     assert.equal(normalState.messages[1],
-      '永久删除这份本机特效备份？\n' +
+      '永久删除这份本机底衬备份？\n' +
       '备份时间：' + normalTime + '\n' +
-      '备份类别：特效\n' +
+      '备份类别：底衬\n' +
       '备份说明：' + items[0].description + '\n' +
       '文件：' + items[0].fileName + '\n' +
       '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。');

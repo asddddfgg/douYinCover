@@ -13,11 +13,13 @@ import { chromium } from 'playwright';
 
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
 
-const EFFECTS_A = '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak';
+const EFFECTS_A = '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak';
 const BACKDROPS_B = '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
 const BACKDROPS_C = '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
 const PROTECTION_EXISTING = '20261217-113000-backdrops-55555555-5555-4555-8555-555555555555.dycbak';
 const PROTECTION_FILE = '20261217-130000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
+// Keep a deliberately mismatched category token so the UI reports this synthetic sidecar
+// as an unrecognized archive. The visible history remains backdrops-only.
 const ANOMALY_FILE = '20261217-140000-style-packs-44444444-4444-4444-8444-444444444444.dycbak';
 
 function makeMeta(category, fileName, description, extra = {}) {
@@ -40,7 +42,7 @@ function makeMeta(category, fileName, description, extra = {}) {
 
 function defaultItems() {
   return [
-    makeMeta('effects', EFFECTS_A, '特效备份一', { createdAt: '2026-12-17T10:00:00.000Z' }),
+    makeMeta('backdrops', EFFECTS_A, '底衬备份一', { createdAt: '2026-12-17T10:00:00.000Z' }),
     makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' }),
     makeMeta('backdrops', BACKDROPS_C, '底衬备份三', { createdAt: '2026-12-17T12:00:00.000Z' })
   ];
@@ -53,7 +55,7 @@ function buildSpec(items, options = {}) {
     files.push({ name: item.fileName, text: 'synthetic-archive-' + item.fileName });
   }
   if (options.withAnomaly) {
-    const anomalyMeta = makeMeta('effects', ANOMALY_FILE, '类别与文件名不匹配的异常备份');
+    const anomalyMeta = makeMeta('backdrops', ANOMALY_FILE, '类别与文件名不匹配的异常备份');
     files.push({ name: ANOMALY_FILE + '.meta.json', text: JSON.stringify(anomalyMeta) });
     files.push({ name: ANOMALY_FILE, text: 'synthetic-anomaly-archive' });
   }
@@ -126,7 +128,7 @@ async function preparePage(page, spec) {
     };
 
     window.LocalBackupCenterEffectsRestore = {
-      async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects restore'); }
+      async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected backdrops restore'); }
     };
     window.LocalBackupCenterBackdropsRestore = {
       async restoreBackdropsFrom() {
@@ -380,7 +382,7 @@ async function withPage(spec, run) {
 }
 
 test('UI-06: verify shows 验证中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await armGate(page, 'verify');
@@ -404,7 +406,7 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
 
     await releaseGate(page, 'verify');
     const status = await waitStatus(page, '验证通过：');
-    assert.match(status, /验证通过：20261217-100000-effects-11111111-1111-4111-8111-111111111111\.dycbak，共7条记录。/);
+    assert.match(status, /验证通过：20261217-100000-backdrops-11111111-1111-4111-8111-111111111111\.dycbak，共7条记录。/);
     ui = await readUi(page);
     assert.deepEqual(ui.verifyCalls, [EFFECTS_A]);
     assertIdleButtons(ui, EFFECTS_A);
@@ -414,7 +416,7 @@ test('UI-06: verify shows 验证中… with native disabled immediately, ignores
 });
 
 test('UI-06: restore shows 恢复中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -452,7 +454,7 @@ test('UI-06: restore shows 恢复中… with native disabled immediately, ignore
 });
 
 test('UI-06: delete shows 删除中… with native disabled immediately, ignores repeats and restores after success', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -487,7 +489,7 @@ test('UI-06: delete shows 删除中… with native disabled immediately, ignores
 });
 
 test('UI-06: verify failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__verifyMode = 'throw'; });
@@ -511,7 +513,7 @@ test('UI-06: verify failure restores row buttons and labels after the async oper
 });
 
 test('UI-06: delete failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; window.__deleteFail = true; });
@@ -536,7 +538,7 @@ test('UI-06: delete failure restores row buttons and labels after the async oper
 });
 
 test('UI-06: restore failure restores row buttons and labels after the async operation ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; window.__restoreFail = true; });
@@ -567,22 +569,14 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
     await clickRowAction(panel, EFFECTS_A, 'verify');
     await waitGateOpen(page, 'verify');
 
-    const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
+    // Current UI is backdrops-only, so category filtering is gone. Search and sort
+    // remain the general controls that must keep busy state bound to a stable fileName.
     const search = panel.locator('input[aria-label="搜索备份说明关键词"]');
     const sort = panel.locator('select[aria-label="历史版本按时间排序"]');
 
-    await filter.selectOption('backdrops');
-    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 2);
-    let ui = await readUi(page);
-    assert.deepEqual(ui.rows.map(row => row.fileName), [BACKDROPS_C, BACKDROPS_B]);
-    assertOtherRowLocked(ui, BACKDROPS_B);
-    assertOtherRowLocked(ui, BACKDROPS_C);
-    assert.equal(ui.rows.every(row => row.buttons.every(button => !button.text.includes('中…'))), true, '忙碌文案不得错误应用到其他记录');
-
-    await filter.selectOption('all');
     await sort.selectOption('oldest');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 3);
-    ui = await readUi(page);
+    let ui = await readUi(page);
     assert.deepEqual(ui.rows.map(row => row.fileName), [EFFECTS_A, BACKDROPS_B, BACKDROPS_C]);
     assertRowLocked(ui, EFFECTS_A, 'verify', '验证中…');
     assertOtherRowLocked(ui, BACKDROPS_B);
@@ -619,14 +613,14 @@ test('UI-06: filter, search and sort during an operation keep busy bound to the 
 });
 
 test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or delete', { timeout: 40000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
 
     await armGate(page, 'verify');
     await page.evaluate(() => {
-      const button = document.querySelector('div[data-file-name="20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak"] button[data-action="verify"]');
+      const button = document.querySelector('div[data-file-name="20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak"] button[data-action="verify"]');
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
@@ -653,7 +647,7 @@ test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or 
 
     await armGate(page, 'delete');
     await page.evaluate(() => {
-      const button = document.querySelector('div[data-file-name="20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak"] button[data-action="delete"]');
+      const button = document.querySelector('div[data-file-name="20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak"] button[data-action="delete"]');
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
       button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     });
@@ -668,7 +662,7 @@ test('UI-06: same-tick rapid repeated clicks never duplicate verify, restore or 
 });
 
 test('UI-06: different rows follow the existing global busy mutex and become usable after it ends', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })]);
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     await page.evaluate(() => { window.__confirmDecision = true; });
@@ -705,7 +699,7 @@ test('UI-06: different rows follow the existing global busy mutex and become usa
 });
 
 test('UI-06: anomaly notice, manual refresh and failure recovery keep existing behavior', { timeout: 30000 }, async () => {
-  const spec = buildSpec([makeMeta('effects', EFFECTS_A, '特效备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })], { withAnomaly: true });
+  const spec = buildSpec([makeMeta('backdrops', EFFECTS_A, '底衬备份一'), makeMeta('backdrops', BACKDROPS_B, '底衬备份二', { createdAt: '2026-12-17T11:00:00.000Z' })], { withAnomaly: true });
   await withPage(spec, async ({ page, panel }) => {
     await chooseFolder(page, panel);
     const before = await snapshotFiles(page);

@@ -139,7 +139,8 @@ async function openPanel(page, category = 'effects') {
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
   await panel.getByText('普通' + label + '版本').waitFor();
-  if (category !== 'style_packs') await panel.getByRole('button', { name: label, exact: true }).click();
+  // Current UI is backdrops-only: the old category buttons no longer exist and
+  // the history list is already scoped to the active category.
   return panel;
 }
 

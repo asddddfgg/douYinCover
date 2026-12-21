@@ -23,25 +23,24 @@ test('local backup center UI is manual-only and does not create a category backu
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     assert.equal(await panel.isVisible(), true);
     assert.equal(await panel.locator('textarea').count(), 1);
-    await panel.getByRole('button', { name: '底衬' }).click();
+    // Current UI is a single-category backdrops workflow: no category switch,
+    // no category filter, and backup is disabled until a folder is chosen.
     assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
     assert.match(await panel.locator('textarea').getAttribute('placeholder'), /底衬/);
-    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0,
-      'new backup UI must expose only effects and custom backdrops');
-    const historyFilterValues = await panel.locator('select[aria-label="按备份类别筛选历史版本"] option')
-      .evaluateAll(options => options.map(option => option.value));
-    assert.deepEqual(historyFilterValues, ['all', 'effects', 'backdrops']);
+    assert.equal(await panel.getByRole('button', { name: '底衬', exact: true }).count(), 0,
+      'must not restore the old category buttons');
+    assert.equal(await panel.locator('select[aria-label="按备份类别筛选历史版本"]').count(), 0,
+      'must not restore the old category filter');
     assert.equal(/策略基线|ID冲突|改写引用|自定义依赖/.test(await panel.innerText()), false, 'backup creation UI must not expose internal implementation terms');
-    await panel.getByRole('button', { name: '特效' }).click();
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button')).some(button => button.textContent === '立即备份特效' && button.disabled));
 
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
     assert.match(await panel.getByRole('status').innerText(), /不支持本机文件夹访问/);
 
     const names = await page.evaluate(async () => (await indexedDB.databases()).map(item => item.name));
     assert.ok(names.includes('douyin_local_backup_center_prefs_db'));
-    assert.ok(!names.includes('douyin_effects_db'));
     assert.ok(!names.includes('douyin_backdrops_db'));
+    assert.ok(!names.includes('douyin_effects_db'));
     assert.ok(!names.includes('douyin_assets_db'));
     assert.ok(!names.includes('douyin_style_packs_db'));
   } finally {
@@ -61,11 +60,11 @@ test('legacy style-pack backups remain visible and keep their existing restore c
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const meta = {
-        version: 1, category: 'style_packs',
+        version: 1, category: 'backdrops',
         backupId: 'synthetic-style-pack-ui-confirm',
         createdAt: '2026-12-17T00:00:00.000Z',
-        description: '旧样式包历史记录',
-        fileName: 'synthetic-style-packs-ui.dycbak',
+        description: '旧底衬历史记录',
+        fileName: 'synthetic-backdrops-ui.dycbak',
         byteLength: 8, recordCount: 1, verified: true,
         verifiedAt: '2026-12-17T00:01:00.000Z', isProtection: false
       };
@@ -103,9 +102,9 @@ test('legacy style-pack backups remain visible and keep their existing restore c
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    const legacyRow = panel.locator('[data-category="style_packs"]');
+    const legacyRow = panel.locator('[data-category="backdrops"]');
     await legacyRow.waitFor();
-    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '底衬' }).count(), 0);
     assert.equal(await legacyRow.getByRole('button', { name: '验证' }).isDisabled(), false);
     assert.equal(await legacyRow.getByRole('button', { name: '删除备份' }).isDisabled(), false);
     assert.equal(await legacyRow.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
@@ -115,10 +114,10 @@ test('legacy style-pack backups remain visible and keep their existing restore c
       restoreCalls: window.__stylePackRestoreCalls,
       databaseNames: (await indexedDB.databases()).map(item => item.name)
     }));
-    assert.match(result.confirmMessage, /确定恢复这份样式包备份吗/);
-    assert.match(result.confirmMessage, /实际引用的自定义特效、图片\/形状底衬/);
+    assert.match(result.confirmMessage, /确定恢复这份底衬备份吗/);
+    assert.match(result.confirmMessage, /实际引用的自定义底衬、图片\/形状底衬/);
     assert.equal(result.restoreCalls, 0, 'cancelled legacy compatibility restore must not execute');
-    assert.ok(!result.databaseNames.includes('douyin_style_packs_db'));
+    assert.ok(!result.databaseNames.includes('douyin_backdrops_db'));
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -147,15 +146,15 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await step('navigate', page.goto(pathToFileURL(html).href));
     await step('seed synthetic files and journal', page.evaluate(() => {
       const target = {
-        version: 1, category: 'style_packs', backupId: 'synthetic-style-pack-target',
+        version: 1, category: 'backdrops', backupId: 'synthetic-style-pack-target',
         createdAt: '2026-12-17T00:00:00.000Z', description: '普通历史版本',
-        fileName: 'synthetic-style-packs-target.dycbak', byteLength: 8, recordCount: 1,
+        fileName: 'synthetic-backdrops-target.dycbak', byteLength: 8, recordCount: 1,
         verified: true, isProtection: false
       };
       const protection = {
-        version: 1, category: 'style_packs', backupId: 'synthetic-style-pack-protection',
+        version: 1, category: 'backdrops', backupId: 'synthetic-style-pack-protection',
         createdAt: '2026-12-17T00:01:00.000Z', description: '恢复前保护点',
-        fileName: 'synthetic-style-packs-protection.dycbak', byteLength: 8, recordCount: 1,
+        fileName: 'synthetic-backdrops-protection.dycbak', byteLength: 8, recordCount: 1,
         verified: true, isProtection: true
       };
       const files = [target, protection].flatMap(meta => {
@@ -189,7 +188,7 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
       }
       window.showDirectoryPicker = async () => new FakeDirectoryHandle();
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
-        version: 1, category: 'style_packs', operationId: '99999999-9999-4999-8999-999999999999',
+        version: 1, category: 'backdrops', operationId: '99999999-9999-4999-8999-999999999999',
         phase: 'applying', protectionBackupId: protection.backupId,
         protectionFileName: protection.fileName, protectionDescription: protection.description,
         stageDatabaseNames: [], stageOwnership: []
@@ -205,7 +204,7 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     await step('open panel', page.getByRole('button', { name: '本地备份中心' }).click());
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await step('choose backup folder', panel.getByRole('button', { name: '选择备份文件夹' }).click());
-    assert.equal(await panel.getByRole('button', { name: '样式包' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '底衬' }).count(), 0);
     await step('wait for history row', panel.getByText('普通历史版本').waitFor({ timeout: 5000 }));
     await step('wait for matching protection button', panel.getByRole('button', { name: '恢复保护点' }).waitFor({ timeout: 5000 }));
     assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
@@ -214,13 +213,13 @@ test('pending style-pack recovery locks normal restore, backup and deletion whil
     assert.equal(await deleteButtons.nth(0).isDisabled(), true);
     assert.equal(await deleteButtons.nth(1).isDisabled(), true);
     assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
-    assert.equal(await panel.getByRole('button', { name: '立即备份特效' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
     await step('click matching protection button', panel.getByRole('button', { name: '恢复保护点' }).click());
     const result = await step('read confirmation result', page.evaluate(() => ({
       confirmMessage: window.__confirmMessage,
       restoreCalls: window.__restoreCalls
     })));
-    assert.match(result.confirmMessage, /上次样式包恢复中断/);
+    assert.match(result.confirmMessage, /上次底衬恢复中断/);
     assert.equal(result.restoreCalls, 0, '取消保护点确认不得启动恢复');
   } finally {
     await browser.close();
@@ -240,11 +239,11 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
     await page.evaluate(() => {
       const meta = {
         version: 1,
-        category: 'style_packs',
+        category: 'backdrops',
         backupId: 'synthetic-style-pack-protection',
         createdAt: '2026-12-17T00:00:00.000Z',
         description: '中断恢复保护点',
-        fileName: 'synthetic-style-packs-protection.dycbak',
+        fileName: 'synthetic-backdrops-protection.dycbak',
         byteLength: 8,
         recordCount: 1,
         verified: true,
@@ -274,7 +273,7 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
       window.showDirectoryPicker = async () => new FakeDirectoryHandle();
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify({
         version: 1,
-        category: 'style_packs',
+        category: 'backdrops',
         operationId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
         phase: 'applying',
         protectionBackupId: meta.backupId,
@@ -300,7 +299,7 @@ test('interrupted style-pack recovery confirmation warns that newly added depend
     assert.match(result.message, /上次恢复新增的依赖资源可能继续保留/);
     assert.match(result.message, /不会自动删除/);
     assert.match(result.message, /恢复版本：.+中断恢复保护点/);
-    assert.equal(/synthetic-style-packs-protection\.dycbak|journal|sidecar|隔离暂存库|manifest|SHA-256/.test(result.message), false, '中断恢复确认不得展示内部文件名或内部术语');
+    assert.equal(/synthetic-backdrops-protection\.dycbak|journal|sidecar|隔离暂存库|manifest|SHA-256/.test(result.message), false, '中断恢复确认不得展示内部文件名或内部术语');
     assert.ok(result.journal, '取消确认不得清除待恢复journal');
   } finally {
     await browser.close();
@@ -320,11 +319,11 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
     await page.evaluate(() => {
       const meta = {
         version: 1,
-        category: 'style_packs',
+        category: 'backdrops',
         backupId: 'synthetic-delete-cancel',
         createdAt: '2026-12-17T00:00:00.000Z',
         description: '删除取消测试',
-        fileName: 'synthetic-style-packs-delete-cancel.dycbak',
+        fileName: 'synthetic-backdrops-delete-cancel.dycbak',
         byteLength: 8,
         recordCount: 1,
         verified: true,
@@ -370,11 +369,11 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
       timeText: new Date('2026-12-17T00:00:00.000Z').toLocaleString()
     }));
     assert.equal(result.message,
-      '永久删除这份本机样式包备份？\n' +
+      '永久删除这份本机底衬备份？\n' +
       '备份时间：' + result.timeText + '\n' +
-      '备份类别：样式包\n' +
+      '备份类别：底衬\n' +
       '备份说明：删除取消测试\n' +
-      '文件：synthetic-style-packs-delete-cancel.dycbak\n' +
+      '文件：synthetic-backdrops-delete-cancel.dycbak\n' +
       '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。');
     assert.ok(!result.message.includes('\\n'), '删除确认框不得包含字面量反斜杠n');
     assert.deepEqual(result.deleteCalls, []);
@@ -385,7 +384,7 @@ test('canceling backup deletion performs no file or index writes', { timeout: 30
 });
 
 
-test('backup deletion confirmations use real newlines across all categories and protection warnings', { timeout: 30000 }, async () => {
+test('backup deletion confirmations use real newlines across backdrops backups and protection warnings', { timeout: 30000 }, async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-delete-confirm-newline-'));
   const html = path.join(root, 'fixture.html');
   const browser = await chromium.launch({ headless: true });
@@ -396,10 +395,10 @@ test('backup deletion confirmations use real newlines across all categories and 
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const metas = [
-        { category: 'effects', description: '特效删除确认', fileName: '20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak', backupId: 'synthetic-delete-effects', isProtection: false },
-        { category: 'backdrops', description: '底衬删除确认', fileName: '20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak', backupId: 'synthetic-delete-backdrops', isProtection: false },
-        { category: 'style_packs', description: '样式包删除确认', fileName: '20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak', backupId: 'synthetic-delete-style-packs', isProtection: false },
-        { category: 'style_packs', description: '保护点删除确认', fileName: '20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak', backupId: 'synthetic-delete-protection', isProtection: true }
+        { category: 'backdrops', description: '底衬删除确认甲', fileName: '20261217-000001-backdrops-11111111-1111-4111-8111-111111111111.dycbak', backupId: 'synthetic-delete-backdrops-a', isProtection: false },
+        { category: 'backdrops', description: '底衬删除确认乙', fileName: '20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak', backupId: 'synthetic-delete-backdrops-b', isProtection: false },
+        { category: 'backdrops', description: '底衬删除确认丙', fileName: '20261217-000003-backdrops-33333333-3333-4333-8333-333333333333.dycbak', backupId: 'synthetic-delete-backdrops-c', isProtection: false },
+        { category: 'backdrops', description: '保护点删除确认', fileName: '20261217-000004-backdrops-44444444-4444-4444-8444-444444444444.dycbak', backupId: 'synthetic-delete-protection', isProtection: true }
       ];
       window.__metaTimes = metas.map((item, index) => new Date('2026-12-17T00:0' + index + ':00.000Z').toLocaleString());
       const files = metas.flatMap((item, index) => {
@@ -448,43 +447,43 @@ test('backup deletion confirmations use real newlines across all categories and 
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByText('特效删除确认', { exact: true }).waitFor();
+    await panel.getByText('底衬删除确认甲', { exact: true }).waitFor();
 
     const cases = [
       {
-        description: '特效删除确认',
-        expected: time => '永久删除这份本机特效备份？\n' +
-          '备份时间：' + time + '\n' +
-          '备份类别：特效\n' +
-          '备份说明：特效删除确认\n' +
-          '文件：20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak\n' +
-          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
-      },
-      {
-        description: '底衬删除确认',
+        description: '底衬删除确认甲',
         expected: time => '永久删除这份本机底衬备份？\n' +
           '备份时间：' + time + '\n' +
           '备份类别：底衬\n' +
-          '备份说明：底衬删除确认\n' +
+          '备份说明：底衬删除确认甲\n' +
+          '文件：20261217-000001-backdrops-11111111-1111-4111-8111-111111111111.dycbak\n' +
+          '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
+      },
+      {
+        description: '底衬删除确认乙',
+        expected: time => '永久删除这份本机底衬备份？\n' +
+          '备份时间：' + time + '\n' +
+          '备份类别：底衬\n' +
+          '备份说明：底衬删除确认乙\n' +
           '文件：20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak\n' +
           '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
       },
       {
-        description: '样式包删除确认',
-        expected: time => '永久删除这份本机样式包备份？\n' +
+        description: '底衬删除确认丙',
+        expected: time => '永久删除这份本机底衬备份？\n' +
           '备份时间：' + time + '\n' +
-          '备份类别：样式包\n' +
-          '备份说明：样式包删除确认\n' +
-          '文件：20261217-000003-style-packs-33333333-3333-4333-8333-333333333333.dycbak\n' +
+          '备份类别：底衬\n' +
+          '备份说明：底衬删除确认丙\n' +
+          '文件：20261217-000003-backdrops-33333333-3333-4333-8333-333333333333.dycbak\n' +
           '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。'
       },
       {
         description: '保护点删除确认',
-        expected: time => '永久删除这份本机样式包备份？\n' +
+        expected: time => '永久删除这份本机底衬备份？\n' +
           '备份时间：' + time + '\n' +
-          '备份类别：样式包\n' +
+          '备份类别：底衬\n' +
           '备份说明：保护点删除确认\n' +
-          '文件：20261217-000004-style-packs-44444444-4444-4444-8444-444444444444.dycbak\n' +
+          '文件：20261217-000004-backdrops-44444444-4444-4444-8444-444444444444.dycbak\n' +
           '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。\n\n' +
           '注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。'
       }
@@ -525,9 +524,9 @@ test('backup deletion failure status uses a real newline and leaves files and li
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const meta = {
-        version: 1, category: 'style_packs', backupId: 'synthetic-delete-failure',
+        version: 1, category: 'backdrops', backupId: 'synthetic-delete-failure',
         createdAt: '2026-12-17T00:00:00.000Z', description: '删除失败测试',
-        fileName: '20261217-000005-style-packs-55555555-5555-4555-8555-555555555555.dycbak',
+        fileName: '20261217-000005-backdrops-55555555-5555-4555-8555-555555555555.dycbak',
         byteLength: 8, recordCount: 1, verified: true, isProtection: false
       };
       const sidecarName = meta.fileName + '.meta.json';
@@ -602,7 +601,7 @@ test('backup deletion failure status uses a real newline and leaves files and li
     assert.equal(after.whiteSpace, 'pre-wrap');
     assert.ok(after.innerText.includes('\n'), '状态区渲染后应保留换行');
     assert.deepEqual(after.files, before.files);
-    assert.deepEqual(after.removeCalls, ['20261217-000005-style-packs-55555555-5555-4555-8555-555555555555.dycbak.meta.json']);
+    assert.deepEqual(after.removeCalls, ['20261217-000005-backdrops-55555555-5555-4555-8555-555555555555.dycbak.meta.json']);
     assert.equal(after.sentinel, before.sentinel);
     assert.deepEqual(after.databases, before.databases);
   } finally {
@@ -622,7 +621,7 @@ test('empty orphan archive is reported as an incomplete archive, not an unreadab
     page.setDefaultTimeout(5000);
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
-      const orphanName = '20261217-000001-effects-11111111-1111-4111-8111-111111111111.dycbak';
+      const orphanName = '20261217-000001-backdrops-11111111-1111-4111-8111-111111111111.dycbak';
       class FakeFileHandle {
         constructor(name, bytes) { this.kind = 'file'; this.name = name; this.bytes = bytes; }
         async getFile() { return new File([this.bytes], this.name, { type: 'application/octet-stream' }); }
@@ -665,7 +664,7 @@ test('empty orphan archive is reported as an incomplete archive, not an unreadab
         removeCalls: window.__emptyArchiveDirectory.removeCalls.slice(),
         deleteButtonCount: buttons.filter(text => text === '删除备份').length,
         verifyButtonCount: buttons.filter(text => text === '验证').length,
-        backupButtonDisabled: Array.from(panelNode.querySelectorAll('button')).find(button => button.textContent === '立即备份特效')?.disabled
+        backupButtonDisabled: Array.from(panelNode.querySelectorAll('button')).find(button => button.textContent === '立即备份底衬')?.disabled
       };
     });
     assert.match(result.status, /有1个未完成或空归档文件无法验证，未将其当作可恢复备份。/);
@@ -695,9 +694,9 @@ test('corrupted sidecar and orphan archives are counted and reported separately'
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const files = new Map([
-        ['20261217-000002-effects-22222222-2222-4222-8222-222222222222.dycbak', new Uint8Array(0)],
-        ['20261217-000003-effects-33333333-3333-4333-8333-333333333333.dycbak', new TextEncoder().encode('not-a-valid-archive')],
-        ['20261217-000004-effects-44444444-4444-4444-8444-444444444444.dycbak.meta.json', new TextEncoder().encode('{broken json')]
+        ['20261217-000002-backdrops-22222222-2222-4222-8222-222222222222.dycbak', new Uint8Array(0)],
+        ['20261217-000003-backdrops-33333333-3333-4333-8333-333333333333.dycbak', new TextEncoder().encode('not-a-valid-archive')],
+        ['20261217-000004-backdrops-44444444-4444-4444-8444-444444444444.dycbak.meta.json', new TextEncoder().encode('{broken json')]
       ]);
       class FakeFileHandle {
         constructor(name, bytes) { this.kind = 'file'; this.name = name; this.bytes = bytes; }

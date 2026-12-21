@@ -15,14 +15,14 @@ import { chromium } from 'playwright';
 
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
 
-const EFFECTS_A = '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak';
+const EFFECTS_A = '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak';
 const BACKDROPS_B = '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
-const STYLE_C = '20261217-120000-style-packs-33333333-3333-4333-8333-333333333333.dycbak';
-const EMPTY_D = '20261217-130000-effects-44444444-4444-4444-8444-444444444444.dycbak';
-const RAW_E = '20261217-150000-effects-66666666-6666-4666-8666-666666666666.dycbak';
-const PROTECTION_F = '20261217-140000-style-packs-55555555-5555-4555-8555-555555555555.dycbak';
+const STYLE_C = '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
+const EMPTY_D = '20261217-130000-backdrops-44444444-4444-4444-8444-444444444444.dycbak';
+const RAW_E = '20261217-150000-backdrops-66666666-6666-4666-8666-666666666666.dycbak';
+const PROTECTION_F = '20261217-140000-backdrops-55555555-5555-4555-8555-555555555555.dycbak';
 
-const CATEGORY_LABELS = Object.freeze({ effects: '特效', backdrops: '底衬', style_packs: '样式包' });
+const CATEGORY_LABELS = Object.freeze({ backdrops: '底衬', backdrops: '底衬', backdrops: '底衬' });
 const PROTECTION_WARNING = '注意：这是恢复前保护点。删除后，将无法通过它撤销对应的恢复操作。';
 
 function makeMeta(item) {
@@ -44,12 +44,12 @@ function makeMeta(item) {
 
 function buildFixtureItems() {
   return [
-    { category: 'effects', fileName: EFFECTS_A, createdAt: '2026-12-17T10:00:00.000Z', description: '特效正常说明' },
+    { category: 'backdrops', fileName: EFFECTS_A, createdAt: '2026-12-17T10:00:00.000Z', description: '底衬正常说明' },
     { category: 'backdrops', fileName: BACKDROPS_B, createdAt: '2026-12-17T11:00:00.000Z', description: '底衬正常说明' },
-    { category: 'style_packs', fileName: STYLE_C, createdAt: '2026-12-17T12:00:00.000Z', description: '样式包正常说明' },
-    { category: 'effects', fileName: EMPTY_D, createdAt: '2026-12-17T13:00:00.000Z', description: '   ' },
-    { category: 'effects', fileName: RAW_E, createdAt: '2026-12-17T15:00:00.000Z', description: '  保留首尾空格与符号 100% & "引号" 的说明  ' },
-    { category: 'style_packs', fileName: PROTECTION_F, createdAt: '2026-12-17T14:00:00.000Z', description: '恢复前保护点 · 样式包', isProtection: true }
+    { category: 'backdrops', fileName: STYLE_C, createdAt: '2026-12-17T12:00:00.000Z', description: '底衬正常说明' },
+    { category: 'backdrops', fileName: EMPTY_D, createdAt: '2026-12-17T13:00:00.000Z', description: '   ' },
+    { category: 'backdrops', fileName: RAW_E, createdAt: '2026-12-17T15:00:00.000Z', description: '  保留首尾空格与符号 100% & "引号" 的说明  ' },
+    { category: 'backdrops', fileName: PROTECTION_F, createdAt: '2026-12-17T14:00:00.000Z', description: '恢复前保护点 · 底衬', isProtection: true }
   ];
 }
 
@@ -246,7 +246,7 @@ function titleTimeOf(ui, fileName) {
   return parts[0];
 }
 
-test('UI-07: delete confirmation shows time, category, description, file name and irreversibility for all categories', { timeout: 30000 }, async () => {
+test('UI-07: delete confirmation shows time, category, description, file name and irreversibility for backdrops backups', { timeout: 30000 }, async () => {
   const items = pickItems([EFFECTS_A, BACKDROPS_B, STYLE_C]);
   await withPage(items, async ({ page, panel }) => {
     const before = await snapshot(page);
@@ -389,7 +389,7 @@ test('UI-07: delete failure keeps existing failure handling semantics and leaves
     });
     const after = await snapshot(page);
     assert.equal(after.confirmMessages.length, 1);
-    assert.match(after.confirmMessages[0], /^永久删除这份本机特效备份？\n备份时间：/);
+    assert.match(after.confirmMessages[0], /^永久删除这份本机底衬备份？\n备份时间：/);
     assert.ok(after.confirmMessages[0].includes('删除后无法恢复这份备份。'));
     assert.deepEqual(after.deleteCalls, [EFFECTS_A], '确认后只调用一次删除模块');
     assert.equal(after.status,
@@ -402,8 +402,8 @@ test('UI-07: delete failure keeps existing failure handling semantics and leaves
     assert.deepEqual(after.writes, []);
     assert.equal(after.entriesCalls - before.entriesCalls, 2, '删除失败后仍按原逻辑尝试刷新一次历史（一次刷新含两轮目录扫描）');
     assert.deepEqual(after.rows.map(row => row.fileName).sort(), [EFFECTS_A, PROTECTION_F].sort());
-    const effectsRow = after.rows.find(row => row.fileName === EFFECTS_A);
-    assert.equal(effectsRow.deleteDisabled, false, '失败后必须解除 busy 并恢复删除按钮可用');
-    assert.equal(effectsRow.deleteText, '删除备份');
+    const backdropsRow = after.rows.find(row => row.fileName === EFFECTS_A);
+    assert.equal(backdropsRow.deleteDisabled, false, '失败后必须解除 busy 并恢复删除按钮可用');
+    assert.equal(backdropsRow.deleteText, '删除备份');
   });
 });

@@ -17,8 +17,8 @@ test('UI-02: history list supports category filter, description search and time 
     await page.goto(pathToFileURL(html).href);
     await page.evaluate(() => {
       const items = [
-        { category: 'effects', fileName: '20261215-100000-effects-11111111-1111-4111-8111-111111111111.dycbak', createdAt: '2026-12-15T10:00:00.000Z', description: '金色描边特效调整', backupId: 'synthetic-effects-a' },
-        { category: 'effects', fileName: '20261217-100000-effects-22222222-2222-4222-8222-222222222222.dycbak', createdAt: '2026-12-17T10:00:00.000Z', description: '新增20款特效 Gold', backupId: 'synthetic-effects-b' },
+        { category: 'backdrops', fileName: '20261215-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak', createdAt: '2026-12-15T10:00:00.000Z', description: '金色描边底衬调整', backupId: 'synthetic-backdrops-a' },
+        { category: 'backdrops', fileName: '20261217-100000-backdrops-22222222-2222-4222-8222-222222222222.dycbak', createdAt: '2026-12-17T10:00:00.000Z', description: '新增20款底衬 Gold', backupId: 'synthetic-backdrops-b' },
         { category: 'backdrops', fileName: '20261216-100000-backdrops-33333333-3333-4333-8333-333333333333.dycbak', createdAt: '2026-12-16T10:00:00.000Z', description: '底衬水彩风格', backupId: 'synthetic-backdrops-c' },
         { category: 'backdrops', fileName: '20261214-100000-backdrops-44444444-4444-4444-8444-444444444444.dycbak', createdAt: '2026-12-14T10:00:00.000Z', description: '底衬金色系列', backupId: 'synthetic-backdrops-d' }
       ];
@@ -69,43 +69,35 @@ test('UI-02: history list supports category filter, description search and time 
     await page.getByRole('button', { name: '本地备份中心' }).click();
     const panel = page.getByRole('dialog', { name: '本地备份中心' });
     await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-    await panel.getByText('新增20款特效 Gold').waitFor();
+    await panel.getByText('新增20款底衬 Gold').waitFor();
 
     const visibleRows = () => page.evaluate(() => Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] strong'))
       .filter(node => node.textContent.includes(' · '))
       .map(node => node.nextElementSibling ? node.nextElementSibling.textContent : ''));
 
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
+    assert.deepEqual(await visibleRows(), ['新增20款底衬 Gold', '底衬水彩风格', '金色描边底衬调整', '底衬金色系列']);
 
-    const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
+    // Current UI has no category filter (backdrops-only). Search and time sort remain
+    // the general history controls and must keep working across multiple versions.
     const search = panel.locator('input[aria-label="搜索备份说明关键词"]');
     const sort = panel.locator('select[aria-label="历史版本按时间排序"]');
 
-    await filter.selectOption('effects');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '金色描边特效调整']);
-    await filter.selectOption('backdrops');
-    assert.deepEqual(await visibleRows(), ['底衬水彩风格', '底衬金色系列']);
-    await filter.selectOption('all');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
-
     await search.fill('金色');
-    assert.deepEqual(await visibleRows(), ['金色描边特效调整', '底衬金色系列']);
+    assert.deepEqual(await visibleRows(), ['金色描边底衬调整', '底衬金色系列']);
     await search.fill('gold');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold']);
-    await filter.selectOption('effects');
-    await search.fill('金色');
-    assert.deepEqual(await visibleRows(), ['金色描边特效调整']);
+    assert.deepEqual(await visibleRows(), ['新增20款底衬 Gold']);
+    await search.fill('底衬');
+    assert.deepEqual(await visibleRows(), ['新增20款底衬 Gold', '底衬水彩风格', '金色描边底衬调整', '底衬金色系列']);
 
     await search.fill('不存在的关键词');
     assert.deepEqual(await visibleRows(), []);
     assert.equal(await panel.getByText('没有符合当前筛选或搜索条件的备份记录。').isVisible(), true);
 
     await search.fill('');
-    await filter.selectOption('all');
     await sort.selectOption('oldest');
-    assert.deepEqual(await visibleRows(), ['底衬金色系列', '金色描边特效调整', '底衬水彩风格', '新增20款特效 Gold']);
+    assert.deepEqual(await visibleRows(), ['底衬金色系列', '金色描边底衬调整', '底衬水彩风格', '新增20款底衬 Gold']);
     await sort.selectOption('newest');
-    assert.deepEqual(await visibleRows(), ['新增20款特效 Gold', '底衬水彩风格', '金色描边特效调整', '底衬金色系列']);
+    assert.deepEqual(await visibleRows(), ['新增20款底衬 Gold', '底衬水彩风格', '金色描边底衬调整', '底衬金色系列']);
 
     const result = await page.evaluate(async () => {
       const directory = window.__syntheticDirectory;

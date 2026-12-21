@@ -286,20 +286,20 @@ async function resumeThroughUi(page, setup, opts = {}) {
     window.__stage1Originals = originals;
   }, { setup, opts });
 
-  await page.evaluate(async src => {
-    await new Promise((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = src;
-      script.onload = resolve;
-      script.onerror = () => reject(new Error('failed to load production local backup UI'));
-      document.head.append(script);
-    });
-  }, pathToFileURL(UI_PATH).href);
+  // Use the same reliable script injection as the other UI tests. Loading the
+  // production UI via a file:// <script src> can execute in a different timing
+  // order and lose the directory-picker mock prepared above.
+  await page.addScriptTag({ path: UI_PATH });
 
   await page.getByRole('button', { name: '本地备份中心' }).click();
   const panel = page.getByRole('dialog', { name: '本地备份中心' });
+  // Current UI is a single-category (backdrops) workflow: there is no longer a
+  // "底衬" category button. Choosing the folder auto-refreshes the backdrop
+  // history, which exposes the protection point row directly.
   await panel.getByRole('button', { name: '选择备份文件夹' }).click();
-  await panel.getByRole('button', { name: '底衬', exact: true }).click();
+  // chooseFolder() is async: it awaits the picker, permission, and an automatic
+  // history refresh. Wait for the protection row to appear before asserting.
+  await panel.locator('div[data-file-name]').first().waitFor({ timeout: 20000 });
   const panelText = await panel.innerText();
   if (!panelText.includes(setup.protection.description)) {
     throw new Error('UI history did not expose backdrops protection row. Panel text: ' + panelText.slice(0, 2000));

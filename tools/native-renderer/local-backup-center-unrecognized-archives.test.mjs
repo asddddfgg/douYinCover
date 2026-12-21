@@ -14,18 +14,21 @@ import { chromium } from 'playwright';
 
 const UI_SCRIPT = path.resolve(process.cwd(), '../../js/local-backup-center-ui.js');
 
-const VALID_EFFECTS = '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak';
-const VALID_STYLE = '20261217-110000-style-packs-22222222-2222-4222-8222-222222222222.dycbak';
+const VALID_EFFECTS = '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak';
+const VALID_STYLE = '20261217-110000-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
 const VALID_BACKDROPS = '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
 const MISMATCH_FILE = '20261217-130000-style-packs-44444444-4444-4444-8444-444444444444.dycbak';
 const NO_TOKEN_FILE = 'backup-without-category-token-55555555.dycbak';
 const MISSING_FIELD_FILE = '20261217-140000-effects-55555555-5555-4555-8555-555555555555.dycbak';
 const WRONG_TYPE_FILE = '20261217-140100-backdrops-66666666-6666-4666-8666-666666666666.dycbak';
 const BAD_SIDECAR_FILE = '20261217-140200-effects-66666666-6666-4666-8666-666666666666.dycbak';
-const ORPHAN_VALID = 'copy-style-packs-orphan-ui05b.dycbak';
-const ORPHAN_MISMATCH = 'orphan-style-packs-77777777-7777-4777-8777-777777777777.dycbak';
-const ORPHAN_MISSING = 'orphan-effects-88888888-8888-4888-8888-888888888888.dycbak';
-const PROTECTION_FILE = '20261217-150000-style-packs-99999999-9999-4999-8999-999999999999.dycbak';
+const ORPHAN_VALID = 'copy-backdrops-orphan-ui05b.dycbak';
+// Backdrops-token orphans are the only ones the current UI inspects. Their
+// verification headers are deliberately mismatched / incomplete below, so they
+// remain unrecognized instead of being auto-recovered.
+const ORPHAN_MISMATCH = 'orphan-backdrops-77777777-7777-4777-8777-777777777777.dycbak';
+const ORPHAN_MISSING = 'orphan-backdrops-88888888-8888-4888-8888-888888888888.dycbak';
+const PROTECTION_FILE = '20261217-150000-backdrops-99999999-9999-4999-8999-999999999999.dycbak';
 
 function makeMeta(category, fileName, description, extra = {}) {
   return {
@@ -187,17 +190,25 @@ async function preparePage(page, spec) {
         window.__restoreCalls++;
         return {
           restored: true,
-          category: 'style_packs',
+          category: 'backdrops',
           protection: { fileName: spec.protectionFileName },
           restoredPackCount: 1
         };
       }
     };
     window.LocalBackupCenterBackdropsRestore = {
-      async restoreBackdropsFrom() { window.__restoreCalls++; throw new Error('unexpected backdrops restore'); }
+      async restoreBackdropsFrom() {
+        window.__restoreCalls++;
+        return {
+          restored: true,
+          category: 'backdrops',
+          protection: { fileName: spec.protectionFileName },
+          restoredEffectCount: 1
+        };
+      }
     };
     window.LocalBackupCenterEffectsRestore = {
-      async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected effects restore'); }
+      async restoreEffectsFrom() { window.__restoreCalls++; throw new Error('unexpected backdrops restore'); }
     };
   }, { spec });
 }
@@ -284,8 +295,8 @@ async function withPage(spec, run) {
 
 test('UI-05B-01: normal backups with matching sidecars show no unrecognized warning', { timeout: 30000 }, async () => {
   const spec = mergeSpecs([
-    validBackupSpec('effects', VALID_EFFECTS, '正常特效备份'),
-    validBackupSpec('style_packs', VALID_STYLE, '正常样式包备份'),
+    validBackupSpec('backdrops', VALID_EFFECTS, '正常底衬备份'),
+    validBackupSpec('backdrops', VALID_STYLE, '正常底衬备份'),
     validBackupSpec('backdrops', VALID_BACKDROPS, '正常底衬备份')
   ]);
   await withPage(spec, async page => {
@@ -343,13 +354,13 @@ test('UI-05B-01: a non-empty archive with a stale verified sidecar is never show
 });
 
 test('UI-05B-01: unrelated files are ignored without any warning', { timeout: 30000 }, async () => {
-  const spec = mergeSpecs([validBackupSpec('effects', VALID_EFFECTS, '正常特效备份')], {
+  const spec = mergeSpecs([validBackupSpec('backdrops', VALID_EFFECTS, '正常底衬备份')], {
     files: [
       { name: 'readme.txt', text: 'unrelated note' },
       { name: 'cover.png', text: 'not a real png' },
       { name: 'notes.meta.json', text: '{"note":"not a backup sidecar"}' },
       { name: 'random-backup.dycbak', text: 'no category token and no sidecar' },
-      { name: 'temp-effects-draft.tmp', text: 'temporary file' }
+      { name: 'temp-backdrops-draft.tmp', text: 'temporary file' }
     ],
     directoryEntries: ['subfolder']
   });
@@ -372,7 +383,7 @@ test('UI-05B-01: unrelated files are ignored without any warning', { timeout: 30
 });
 
 test('UI-05B-01: archive name token mismatching sidecar category is reported and kept out of history', { timeout: 30000 }, async () => {
-  const meta = makeMeta('effects', MISMATCH_FILE, '类别不匹配的备份索引');
+  const meta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配的备份索引');
   const spec = mergeSpecs([
     sidecarBackedAnomaly(MISMATCH_FILE, meta)
   ]);
@@ -424,7 +435,7 @@ test('UI-05B-01: archive name missing its category token is reported and kept ou
 });
 
 test('UI-05B-01: sidecar with missing or wrong-typed fields is reported and kept out of history', { timeout: 30000 }, async () => {
-  const missingMeta = makeMeta('effects', MISSING_FIELD_FILE, '缺失字段');
+  const missingMeta = makeMeta('backdrops', MISSING_FIELD_FILE, '缺失字段');
   delete missingMeta.description;
   const wrongTypeMeta = makeMeta('backdrops', WRONG_TYPE_FILE, '字段类型错误', { createdAt: 123456 });
   const spec = mergeSpecs([
@@ -449,11 +460,11 @@ test('UI-05B-01: sidecar with missing or wrong-typed fields is reported and kept
 });
 
 test('UI-05B-01: valid history rows stay visible next to unrecognized files', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
   const noTokenMeta = makeMeta('backdrops', NO_TOKEN_FILE, '缺少类别标识');
   const spec = mergeSpecs([
-    validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
-    validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
+    validBackupSpec('backdrops', VALID_EFFECTS, '有效底衬备份'),
+    validBackupSpec('backdrops', VALID_STYLE, '有效底衬备份'),
     validBackupSpec('backdrops', VALID_BACKDROPS, '有效底衬备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta),
     sidecarBackedAnomaly(NO_TOKEN_FILE, noTokenMeta)
@@ -481,12 +492,12 @@ test('UI-05B-01: valid history rows stay visible next to unrecognized files', { 
 });
 
 test('UI-05B-01: multiple unrecognized files are counted once each', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
   const noTokenMeta = makeMeta('backdrops', NO_TOKEN_FILE, '缺少类别标识');
-  const badSidecarMeta = makeMeta('effects', BAD_SIDECAR_FILE, '缺失备份标识');
+  const badSidecarMeta = makeMeta('backdrops', BAD_SIDECAR_FILE, '缺失备份标识');
   delete badSidecarMeta.backupId;
-  const orphanMismatchHeader = verifyResponseFor(makeMeta('effects', ORPHAN_MISMATCH, '孤儿归档类别不匹配'));
-  const orphanMissingMeta = makeMeta('effects', ORPHAN_MISSING, undefined);
+  const orphanMismatchHeader = verifyResponseFor(makeMeta('style_packs', ORPHAN_MISMATCH, '孤儿归档类别不匹配'));
+  const orphanMissingMeta = makeMeta('backdrops', ORPHAN_MISSING, undefined);
   const orphanMissingHeader = verifyResponseFor(orphanMissingMeta);
   delete orphanMissingHeader.header.categoryBackup.description;
   const spec = mergeSpecs([
@@ -516,8 +527,8 @@ test('UI-05B-01: multiple unrecognized files are counted once each', { timeout: 
 });
 
 test('UI-05B-01: unrecognized files are left untouched (name, content, no writes or removals)', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
-  const orphanHeader = verifyResponseFor(makeMeta('effects', ORPHAN_MISMATCH, '孤儿归档类别不匹配'));
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
+  const orphanHeader = verifyResponseFor(makeMeta('style_packs', ORPHAN_MISMATCH, '孤儿归档类别不匹配'));
   const spec = mergeSpecs([
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta),
     { files: [{ name: ORPHAN_MISMATCH, text: 'synthetic-orphan-anomaly' }], verifyResponses: { [ORPHAN_MISMATCH]: orphanHeader } }
@@ -556,9 +567,9 @@ test('UI-05B-01: unrecognized files are left untouched (name, content, no writes
 });
 
 test('UI-05B-01: refresh updates the warning and clears it once anomalies disappear', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
   const spec = mergeSpecs([
-    validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
+    validBackupSpec('backdrops', VALID_EFFECTS, '有效底衬备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
   ]);
   await withPage(spec, async page => {
@@ -606,13 +617,13 @@ test('UI-05B-01: refresh updates the warning and clears it once anomalies disapp
 });
 
 test('UI-05B-01: orphan auto-recovery and provenance rules are unchanged', { timeout: 30000 }, async () => {
-  const orphanValidMeta = makeMeta('style_packs', ORPHAN_VALID, '自动找回的孤儿备份', {
+  const orphanValidMeta = makeMeta('backdrops', ORPHAN_VALID, '自动找回的孤儿备份', {
     backupId: 'orphan-valid-ui05b',
     createdAt: '2026-12-16T09:00:00.000Z',
     isProtection: false
   });
   const orphanValidHeader = verifyResponseFor(orphanValidMeta);
-  const orphanMismatchHeader = verifyResponseFor(makeMeta('effects', ORPHAN_MISMATCH, '孤儿归档类别不匹配', {
+  const orphanMismatchHeader = verifyResponseFor(makeMeta('style_packs', ORPHAN_MISMATCH, '孤儿归档类别不匹配', {
     backupId: 'orphan-mismatch-ui05b'
   }));
   const spec = mergeSpecs([
@@ -647,11 +658,11 @@ test('UI-05B-01: orphan auto-recovery and provenance rules are unchanged', { tim
 });
 
 test('UI-05B-01: filtering and verification of valid backups still work with anomalies present', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
   const spec = mergeSpecs([
-    validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
-    validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
-    validBackupSpec('backdrops', VALID_BACKDROPS, '有效底衬备份'),
+    validBackupSpec('backdrops', VALID_EFFECTS, '有效底衬备份甲'),
+    validBackupSpec('backdrops', VALID_STYLE, '有效底衬备份乙'),
+    validBackupSpec('backdrops', VALID_BACKDROPS, '有效底衬备份丙'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
   ]);
   await withPage(spec, async page => {
@@ -662,19 +673,15 @@ test('UI-05B-01: filtering and verification of valid backups still work with ano
     assert.equal(state.rows.length, 3);
     assert.equal(state.anomalyCount, 1);
 
-    // UI-01/UI-02 filter and search still work; the anomaly notice stays visible.
-    await panel.locator('select[aria-label="按备份类别筛选历史版本"]').selectOption('effects');
-    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 1);
-    state = await readState(page);
-    assert.deepEqual(state.rows, [VALID_EFFECTS]);
-    assert.equal(state.anomalyCount, 1);
-    assert.equal(state.anomalyVisible, true);
-
-    await panel.locator('select[aria-label="按备份类别筛选历史版本"]').selectOption('all');
-    await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('样式包');
+    // Backdrops-only UI: category filtering is gone, description search remains.
+    await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('乙');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 1);
     state = await readState(page);
     assert.deepEqual(state.rows, [VALID_STYLE]);
+    assert.equal(state.anomalyCount, 1);
+    assert.equal(state.anomalyVisible, true);
+
+    await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('');
     await panel.locator('input[aria-label="搜索备份说明关键词"]').fill('');
     await page.waitForFunction(() => document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] div[data-file-name]').length === 3);
 
@@ -683,10 +690,10 @@ test('UI-05B-01: filtering and verification of valid backups still work with ano
     await row.getByRole('button', { name: '验证' }).click();
     await page.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && node.textContent.startsWith('验证通过：' + '20261217-100000-effects-11111111-1111-4111-8111-111111111111.dycbak');
+      return Boolean(node) && node.textContent.startsWith('验证通过：' + '20261217-100000-backdrops-11111111-1111-4111-8111-111111111111.dycbak');
     });
     state = await readState(page);
-    assert.match(state.status, /验证通过：20261217-100000-effects-11111111-1111-4111-8111-111111111111\.dycbak，共3条记录。/);
+    assert.match(state.status, /验证通过：20261217-100000-backdrops-11111111-1111-4111-8111-111111111111\.dycbak，共3条记录。/);
     assert.equal(state.verifyCalls.includes(VALID_EFFECTS), true);
     assert.deepEqual(state.writes, [VALID_EFFECTS + '.meta.json']);
     assert.equal(state.anomalyCount, 1, '验证正常备份后异常提示不得丢失');
@@ -704,10 +711,10 @@ test('UI-05B-01: filtering and verification of valid backups still work with ano
 });
 
 test('UI-05B-01: restore and deletion of valid backups still work with anomalies present', { timeout: 30000 }, async () => {
-  const mismatchMeta = makeMeta('effects', MISMATCH_FILE, '类别不匹配');
+  const mismatchMeta = makeMeta('backdrops', MISMATCH_FILE, '类别不匹配');
   const spec = mergeSpecs([
-    validBackupSpec('effects', VALID_EFFECTS, '有效特效备份'),
-    validBackupSpec('style_packs', VALID_STYLE, '有效样式包备份'),
+    validBackupSpec('backdrops', VALID_EFFECTS, '有效底衬备份'),
+    validBackupSpec('backdrops', VALID_STYLE, '有效底衬备份'),
     sidecarBackedAnomaly(MISMATCH_FILE, mismatchMeta)
   ]);
   await withPage(spec, async page => {
@@ -721,19 +728,19 @@ test('UI-05B-01: restore and deletion of valid backups still work with anomalies
     await styleRow.getByRole('button', { name: '恢复' }).click();
     await page.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
-      return Boolean(node) && node.textContent.startsWith('样式包恢复成功');
+      return Boolean(node) && node.textContent.startsWith('底衬恢复成功');
     });
     let state = await readState(page);
     assert.equal(state.restoreCalls, 1);
-    assert.equal(state.status.startsWith('样式包恢复成功。\n恢复版本：'), true);
+    assert.equal(state.status.startsWith('底衬恢复成功。\n恢复版本：'), true);
     assert.equal(state.status.includes('文件：' + PROTECTION_FILE), true);
     assert.equal(state.anomalyCount, 1);
     assert.equal(state.anomalyVisible, true);
     assert.equal(state.files.includes(MISMATCH_FILE), true);
 
     // UI-02/UI-03 controlled deletion of a valid backup only removes its own archive and sidecar.
-    const effectsRow = panel.locator('div[data-file-name="' + VALID_EFFECTS + '"]');
-    await effectsRow.getByRole('button', { name: '删除备份' }).click();
+    const backdropsRow = panel.locator('div[data-file-name="' + VALID_EFFECTS + '"]');
+    await backdropsRow.getByRole('button', { name: '删除备份' }).click();
     await page.waitForFunction(() => {
       const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
       return Boolean(node) && node.textContent.startsWith('所选备份及其历史索引已删除');

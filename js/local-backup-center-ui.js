@@ -772,7 +772,7 @@
     try {
       const directory = await permissionRequest;
       status.textContent = '正在备份底衬图片、形状遮罩和 CSS 材质……请暂时不要在其他设计器窗口修改底衬。';
-      const created = await createBackdropsBackup(directory, note.value, false);
+      const created = await createBackdropsBackup(directory, String(note.value || '').trim(), false);
       note.value = '';
       await finishBackup(directory, backupSuccessMessage('底衬', created.meta), created.meta);
     } catch (error) {

@@ -15,11 +15,11 @@ const NORMAL_A = '20261217-090000-backdrops-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
 const NORMAL_B = '20261217-100000-backdrops-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb.dycbak';
 const PROT_OLD_1 = '20261216-080000-backdrops-11111111-1111-4111-8111-111111111111.dycbak';
 const PROT_OLD_2 = '20261217-080000-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
-const NORMAL_C = '20261217-070000-effects-cccccccc-cccc-4ccc-8ccc-cccccccccccc.dycbak';
+const NORMAL_C = '20261217-070000-backdrops-cccccccc-cccc-4ccc-8ccc-cccccccccccc.dycbak';
 const NORMAL_D = '20261217-110000-backdrops-dddddddd-dddd-4ddd-8ddd-dddddddddddd.dycbak';
 const PROT_NEW_3 = '20261217-120000-backdrops-33333333-3333-4333-8333-333333333333.dycbak';
 const PROT_NEW_4 = '20261217-130000-backdrops-44444444-4444-4444-8444-444444444444.dycbak';
-const PROT_NEW_5 = '20261217-140000-effects-55555555-5555-4555-8555-555555555555.dycbak';
+const PROT_NEW_5 = '20261217-140000-backdrops-55555555-5555-4555-8555-555555555555.dycbak';
 const PROT_NEW_6 = '20261217-150000-backdrops-66666666-6666-4666-8666-666666666666.dycbak';
 
 function baseItems() {
@@ -32,12 +32,12 @@ function baseItems() {
     item({ category: 'backdrops', backupId: 'normal-b', fileName: NORMAL_B, createdAt: '2026-12-17T10:00:00.000Z', description: '备份B' }),
     item({ category: 'backdrops', backupId: 'prot-1', fileName: PROT_OLD_1, createdAt: '2026-12-16T08:00:00.000Z', description: '恢复前保护点 · 底衬', isProtection: true }),
     item({ category: 'backdrops', backupId: 'prot-2', fileName: PROT_OLD_2, createdAt: '2026-12-17T08:00:00.000Z', description: '恢复前保护点 · 底衬', isProtection: true }),
-    item({ category: 'effects', backupId: 'normal-c', fileName: NORMAL_C, createdAt: '2026-12-17T07:00:00.000Z', description: '特效备份C' }),
+    item({ category: 'backdrops', backupId: 'normal-c', fileName: NORMAL_C, createdAt: '2026-12-17T07:00:00.000Z', description: '底衬备份C' }),
   ];
 }
 
 function protectionAction(category, fileName, backupId, createdAt) {
-  return { protection: { fileName, backupId, createdAt, description: category === 'effects' ? '恢复前保护点 · 特效' : '恢复前保护点 · 底衬', isProtection: true } };
+  return { protection: { fileName, backupId, createdAt, description: category === 'backdrops' ? '恢复前保护点 · 底衬' : '恢复前保护点 · 底衬', isProtection: true } };
 }
 
 async function openFixture(page, items, options = {}) {
@@ -105,7 +105,7 @@ async function openFixture(page, items, options = {}) {
     };
     window.LocalBackupCenterBackdropsRestore = { async restoreBackdropsFrom() { return await runStub('backdrops'); } };
     window.LocalBackupCenterBackdropsRestore = { async restoreBackdropsFrom() { return await runStub('backdrops'); } };
-    window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { return await runStub('effects'); } };
+    window.LocalBackupCenterEffectsRestore = { async restoreEffectsFrom() { return await runStub('backdrops'); } };
     if (options.pendingJournal) {
       localStorage.setItem('douyin_local_backup_center_pending_restore_v1', JSON.stringify(options.pendingJournal));
     }
@@ -148,7 +148,7 @@ test('UI-03 fix: undo hint binds to this restore\'s protection across same-name 
         protectionAction('backdrops', PROT_NEW_3, 'prot-3', '2026-12-17T12:00:00.000Z'),
         protectionAction('backdrops', PROT_NEW_4, 'prot-4', '2026-12-17T13:00:00.000Z'),
         protectionAction('backdrops', PROT_NEW_6, 'prot-6', '2026-12-17T15:00:00.000Z'),
-        protectionAction('effects', PROT_NEW_5, 'prot-5', '2026-12-17T14:00:00.000Z')
+        protectionAction('backdrops', PROT_NEW_5, 'prot-5', '2026-12-17T14:00:00.000Z')
       ]
     });
     const panel = await openPanel(page);
@@ -208,24 +208,22 @@ test('UI-03 fix: undo hint binds to this restore\'s protection across same-name 
     assert.equal((await visibleFileNames())[0], PROT_NEW_4, '最新在前时本次保护点排在首位');
     assert.equal(await rowByFileName(panel, PROT_NEW_4).count(), 1);
 
-    // 4) Category filter active: hint still names the exact protection and adds the plain-language note.
-    const filter = panel.locator('select[aria-label="按备份类别筛选历史版本"]');
-    await filter.selectOption('backdrops');
+    // 4) A later restore of the same backup still binds to its own fresh protection point.
+    // The category filter was removed with the backdrops-only UI, so this scenario is
+    // covered by the search-filter test below instead of a category-select interaction.
     await rowByFileName(panel, NORMAL_B).getByRole('button', { name: '恢复', exact: true }).click();
     const thirdStatus = await waitForStatus(page, panel, '底衬恢复成功');
-    assert.equal(thirdStatus.includes(normalHint(PROT_NEW_6)), true, '类别筛选下仍必须指向本次生成的 P6');
+    assert.equal(thirdStatus.includes(normalHint(PROT_NEW_6)), true, '连续恢复同一备份仍必须指向本次生成的 P6');
     for (const other of [PROT_NEW_4, PROT_NEW_3, PROT_OLD_2, PROT_OLD_1]) {
       assert.equal(thirdStatus.includes('“文件：' + other + '”'), false);
     }
-    assert.equal(thirdStatus.includes('提示：当前有类别筛选或搜索条件，如果历史记录里看不到该保护点，请先把类别切回“全部”并清空搜索关键词。'), true);
-    await filter.selectOption('all');
 
-    // 5) Effects restore also binds to its own protection point (per-category protection file name).
+    // 5) Backdrops restore also binds to its own protection point (per-category protection file name).
     await rowByFileName(panel, NORMAL_C).getByRole('button', { name: '恢复', exact: true }).click();
-    const effectsStatus = await waitForStatus(page, panel, '特效恢复成功');
-    assert.equal(effectsStatus.includes(normalHint(PROT_NEW_5)), true, '特效恢复提示必须指向本次生成的特效保护点');
-    assert.equal(effectsStatus.includes('“文件：' + PROT_NEW_6 + '”'), false);
-    assert.equal(effectsStatus.includes('找到说明为'), false);
+    const backdropsStatus = await waitForStatus(page, panel, '底衬恢复成功');
+    assert.equal(backdropsStatus.includes(normalHint(PROT_NEW_5)), true, '底衬恢复提示必须指向本次生成的底衬保护点');
+    assert.equal(backdropsStatus.includes('“文件：' + PROT_NEW_6 + '”'), false);
+    assert.equal(backdropsStatus.includes('找到说明为'), false);
   } finally {
     await browser.close();
     await rm(root, { recursive: true, force: true });
@@ -263,7 +261,7 @@ test('UI-03 fix: hint identifies the protection even when search hides it, and u
     assert.equal(hiddenStatus.includes('“文件：' + PROT_OLD_1 + '”'), false);
     assert.equal(hiddenStatus.includes('“文件：' + PROT_OLD_2 + '”'), false);
     assert.equal(hiddenStatus.includes('找到说明为'), false);
-    assert.equal(hiddenStatus.includes('提示：当前有类别筛选或搜索条件，如果历史记录里看不到该保护点，请先把类别切回“全部”并清空搜索关键词。'), true);
+    assert.equal(hiddenStatus.includes('提示：当前有搜索条件，如果历史记录里看不到该保护点，请先清空搜索关键词。'), true);
     assert.equal(await rowByFileName(panel, PROT_NEW_3).count(), 0, '当前搜索条件下保护点行确实不可见');
 
     // Clearing search reveals the exact row named by the hint.
@@ -399,10 +397,10 @@ test('UI: restore-not-applied and rollback status use the selected category labe
     page.setDefaultTimeout(5000);
     await page.goto(pathToFileURL(html).href);
     const cases = [
-      { file: NORMAL_C, label: '特效', flag: 'restoreNotApplied' },
+      { file: NORMAL_C, label: '底衬', flag: 'restoreNotApplied' },
       { file: NORMAL_D, label: '底衬', flag: 'restoreNotApplied' },
       { file: NORMAL_B, label: '底衬', flag: 'restoreNotApplied' },
-      { file: NORMAL_C, label: '特效', flag: 'rolledBack' },
+      { file: NORMAL_C, label: '底衬', flag: 'rolledBack' },
       { file: NORMAL_D, label: '底衬', flag: 'rolledBack' },
       { file: NORMAL_B, label: '底衬', flag: 'rolledBack' }
     ];
@@ -421,7 +419,7 @@ test('UI: restore-not-applied and rollback status use the selected category labe
       const expectedOutcome = item.flag === 'restoreNotApplied' ? '在写入实时数据前已安全停止' : '已回滚到恢复前保护点';
       const status = await waitForStatus(page, panel, expectedOutcome);
       assert.match(status, new RegExp('^' + item.label + '恢复'));
-      assert.equal(status.includes('特效恢复') && item.label !== '特效', false, '不得把其他类别误报为特效');
+      assert.equal(status.includes('底衬恢复') && item.label !== '底衬', false, '不得把其他类别误报为底衬');
       assert.equal(status.includes('底衬恢复') && item.label !== '底衬', false, '不得把其他类别误报为底衬');
       assert.equal(status.includes('底衬恢复') && item.label !== '底衬', false, '不得把其他类别误报为底衬');
       assert.equal(status.includes('ownership'), false);

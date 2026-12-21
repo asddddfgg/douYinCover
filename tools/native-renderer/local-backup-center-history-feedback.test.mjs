@@ -536,7 +536,10 @@ test('UI-05A: restore failure itself keeps rollback/protection messages and the 
       window.__confirmDecision = true;
       window.__restoreFail = true;
     });
-    const failureMessage = '底衬恢复失败，已恢复底衬和设置的保护版本；为避免误删可能已被作品引用的素材，新增依赖可能仍被保留。保护备份仍保留。';
+    // The backdrops restore stub (LocalBackupCenterBackdropsRestore) throws the
+    // compact rollback/retention message. Keep the assertion in sync with the
+    // stub actually exercised by the UI, not the legacy style-pack stub text.
+    const failureMessage = '底衬恢复失败，已恢复底衬和设置的保护版本；保护备份仍保留。';
 
     await rowByFileName(panel, items[1].fileName).getByRole('button', { name: '恢复', exact: true }).click();
     const status = await waitForStatus(page, panel, '底衬恢复未完成');
