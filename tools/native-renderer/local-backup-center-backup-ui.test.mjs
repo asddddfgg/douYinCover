@@ -342,3 +342,61 @@ test('UI-04: legacy effects and style-pack archives remain byte-identical and in
     assert.deepEqual(await exportCalls(page), [], '读取旧归档不得触发任何类别导出');
   });
 });
+
+
+test('UI-04: denied folder permission writes nothing and allows retry after permission is granted', { timeout: 40000 }, async () => {
+  await withBackupPage(async page => {
+    const panel = await openPanel(page);
+    await page.evaluate(() => { window.__dir._permission = 'denied'; });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await waitForStatus(page, '选择文件夹失败');
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬', exact: true }).isDisabled(), true);
+    assert.deepEqual(await exportCalls(page), []);
+    assert.deepEqual(await dirFiles(page), []);
+    await page.evaluate(() => { window.__dir._permission = 'granted'; });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬', exact: true }).isDisabled(), false);
+  });
+});
+
+test('UI-04: archive write failure is not reported as success and keeps the note for retry', { timeout: 60000 }, async () => {
+  await withBackupPage(async page => {
+    const panel = await openPanel(page);
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    await page.evaluate(() => { window.__exportBehavior = 'throw'; });
+    await panel.locator('textarea').fill('失败后重试底衬');
+    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
+    const failed = await waitForStatus(page, '底衬备份失败');
+    assert.match(failed, /合成写入失败：磁盘已满/);
+    assert.match(failed, /本次备份没有完成/);
+    assert.equal(/备份成功/.test(failed), false);
+    assert.deepEqual(await dirFiles(page), []);
+    assert.equal(await panel.locator('textarea').inputValue(), '失败后重试底衬');
+    await page.evaluate(() => { window.__exportBehavior = null; });
+    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
+    await waitForStatus(page, '底衬备份成功');
+    assert.equal(await panel.locator('textarea').inputValue(), '');
+    assert.equal(await panel.locator('div[data-file-name]').count(), 1);
+  });
+});
+
+test('UI-04: a saved backup remains successful when the following history refresh fails', { timeout: 40000 }, async () => {
+  await withBackupPage(async page => {
+    const panel = await openPanel(page);
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    await panel.locator('textarea').fill('刷新失败仍已保存');
+    await page.evaluate(() => { window.__failNextEntries = true; });
+    await panel.getByRole('button', { name: '立即备份底衬', exact: true }).click();
+    const status = await waitForStatus(page, '历史列表刷新失败');
+    assert.match(status, /^底衬备份成功。/);
+    assert.match(status, /备份已保存，但历史列表刷新失败/);
+    assert.equal((await dirFiles(page)).length, 2);
+    assert.equal(await panel.locator('textarea').inputValue(), '');
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await waitForStatus(page, '历史记录已刷新');
+    assert.equal(await panel.locator('div[data-file-name]').count(), 1);
+  });
+});
