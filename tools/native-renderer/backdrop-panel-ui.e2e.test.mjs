@@ -63,6 +63,48 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     const cardId = await page.locator('#backdrop-grid .backdrop-card[data-custom-id]').first().getAttribute('data-custom-id');
     assert.match(cardId, /^\d+$/, 'backdrop card must expose the raw numeric source ID');
 
+    // 2b) Register this uploaded asset in the local semantic registry and resolve it
+    // from intent only. The model-facing intent contains no local asset identity.
+    const semanticCheck = await page.evaluate(async rawId => {
+      const profile = {
+        status: 'active', profileVersion: 1,
+        purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
+        contentTypes: ['knowledge'], audiences: ['general'],
+        visualTone: ['professional', 'warm'], decorationDensity: 'low',
+        readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+        compatibility: {
+          roles: ['headline', 'body'], blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [],
+          renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict']
+        },
+        geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
+        renderCost: 1
+      };
+      await window.BackdropLibrary.setSemanticProfile('image:' + rawId, profile);
+      const coverage = await window.BackdropLibrary.getSemanticCoverage();
+      const intent = {
+        use: 'optional', purpose: 'emphasize_conclusion',
+        semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'],
+        decorationDensity: 'low', priority: 'high'
+      };
+      const resolved = await window.BackdropSemantic.resolve(intent, {
+        role: 'headline', text: '核心观点', fontSize: 32, width: 300, height: 100,
+        renderer: 'editor', brandMode: 'balanced', backgroundMode: 'solid',
+        canvasWidth: 360, canvasHeight: 640
+      });
+      const layer = window.state.pages.flatMap(p => p.layers || []).find(l => l && l.type === 'text');
+      window.state.selectedLayerId = layer.id;
+      window.state.selectedLayerIds = [layer.id];
+      const applied = resolved && resolved.decision === 'use'
+        ? await window.BackdropLibrary.applyBackdropToAttachedLayer(layer, resolved.id) : false;
+      return { coverage, resolved, applied, layerBackdrop: layer.backdrop };
+    }, cardId);
+    assert.equal(semanticCheck.coverage.active, 1, 'the uploaded image must become an active local semantic candidate');
+    assert.equal(semanticCheck.coverage.total, 1, 'coverage must include the entire current catalogue');
+    assert.equal(semanticCheck.resolved.decision, 'use', 'semantic intent must resolve to the uploaded asset');
+    assert.equal(semanticCheck.resolved.id, 'image:' + cardId, 'the local resolver, not the model, must choose the asset ID');
+    assert.equal(semanticCheck.applied, true, 'the resolved semantic candidate must apply through the unified attached-layer API');
+    assert.equal(semanticCheck.layerBackdrop.customId, Number(cardId));
+
     // 3) Real click on the backdrop card must apply the backdrop to the layer.
     alerts.length = 0;
     await page.locator('#backdrop-grid .backdrop-card[data-custom-id]').first().click();
