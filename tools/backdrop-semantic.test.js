@@ -86,6 +86,12 @@ function candidate(id, overrides) {
   assert.equal(tooLong.eligible, false);
   assert.equal(tooLong.code, 'TEXT_TOO_LONG');
 
+  const draftCandidate = candidate('image:12', {
+    semanticProfile: profile({ status: 'draft' })
+  });
+  assert.equal(semantic.select(valid.intent, [draftCandidate], {}).decision, 'none',
+    'draft semantic profiles must never enter the AI candidate set');
+
   const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile' }], {});
   assert.equal(missingProfile.decision, 'none', 'unclassified assets must not be guessed by name or ID');
 
