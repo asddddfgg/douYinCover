@@ -262,7 +262,9 @@ async function generateAiSpecMarkdown() {
     lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
     lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；可包含 education / knowledge / tutorial / checklist / story / opinion / data / case-study / news 等内容标签，以及 general / beginner / professional / parent / educator / business-owner / consumer / student / creator 等受众标签。visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
     lines.push('- 根据表意功能决定是否使用：正文中的核心论断、数据、案例、引用、警示、转折和关键词都可以使用；不得按标题/正文类别硬编码。');
-    lines.push('- 不设置每页或每套方案最低底衬数量；不得为了丰富度机械添加。没有明确价值时输出 use:none。');
+    lines.push('- 不设置每页或每套方案最低底衬数量；不得为了丰富度机械添加。但“没有最低数量”绝不等于“尽量不用”，也不能把普通正文默认判为 none。');
+    lines.push('- 判定顺序：先识别该图层承载的观点/事实/问题/解释/引导作用，再判断底衬是否能帮助建立视觉层级、突出语义或改善阅读；不要先按标题/正文/字号/是否加粗分类。');
+    lines.push('- 有实际信息价值的文字层默认认真评估，拿不准时用 optional；只有确认底衬没有独立表达价值、且现有排版已足够清楚时才用 none。optional 不代表一定应用，最终由本地素材匹配决定。');
     lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
     lines.push('- 示例：' + JSON.stringify({ use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'], decorationDensity: 'low', priority: 'high' }));
     lines.push('');
@@ -388,8 +390,12 @@ async function generateAiSpecMarkdown() {
     lines.push('### 底衬语义意图（backdropIntent）');
     lines.push('- 每个文字层按其表意功能决定是否需要底衬，允许 none、optional、required；required 不是强制应用指令。');
     lines.push('- 输出语义目的、语义标签、视觉气质、装饰密度和优先级，不得输出任何本地资源引用。');
-    lines.push('- 核心论断、数据、案例、引用、警示、转折和关键词均可成为目标；普通正文不预设禁用。');
-    lines.push('- 一层最多一个主底衬；允许整页/整套方案完全不使用；不设置最低数量。');
+    lines.push('- 核心论断、重要解释、数据、案例、引用、警示、转折、问题引出和关键词均可成为目标；普通正文不预设禁用。');
+    lines.push('- use:none 只用于页码、来源、重复导航、纯辅助标记、与其他图层重复且无需独立强调的短标签，或经判断确实不需要任何底衬的内容；不得仅因为它是正文、句子较长、已有行内高亮/色块/特效就设 none。已有装饰只影响底衬的必要性、优先级和密度，不自动否决底衬。');
+    lines.push('- 普通解释段若承载关键因果、核心论据、关键背景或结论支撑，应标 optional；若只是承接性过渡、重复复述或无须突出的一般说明，才可标 none。');
+    lines.push('- purpose 必须精确：present_data 仅用于真实数据/数值比较/统计结果；单独的年份、天数或时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于有顺序的步骤/流程；问题集合或主题标签通常是 highlight_concept 或 support_theme。');
+    lines.push('- priority 表示内容在整页/整篇中的重要程度，不表示装饰强度；核心结论/关键事实通常 high，支撑信息 medium，辅助信息 low。decorationDensity 描述底衬视觉密度，不是文字长度。');
+    lines.push('- required 仅用于不加底衬就会明显损害表达/辨识的少数情形；大多数内容使用 optional 或 none。每层最多一个主底衬；允许整页完全不使用。');
     lines.push('');
     lines.push('### 强制 C：字号与字重层次（fontSize / bold）');
     lines.push('- 每页必须至少有 **3 个不同字号**（例如 44px / 24px / 18px），不得所有文字同一字号');
@@ -424,7 +430,7 @@ async function generateAiSpecMarkdown() {
     lines.push('输出 JSON 前，在心里逐条数一遍：');
     lines.push('');
     lines.push('- □ effectClass 用了 ≥4 种？');
-    lines.push('- □ 每个文字层是否根据表意功能输出合法 backdropIntent，或明确 use:none？');
+    lines.push('- □ 每个文字层是否先判断表意功能？每个 use:none 是否确实没有独立视觉表达价值，而不是因为它属于正文？');
     lines.push('- □ 是否完全没有输出底衬素材 ID、版本 ID、路径、URL、CSS 或资源载荷？');
     lines.push('- □ 每页有 ≥3 个不同字号？');
     lines.push('- □ 每页有 ≥1 处行内装饰？');
@@ -763,7 +769,7 @@ async function generateAiSpecMarkdown() {
                         x: 28, y: 100, width: 304, height: 260,
                         heightMode: 'auto', rotation: 0, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdropIntent: { use: 'none', purpose: 'other', semanticTags: [], visualTone: [], decorationDensity: 'low', priority: 'low' }
+                        backdropIntent: { use: 'optional', purpose: 'support_theme', semanticTags: ['business', 'management', 'key-point'], visualTone: ['professional'], decorationDensity: 'low', priority: 'medium' }
                     }
                 ]
             }
