@@ -474,6 +474,7 @@
         const saveBtn = modal.querySelector('[data-save]');
         const imageSemanticButton = modal.querySelector('[data-image-semantic]');
         const imageSemanticPanel = modal.querySelector('[data-image-semantic-panel]');
+        imageSemanticPanel.style.cssText = 'max-height:220px;overflow:auto;margin:8px 0;padding:8px;border:1px solid #30363d;border-radius:6px;background:#0d1117;';
         imageSemanticButton.addEventListener('click', async () => {
             imageSemanticPanel.hidden = !imageSemanticPanel.hidden;
             if (imageSemanticPanel.hidden) return;
