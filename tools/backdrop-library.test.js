@@ -385,6 +385,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
   assert.doesNotMatch(panelSource, /导出全库语义清单|批量导入语义档案|douyin-backdrop-semantic-registry/, 'the image picker must not expose a second semantic registry UI');
   assert.match(workshopSource, /getSemanticCoverage\(catalogue\)/, 'semantic coverage must be displayed inside the backdrop workshop');
+  assert.match(workshopSource, /当前自定义底衬目录：.*coverage\.byKind\.image.*coverage\.byKind\.mask.*coverage\.byKind\.css/s, 'coverage must show all discovered asset kinds, not only confirmed profiles');
+  assert.match(workshopSource, /未登记旧素材.*AI 可按需进行低置信度本地视觉推断/s, 'unregistered legacy assets must not be presented as excluded from AI matching');
   assert.match(workshopSource, /data-image-semantic/, 'image and mask semantic editing must live inside the workshop');
   assert.match(workshopSource, /BackdropLibrary\.setSemanticProfile\(item\.id, parsed\)/, 'image semantic profiles must use the unified local registry API');
   assert.match(workshopSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
