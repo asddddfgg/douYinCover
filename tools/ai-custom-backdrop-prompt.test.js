@@ -166,8 +166,9 @@ function extractTopLevelFunction(source, name) {
         }
       }
     },
-    BackdropLibrary: fakeLibrary, Promise, Array, Number, String, Error, Object
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null, Promise, Array, Number, String, Error, Object
   };
+  optionalWarningContext.BackdropSemantic = optionalWarningContext.window.BackdropSemantic;
   vm.runInNewContext(backdropHarness, optionalWarningContext);
   const optionalSpec = { pages: [{ layers: [
     { type: 'text', content: '可选强调', backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
@@ -187,8 +188,9 @@ function extractTopLevelFunction(source, name) {
         }
       }
     },
-    BackdropLibrary: fakeLibrary, Promise, Array, Number, String, Error, Object
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null, Promise, Array, Number, String, Error, Object
   };
+  requiredWarningContext.BackdropSemantic = requiredWarningContext.window.BackdropSemantic;
   vm.runInNewContext(backdropHarness, requiredWarningContext);
   const requiredSpec = { pages: [{ layers: [
     { type: 'text', content: '必须强调', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
