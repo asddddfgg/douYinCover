@@ -130,7 +130,7 @@ const BackdropDB = (function () {
                     deleted: rows.filter(item => item && !!item.deletedAt).length,
                     pendingImport: rows.filter(item => item && !!item.portableImportId).length,
                     invalid: visible.filter(item => !Number.isSafeInteger(item.id) || item.id < 0 ||
-                        typeof item.name !== 'string' || typeof item.dataUrl !== 'string' || !/^data:image\\//i.test(item.dataUrl)).length
+                        typeof item.name !== 'string' || typeof item.dataUrl !== 'string' || !/^data:image\//i.test(item.dataUrl)).length
                 });
             };
             req.onerror = () => reject(req.error || new Error('图片底衬库存诊断读取失败'));
