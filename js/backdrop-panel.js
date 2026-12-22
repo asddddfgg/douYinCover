@@ -156,6 +156,68 @@ async function renderCustomBackdropGrid(grid) {
             ' 款可参与匹配；' + pendingProfiles + ' 款待完善（图片 ' + coverage.byKind.image +
             '、蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）。';
         grid.appendChild(coverageNotice);
+
+        // 全库语义登记清单：仅导出类型、显示名称和语义档案，不暴露本机 ID 或素材载荷。
+        const semanticTools = document.createElement('div');
+        semanticTools.className = 'backdrop-semantic-tools';
+        semanticTools.style.cssText = 'grid-column:1/-1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:2px 0 8px;';
+        const exportButton = document.createElement('button');
+        exportButton.type = 'button';
+        exportButton.className = 'bd-semantic';
+        exportButton.textContent = '导出全库语义清单';
+        exportButton.title = '导出当前全部图片、蒙版和 CSS 的语义登记清单，不包含素材 ID 或资源内容';
+        exportButton.addEventListener('click', async () => {
+            try {
+                const manifest = await BackdropLibrary.getSemanticManifest();
+                const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'douyin-backdrop-semantic-registry.json';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 0);
+            } catch (error) {
+                alert('导出语义清单失败：' + (error && error.message ? error.message : error));
+            }
+        });
+        const importButton = document.createElement('button');
+        importButton.type = 'button';
+        importButton.className = 'bd-semantic';
+        importButton.textContent = '批量导入语义档案';
+        importButton.title = '按素材类型和名称匹配当前目录；每款素材必须有独立、有效的语义档案';
+        const manifestInput = document.createElement('input');
+        manifestInput.type = 'file';
+        manifestInput.accept = '.json,application/json';
+        manifestInput.hidden = true;
+        importButton.addEventListener('click', () => manifestInput.click());
+        manifestInput.addEventListener('change', async () => {
+            const file = manifestInput.files && manifestInput.files[0];
+            if (!file) return;
+            try {
+                const manifest = JSON.parse(await file.text());
+                if (!manifest || manifest.format !== 'douyin-backdrop-semantic-registry' ||
+                    manifest.version !== 1 || !Array.isArray(manifest.entries)) {
+                    throw new Error('清单格式无效；请使用“导出全库语义清单”生成的格式');
+                }
+                const result = await BackdropLibrary.setSemanticProfiles(manifest.entries);
+                const failureText = result.failed.length
+                    ? '\\n未完成：' + result.failed.map(item => item.kind + ' / ' + item.name + '：' + item.error).join('；')
+                    : '';
+                alert('语义登记完成：成功 ' + result.updated.length + ' / ' + result.total +
+                    ' 款。' + (result.failed.length ? '部分项目写入失败。' : '') + failureText);
+                renderBackdropGrid();
+            } catch (error) {
+                alert('批量导入语义档案失败：' + (error && error.message ? error.message : error));
+            } finally {
+                manifestInput.value = '';
+            }
+        });
+        const help = document.createElement('span');
+        help.style.cssText = 'font-size:12px;color:var(--text-secondary,#8b949e);';
+        help.textContent = '清单覆盖全部当前素材；按类型 + 名称对应，不含本机 ID。请按每款素材的实际视觉特征填写独立档案。';
+        semanticTools.append(exportButton, importButton, manifestInput, help);
+        grid.appendChild(semanticTools);
+
         // 图片目录只展示统一目录选出的最新可用版本；旧版本仍可按 ID 为历史作品解析。
         const imageEntries = catalogue.filter(entry => entry &&
             (entry.kind === 'image' || entry.kind === 'mask'));
