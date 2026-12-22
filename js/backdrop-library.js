@@ -74,8 +74,9 @@
         // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
         const latestByName = new Map();
         imageVersions.forEach(item => {
-            // 图片与蒙版是不同素材类型；同名不能让其中一类从统一目录消失。
-            const key = item.kind + ':' + item.name.trim().toLocaleLowerCase();
+            // 同名图片/蒙版沿用底层共享的版本序列；目录只展示该名称的最新版本，
+            // 旧版本继续保留给历史作品引用，不能重新作为 AI 候选。
+            const key = item.name.trim().toLocaleLowerCase();
             const previous = latestByName.get(key);
             const newer = !previous || item.version > previous.version ||
                 (item.version === previous.version && (item.createdAt > previous.createdAt ||
