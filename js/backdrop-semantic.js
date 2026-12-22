@@ -266,7 +266,8 @@
     score += Math.max(0, 3 - profile.renderCost);
     if (intent.priority === 'high') score += 2;
     if (intent.priority === 'medium') score += 1;
-    if (score < TAG_WEIGHT && profile.purposes.indexOf(intent.purpose) < 0) {
+    if (profile.purposes.indexOf(intent.purpose) < 0 && tagMatches === 0 &&
+        contentTypeMatches === 0 && audienceMatches === 0) {
       return reject('没有足够的语义匹配证据', 'SEMANTIC_MISMATCH');
     }
     return { eligible: true, score: score, reasons: reasons, profile: profile };
