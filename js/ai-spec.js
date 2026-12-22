@@ -1024,7 +1024,7 @@ function buildTextLayer(opts) {
         heightMode: 'auto',
         rotation: 0, flipH: false, flipV: false,
         locked: false, groupId: null,
-        backdrop: null
+        backdropIntent: { use: 'none', purpose: 'other', semanticTags: [], visualTone: [], decorationDensity: 'low', priority: 'low' }
     };
 }
 window.buildTextLayer = buildTextLayer;
