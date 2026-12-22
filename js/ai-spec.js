@@ -855,7 +855,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
-        '5. 若契约列出了本地自定义底衬，每套方案的封面页必须在主标题或副标题文字层实际引用至少一个合适候选；其他图层可 backdrop:null。只有全部候选都明显不适合、会损害可读性时才可不用，并在该页 notes 以“不使用底衬原因：”开头说明；没有候选时全部 null。',
+        '5. 每个文字层根据表意功能输出 backdropIntent；AI 不得指定本地素材 ID、版本、路径、URL 或 CSS。正文核心论断、数据、案例、引用、警示、转折和关键词均可成为底衬目标；允许 none，不设最低数量。',
         '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
         '7. 严格只输出 JSON，不要任何解释',
@@ -866,7 +866,8 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效。',
         '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
         '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
-        '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
+        '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用。',',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -3062,7 +3063,7 @@ async function buildCompactSystemPrompt() {
     lines.push('输出结构：');
     lines.push('{ format: "douyin-cover-spec", version: 1, titleCandidates: ["a","b","c"], pages: [{ title, bg: { presetId }, layers: [layer...] }] }');
     lines.push('');
-    lines.push('layer 字段：type("text") content fontSize fontFamily color bgColor bold italic underline strike align vertical letterSpacing lineHeight opacity effectClass effectParams x y width height heightMode("auto") rotation flipH flipV locked groupId backdrop');
+    lines.push('layer 字段：type("text") content fontSize fontFamily color bgColor bold italic underline strike align vertical letterSpacing lineHeight opacity effectClass effectParams x y width height heightMode("auto") rotation flipH flipV locked groupId backdropIntent');
     lines.push('');
     lines.push('画布：360×640，字号 12~120px，x/y 在画布范围内');
     lines.push('');
@@ -3081,23 +3082,12 @@ async function buildCompactSystemPrompt() {
     bg.forEach(p => lines.push('- ' + p.id + ' (' + p.name + ')'));
     lines.push('');
     lines.push('');
-    lines.push('可用自定义底衬（只能选真实 ID）：');
-    lines.push('- backdrop:null 对单个文字层合法；不要给所有图层强制添加。若候选非空且有适合标题的素材，每套方案封面页至少一个主标题/副标题必须实际引用候选。全部候选都不适合时，允许封面页不使用并在 notes 说明；候选为空时全部 null。');
-    lines.push('- 图片/形状/蒙版：{"type":"custom","customId":真实数字 sourceId}；CSS：{"type":"custom-css","customStyleId":真实 sourceId}。');
-    if (window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function') {
-        const backdrops = await BackdropLibrary.getAllBackdropsMaster();
-        if (!backdrops.length) {
-            lines.push('- 当前没有可用自定义底衬，请输出 backdrop: null。');
-        } else {
-            backdrops.forEach(b => lines.push('- ' + b.id + ' (' + b.name + ') [' + b.kind + ']'));
-            const firstImage = backdrops.find(b => /^image:(0|[1-9][0-9]*)$/.test(String(b && b.id || '')));
-            const firstCss = backdrops.find(b => /^css:bcs-[a-z0-9-]{8,80}$/i.test(String(b && b.id || '')));
-            if (firstImage) lines.push('- 封面文字层示例引用：' + JSON.stringify({ type: 'custom', customId: Number(firstImage.id.slice(6)) }));
-            else if (firstCss) lines.push('- 封面文字层示例引用：' + JSON.stringify({ type: 'custom-css', customStyleId: firstCss.id.slice(4) }));
-        }
-    } else {
-        throw new Error('统一自定义底衬目录尚未就绪');
-    }
+    lines.push('底衬语义意图（不提供本地素材清单）：');
+    lines.push('- 每个文字层输出 backdropIntent：use=none/optional/required；purpose、semanticTags、visualTone、decorationDensity、priority 必须符合注册词表。');
+    lines.push('- AI 只描述表意目的，不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
+    lines.push('- required 只是较强意图，本地仍可因语义不匹配、可读性、品牌、特效、几何或渲染兼容问题选择 none。');
+    lines.push('- 正文中的核心论断、数据、案例、引用、警示、转折和关键词都可成为目标；不按标题/正文硬编码。');
+    lines.push('- 不设置最低调用数量；没有明确视觉价值时 use:none。每个文字层最多一个主底衬。');
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {
