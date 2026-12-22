@@ -153,8 +153,8 @@ const BackdropDB = (function () {
         if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeProfile !== 'function') {
             throw new Error('底衬语义规范尚未就绪');
         }
-        const normalized = BackdropSemantic.normalizeProfile(profile);
-        if (!normalized) throw new Error('底衬语义档案无效或未处于 active 状态');
+        const normalized = BackdropSemantic.normalizeStoredProfile(profile);
+        if (!normalized) throw new Error('底衬语义档案无效：status 必须为 draft 或 active');
         return withBackdropWriteLock(async () => {
             const db = await openDB();
             return new Promise((resolve, reject) => {
@@ -332,8 +332,8 @@ const CustomBackdropStyleDB = (function () {
         if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeProfile !== 'function') {
             throw new Error('底衬语义规范尚未就绪');
         }
-        const normalized = BackdropSemantic.normalizeProfile(profile);
-        if (!normalized) throw new Error('底衬语义档案无效或未处于 active 状态');
+        const normalized = BackdropSemantic.normalizeStoredProfile(profile);
+        if (!normalized) throw new Error('底衬语义档案无效：status 必须为 draft 或 active');
         return withBackdropWriteLock(async () => {
             const db = await openDB();
             return new Promise((resolve, reject) => {
