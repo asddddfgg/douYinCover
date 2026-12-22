@@ -266,7 +266,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- backdrop: null 对单个文字图层仍然合法；不要给每个文字图层强行添加底衬。');
     if (doc.backdrops.length) {
         lines.push('- 本次本地目录存在可用候选：A/B/C 每套方案的封面页（pages[0]）必须在主标题或副标题文字层中选择至少一个合适的自定义底衬；其他文字层可以 backdrop: null。');
-        lines.push('- 只有当全部候选都会明显损害文字可读性或与内容语义冲突时，才允许该方案封面页全部不使用底衬，并在该页 notes 简要说明原因。');
+        lines.push('- 只有当全部候选都会明显损害文字可读性或与内容语义冲突时，才允许该方案封面页全部不使用底衬；必须在该页 notes 以“不使用底衬原因：”开头写明具体原因。');
         if (sampleBackdrop) lines.push('- 下面 JSON 示例已经填入本机真实底衬引用；请按对应候选 ID 选择，不得照抄其他设备的 ID。');
     } else {
         lines.push('- 当前本地没有可用自定义底衬，所有图层必须输出 backdrop: null。');

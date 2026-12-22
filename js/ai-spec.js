@@ -1099,6 +1099,33 @@ async function validateCustomBackdropRefs(spec) {
     return results.filter(Boolean);
 }
 
+async function validateCustomBackdropUsage(spec) {
+    if (!spec || !Array.isArray(spec.pages) || !spec.pages.length) return ['AI 方案缺少封面页，无法检查自定义底衬使用情况'];
+    let candidates;
+    try {
+        if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
+            return ['统一自定义底衬目录尚未就绪，无法检查底衬使用情况'];
+        }
+        candidates = await BackdropLibrary.getAllBackdropsMaster();
+    } catch (error) {
+        return ['读取本地自定义底衬目录失败：' + (error && error.message || String(error))];
+    }
+    if (!Array.isArray(candidates) || !candidates.length) return [];
+    const cover = spec.pages[0];
+    const layers = Array.isArray(cover && cover.layers) ? cover.layers : [];
+    const hasCustomBackdrop = layers.some(layer => {
+        const bd = layer && layer.type === 'text' ? layer.backdrop : null;
+        return !!bd && typeof bd === 'object' &&
+            ((bd.type === 'custom' && Number.isSafeInteger(bd.customId)) ||
+             (bd.type === 'custom-css' && typeof bd.customStyleId === 'string'));
+    });
+    if (hasCustomBackdrop) return [];
+    const note = String(cover && cover.notes || '').trim();
+    const hasReasonPrefix = note.indexOf('不使用底衬原因：') === 0 || note.indexOf('不使用底衬原因:') === 0;
+    if (hasReasonPrefix && note.slice(8).trim().length >= 8) return [];
+    return ['本地存在自定义底衬候选，但封面页没有引用任何候选；如全部候选确实不适合，请在该页 notes 中以“不使用底衬原因：”开头写明具体原因'];
+}
+
 async function applySpecBackdropRefsThroughLibrary(pages) {
     const refs = [];
     (pages || []).forEach((page, pageIndex) => {
@@ -1131,6 +1158,8 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
 }
 
 async function prepareSpecBackdropRefs(spec, pages) {
+    const usageErrors = await validateCustomBackdropUsage(spec);
+    if (usageErrors.length) return usageErrors;
     const validationErrors = await validateCustomBackdropRefs(spec);
     if (validationErrors.length) return validationErrors;
     return applySpecBackdropRefsThroughLibrary(pages);
@@ -1172,6 +1201,10 @@ async function applyCoverSpec(spec, options) {
     }
 
     const { ok, errors, warnings } = validateSpec(spec);
+    const backdropUsageErrors = await validateCustomBackdropUsage(spec);
+    if (backdropUsageErrors.length) {
+        return { ok: false, errors: (errors || []).concat(backdropUsageErrors), warnings, applied: false, pages: null };
+    }
     const backdropRefErrors = await validateCustomBackdropRefs(spec);
     if (backdropRefErrors.length) {
         return { ok: false, errors: (errors || []).concat(backdropRefErrors), warnings, applied: false, pages: null };
