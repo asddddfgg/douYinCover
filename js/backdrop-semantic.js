@@ -160,8 +160,11 @@
     if (!candidate || !profile) return reject('素材缺少有效的 active 语义档案', 'PROFILE_UNAVAILABLE');
     var compatibility = profile.compatibility;
     var role = String(context.role || '');
+    var roleCandidates = [role].concat(uniqueStrings(context.roleCandidates, 12, 32));
     if (compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
-    if (compatibility.roles.length && compatibility.roles.indexOf(role) < 0) return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
+    if (compatibility.roles.length && !compatibility.roles.some(function (allowedRole) { return roleCandidates.indexOf(allowedRole) >= 0; })) {
+      return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
+    }
     if (compatibility.allowedEffectFamilies.length && (context.effectFamilies || []).length &&
         !(context.effectFamilies || []).some(function (family) { return compatibility.allowedEffectFamilies.indexOf(family) >= 0; })) {
       return reject('当前文字特效不在素材允许范围内', 'EFFECT_NOT_ALLOWED');
