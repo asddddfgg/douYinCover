@@ -9,7 +9,7 @@ vm.runInNewContext(source, sandbox, { filename: 'backdrop-semantic.js' });
 const semantic = sandbox.window.BackdropSemantic;
 
 function profile(overrides) {
-  return Object.assign({
+  const base = {
     status: 'active',
     profileVersion: 1,
     purposes: ['emphasize_conclusion'],
@@ -18,10 +18,16 @@ function profile(overrides) {
     audiences: ['general', 'educator'],
     visualTone: ['professional', 'warm'],
     decorationDensity: 'low',
-    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5 },
-    compatibility: { roles: ['headline', 'body', 'keyword'], blockedRoles: [], blockedEffectFamilies: [], renderers: ['editor'], brandModes: ['balanced', 'strict'] },
+    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+    compatibility: { roles: ['headline', 'body', 'keyword'], blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor'], brandModes: ['balanced', 'strict'] },
+    geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
     renderCost: 1
-  }, overrides || {});
+  };
+  const merged = Object.assign({}, base, overrides || {});
+  ['readability', 'compatibility', 'geometry'].forEach(key => {
+    merged[key] = Object.assign({}, base[key], overrides && overrides[key] || {});
+  });
+  return merged;
 }
 function candidate(id, overrides) {
   return Object.assign({ id, name: id, kind: id.indexOf('css:') === 0 ? 'css' : 'image', version: 1, semanticProfile: profile() }, overrides || {});
@@ -40,6 +46,12 @@ function candidate(id, overrides) {
   assert.equal(semantic.normalizeIntent({ use: 'optional', purpose: 'made-up-purpose' }).ok, false);
   assert.equal(semantic.normalizeIntent({ use: 'optional', semanticTags: Array(9).fill('tag') }).ok, false);
   assert.equal(semantic.normalizeStoredProfile(profile({ geometry: { maxWidth: 999 } })), null, 'out-of-range geometry must be rejected');
+  const incompleteProfile = profile();
+  delete incompleteProfile.compatibility.roles;
+  assert.equal(semantic.normalizeStoredProfile(incompleteProfile), null, 'missing role compatibility must not become an unrestricted wildcard');
+  const incompleteGeometry = profile();
+  delete incompleteGeometry.geometry.maxAreaRatio;
+  assert.equal(semantic.normalizeStoredProfile(incompleteGeometry), null, 'missing geometry limits must not silently become unrestricted');
   assert.equal(semantic.normalizeStoredProfile(profile({ readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 30 } })), null, 'out-of-range contrast must be rejected');
 
   const image = candidate('image:7');
