@@ -363,6 +363,13 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
   assert.match(panelSource, /getSemanticCoverage\(catalogue\)/, 'the image picker must report semantic coverage for the complete unified catalogue');
   assert.match(panelSource, /AI 底衬语义覆盖/, 'the UI must show how many custom backdrops are actually eligible for AI matching');
+  assert.match(source, /async function getSemanticManifest/);
+  assert.match(source, /async function setSemanticProfiles/);
+  assert.match(panelSource, /导出全库语义清单/);
+  assert.match(panelSource, /批量导入语义档案/);
+  assert.match(panelSource, /BackdropLibrary\.setSemanticProfiles\(manifest\.entries\)/);
+  assert.match(panelSource, /douyin-backdrop-semantic-registry/);
+
   assert.match(panelSource, /BackdropLibrary\.setSemanticProfile\(item\.id, profile\)/, 'image semantic profiles must use the unified local registry API');
   assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
   const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
