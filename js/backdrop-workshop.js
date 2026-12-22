@@ -541,18 +541,23 @@
                 const coverageLine = document.createElement('p');
                 coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；已确认启用 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；草稿 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
                 imageSemanticPanel.appendChild(coverageLine);
-                if (coverage.total === 0 && typeof w.BackdropLibrary.getCatalogueDiagnostics === 'function') {
-                    const diagnostics = await w.BackdropLibrary.getCatalogueDiagnostics();
+                if (typeof w.BackdropLibrary.getCatalogueDiagnostics === 'function') {
+                    const diagnostics = await w.BackdropLibrary.getCatalogueDiagnostics(catalogue);
                     const image = diagnostics.image || {};
                     const css = diagnostics.css || {};
+                    const indexed = diagnostics.catalogue || {};
                     const diagnosticLine = document.createElement('p');
-                    diagnosticLine.textContent = '底层存储诊断：图片/蒙版 已存储 ' + (image.stored || 0) +
-                        '、可用 ' + (image.available || 0) + '、待完成导入 ' + (image.pendingImport || 0) +
-                        '、已归档 ' + (image.archived || 0) + '、已删除 ' + (image.deleted || 0) +
-                        '、记录无效 ' + (image.invalid || 0) + '；CSS 已存储 ' + (css.stored || 0) +
-                        '、可用 ' + (css.available || 0) + '、待完成导入 ' + (css.pendingImport || 0) +
+                    diagnosticLine.textContent = '素材库核对：底层图片/蒙版存储 ' + (image.stored || 0) +
+                        ' 条（可见 ' + (image.available || 0) + '、无效 ' + (image.invalid || 0) +
+                        '、待完成导入 ' + (image.pendingImport || 0) + '、已归档 ' + (image.archived || 0) +
+                        '、已删除 ' + (image.deleted || 0) + '）；CSS 存储 ' + (css.stored || 0) +
+                        ' 条（可见 ' + (css.visible || 0) + '、可参与目录 ' + (css.available || 0) +
+                        '、无效 ' + (css.invalid || 0) + '、待完成导入 ' + (css.pendingImport || 0) +
                         '、已归档 ' + (css.archived || 0) + '、已删除 ' + (css.deleted || 0) +
-                        '、记录无效 ' + (css.invalid || 0) + '。';
+                        '）；统一 AI 目录实际收录 ' + (indexed.total || 0) + ' 款（图片 ' +
+                        ((indexed.byKind && indexed.byKind.image) || 0) + '、蒙版 ' +
+                        ((indexed.byKind && indexed.byKind.mask) || 0) + '、CSS ' +
+                        ((indexed.byKind && indexed.byKind.css) || 0) + '）。';
                     imageSemanticPanel.appendChild(diagnosticLine);
                 }
                 const entries = catalogue.filter(entry => entry && (entry.kind === 'image' || entry.kind === 'mask'));
