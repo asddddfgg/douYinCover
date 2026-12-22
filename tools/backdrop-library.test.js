@@ -415,7 +415,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     }
   };
   vm.runInNewContext(workshopSource.slice(parserStart, parserEnd) +
-    '\\nthis.__parsePayloadPartial = parsePayloadPartial;\\nthis.__parsePayload = parsePayload;', parserContext);
+    '\nthis.__parsePayloadPartial = parsePayloadPartial;\\nthis.__parsePayload = parsePayload;', parserContext);
   const multiJson = [
     '```json',
     JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '第一款', css: 'background:red' }),
@@ -424,7 +424,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '坏项', css: 'background:blue' }),
     '```',
     JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '第三款', css: 'content:"{保留花括号}"' })
-  ].join('\\n');
+  ].join('\n');
   const multiResult = parserContext.__parsePayloadPartial(multiJson);
   assert.equal(multiResult.total, 3, 'separate fenced and unfenced JSON roots must all be counted');
   assert.equal(multiResult.valid.length, 2, 'one invalid root item must not block other valid roots');
