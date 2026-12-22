@@ -241,6 +241,17 @@ function candidate(id, overrides) {
   assert.equal(missingProfile.decision, 'use', 'legacy assets with matching local visual evidence remain eligible as low-confidence optional fallbacks');
   assert.equal(missingProfile.profileSource, 'inferred');
   assert.equal(missingProfile.confidence, 0.35);
+  const neutralMask = semantic.evaluate({
+    id: 'image:91', name: 'transparent mask', kind: 'mask',
+    inferredVisual: { source: 'inferred-from-image-pixels', confidence: 0.35, visualTone: [], decorationDensity: 'low',
+      features: { alphaCoverage: 0.01, edgeRatio: 0.12, colorCount: 1 } }
+  }, {
+    use: 'optional', purpose: 'other', semanticTags: [], visualTone: ['professional'],
+    decorationDensity: 'low', priority: 'medium'
+  }, { role: 'body', text: '重要解释内容', fontSize: 24 });
+  assert.equal(neutralMask.eligible, true,
+    'a low-confidence transparent mask with unknown hue must not be excluded solely because inferred visualTone is empty');
+  assert.equal(neutralMask.profileSource, 'inferred');
   const requiredLegacy = semantic.select({
     use: 'required', purpose: 'other', semanticTags: [], visualTone: [],
     decorationDensity: 'low', priority: 'high'
