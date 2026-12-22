@@ -118,7 +118,7 @@
     }
     function splitJsonRoots(raw) {
         const fence = String.fromCharCode(96, 96, 96);
-        const source = String(raw || '').replace(/^\uFEFF/, '')
+        const source = String(raw || '').replace(/^\\uFEFF/, '')
             .replace(new RegExp('^\\s*' + fence + '(?:json)?\\s*$','gim'), '')
             .trim();
         if (!source) throw new Error('请粘贴底衬 JSON');
@@ -127,14 +127,14 @@
         for (let i = 0; i < source.length; i++) {
             const ch = source[i];
             if (start < 0) {
-                if (/\s|,/.test(ch)) continue;
+                if (/\\s|,/.test(ch)) continue;
                 if (ch !== '{') throw new Error('JSON 根内容必须是对象；每款对象都必须包含 format 和 version:1');
                 start = i; depth = 1; inString = false; escaped = false;
                 continue;
             }
             if (inString) {
                 if (escaped) escaped = false;
-                else if (ch === '\\') escaped = true;
+                else if (ch === '\\\\') escaped = true;
                 else if (ch === '"') inString = false;
                 continue;
             }
@@ -142,15 +142,18 @@
             else if (ch === '{') depth++;
             else if (ch === '}') {
                 depth--;
-                if (depth === 0) { roots.push(source.slice(start, i + 1)); start = -1; }
+                if (depth === 0) {
+                    roots.push(source.slice(start, i + 1));
+                    start = -1;
+                }
                 if (depth < 0) throw new Error('JSON 对象括号不匹配');
             }
         }
         if (start >= 0 || inString || depth !== 0) throw new Error('JSON 对象不完整：请检查末尾括号或字符串引号');
         if (!roots.length) throw new Error('没有找到有效 JSON 对象');
         return roots.map((root, index) => {
-            try { return JSON.parse(root); }
-            catch (error) { throw new Error('第 ' + (index + 1) + ' 个 JSON 对象解析失败：' + error.message); }
+            try { return { data: JSON.parse(root), error: null }; }
+            catch (error) { return { data: null, error: '第 ' + (index + 1) + ' 个 JSON 对象解析失败：' + error.message }; }
         });
     }
     function payloadItems(data, rootIndex) {
@@ -171,7 +174,10 @@
     function parsePayload(raw) {
         const roots = splitJsonRoots(raw);
         const items = [];
-        roots.forEach((root, index) => items.push(...payloadItems(root, index + 1)));
+        roots.forEach((root, index) => {
+            if (root.error) throw new Error(root.error);
+            items.push(...payloadItems(root.data, index + 1));
+        });
         if (!items.length || items.length > 100) throw new Error('每批最多导入 100 款底衬');
         return items.map(normalizeItem);
     }
@@ -180,7 +186,18 @@
         const valid = [], invalid = [];
         let total = 0;
         roots.forEach((root, rootIndex) => {
-            const list = payloadItems(root, rootIndex + 1);
+            if (root.error) {
+                total++;
+                invalid.push({ index: total, name: 'JSON 对象', error: root.error });
+                return;
+            }
+            let list;
+            try { list = payloadItems(root.data, rootIndex + 1); }
+            catch (error) {
+                total++;
+                invalid.push({ index: total, name: root.data && root.data.name ? String(root.data.name).slice(0, 40) : 'JSON 对象', error: error.message });
+                return;
+            }
             const offset = total;
             total += list.length;
             list.forEach((item, itemIndex) => {
