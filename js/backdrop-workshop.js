@@ -258,6 +258,8 @@
         }
         const saved = await CustomBackdropStyleDB.updateSemanticProfile(id, profile);
         item.semanticProfile = saved;
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
         item.updatedAt = Date.now();
         return saved;
     }
@@ -270,6 +272,8 @@
         }
         await CustomBackdropStyleDB.clearSemanticProfile(id);
         delete item.semanticProfile;
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
         item.updatedAt = Date.now();
         return true;
     }
