@@ -855,8 +855,9 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '1. 每个 chunk 必须覆盖到（内容过长时按 layout.pagesNeeded 拆页）',
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
-        '4. 背景必须使用契约里列出的品牌 presetId，不要自定义 color1/color2',
-        '5. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
+        '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
+        '5. 若契约列出了本地自定义底衬，每套方案的封面页必须在主标题或副标题文字层实际引用至少一个合适候选；其他图层可 backdrop:null。只有全部候选都明显不适合、会损害可读性时才可不用，并在 notes 说明；没有候选时全部 null。',
+        '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：'
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
         '6. 严格只输出 JSON，不要任何解释',
         '7. 【硬约束·违反视为失败】' + brandConstraintText(),
@@ -3016,13 +3017,20 @@ async function buildCompactSystemPrompt() {
     bg.forEach(p => lines.push('- ' + p.id + ' (' + p.name + ')'));
     lines.push('');
     lines.push('');
-    lines.push('可用自定义底衬（只能选真实 ID，或不使用）：');
-    lines.push('- 不使用底衬：backdrop: null 合法，不得强制添加。');
+    lines.push('可用自定义底衬（只能选真实 ID）：');
+    lines.push('- backdrop:null 对单个文字层合法；不要给所有图层强制添加。若候选非空且有适合标题的素材，每套方案封面页至少一个主标题/副标题必须实际引用候选。全部候选都不适合时，允许封面页不使用并在 notes 说明；候选为空时全部 null。');
     lines.push('- 图片/形状/蒙版：{"type":"custom","customId":真实数字 sourceId}；CSS：{"type":"custom-css","customStyleId":真实 sourceId}。');
     if (window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function') {
         const backdrops = await BackdropLibrary.getAllBackdropsMaster();
-        if (!backdrops.length) lines.push('- 当前没有可用自定义底衬，请输出 backdrop: null。');
-        backdrops.forEach(b => lines.push('- ' + b.id + ' (' + b.name + ') [' + b.kind + ']'));
+        if (!backdrops.length) {
+            lines.push('- 当前没有可用自定义底衬，请输出 backdrop: null。');
+        } else {
+            backdrops.forEach(b => lines.push('- ' + b.id + ' (' + b.name + ') [' + b.kind + ']'));
+            const firstImage = backdrops.find(b => /^image:(0|[1-9][0-9]*)$/.test(String(b && b.id || '')));
+            const firstCss = backdrops.find(b => /^css:bcs-[a-z0-9-]{8,80}$/i.test(String(b && b.id || '')));
+            if (firstImage) lines.push('- 封面文字层示例引用：' + JSON.stringify({ type: 'custom', customId: Number(firstImage.id.slice(6)) }));
+            else if (firstCss) lines.push('- 封面文字层示例引用：' + JSON.stringify({ type: 'custom-css', customStyleId: firstCss.id.slice(4) }));
+        }
     } else {
         throw new Error('统一自定义底衬目录尚未就绪');
     }

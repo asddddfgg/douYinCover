@@ -1,0 +1,82 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const generatorSource = fs.readFileSync(__dirname + '/../js/ai-spec-generator.js', 'utf8');
+const specSource = fs.readFileSync(__dirname + '/../js/ai-spec.js', 'utf8');
+
+function makeWindow(backdrops) {
+  const window = {
+    BG_PRESETS: [{ id: 'brand-warm-cream', name: '暖米白', cat: 'brand', type: 'solid' }],
+    AI_STYLE_PRESETS: [],
+    BackdropLibrary: { async getAllBackdropsMaster() { return backdrops.slice(); } },
+    BrandManager: {
+      getActiveColors() { return ['#263B32']; }, getAllColors() { return ['#263B32']; },
+      getActiveBgPresets() { return [{ id: 'brand-warm-cream', name: '暖米白' }]; },
+      isStrictColors() { return true; }, isStrictFonts() { return false; }, data: { fonts: [] }
+    },
+    EffectPrefs: { getNoStroke() { return false; } },
+    AppSelfTest: { register() {} }
+  };
+  return window;
+}
+
+async function runGenerator(backdrops) {
+  const window = makeWindow(backdrops);
+  const sandbox = {
+    window, console: { log() {}, warn() {} }, Date,
+    BackdropLibrary: window.BackdropLibrary, BrandManager: window.BrandManager,
+    EffectPrefs: window.EffectPrefs, AppSelfTest: window.AppSelfTest,
+    getAllEffectsMaster() { return []; }, getEffectCategory() { return 'text'; },
+    inferSemantics() { return null; }, getLastStyle() { return null; },
+    exportCanvasAsSpec() { return null; },
+    JSON, Math, Number, String, Array, Object, Set, Map, Promise, RegExp, Error
+  };
+  vm.runInNewContext(generatorSource, sandbox, { filename: 'ai-spec-generator.js' });
+  return { window, markdown: await sandbox.generateAiSpecMarkdown() };
+}
+
+function firstJsonAfter(markdown, heading) {
+  const fence = String.fromCharCode(96).repeat(3);
+  const start = markdown.indexOf(heading);
+  assert.notEqual(start, -1, 'missing heading: ' + heading);
+  const open = markdown.indexOf(fence + 'json\n', start);
+  assert.notEqual(open, -1, 'missing JSON example after: ' + heading);
+  const bodyStart = open + (fence + 'json\n').length;
+  const bodyEnd = markdown.indexOf('\n' + fence, bodyStart);
+  return JSON.parse(markdown.slice(bodyStart, bodyEnd));
+}
+
+(async () => {
+  const candidates = [
+    { id: 'image:7', kind: 'image', name: '真实图片底衬' },
+    { id: 'css:bcs-12345678', kind: 'css', name: '真实 CSS 底衬' }
+  ];
+  const generated = await runGenerator(candidates);
+  const md = generated.markdown;
+  assert.match(md, /每套方案的封面页（pages\[0\]）必须/);
+  assert.match(md, /其他文字层可以 backdrop: null/);
+  assert.match(md, /image:7/);
+  assert.match(md, /css:bcs-12345678/);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(generated.window.AiSpecGeneratorPrompt.toBackdropReference(candidates[1]))),
+    { type: 'custom-css', customStyleId: 'bcs-12345678' }
+  );
+  const topExample = firstJsonAfter(md, '## 1. 顶层结构');
+  assert.deepEqual(JSON.parse(JSON.stringify(topExample.pages[0].layers[0].backdrop)), { type: 'custom', customId: 7 });
+  const minimalExample = firstJsonAfter(md, '## 6f. 最小可用输出');
+  assert.deepEqual(JSON.parse(JSON.stringify(minimalExample.pages[0].layers[0].backdrop)), { type: 'custom', customId: 7 });
+  const fewShot = firstJsonAfter(md, '## 8. Few-shot 参考');
+  assert.deepEqual(JSON.parse(JSON.stringify(fewShot.pages[0].layers[0].backdrop)), { type: 'custom', customId: 7 });
+  assert.equal(fewShot.pages[1].layers[0].backdrop, null);
+  const noCandidates = await runGenerator([]);
+  assert.match(noCandidates.markdown, /当前本地没有可用自定义底衬/);
+  const noCandidateExample = firstJsonAfter(noCandidates.markdown, '## 1. 顶层结构');
+  assert.equal(noCandidateExample.pages[0].layers[0].backdrop, null);
+  const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
+  const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
+  const compactSection = specSource.slice(compactStart, compactEnd);
+  assert.match(compactSection, /每套方案封面页至少一个主标题\/副标题必须实际引用候选/);
+  assert.match(specSource, /页面背景与文字图层自定义底衬是两种不同字段/);
+  process.stdout.write('AI custom-backdrop prompt tests passed\n');
+})().catch(error => { console.error(error); process.exitCode = 1; });

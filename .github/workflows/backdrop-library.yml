@@ -27,6 +27,9 @@ on:
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
+      - 'tools/ai-custom-backdrop-prompt.test.js'
+      - 'js/ai-spec-generator.js'
+      - 'js/ai-spec.js'
       - '.github/workflows/backdrop-library.yml'
 
 permissions:
@@ -46,6 +49,7 @@ jobs:
           node --check js/native-export-bundle.js
           node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
+          node --check tools/ai-custom-backdrop-prompt.test.js
           node --check js/ai-spec-generator.js
           node --check js/ai-import-ui.js
           node --check js/ai-spec.js
@@ -57,5 +61,6 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/ai-custom-backdrop-prompt.test.js
           node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
