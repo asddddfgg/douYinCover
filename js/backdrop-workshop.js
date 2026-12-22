@@ -116,52 +116,83 @@
             ...(semanticProfile ? { semanticProfile: semanticProfile } : {})
         };
     }
-    function parsePayload(raw) {
-        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
-        let source = raw.trim();
-        const fenced = source.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-        if (fenced) source = fenced[1].trim();
-        let data;
-        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message + '。请让 AI 只输出合法 JSON，不要添加说明文字。'); }
+    function splitJsonRoots(raw) {
+        const fence = String.fromCharCode(96, 96, 96);
+        const source = String(raw || '').replace(/^\\uFEFF/, '')
+            .replace(new RegExp('^\\s*' + fence + '(?:json)?\\s*$','gim'), '')
+            .trim();
+        if (!source) throw new Error('请粘贴底衬 JSON');
+        const roots = [];
+        let start = -1, depth = 0, inString = false, escaped = false;
+        for (let i = 0; i < source.length; i++) {
+            const ch = source[i];
+            if (start < 0) {
+                if (/\\s|,/.test(ch)) continue;
+                if (ch !== '{') throw new Error('JSON 根内容必须是对象；每款对象都必须包含 format 和 version:1');
+                start = i; depth = 1; inString = false; escaped = false;
+                continue;
+            }
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch === '\\\\') escaped = true;
+                else if (ch === '"') inString = false;
+                continue;
+            }
+            if (ch === '"') inString = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0) { roots.push(source.slice(start, i + 1)); start = -1; }
+                if (depth < 0) throw new Error('JSON 对象括号不匹配');
+            }
+        }
+        if (start >= 0 || inString || depth !== 0) throw new Error('JSON 对象不完整：请检查末尾括号或字符串引号');
+        if (!roots.length) throw new Error('没有找到有效 JSON 对象');
+        return roots.map((root, index) => {
+            try { return JSON.parse(root); }
+            catch (error) { throw new Error('第 ' + (index + 1) + ' 个 JSON 对象解析失败：' + error.message); }
+        });
+    }
+    function payloadItems(data, rootIndex) {
         if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
-            throw new Error('顶层必须包含 format:"' + FORMAT + '" 和 version:1。请使用工坊样例格式。');
+            throw new Error('第 ' + rootIndex + ' 个 JSON 对象顶层必须包含 format:"' + FORMAT + '" 和 version:1');
         }
         const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops', 'semanticProfile']);
-        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
-        let list;
+        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('第 ' + rootIndex + ' 个 JSON 对象顶层出现不支持的字段：' + key); });
         if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
-            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
-            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
-            list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
-        if (!list.length || list.length > 100) throw new Error('每批最多导入 100 款底衬');
-        return list.map(normalizeItem);
+            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) {
+                throw new Error('第 ' + rootIndex + ' 个 JSON 对象使用批量格式时，顶层只允许 format、version、backdrops');
+            }
+            if (!Array.isArray(data.backdrops) || !data.backdrops.length) throw new Error('第 ' + rootIndex + ' 个 JSON 对象的 backdrops 必须是非空数组');
+            return data.backdrops;
+        }
+        return [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
+    }
+    function parsePayload(raw) {
+        const roots = splitJsonRoots(raw);
+        const items = [];
+        roots.forEach((root, index) => items.push(...payloadItems(root, index + 1)));
+        if (!items.length || items.length > 100) throw new Error('每批最多导入 100 款底衬');
+        return items.map(normalizeItem);
     }
     function parsePayloadPartial(raw) {
-        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
-        let source = raw.trim();
-        const fenced = source.match(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i);
-        if (fenced) source = fenced[1].trim();
-        let data;
-        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message); }
-        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
-            throw new Error('顶层必须包含正确的 format 和 version:1');
-        }
-        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops', 'semanticProfile']);
-        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
-        let list;
-        if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
-            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
-            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
-            list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
-        if (!list.length || list.length > 100) throw new Error('每批最多校验 100 款底衬');
+        const roots = splitJsonRoots(raw);
         const valid = [], invalid = [];
-        list.forEach((item, index) => {
-            try { valid.push({ index: index + 1, item: normalizeItem(item) }); }
-            catch (error) { invalid.push({ index: index + 1, name: item && item.name ? String(item.name).slice(0, 40) : '未命名底衬', error: error.message }); }
+        let total = 0;
+        roots.forEach((root, rootIndex) => {
+            const list = payloadItems(root, rootIndex + 1);
+            const offset = total;
+            total += list.length;
+            list.forEach((item, itemIndex) => {
+                const index = offset + itemIndex + 1;
+                try { valid.push({ index, item: normalizeItem(item) }); }
+                catch (error) {
+                    invalid.push({ index, name: item && item.name ? String(item.name).slice(0, 40) : '未命名底衬', error: error.message });
+                }
+            });
         });
-        return { valid, invalid, total: list.length };
+        if (!total || total > 100) throw new Error('每批最多校验 100 款底衬');
+        return { valid, invalid, total };
     }
     function ruleFor(item, selector) {
         let css = selector + '{' + item.css + '}';
@@ -245,6 +276,10 @@
         item.revision = sameName.reduce((max, record) => Math.max(max, Number(record.revision) || 1), 0) + 1;
         // 每次导入都创建新 ID 和新版本；旧记录不更新，历史作品继续引用原版本。
         await CustomBackdropStyleDB.put(item);
+        const persisted = await CustomBackdropStyleDB.getAll();
+        if (!Array.isArray(persisted) || !persisted.some(record => record && record.id === item.id)) {
+            throw new Error('写入后未能从本地数据库读回该底衬，结果未确认；请先刷新工坊核对列表');
+        }
         records.push(item);
         ensureStyleTag();
         renderCards();
@@ -435,7 +470,7 @@
     function makeAiPrompt() {
         return [
             '你是 DouYinCover 底衬工坊的 CSS 底衬设计器。根据我给出的视觉要求设计一款可导入底衬。',
-            '【输出】只输出一个合法 JSON 对象；禁止 Markdown 代码围栏、解释文字、注释、尾随逗号和额外字段。',
+            '【输出】每款输出一个完整合法 JSON 对象；可连续输出多个对象，也可用一个 backdrops 数组批量包装；禁止解释文字、注释、尾随逗号和额外字段。',
             '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略","semanticProfile":{...}}',
             '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串；semanticProfile 必填，用于本地语义注册表，禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
             '【semanticProfile】status 固定 draft，profileVersion=1；用户完成视觉预览后再显式启用；purposes/semanticTags/contentTypes/audiences/visualTone 描述适用语义；decorationDensity=low/medium/high；readability 包含 minFontSize/maxTextLength/allowsMultiLine/minContrast/backgroundModes；compatibility 包含 roles/blockedRoles/allowedEffectFamilies/blockedEffectFamilies/renderers/brandModes；geometry 包含 minWidth/maxWidth/minHeight/maxHeight/maxAreaRatio/allowsRotation；renderCost 为 0 到 100 的数字。只描述素材本身真实支持的场景，不要夸大。',
@@ -459,10 +494,10 @@
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
             '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-image-semantic>管理图片/蒙版语义</button></div>' +
             '<div class="backdrop-workshop-image-semantic" data-image-semantic-panel hidden></div>' +
-            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款 JSON，或包含 backdrops 数组的批量 JSON…"></textarea>' +
+            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款、backdrops 批量 JSON，或连续多个独立 JSON 对象…"></textarea>' +
             '<label class="backdrop-workshop-file-label">或一次选择多个 JSON 文件 <input type="file" data-files accept=".json,application/json" multiple></label>' +
             '<div class="backdrop-workshop-batch-list" data-batch-list></div>' +
-            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">首款隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
+            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">当前选中款隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
             '<div class="backdrop-workshop-status" role="status">支持批量粘贴或多文件选择；逐款校验，合格项可勾选导入。单批最多 100 款。</div>' +
             '<div class="backdrop-workshop-footer"><button type="button" data-parse>校验并预览</button><button type="button" data-save disabled>批量导入已选底衬</button><button type="button" data-discard>清空草稿</button></div>' +
             '</div>';
@@ -609,7 +644,7 @@
             const duplicateCount = new Set(duplicateNames).size;
             statusText(sourceLabel + '：共 ' + result.total + ' 款，合格 ' + result.valid.length + ' 款，失败 ' + result.invalid.length +
                 ' 款。当前待导入 ' + pendingItems.length + ' 款。' +
-                (duplicateCount ? ' 注意：批次内有同名项目，保存时会安全跳过重复名称。' : ''));
+                (duplicateCount ? ' 注意：同名底衬会作为新版本保存，不会覆盖旧版本。' : ''));
         }
         modal.querySelector('[data-parse]').addEventListener('click', () => {
             try {
