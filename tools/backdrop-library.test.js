@@ -212,6 +212,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const aiRefs = [];
   const aiApplyWindow = {
     BackdropLibrary: {
+      async getAllBackdropsMaster() { return [{ id: 'image:7' }, { id: 'css:bcs-12345678' }]; },
       async getBackdropById(id) {
         aiRefs.push(id);
         return ['image:7', 'css:bcs-12345678'].includes(id) ? { id } : null;
