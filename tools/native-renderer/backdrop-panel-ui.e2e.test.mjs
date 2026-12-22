@@ -285,8 +285,12 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
       const errors = await prepareSpecBackdropRefs(spec, [testPage]);
       if (errors.length) throw new Error('AI 意图到本地引用应用失败：' + errors.join('；'));
       state.pages.push(testPage);
+      const previousPageId = basePage.id;
+      state.currentPageId = previousPageId;
+      if (typeof renderCanvas === 'function') renderCanvas();
       state.currentPageId = testPage.id;
       if (typeof renderCanvas === 'function') renderCanvas();
+      if (!targetLayers.every(layer => layer.backdrop)) throw new Error('切换页面后底衬引用丢失');
 
       const draftResult = await BackdropSemantic.resolve({
         use: 'optional', purpose: 'support_theme', semanticTags: ['draft-only'],
