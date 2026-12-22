@@ -198,6 +198,147 @@
     return profile && profile.status === 'active' ? profile : null;
   }
 
+  var LEGACY_VISUAL_CACHE = new Map();
+
+  function hexToHsl(hex) {
+    var value = String(hex || '').replace('#', '');
+    if (value.length === 3) value = value.split('').map(function (part) { return part + part; }).join('');
+    if (value.length !== 6) return null;
+    var r = parseInt(value.slice(0, 2), 16) / 255;
+    var g = parseInt(value.slice(2, 4), 16) / 255;
+    var b = parseInt(value.slice(4, 6), 16) / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), h = 0, sat = 0;
+    var light = (max + min) / 2;
+    if (max !== min) {
+      var delta = max - min;
+      sat = light > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+      if (max === r) h = (g - b) / delta + (g < b ? 6 : 0);
+      else if (max === g) h = (b - r) / delta + 2;
+      else h = (r - g) / delta + 4;
+      h *= 60;
+    }
+    return { hue: h, saturation: sat, lightness: light };
+  }
+
+  function classifyVisualTone(stats) {
+    var tones = [];
+    var hue = stats.hue;
+    if (stats.saturation < 0.14) tones.push('minimal', 'editorial');
+    else if (hue >= 65 && hue <= 170) tones.push('natural', 'calm');
+    else if (hue >= 180 && hue <= 260) tones.push('technology', 'professional');
+    else if (hue > 260 && hue < 330) tones.push('retro', 'luxurious');
+    else tones.push('warm', 'energetic');
+    if (stats.colorCount >= 24 && stats.saturation >= 0.35) tones.push('playful');
+    if (stats.saturation < 0.3 && stats.colorCount < 12) tones.push('professional');
+    return uniqueStrings(tones, 6, 24);
+  }
+
+  function inferCssVisualMetadata(asset) {
+    var source = [asset && asset.css, asset && asset.before, asset && asset.after].filter(Boolean).join(' ');
+    if (!source) return null;
+    var hexMatches = source.match(/#[0-9a-f]{3}(?:[0-9a-f]{3})?(?:[0-9a-f]{2})?/ig) || [];
+    var colors = hexMatches.map(hexToHsl).filter(Boolean);
+    var hue = 0, saturation = 0, lightness = 0;
+    if (colors.length) {
+      colors.forEach(function (color) { hue += color.hue; saturation += color.saturation; lightness += color.lightness; });
+      hue /= colors.length; saturation /= colors.length; lightness /= colors.length;
+    }
+    var complexity = (source.match(/border|box-shadow|text-shadow|linear-gradient|radial-gradient|clip-path|mask|filter|::before|::after/gi) || []).length;
+    var density = complexity >= 7 ? 'high' : (complexity >= 3 ? 'medium' : 'low');
+    var colorCount = new Set(hexMatches.map(function (value) { return value.toLowerCase(); })).size;
+    return {
+      source: 'inferred-from-css',
+      confidence: 0.35,
+      visualTone: classifyVisualTone({ hue: hue, saturation: saturation, lightness: lightness, colorCount: colorCount }),
+      decorationDensity: density,
+      features: { colorCount: colorCount, cssComplexity: complexity, averageLightness: lightness }
+    };
+  }
+
+  function inferImageVisualMetadata(asset) {
+    if (!asset || typeof asset.dataUrl !== 'string' || !/^data:image\\//i.test(asset.dataUrl) ||
+        typeof w.Image !== 'function' || !w.document || typeof w.document.createElement !== 'function') {
+      return Promise.resolve(null);
+    }
+    return new Promise(function (resolve) {
+      var image = new w.Image();
+      image.onload = function () {
+        try {
+          var canvas = w.document.createElement('canvas');
+          canvas.width = 32; canvas.height = 32;
+          var context = canvas.getContext('2d', { willReadFrequently: true });
+          if (!context) return resolve(null);
+          context.drawImage(image, 0, 0, 32, 32);
+          var pixels = context.getImageData(0, 0, 32, 32).data;
+          var alpha = 0, hueTotal = 0, saturationTotal = 0, lightTotal = 0, colorBins = new Set();
+          var edgeChanges = 0, samples = 0;
+          var luminance = [];
+          for (var i = 0; i < pixels.length; i += 4) {
+            var a = pixels[i + 3] / 255;
+            alpha += a;
+            var r = pixels[i] / 255, g = pixels[i + 1] / 255, b = pixels[i + 2] / 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b), delta = max - min;
+            var h = 0, sat = max === 0 ? 0 : delta / max;
+            if (delta) {
+              if (max === r) h = ((g - b) / delta) % 6;
+              else if (max === g) h = (b - r) / delta + 2;
+              else h = (r - g) / delta + 4;
+              h *= 60; if (h < 0) h += 360;
+            }
+            hueTotal += h; saturationTotal += sat; lightTotal += (max + min) / 2;
+            colorBins.add((pixels[i] >> 4) + ':' + (pixels[i + 1] >> 4) + ':' + (pixels[i + 2] >> 4));
+            luminance.push((0.2126 * pixels[i] + 0.7152 * pixels[i + 1] + 0.0722 * pixels[i + 2]) / 255);
+            samples++;
+          }
+          for (var y = 0; y < 32; y++) {
+            for (var x = 0; x < 32; x++) {
+              var index = (y * 32 + x);
+              if (x < 31 && Math.abs(luminance[index] - luminance[index + 1]) > 0.18) edgeChanges++;
+              if (y < 31 && Math.abs(luminance[index] - luminance[index + 32]) > 0.18) edgeChanges++;
+            }
+          }
+          var averageSaturation = saturationTotal / samples;
+          var edgeRatio = edgeChanges / (32 * 31 * 2);
+          var density = edgeRatio > 0.22 || colorBins.size > 80 ? 'high' :
+            (edgeRatio > 0.09 || colorBins.size > 28 ? 'medium' : 'low');
+          var metadata = {
+            source: 'inferred-from-image-pixels',
+            confidence: 0.35,
+            visualTone: classifyVisualTone({
+              hue: hueTotal / samples, saturation: averageSaturation,
+              lightness: lightTotal / samples, colorCount: colorBins.size
+            }),
+            decorationDensity: density,
+            features: {
+              width: Number(image.naturalWidth) || Number(image.width) || 0,
+              height: Number(image.naturalHeight) || Number(image.height) || 0,
+              alphaCoverage: alpha / samples,
+              edgeRatio: edgeRatio,
+              colorCount: colorBins.size,
+              averageSaturation: averageSaturation
+            }
+          };
+          resolve(metadata);
+        } catch (error) { resolve(null); }
+      };
+      image.onerror = function () { resolve(null); };
+      image.src = asset.dataUrl;
+    });
+  }
+
+  async function inferVisualMetadata(asset) {
+    if (!asset) return null;
+    var id = String(asset.id || '');
+    var version = asset.kind === 'css' ? Number(asset.revision) || 1 : Number(asset.version) || 1;
+    var key = id + '@' + version;
+    if (LEGACY_VISUAL_CACHE.has(key)) return LEGACY_VISUAL_CACHE.get(key);
+    var result = asset.kind === 'css'
+      ? inferCssVisualMetadata(asset)
+      : await inferImageVisualMetadata(asset);
+    if (result) LEGACY_VISUAL_CACHE.set(key, result);
+    return result;
+  }
+
   function inferLegacyProfile(candidate) {
     if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
     if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
@@ -205,8 +346,10 @@
     // 该回退只允许 optional 使用，required 必须有明确语义档案支撑。
     return {
       status: 'active', profileVersion: 1,
-      purposes: [], semanticTags: [], contentTypes: [], audiences: [], visualTone: [],
-      decorationDensity: 'medium',
+      purposes: [], semanticTags: [], contentTypes: [], audiences: [],
+      visualTone: enumList(candidate.inferredVisual && candidate.inferredVisual.visualTone, TONES, TONES.length),
+      decorationDensity: candidate.inferredVisual && LEVELS.indexOf(candidate.inferredVisual.decorationDensity) >= 0
+        ? candidate.inferredVisual.decorationDensity : 'medium',
       readability: { minFontSize: null, maxTextLength: null, allowsMultiLine: true, minContrast: null, backgroundModes: [] },
       compatibility: {
         roles: ['headline', 'subheadline', 'body', 'keyword', 'quote', 'data', 'warning', 'step', 'label'],
@@ -302,10 +445,15 @@
       if (intent.use === 'required') {
         return reject('旧素材缺少已确认的语义档案，不能满足 required 底衬要求', 'REQUIRED_PROFILE_UNAVAILABLE');
       }
+      var inferredToneMatches = countMatches(intent.visualTone, profile.visualTone);
+      var inferredDensityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
+      var inferredVisualScore = inferredToneMatches * 8 + Math.max(0, 4 - inferredDensityDistance * 2);
       return {
-        eligible: true, score: -100 + Math.max(0, 3 - profile.renderCost),
-        reasons: ['旧素材无语义档案：仅按通用结构兼容参与低可信候选'],
-        profile: profile, profileSource: 'inferred', confidence: 0.2
+        eligible: true, score: -100 + inferredVisualScore - profile.renderCost,
+        reasons: ['旧素材无人工语义档案：依据本地可见视觉特征低可信匹配' +
+          (inferredToneMatches ? '，视觉气质匹配 ' + inferredToneMatches + ' 项' : '')],
+        profile: profile, profileSource: 'inferred',
+        confidence: candidate.inferredVisual ? Number(candidate.inferredVisual.confidence) || 0.2 : 0.15
       };
     }
     var score = 0;
@@ -420,6 +568,20 @@
         return { ok: false, decision: 'none', errors: ['读取本地底衬目录失败'] };
       }
     }
+    // 对缺少有效语义档案的旧素材，在本地读取真实素材内容，提取视觉特征；不向 AI 暴露素材。
+    var legacyCandidates = candidates.filter(function (candidate) {
+      return candidate && !normalizeProfile(candidate.semanticProfile) &&
+        !(candidate.semanticProfile && candidate.semanticProfile.status === 'draft');
+    });
+    for (var legacyIndex = 0; legacyIndex < legacyCandidates.length; legacyIndex++) {
+      var legacy = legacyCandidates[legacyIndex];
+      try {
+        var assetForInference = await w.BackdropLibrary.getBackdropById(legacy.id);
+        if (assetForInference) legacy.inferredVisual = await inferVisualMetadata(assetForInference);
+      } catch (error) {
+        legacy.inferredVisual = null;
+      }
+    }
     var selected = select(normalizedIntent.intent, candidates, context);
     if (!selected.ok || selected.decision === 'none') return selected;
     var id = selected.candidate && selected.candidate.id;
@@ -467,6 +629,8 @@
     normalizeProfile: normalizeProfile,
     normalizeStoredProfile: normalizeStoredProfile,
     inferLegacyProfile: inferLegacyProfile,
+    inferVisualMetadata: inferVisualMetadata,
+    inferCssVisualMetadata: inferCssVisualMetadata,
     evaluate: evaluate,
     select: select,
     toLocalReference: toLocalReference,
