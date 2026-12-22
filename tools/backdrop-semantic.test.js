@@ -75,6 +75,12 @@ function candidate(id, overrides) {
     visualTone: ['professional'], decorationDensity: 'low', priority: 'high'
   }, [image], {});
   assert.equal(none.decision, 'none', 'explicit none must be final');
+  const noneWithoutCatalogue = await semantic.resolve({
+    use: 'none', purpose: 'other', semanticTags: [], visualTone: [],
+    decorationDensity: 'low', priority: 'low'
+  }, {});
+  assert.equal(noneWithoutCatalogue.ok, true, 'explicit none must not require a local catalogue');
+  assert.equal(noneWithoutCatalogue.decision, 'none');
 
   const noMatch = semantic.select({
     use: 'required', purpose: 'call_out_warning', semanticTags: ['medical-alert'],
