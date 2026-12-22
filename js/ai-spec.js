@@ -269,7 +269,13 @@ function validateSpec(spec) {
                 errors.push(lw + '：不是对象');
                 return;
             }
+            if (Object.prototype.hasOwnProperty.call(layer, 'backdrop') ||
+                ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].some(key =>
+                    Object.prototype.hasOwnProperty.call(layer, key))) {
+                errors.push(lw + '：AI 不得直接输出底衬资源引用，必须使用 backdropIntent');
+            }
             if (layer.type && layer.type !== 'text') {
+                if (layer.backdropIntent !== undefined) errors.push(lw + '：backdropIntent 只能用于文字图层');
                 warnings.push(lw + '：类型 "' + layer.type + '" 当前契约仅支持 text，已跳过');
                 page.layers[li] = null;
                 return;
@@ -377,14 +383,6 @@ function validateSpec(spec) {
             }
 
             // 2f. AI 只能表达底衬语义意图；本地资源引用只能由语义注册表解析生成。
-            if (Object.prototype.hasOwnProperty.call(layer, 'backdrop')) {
-                errors.push(lw + '：AI 不得直接输出 backdrop 或本地底衬引用，必须输出 backdropIntent');
-            }
-            ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].forEach(key => {
-                if (Object.prototype.hasOwnProperty.call(layer, key)) {
-                    errors.push(lw + '：AI 不得直接输出底衬资源字段 ' + key);
-                }
-            });
             if (layer.backdropIntent !== undefined) {
                 if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeIntent !== 'function') {
                     errors.push(lw + '：底衬语义解析器尚未就绪');
