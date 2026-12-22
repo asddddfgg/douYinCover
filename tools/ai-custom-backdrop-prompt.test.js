@@ -65,7 +65,7 @@ function extractTopLevelFunction(source, name) {
   const md = generated.markdown;
   assert.match(md, /backdropIntent/);
   assert.match(md, /正文中的核心论断、数据、案例、引用、警示、转折和关键词/);
-  assert.match(md, /普通正文默认判为 none/);
+  assert.match(md, /不能把普通正文默认判为 none/);
   assert.match(md, /拿不准时用 optional/);
   assert.match(md, /present_data 仅用于真实数据/);
   assert.match(md, /不设置每页或每套方案最低底衬数量/);

@@ -96,8 +96,9 @@ function candidate(id, overrides) {
     use: 'required', purpose: 'call_out_warning', semanticTags: ['medical-alert'],
     visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
   }, [image], { role: 'body', text: '需要强调', fontSize: 28 });
-  assert.equal(noMatch.ok, true);
-  assert.equal(noMatch.decision, 'none', 'required must not bypass missing semantic match');
+  assert.equal(noMatch.ok, false, 'required without a match must fail');
+  assert.equal(noMatch.decision, 'none');
+  assert.equal(noMatch.code, 'REQUIRED_BACKDROP_UNAVAILABLE');
 
   const gradientOnly = candidate('image:15', {
     semanticProfile: profile({ readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['gradient'] } })
@@ -168,8 +169,15 @@ function candidate(id, overrides) {
   assert.equal(semantic.select(valid.intent, [draftCandidate], {}).decision, 'none',
     'draft semantic profiles must never enter the AI candidate set');
 
-  const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile' }], {});
-  assert.equal(missingProfile.decision, 'none', 'unclassified assets must not be guessed by name or ID');
+  const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
+  assert.equal(missingProfile.decision, 'use', 'legacy unclassified assets remain eligible as low-confidence optional fallbacks');
+  assert.equal(missingProfile.profileSource, 'inferred');
+  assert.equal(missingProfile.confidence, 0.2);
+  const requiredLegacy = semantic.select({
+    use: 'required', purpose: 'other', semanticTags: [], visualTone: [],
+    decorationDensity: 'low', priority: 'high'
+  }, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '必须强调' });
+  assert.equal(requiredLegacy.ok, false, 'inferred legacy profile cannot satisfy required intent');
 
   assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(image))), { type: 'custom', customId: 7 });
   assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(css))), { type: 'custom-css', customStyleId: 'bcs-12345678' });

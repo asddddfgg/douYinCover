@@ -1132,6 +1132,7 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
 }
 
 async function prepareSpecBackdropRefs(spec, pages) {
+    window.__lastBackdropIntentWarnings = [];
     if (!window.BackdropSemantic || typeof BackdropSemantic.resolve !== 'function') {
         return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
     }
@@ -1224,8 +1225,24 @@ async function prepareSpecBackdropRefs(spec, pages) {
             }
             if (resolved.decision === 'use' && resolved.reference) {
                 targetLayer.backdrop = resolved.reference;
+                if (resolved.profileSource === 'inferred') {
+                    window.__lastBackdropIntentWarnings.push({
+                        pageIndex: pageIndex, layerIndex: layerIndex,
+                        code: 'LEGACY_LOW_CONFIDENCE',
+                        message: '已使用旧底衬素材；该素材缺少已确认语义档案，匹配可信度较低'
+                    });
+                }
             } else {
                 delete targetLayer.backdrop;
+                if (intent.use === 'required') {
+                    errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层要求底衬，但没有可用的匹配素材');
+                } else if (intent.use === 'optional' && resolved.unmatched) {
+                    window.__lastBackdropIntentWarnings.push({
+                        pageIndex: pageIndex, layerIndex: layerIndex,
+                        code: resolved.code || 'OPTIONAL_BACKDROP_UNMATCHED',
+                        message: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层未找到合适底衬：' + (resolved.reason || '无匹配素材')
+                    });
+                }
             }
         }
     }
@@ -1318,6 +1335,9 @@ async function applyCoverSpec(spec, options) {
 
     const newPages = (spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
     const backdropApplyErrors = await prepareSpecBackdropRefs(spec, newPages);
+    (window.__lastBackdropIntentWarnings || []).forEach(item => {
+        if (item && item.message) warnings.push(item.message);
+    });
     if (backdropApplyErrors.length) {
         return { ok: false, errors: (errors || []).concat(backdropApplyErrors), warnings, applied: false, pages: null };
     }

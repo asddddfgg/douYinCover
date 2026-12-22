@@ -198,6 +198,26 @@
     return profile && profile.status === 'active' ? profile : null;
   }
 
+  function inferLegacyProfile(candidate) {
+    if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
+    if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
+    // 不推断素材主题、用途或视觉气质；只提供低可信、非语义性的通用兼容回退。
+    // 该回退只允许 optional 使用，required 必须有明确语义档案支撑。
+    return {
+      status: 'active', profileVersion: 1,
+      purposes: [], semanticTags: [], contentTypes: [], audiences: [], visualTone: [],
+      decorationDensity: 'medium',
+      readability: { minFontSize: null, maxTextLength: null, allowsMultiLine: true, minContrast: null, backgroundModes: [] },
+      compatibility: {
+        roles: ['headline', 'subheadline', 'body', 'keyword', 'quote', 'data', 'warning', 'step', 'label'],
+        blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [],
+        renderers: ['editor', 'chromium'], brandModes: ['balanced', 'strict']
+      },
+      geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
+      renderCost: candidate.kind === 'css' ? 2 : 1
+    };
+  }
+
   function countMatches(wanted, available) {
     var count = 0;
     (wanted || []).forEach(function (value) {
@@ -210,8 +230,14 @@
   }
   function evaluate(candidate, intent, context) {
     context = context || {};
-    var profile = normalizeProfile(candidate && candidate.semanticProfile);
-    if (!candidate || !profile) return reject('素材缺少有效的 active 语义档案', 'PROFILE_UNAVAILABLE');
+    if (!candidate) return reject('底衬素材不存在', 'ASSET_UNAVAILABLE');
+    var profile = normalizeProfile(candidate.semanticProfile);
+    var inferred = false;
+    if (!profile) {
+      profile = inferLegacyProfile(candidate);
+      inferred = !!profile;
+    }
+    if (!profile) return reject('素材缺少有效语义档案，且无法安全推断', 'PROFILE_UNAVAILABLE');
     var compatibility = profile.compatibility;
     var role = String(context.role || '');
     var roleCandidates = [role].concat(uniqueStrings(context.roleCandidates, 12, 32));
@@ -272,6 +298,16 @@
         profile.audiences.indexOf(String(context.audience).toLowerCase()) < 0) {
       return reject('素材不适合当前目标受众', 'AUDIENCE_UNSUPPORTED');
     }
+    if (inferred) {
+      if (intent.use === 'required') {
+        return reject('旧素材缺少已确认的语义档案，不能满足 required 底衬要求', 'REQUIRED_PROFILE_UNAVAILABLE');
+      }
+      return {
+        eligible: true, score: -100 + Math.max(0, 3 - profile.renderCost),
+        reasons: ['旧素材无语义档案：仅按通用结构兼容参与低可信候选'],
+        profile: profile, profileSource: 'inferred', confidence: 0.2
+      };
+    }
     var score = 0;
     var reasons = [];
     if (profile.purposes.indexOf(intent.purpose) >= 0) {
@@ -325,11 +361,15 @@
       return ai < bi ? -1 : (ai > bi ? 1 : 0);
     });
     if (!evaluated.length) {
+      var reason = intent.use === 'required'
+        ? '该文字层要求使用底衬，但本地没有通过语义与兼容性验证的素材'
+        : '本地没有足够匹配且兼容的底衬';
       return {
-        ok: true, decision: 'none',
-        reason: intent.use === 'required'
-          ? '该文字层需要强调，但本地没有通过语义与兼容性验证的底衬'
-          : '本地没有足够匹配且兼容的底衬',
+        ok: intent.use !== 'required',
+        decision: 'none',
+        code: intent.use === 'required' ? 'REQUIRED_BACKDROP_UNAVAILABLE' : 'OPTIONAL_BACKDROP_UNMATCHED',
+        unmatched: true,
+        reason: reason,
         candidates: []
       };
     }
@@ -339,6 +379,8 @@
       candidate: best.candidate,
       score: best.result.score,
       reasons: best.result.reasons,
+      profileSource: best.result.profileSource || 'confirmed',
+      confidence: best.result.confidence === undefined ? 1 : best.result.confidence,
       alternatives: evaluated.slice(1, 4).map(function (entry) {
         return { id: entry.candidate.id, score: entry.result.score };
       })
@@ -384,7 +426,7 @@
     try {
       var current = await w.BackdropLibrary.getBackdropById(id);
       if (!current || current.id !== id) {
-        return { ok: true, decision: 'none', reason: '候选底衬在应用前已不可用' };
+        return { ok: normalizedIntent.intent.use !== 'required', decision: 'none', unmatched: true, code: 'ASSET_UNAVAILABLE', reason: '候选底衬在应用前已不可用' };
       }
       var beforeProfile = normalizeProfile(selected.candidate.semanticProfile);
       var currentProfile = normalizeProfile(current.semanticProfile);
@@ -394,19 +436,26 @@
       var currentAssetVersion = current.kind === 'css'
         ? Number(current.revision) || 1
         : Number(current.version) || 1;
-      if (!beforeProfile || !currentProfile ||
-          beforeProfile.profileVersion !== currentProfile.profileVersion ||
-          selectedAssetVersion !== currentAssetVersion) {
-        return { ok: true, decision: 'none', reason: '候选底衬版本或语义档案已变化' };
+      var profileStable = selected.profileSource === 'inferred'
+        ? (!currentProfile && JSON.stringify(selected.candidate.semanticProfile || null) === JSON.stringify(current.semanticProfile || null))
+        : (!!beforeProfile && !!currentProfile && beforeProfile.profileVersion === currentProfile.profileVersion);
+      if (!profileStable || selectedAssetVersion !== currentAssetVersion) {
+        return {
+          ok: normalizedIntent.intent.use !== 'required',
+          decision: 'none', unmatched: true, code: 'BACKDROP_CHANGED_DURING_RESOLUTION',
+          reason: '候选底衬版本或语义档案已变化'
+        };
       }
       var reference = toLocalReference(current);
       if (!reference) return { ok: false, decision: 'none', errors: ['本地底衬身份格式无效'] };
       return {
         ok: true, decision: 'use', id: id, reference: reference,
-        candidateName: current.name, reason: selected.reasons.join('；')
+        candidateName: current.name, reason: selected.reasons.join('；'),
+        profileSource: selected.profileSource || 'confirmed',
+        confidence: selected.confidence === undefined ? 1 : selected.confidence
       };
     } catch (error) {
-      return { ok: true, decision: 'none', reason: '最终读取底衬失败，已安全降级为不使用' };
+      return { ok: normalizedIntent.intent.use !== 'required', decision: 'none', unmatched: true, code: 'ASSET_READ_FAILED', reason: '最终读取底衬失败，已安全降级为不使用' };
     }
   }
 
@@ -417,6 +466,7 @@
     normalizeIntent: normalizeIntent,
     normalizeProfile: normalizeProfile,
     normalizeStoredProfile: normalizeStoredProfile,
+    inferLegacyProfile: inferLegacyProfile,
     evaluate: evaluate,
     select: select,
     toLocalReference: toLocalReference,
