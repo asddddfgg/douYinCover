@@ -2423,7 +2423,7 @@ function exportSpecAsFewShot(spec) {
     const pick = ['type', 'content', 'fontSize', 'fontFamily', 'color', 'bgColor',
         'bold', 'italic', 'underline', 'strike', 'align', 'vertical',
         'letterSpacing', 'lineHeight', 'opacity', 'effectClass', 'effectParams',
-        'heightMode', 'backdrop'];
+        'heightMode', 'backdropIntent'];
     return {
         format: 'douyin-cover-fewshot',
         version: 1,
