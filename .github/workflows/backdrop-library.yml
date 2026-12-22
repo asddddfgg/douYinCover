@@ -31,6 +31,7 @@ on:
       - 'tools/ai-custom-backdrop-prompt.test.js'
       - 'js/ai-spec-generator.js'
       - 'js/ai-spec.js'
+      - 'js/ai-import-ui.js'
       - '.github/workflows/backdrop-library.yml'
 
 permissions:

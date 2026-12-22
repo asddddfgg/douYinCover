@@ -1077,12 +1077,8 @@ window.normalizeSpecPage = normalizeSpecPage;
 window.normalizeSpecLayer = normalizeSpecLayer;
 
 async function validateCustomBackdropRefs(spec) {
-    const errors = [];
-    if (!spec || !Array.isArray(spec.pages)) return [];
-    if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
-        return ['统一自定义底衬目录尚未就绪，无法验证底衬引用'];
-    }
     const refs = [];
+    if (!spec || !Array.isArray(spec.pages)) return [];
     spec.pages.forEach((page, pageIndex) => (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
         if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
         const bd = layer.backdrop;
@@ -1092,6 +1088,10 @@ async function validateCustomBackdropRefs(spec) {
             refs.push({ id: 'css:' + bd.customStyleId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
         }
     }));
+    if (!refs.length) return [];
+    if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
+        return ['统一自定义底衬目录尚未就绪，无法验证底衬引用'];
+    }
     const results = await Promise.all(refs.map(async ref => {
         try { return await BackdropLibrary.getBackdropById(ref.id) ? null : ref.label + ' 引用了不存在或已删除的底衬 ' + ref.id; }
         catch (error) { return ref.label + ' 底衬读取失败：' + (error && error.message || String(error)); }
@@ -1100,32 +1100,42 @@ async function validateCustomBackdropRefs(spec) {
 }
 
 async function applySpecBackdropRefsThroughLibrary(pages) {
+    const refs = [];
+    (pages || []).forEach((page, pageIndex) => {
+        (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
+            if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
+            const bd = layer.backdrop;
+            if (bd.type === 'none' || (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) ||
+                (bd.type === 'custom-css' && typeof bd.customStyleId === 'string')) refs.push({ pageIndex, layerIndex, layer, bd });
+        });
+    });
+    if (!refs.length) return [];
     if (!window.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
         return ['统一自定义底衬接口尚未就绪，无法应用 AI 底衬'];
     }
     const errors = [];
-    for (let pageIndex = 0; pageIndex < (pages || []).length; pageIndex++) {
-        const page = pages[pageIndex];
-        const layers = Array.isArray(page && page.layers) ? page.layers : [];
-        for (let layerIndex = 0; layerIndex < layers.length; layerIndex++) {
-            const layer = layers[layerIndex];
-            if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') continue;
-            const bd = layer.backdrop;
-            let unifiedId = null;
-            if (bd.type === 'none') unifiedId = 'none';
-            else if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) unifiedId = 'image:' + bd.customId;
-            else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') unifiedId = 'css:' + bd.customStyleId;
-            else continue;
-            try {
-                const applied = await BackdropLibrary.applyBackdropToLayer(layer, unifiedId);
-                if (applied !== true) errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用被更新选择覆盖');
-            } catch (error) {
-                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬应用失败：' + (error && error.message || String(error)));
-            }
+    for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i];
+        let unifiedId = null;
+        if (ref.bd.type === 'none') unifiedId = 'none';
+        else if (ref.bd.type === 'custom') unifiedId = 'image:' + ref.bd.customId;
+        else if (ref.bd.type === 'custom-css') unifiedId = 'css:' + ref.bd.customStyleId;
+        try {
+            const applied = await BackdropLibrary.applyBackdropToLayer(ref.layer, unifiedId);
+            if (applied !== true) errors.push('第 ' + (ref.pageIndex + 1) + ' 页第 ' + (ref.layerIndex + 1) + ' 层底衬应用被更新选择覆盖');
+        } catch (error) {
+            errors.push('第 ' + (ref.pageIndex + 1) + ' 页第 ' + (ref.layerIndex + 1) + ' 层底衬应用失败：' + (error && error.message || String(error)));
         }
     }
     return errors;
 }
+
+async function prepareSpecBackdropRefs(spec, pages) {
+    const validationErrors = await validateCustomBackdropRefs(spec);
+    if (validationErrors.length) return validationErrors;
+    return applySpecBackdropRefsThroughLibrary(pages);
+}
+window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
 async function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====

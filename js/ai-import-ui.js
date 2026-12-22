@@ -384,7 +384,9 @@ const AiImportUI = (function () {
             if (list.length >= 2) {
                 const planMeta = [];
                 const plansByLabel = {};
-                list.forEach((item, gi) => {
+                const rejectedCandidates = [];
+                for (let gi = 0; gi < list.length; gi++) {
+                    const item = list[gi];
                     const label = String.fromCharCode(65 + gi);
                     let normalized = [];
                     try {
@@ -394,8 +396,24 @@ const AiImportUI = (function () {
                         syncHeights(item.spec);
                         normalized = (item.spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
                     } catch (e) { normalized = []; }
+                    if (!normalized.length) {
+                        rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
+                        continue;
+                    }
+                    const validation = runValidate(item.spec);
+                    if (!validation || !validation.ok) {
+                        rejectedCandidates.push({ label, errors: (validation && validation.errors) || ['方案校验失败'] });
+                        continue;
+                    }
+                    const backdropApplyErrors = (typeof prepareSpecBackdropRefs === 'function')
+                        ? await prepareSpecBackdropRefs(item.spec, normalized)
+                        : ['统一自定义底衬准备接口尚未就绪'];
+                    if (backdropApplyErrors.length) {
+                        rejectedCandidates.push({ label, errors: backdropApplyErrors });
+                        continue;
+                    }
                     normalized.forEach(p => { p._planLabel = label; });
-                    // ✅ 页码：单页不加；多页每页加 "01 / 07"
+                    // 页码：单页不加；多页每页加 "01 / 07"
                     try {
                         if (window.PageNumbers && PageNumbers.ensurePageNumbers) {
                             PageNumbers.ensurePageNumbers(normalized);
@@ -403,9 +421,14 @@ const AiImportUI = (function () {
                     } catch (e) {}
                     plansByLabel[label] = normalized;
                     planMeta.push({ label, pageCount: normalized.length, quality: item.quality });
-                });
-                const totalPages = Object.keys(plansByLabel).reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
-                if (totalPages === 0) { showResult('❌ 三套方案页为空，无法应用', 'error'); return; }
+                }
+                const validLabels = Object.keys(plansByLabel);
+                const totalPages = validLabels.reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
+                if (totalPages === 0) {
+                    const reasons = rejectedCandidates.map(x => x.label + ': ' + x.errors.join('；')).join(' | ');
+                    showResult('❌ 所有 AI 候选方案均未通过校验或底衬验证：' + reasons, 'error');
+                    return;
+                }
                 try {
                     window.__aiSpecBackup = {
                         appliedAt: Date.now(),
@@ -420,8 +443,10 @@ const AiImportUI = (function () {
                 window.__aiApplied = true;
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 try { refreshHistorySelect(); } catch (e) {}
-                showResult('✅ 已应用 A 方案（默认）。顶部切换 A/B/C，画布整页替换为对应方案。', 'ok');
-                if (typeof showBgToast === 'function') showBgToast('AI 三方案已就绪，可切换 A/B/C');
+                const availableLabels = planMeta.map(x => x.label).join('/');
+                const rejectedSummary = rejectedCandidates.length ? '；已拒绝 ' + rejectedCandidates.map(x => x.label).join('/') + '（校验/底衬引用无效）' : '';
+                showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
+                if (typeof showBgToast === 'function') showBgToast('AI 方案已就绪，可切换 ' + availableLabels);
                 return;
             }
         }

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const generatorSource = fs.readFileSync(__dirname + '/../js/ai-spec-generator.js', 'utf8');
 const specSource = fs.readFileSync(__dirname + '/../js/ai-spec.js', 'utf8');
+const importUiSource = fs.readFileSync(__dirname + '/../js/ai-import-ui.js', 'utf8');
 
 function makeWindow(backdrops) {
   const window = {
@@ -73,6 +74,56 @@ function firstJsonAfter(markdown, heading) {
   assert.match(noCandidates.markdown, /当前本地没有可用自定义底衬/);
   const noCandidateExample = firstJsonAfter(noCandidates.markdown, '## 1. 顶层结构');
   assert.equal(noCandidateExample.pages[0].layers[0].backdrop, null);
+  function extractTopLevelFunction(source, name) {
+    const start = source.indexOf('async function ' + name + '(');
+    assert.notEqual(start, -1, 'missing helper: ' + name);
+    const end = source.indexOf('\n}\n', start);
+    assert.notEqual(end, -1, 'unterminated helper: ' + name);
+    return source.slice(start, end + 3);
+  }
+  const backdropHarness = [
+    extractTopLevelFunction(specSource, 'validateCustomBackdropRefs'),
+    extractTopLevelFunction(specSource, 'applySpecBackdropRefsThroughLibrary'),
+    extractTopLevelFunction(specSource, 'prepareSpecBackdropRefs')
+  ].join('\n');
+  const known = new Set(['image:7', 'css:bcs-12345678']);
+  let appliedCount = 0;
+  const fakeLibrary = {
+    async getBackdropById(id) { return known.has(id) ? { id } : null; },
+    async applyBackdropToLayer(layer, id) {
+      appliedCount++;
+      if (id === 'none') { delete layer.backdrop; return true; }
+      if (id.startsWith('image:')) layer.backdrop = { type: 'custom', customId: Number(id.slice(6)) };
+      else if (id.startsWith('css:')) layer.backdrop = { type: 'custom-css', customStyleId: id.slice(4) };
+      else return false;
+      return true;
+    }
+  };
+  const backdropContext = { window: { BackdropLibrary: fakeLibrary }, BackdropLibrary: fakeLibrary, Promise, Array, Number, String, Error };
+  vm.runInNewContext(backdropHarness, backdropContext);
+  const multiSpec = { pages: [{ layers: [
+    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
+    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }
+  ] }] };
+  const normalizedPages = JSON.parse(JSON.stringify(multiSpec.pages));
+  const applyErrors = await backdropContext.prepareSpecBackdropRefs(multiSpec, normalizedPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(applyErrors)), []);
+  assert.deepEqual(JSON.parse(JSON.stringify(normalizedPages[0].layers[0].backdrop)), { type: 'custom', customId: 7 });
+  assert.deepEqual(JSON.parse(JSON.stringify(normalizedPages[0].layers[1].backdrop)), { type: 'custom-css', customStyleId: 'bcs-12345678' });
+  assert.equal(appliedCount, 2, 'both image and CSS refs must be applied through BackdropLibrary');
+  const invalidSpec = { pages: [{ layers: [{ type: 'text', backdrop: { type: 'custom', customId: 404 } }] }] };
+  const invalidErrors = await backdropContext.prepareSpecBackdropRefs(invalidSpec, JSON.parse(JSON.stringify(invalidSpec.pages)));
+  assert.equal(invalidErrors.length, 1, 'missing local IDs must be rejected');
+  const emptyContext = {};
+  vm.runInNewContext(backdropHarness, emptyContext);
+  const noBackdropSpec = { pages: [{ layers: [{ type: 'text', backdrop: null }] }] };
+  assert.deepEqual(JSON.parse(JSON.stringify(await emptyContext.prepareSpecBackdropRefs(noBackdropSpec, JSON.parse(JSON.stringify(noBackdropSpec.pages))))), []);
+  const previewStart = importUiSource.indexOf('async function doPreview()');
+  const previewEnd = importUiSource.indexOf('function injectPlanSwitcher', previewStart);
+  const multiPreview = importUiSource.slice(previewStart, previewEnd);
+  assert.match(multiPreview, /runValidate\(item\.spec\)/);
+  assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/);
+
   const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);
