@@ -216,6 +216,11 @@ async function renderCustomBackdropGrid(grid) {
                     state.saveState();
                     renderCanvas();
                     syncBackdropPanelToLayer(layer);
+                    // Keep the clicked card's active state in sync even if an overlapping
+                    // async catalogue render replaces the grid during the apply operation.
+                    grid.querySelectorAll('.backdrop-card').forEach(candidateCard => {
+                        candidateCard.classList.toggle('active', candidateCard === card);
+                    });
                 } catch (error) {
                     alert('应用底衬失败：' + error.message);
                 }
