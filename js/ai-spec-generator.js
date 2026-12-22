@@ -253,7 +253,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- AI 只根据原文、受众、表意功能和页面视觉层级输出每个文字层的 backdropIntent；不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
     lines.push('- use 只能为 none / optional / required。none 是明确不使用；optional 允许本地系统决定；required 只是较强的设计意图，不得绕过本地兼容性与可读性门禁。');
     lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
-    lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
+    lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；可包含 education / knowledge / tutorial / checklist / story / opinion / data / case-study / news 等内容标签，以及 general / beginner / professional / parent / educator / business-owner / consumer / student / creator 等受众标签。visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
     lines.push('- 根据表意功能决定是否使用：正文中的核心论断、数据、案例、引用、警示、转折和关键词都可以使用；不得按标题/正文类别硬编码。');
     lines.push('- 不设置每页或每套方案最低底衬数量；不得为了丰富度机械添加。没有明确价值时输出 use:none。');
     lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
