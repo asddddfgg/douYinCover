@@ -86,6 +86,15 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(manifest.entries.some(item => Object.prototype.hasOwnProperty.call(item, 'dataUrl') ||
     Object.prototype.hasOwnProperty.call(item, 'css')), false,
     'semantic worklist must not expose local resource payloads');
+  const csv = await api.getSemanticCsv();
+  assert.ok(csv.charCodeAt(0) === 0xFEFF, 'spreadsheet CSV must include a UTF-8 BOM for desktop spreadsheet apps');
+  assert.doesNotMatch(csv, /private-invalid-source|PRIVATE_INVALID_PROFILE|image:13|bcs-87654321/,
+    'CSV must not contain local IDs or invalid profile payload');
+  const csvImport = await api.setSemanticProfilesFromCsv(csv);
+  assert.equal(csvImport.total, 2, 'blank unregistered/invalid rows must be skippable for incremental batch registration');
+  await assert.rejects(api.setSemanticProfilesFromCsv(csv.replace('active', 'invalid-status')),
+    /CSV 校验失败.*状态必须填写/,
+    'invalid CSV rows must fail before any batch write');
   const invalidManifestEntry = manifest.entries.find(item => item.name === '无效档案图片');
   assert.equal(invalidManifestEntry.semanticState, 'invalid');
   assert.equal(invalidManifestEntry.semanticProfile, null,

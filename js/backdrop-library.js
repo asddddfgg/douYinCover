@@ -217,6 +217,192 @@
             })
         };
     }
+
+    const SEMANTIC_CSV_COLUMNS = [
+        'kind', 'name', 'semanticState', 'status', 'profileVersion',
+        'purposes', 'semanticTags', 'contentTypes', 'audiences', 'visualTone', 'decorationDensity',
+        'minFontSize', 'maxTextLength', 'allowsMultiLine', 'minContrast', 'backgroundModes',
+        'roles', 'blockedRoles', 'allowedEffectFamilies', 'blockedEffectFamilies', 'renderers', 'brandModes',
+        'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'maxAreaRatio', 'allowsRotation', 'renderCost'
+    ];
+    function csvEscape(value) {
+        return '"' + String(value === undefined || value === null ? '' : value).replace(/"/g, '""') + '"';
+    }
+    function csvParseRows(source) {
+        if (typeof source !== 'string' || source.length > 8 * 1024 * 1024) fail('CSV 文件无效或超过 8 MiB');
+        const input = source.replace(/^\\uFEFF/, '');
+        const rows = [];
+        let row = [], cell = '', quoted = false, afterQuote = false;
+        for (let i = 0; i < input.length; i++) {
+            const ch = input[i];
+            if (quoted) {
+                if (ch === '"') {
+                    if (input[i + 1] === '"') { cell += '"'; i++; }
+                    else { quoted = false; afterQuote = true; }
+                } else cell += ch;
+                continue;
+            }
+            if (afterQuote) {
+                if (ch === ',') { row.push(cell); cell = ''; afterQuote = false; continue; }
+                if (ch === '\\r' || ch === '\\n') {
+                    row.push(cell); rows.push(row); row = []; cell = ''; afterQuote = false;
+                    if (ch === '\\r' && input[i + 1] === '\\n') i++;
+                    continue;
+                }
+                if (ch === ' ' || ch === '\\t') continue;
+                fail('CSV 引号后出现无效字符');
+            }
+            if (ch === '"') {
+                if (cell !== '') fail('CSV 引号位置无效');
+                quoted = true;
+            } else if (ch === ',') {
+                row.push(cell); cell = '';
+            } else if (ch === '\\r' || ch === '\\n') {
+                row.push(cell); rows.push(row); row = []; cell = '';
+                if (ch === '\\r' && input[i + 1] === '\\n') i++;
+            } else cell += ch;
+        }
+        if (quoted) fail('CSV 引号未闭合');
+        if (cell !== '' || row.length || afterQuote) { row.push(cell); rows.push(row); }
+        return rows.filter(item => !(item.length === 1 && item[0] === ''));
+    }
+    async function getSemanticCsv() {
+        const manifest = await getSemanticManifest();
+        const rows = [SEMANTIC_CSV_COLUMNS];
+        manifest.entries.forEach(entry => {
+            const p = entry.semanticProfile || {};
+            const read = p.readability || {};
+            const compat = p.compatibility || {};
+            const geo = p.geometry || {};
+            const list = value => Array.isArray(value) ? value.join('|') : '';
+            const row = {
+                kind: entry.kind, name: entry.name, semanticState: entry.semanticState,
+                status: p.status || '', profileVersion: p.profileVersion || '',
+                purposes: list(p.purposes), semanticTags: list(p.semanticTags),
+                contentTypes: list(p.contentTypes), audiences: list(p.audiences),
+                visualTone: list(p.visualTone), decorationDensity: p.decorationDensity || '',
+                minFontSize: read.minFontSize === undefined ? 12 : read.minFontSize,
+                maxTextLength: read.maxTextLength === undefined ? 120 : read.maxTextLength,
+                allowsMultiLine: read.allowsMultiLine === undefined ? true : read.allowsMultiLine,
+                minContrast: read.minContrast === undefined ? 4.5 : read.minContrast,
+                backgroundModes: list(read.backgroundModes),
+                roles: list(compat.roles) || 'headline|body|quote|keyword',
+                blockedRoles: list(compat.blockedRoles), allowedEffectFamilies: list(compat.allowedEffectFamilies),
+                blockedEffectFamilies: list(compat.blockedEffectFamilies),
+                renderers: list(compat.renderers) || 'editor', brandModes: list(compat.brandModes) || 'balanced|strict',
+                minWidth: geo.minWidth === undefined ? 1 : geo.minWidth,
+                maxWidth: geo.maxWidth === undefined ? 360 : geo.maxWidth,
+                minHeight: geo.minHeight === undefined ? 1 : geo.minHeight,
+                maxHeight: geo.maxHeight === undefined ? 640 : geo.maxHeight,
+                maxAreaRatio: geo.maxAreaRatio === undefined ? 1 : geo.maxAreaRatio,
+                allowsRotation: geo.allowsRotation === undefined ? true : geo.allowsRotation,
+                renderCost: p.renderCost === undefined ? 1 : p.renderCost
+            };
+            rows.push(SEMANTIC_CSV_COLUMNS.map(key => row[key]));
+        });
+        return '\\uFEFF' + rows.map(row => row.map(csvEscape).join(',')).join('\\r\\n') + '\\r\\n';
+    }
+    async function setSemanticProfilesFromCsv(source) {
+        const rows = csvParseRows(source);
+        if (rows.length < 2) fail('CSV 至少需要表头和一行素材数据');
+        if (rows[0].length !== SEMANTIC_CSV_COLUMNS.length ||
+            rows[0].some((value, index) => value.trim() !== SEMANTIC_CSV_COLUMNS[index])) {
+            fail('CSV 表头不匹配；请使用“导出表格 CSV”生成的模板');
+        }
+        const indexOf = Object.fromEntries(SEMANTIC_CSV_COLUMNS.map((key, index) => [key, index]));
+        const errors = [], entries = [], seen = new Set();
+        const list = value => String(value || '').trim() ? String(value).split('|').map(x => x.trim()).filter(Boolean) : [];
+        const number = (row, key, fallback) => {
+            const raw = row[indexOf[key]].trim();
+            if (!raw) return fallback;
+            const value = Number(raw);
+            return Number.isFinite(value) ? value : NaN;
+        };
+        const boolean = (row, key, fallback) => {
+            const raw = row[indexOf[key]].trim().toLowerCase();
+            if (!raw) return fallback;
+            if (raw === 'true') return true;
+            if (raw === 'false') return false;
+            return null;
+        };
+        for (let i = 1; i < rows.length; i++) {
+            const row = rows[i];
+            const line = i + 1;
+            if (row.length !== SEMANTIC_CSV_COLUMNS.length) {
+                errors.push('第 ' + line + ' 行：列数不正确');
+                continue;
+            }
+            const value = key => row[indexOf[key]].trim();
+            const kind = value('kind'), name = value('name'), status = value('status');
+            if (!['image', 'mask', 'css'].includes(kind) || !name || name.length > 256) {
+                errors.push('第 ' + line + ' 行：素材类型或显示名称无效');
+                continue;
+            }
+            const semanticCells = ['purposes', 'semanticTags', 'contentTypes', 'audiences', 'visualTone', 'decorationDensity'];
+            const hasSemanticContent = semanticCells.some(key => !!value(key));
+            if (!status && !hasSemanticContent) continue; // 未编辑的未登记/无效行可留空，支持分批登记。
+            if (status !== 'active' && status !== 'draft') {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：状态必须填写 active 或 draft');
+                continue;
+            }
+            const profile = {
+                status,
+                profileVersion: number(row, 'profileVersion', 1),
+                purposes: list(value('purposes')),
+                semanticTags: list(value('semanticTags')),
+                contentTypes: list(value('contentTypes')),
+                audiences: list(value('audiences')),
+                visualTone: list(value('visualTone')),
+                decorationDensity: value('decorationDensity'),
+                readability: {
+                    minFontSize: number(row, 'minFontSize', 12),
+                    maxTextLength: number(row, 'maxTextLength', 120),
+                    allowsMultiLine: boolean(row, 'allowsMultiLine', true),
+                    minContrast: number(row, 'minContrast', 4.5),
+                    backgroundModes: list(value('backgroundModes'))
+                },
+                compatibility: {
+                    roles: list(value('roles')).length ? list(value('roles')) : ['headline', 'body', 'quote', 'keyword'],
+                    blockedRoles: list(value('blockedRoles')),
+                    allowedEffectFamilies: list(value('allowedEffectFamilies')),
+                    blockedEffectFamilies: list(value('blockedEffectFamilies')),
+                    renderers: list(value('renderers')).length ? list(value('renderers')) : ['editor'],
+                    brandModes: list(value('brandModes')).length ? list(value('brandModes')) : ['balanced', 'strict']
+                },
+                geometry: {
+                    minWidth: number(row, 'minWidth', 1), maxWidth: number(row, 'maxWidth', 360),
+                    minHeight: number(row, 'minHeight', 1), maxHeight: number(row, 'maxHeight', 640),
+                    maxAreaRatio: number(row, 'maxAreaRatio', 1),
+                    allowsRotation: boolean(row, 'allowsRotation', true)
+                },
+                renderCost: number(row, 'renderCost', 1)
+            };
+            if (!profile.purposes.length || !profile.semanticTags.length || !profile.decorationDensity) {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：必须填写用途、至少一个语义标签和装饰密度');
+                continue;
+            }
+            if (profile.readability.allowsMultiLine === null || profile.geometry.allowsRotation === null) {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：布尔字段只能填写 true 或 false');
+                continue;
+            }
+            const normalized = w.BackdropSemantic && w.BackdropSemantic.normalizeStoredProfile(profile);
+            if (!normalized) {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：语义档案未通过规范校验');
+                continue;
+            }
+            const key = kind + ':' + name.trim().toLocaleLowerCase();
+            if (seen.has(key)) {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：重复素材行');
+                continue;
+            }
+            seen.add(key);
+            entries.push({ kind, name, semanticProfile: normalized });
+        }
+        if (errors.length) fail('CSV 校验失败，未写入任何素材：\\n' + errors.join('\\n'));
+        if (!entries.length) fail('CSV 中没有可导入的有效语义档案');
+        return setSemanticProfiles(entries);
+    }
+
     async function setSemanticProfiles(entries) {
         if (!Array.isArray(entries) || !entries.length || entries.length > 5000) {
             fail('批量语义清单必须包含 1 至 5000 款底衬');
@@ -363,5 +549,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);

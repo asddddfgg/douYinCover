@@ -181,6 +181,48 @@ async function renderCustomBackdropGrid(grid) {
                 alert('导出语义清单失败：' + (error && error.message ? error.message : error));
             }
         });
+        const csvExportButton = document.createElement('button');
+        csvExportButton.type = 'button';
+        csvExportButton.className = 'bd-semantic';
+        csvExportButton.textContent = '导出表格 CSV';
+        csvExportButton.title = '导出可用 Excel 编辑的全库语义登记表；未登记素材保留空白语义字段';
+        csvExportButton.addEventListener('click', async () => {
+            try {
+                const csv = await BackdropLibrary.getSemanticCsv();
+                const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = 'douyin-backdrop-semantic-registry.csv';
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 0);
+            } catch (error) {
+                alert('导出语义表格失败：' + (error && error.message ? error.message : error));
+            }
+        });
+        const csvImportButton = document.createElement('button');
+        csvImportButton.type = 'button';
+        csvImportButton.className = 'bd-semantic';
+        csvImportButton.textContent = '导入表格 CSV';
+        csvImportButton.title = '可分批填写 active/draft 行；全部校验通过后统一写入';
+        const csvInput = document.createElement('input');
+        csvInput.type = 'file';
+        csvInput.accept = '.csv,text/csv';
+        csvInput.hidden = true;
+        csvImportButton.addEventListener('click', () => csvInput.click());
+        csvInput.addEventListener('change', async () => {
+            const file = csvInput.files && csvInput.files[0];
+            if (!file) return;
+            try {
+                const result = await BackdropLibrary.setSemanticProfilesFromCsv(await file.text());
+                alert('语义表格导入完成：成功登记 ' + result.updated.length + ' / ' + result.total + ' 款。');
+                renderBackdropGrid();
+            } catch (error) {
+                alert('语义表格导入失败：' + (error && error.message ? error.message : error));
+            } finally {
+                csvInput.value = '';
+            }
+        });
         const importButton = document.createElement('button');
         importButton.type = 'button';
         importButton.className = 'bd-semantic';
@@ -216,7 +258,7 @@ async function renderCustomBackdropGrid(grid) {
         const help = document.createElement('span');
         help.style.cssText = 'font-size:12px;color:var(--text-secondary,#8b949e);';
         help.textContent = '清单覆盖全部当前素材；按类型 + 名称对应，不含本机 ID。请按每款素材的实际视觉特征填写独立档案。';
-        semanticTools.append(exportButton, importButton, manifestInput, help);
+        semanticTools.append(exportButton, importButton, csvExportButton, csvImportButton, manifestInput, csvInput, help);
         grid.appendChild(semanticTools);
 
         // 图片目录只展示统一目录选出的最新可用版本；旧版本仍可按 ID 为历史作品解析。
