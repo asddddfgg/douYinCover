@@ -1155,7 +1155,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已拒绝');
                 continue;
             }
-            const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body');
+            const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || 'body';
             const inferredPurpose = ({
                 headline: 'emphasize_conclusion', subheadline: 'highlight_concept',
                 quote: 'frame_quote', data: 'present_data', warning: 'call_out_warning',
@@ -1164,7 +1164,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
             // 规范规定缺少意图时按 optional 处理；不得把“模型未提供字段”误判成明确 none。
             const intent = sourceLayer.backdropIntent || {
                 use: 'optional', purpose: inferredPurpose, semanticTags: [], visualTone: [],
-                decorationDensity: 'low', priority: semanticRole === 'body' ? 'low' : 'medium'
+                decorationDensity: 'low', priority: 'medium'
             };
             if (intent.use !== 'none' && !candidateSnapshotReady) {
                 try {

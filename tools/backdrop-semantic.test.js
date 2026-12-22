@@ -198,3 +198,78 @@ function candidate(id, overrides) {
 
   process.stdout.write('Backdrop semantic registry tests passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// Regression: mixed image/mask/CSS semantic imports prevalidate the whole batch
+// and roll back all earlier writes when a later storage backend fails.
+(async () => {
+  const librarySource = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
+  const imageRows = [
+    { id: 1, name: 'same-name.png', dataUrl: 'data:image/png;base64,AA==', isMask: false, version: 1, createdAt: 1 },
+    { id: 2, name: 'same-name.png', dataUrl: 'data:image/png;base64,AA==', isMask: true, version: 2, createdAt: 2 }
+  ];
+  const cssRows = [{
+    id: 'bcs-batch-rollback-0001', name: 'css-frame', css: 'background:#123456',
+    version: 1, revision: 1, createdAt: 1
+  }];
+  const mockProfile = profile({ status: 'active' });
+  const semanticStore = {
+    normalizeStoredProfile(value) { return value && ['active', 'draft'].includes(value.status) ? value : null; }
+  };
+  const sandboxLibrary = {
+    window: {
+      BackdropSemantic: semanticStore,
+      BackdropDB: {
+        async getAllBackdrops() { return imageRows.map(row => ({ ...row })); },
+        async getBackdropById(id) { return imageRows.find(row => row.id === id) || null; },
+        async updateSemanticProfile(id, value) {
+          const row = imageRows.find(item => item.id === id);
+          if (!row) throw new Error('image missing');
+          row.semanticProfile = value;
+          return value;
+        },
+        async clearSemanticProfile(id) {
+          const row = imageRows.find(item => item.id === id);
+          if (!row) throw new Error('image missing');
+          delete row.semanticProfile;
+          return true;
+        }
+      },
+      CustomBackdropWorkshop: {
+        async load() { return true; },
+        getAll() { return cssRows.map(row => ({ ...row })); },
+        async updateSemanticProfile() { throw new Error('injected CSS persistence failure'); },
+        async clearSemanticProfile(id) {
+          const row = cssRows.find(item => item.id === id);
+          if (!row) throw new Error('CSS missing');
+          delete row.semanticProfile;
+          return true;
+        }
+      }
+    }
+  };
+  vm.runInNewContext(librarySource, sandboxLibrary, { filename: 'backdrop-library.js' });
+  const library = sandboxLibrary.window.BackdropLibrary;
+  const catalogue = await library.getAllBackdropsMaster();
+  assert.deepEqual(Array.from(catalogue, item => item.kind).sort(), ['css', 'image', 'mask'],
+    'same-name image and mask must both remain in the complete catalogue alongside CSS');
+  const manifest = await library.getSemanticManifest();
+  assert.equal(manifest.entries.length, 3);
+  assert.ok(manifest.entries.every(item => !('id' in item) && !('sourceId' in item) && !('css' in item) && !('dataUrl' in item)),
+    'semantic manifest must not expose local identity or payload');
+
+  const entries = [
+    { kind: 'image', name: 'same-name.png', semanticProfile: mockProfile },
+    { kind: 'mask', name: 'same-name.png', semanticProfile: mockProfile },
+    { kind: 'css', name: 'css-frame', semanticProfile: mockProfile }
+  ];
+  await assert.rejects(
+    library.setSemanticProfiles(entries),
+    /批量语义登记未完成.*已回滚本批次此前完成的写入/,
+    'a failure in the CSS storage backend must reject the whole batch after rollback'
+  );
+  assert.equal(imageRows[0].semanticProfile, undefined, 'image profile must roll back');
+  assert.equal(imageRows[1].semanticProfile, undefined, 'mask profile must roll back');
+  assert.equal(cssRows[0].semanticProfile, undefined, 'failed CSS write must remain unchanged');
+  process.stdout.write('Backdrop semantic batch rollback tests passed\\n');
+})().catch(error => { console.error(error); process.exitCode = 1; });

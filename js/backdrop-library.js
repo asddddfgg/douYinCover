@@ -76,7 +76,7 @@
         imageVersions.forEach(item => {
             // 同名图片/蒙版沿用底层共享的版本序列；目录只展示该名称的最新版本，
             // 旧版本继续保留给历史作品引用，不能重新作为 AI 候选。
-            const key = item.name.trim().toLocaleLowerCase();
+            const key = item.kind + ':' + item.name.trim().toLocaleLowerCase();
             const previous = latestByName.get(key);
             const newer = !previous || item.version > previous.version ||
                 (item.version === previous.version && (item.createdAt > previous.createdAt ||
@@ -129,6 +129,21 @@
             fail('CSS 底衬语义档案接口尚未就绪');
         }
         return w.CustomBackdropWorkshop.updateSemanticProfile(parsed.sourceId, profile);
+    }
+    async function clearSemanticProfile(id) {
+        const parsed = parseId(id);
+        if (!parsed) fail('底衬身份无效，无法回滚语义档案');
+        if (parsed.kind === 'image') {
+            if (!w.BackdropDB || typeof w.BackdropDB.clearSemanticProfile !== 'function') {
+                fail('图片底衬语义档案回滚接口尚未就绪');
+            }
+            return w.BackdropDB.clearSemanticProfile(parsed.sourceId);
+        }
+        await ensureWorkshopReady();
+        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.clearSemanticProfile !== 'function') {
+            fail('CSS 底衬语义档案回滚接口尚未就绪');
+        }
+        return w.CustomBackdropWorkshop.clearSemanticProfile(parsed.sourceId);
     }
     async function getSemanticCoverage(catalogueSnapshot) {
         const catalogue = Array.isArray(catalogueSnapshot) ? catalogueSnapshot : await getAllBackdropsMaster();
@@ -202,22 +217,39 @@
             }
             const profile = w.BackdropSemantic.normalizeStoredProfile(entry.semanticProfile);
             if (!profile) fail('第 ' + (index + 1) + ' 项语义档案无效：' + name);
-            return { id: matches[0].id, kind, name, profile };
+            return { id: matches[0].id, kind, name, profile, previousProfile: matches[0].semanticProfile ? JSON.parse(JSON.stringify(matches[0].semanticProfile)) : null };
         });
         const updated = [];
-        const failed = [];
-        for (const item of prepared) {
-            try {
+        try {
+            for (const item of prepared) {
                 const saved = await setSemanticProfile(item.id, item.profile);
-                updated.push({ kind: item.kind, name: item.name, status: saved.status });
-            } catch (error) {
-                failed.push({
-                    kind: item.kind, name: item.name,
-                    error: error && error.message ? error.message : String(error)
+                updated.push({
+                    id: item.id, kind: item.kind, name: item.name,
+                    status: saved.status, previousProfile: item.previousProfile
                 });
             }
+        } catch (error) {
+            const rollbackFailures = [];
+            for (const item of updated.slice().reverse()) {
+                try {
+                    if (item.previousProfile) await setSemanticProfile(item.id, item.previousProfile);
+                    else await clearSemanticProfile(item.id);
+                } catch (rollbackError) {
+                    rollbackFailures.push(item.kind + ' / ' + item.name + '：' +
+                        (rollbackError && rollbackError.message ? rollbackError.message : String(rollbackError)));
+                }
+            }
+            const reason = error && error.message ? error.message : String(error);
+            const rollbackSummary = rollbackFailures.length
+                ? '；回滚仍有失败：' + rollbackFailures.join('；')
+                : '；已回滚本批次此前完成的写入';
+            throw new Error('批量语义登记未完成：' + reason + rollbackSummary);
         }
-        return { ok: failed.length === 0, total: prepared.length, updated, failed };
+        return {
+            ok: true, total: prepared.length,
+            updated: updated.map(item => ({ kind: item.kind, name: item.name, status: item.status })),
+            failed: []
+        };
     }
 
     function nextGeneration(layer) {
@@ -293,5 +325,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, clearSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);

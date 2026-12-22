@@ -252,6 +252,18 @@
         item.updatedAt = Date.now();
         return saved;
     }
+    async function clearSemanticProfile(id) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义档案回滚');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.clearSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案回滚接口尚未就绪');
+        }
+        await CustomBackdropStyleDB.clearSemanticProfile(id);
+        delete item.semanticProfile;
+        item.updatedAt = Date.now();
+        return true;
+    }
     async function remove(id) {
         const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
         if (!item) return;
@@ -585,7 +597,7 @@
         }
     }
     w.CustomBackdropWorkshop = {
-        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile,
+        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile, clearSemanticProfile,
         // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
         getSample: () => JSON.stringify(makeSample(), null, 2),
