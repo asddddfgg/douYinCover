@@ -13,7 +13,7 @@ const images = [
 ];
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
 images.push({ id: 12, name: '测试图片', dataUrl: 'data:image/svg+xml;base64,NEW_MASK', version: 1, createdAt: 21, isMask: true });
-images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'active', profileVersion: 0, sourceId: 'private-invalid-source', dataUrl: 'data:image/png;base64,PRIVATE_INVALID_PROFILE' } });
+images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'corrupt', profileVersion: 1, sourceId: 'private-invalid-source', dataUrl: 'data:image/png;base64,PRIVATE_INVALID_PROFILE' } });
 const semanticProfileFixture = {
   status: 'active', profileVersion: 1,
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
