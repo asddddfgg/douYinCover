@@ -347,10 +347,15 @@
       }
       var beforeProfile = normalizeProfile(selected.candidate.semanticProfile);
       var currentProfile = normalizeProfile(current.semanticProfile);
+      var selectedAssetVersion = selected.candidate.kind === 'css'
+        ? Number(selected.candidate.revision) || 1
+        : Number(selected.candidate.version) || 1;
+      var currentAssetVersion = current.kind === 'css'
+        ? Number(current.revision) || 1
+        : Number(current.version) || 1;
       if (!beforeProfile || !currentProfile ||
           beforeProfile.profileVersion !== currentProfile.profileVersion ||
-          Number(selected.candidate.version || selected.candidate.revision || 1) !==
-            Number(current.version || current.revision || 1)) {
+          selectedAssetVersion !== currentAssetVersion) {
         return { ok: true, decision: 'none', reason: '候选底衬版本或语义档案已变化' };
       }
       var reference = toLocalReference(current);
