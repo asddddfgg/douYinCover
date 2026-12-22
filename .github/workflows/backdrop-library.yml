@@ -5,6 +5,8 @@ on:
     branches: [feat/custom-backdrops-only, fix/ai-v1-custom-backdrop-usage]
     paths:
       - 'js/backdrop-library.js'
+      - 'js/backdrop-semantic.js'
+      - 'tools/backdrop-semantic.test.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
@@ -48,6 +50,8 @@ jobs:
       - name: Syntax check
         run: |
           node --check js/backdrop-library.js
+          node --check js/backdrop-semantic.js
+          node --check tools/backdrop-semantic.test.js
           node --check js/native-export-bundle.js
           node --check tools/backdrop-history-export.test.js
           node --check tools/backdrop-library.test.js
@@ -63,6 +67,7 @@ jobs:
       - name: Isolated custom backdrop tests
         run: |
           node tools/backdrop-library.test.js
+          node tools/backdrop-semantic.test.js
           node tools/ai-custom-backdrop-prompt.test.js
           node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
