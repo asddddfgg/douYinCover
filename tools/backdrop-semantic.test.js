@@ -1,0 +1,105 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const source = fs.readFileSync(__dirname + '/../js/backdrop-semantic.js', 'utf8');
+
+const sandbox = { window: {}, Array, Number, String, Object, Math, RegExp, Promise, Map, Set, Error, JSON };
+vm.runInNewContext(source, sandbox, { filename: 'backdrop-semantic.js' });
+const semantic = sandbox.window.BackdropSemantic;
+
+function profile(overrides) {
+  return Object.assign({
+    status: 'active',
+    profileVersion: 1,
+    purposes: ['emphasize_conclusion'],
+    semanticTags: ['education', 'key-point'],
+    contentTypes: ['opinion', 'knowledge'],
+    audiences: ['general', 'educator'],
+    visualTone: ['professional', 'warm'],
+    decorationDensity: 'low',
+    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5 },
+    compatibility: { roles: ['headline', 'body', 'keyword'], blockedRoles: [], blockedEffectFamilies: [], renderers: ['editor'], brandModes: ['balanced', 'strict'] },
+    renderCost: 1
+  }, overrides || {});
+}
+function candidate(id, overrides) {
+  return Object.assign({ id, name: id, kind: id.indexOf('css:') === 0 ? 'css' : 'image', version: 1, semanticProfile: profile() }, overrides || {});
+}
+
+(async () => {
+  const valid = semantic.normalizeIntent({
+    use: 'optional', purpose: 'emphasize_conclusion',
+    semanticTags: ['education', 'key-point'],
+    visualTone: ['professional', 'warm'],
+    decorationDensity: 'low', priority: 'high'
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.intent.semanticTags.length, 2);
+  assert.equal(semantic.normalizeIntent({ use: 'optional', customId: 42 }).ok, false, 'direct asset identity must not enter intent');
+  assert.equal(semantic.normalizeIntent({ use: 'optional', purpose: 'made-up-purpose' }).ok, false);
+  assert.equal(semantic.normalizeIntent({ use: 'optional', semanticTags: Array(9).fill('tag') }).ok, false);
+
+  const image = candidate('image:7');
+  const css = candidate('css:bcs-12345678', {
+    name: 'CSS quote frame',
+    semanticProfile: profile({ purposes: ['frame_quote'], semanticTags: ['quote'], visualTone: ['editorial'] })
+  });
+  const selected = semantic.select(valid.intent, [css, image], { role: 'headline', text: '关键结论', fontSize: 42, renderer: 'editor', brandMode: 'balanced' });
+  assert.equal(selected.ok, true);
+  assert.equal(selected.decision, 'use');
+  assert.equal(selected.candidate.id, 'image:7', 'purpose and semantic tags should win over inventory order');
+
+  const none = semantic.select({
+    use: 'none', purpose: 'emphasize_conclusion', semanticTags: ['education'],
+    visualTone: ['professional'], decorationDensity: 'low', priority: 'high'
+  }, [image], {});
+  assert.equal(none.decision, 'none', 'explicit none must be final');
+
+  const noMatch = semantic.select({
+    use: 'required', purpose: 'call_out_warning', semanticTags: ['medical-alert'],
+    visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
+  }, [image], { role: 'body', text: '需要强调', fontSize: 28 });
+  assert.equal(noMatch.ok, true);
+  assert.equal(noMatch.decision, 'none', 'required must not bypass missing semantic match');
+
+  const blockedRole = semantic.evaluate(image, valid.intent, { role: 'source', text: '来源', fontSize: 18 });
+  assert.equal(blockedRole.eligible, false);
+  assert.equal(blockedRole.code, 'ROLE_UNSUPPORTED');
+
+  const blockedEffect = candidate('image:8', {
+    semanticProfile: profile({ compatibility: { blockedEffectFamilies: ['neon-glow'] } })
+  });
+  const effectResult = semantic.evaluate(blockedEffect, valid.intent, { role: 'headline', text: '结论', fontSize: 32, effectFamilies: ['neon-glow'] });
+  assert.equal(effectResult.eligible, false);
+  assert.equal(effectResult.code, 'EFFECT_CONFLICT');
+
+  const tooLong = semantic.evaluate(image, valid.intent, { role: 'body', text: '这是一段明显超过当前底衬可读性文字长度限制的长文本内容', fontSize: 18 });
+  assert.equal(tooLong.eligible, false);
+  assert.equal(tooLong.code, 'TEXT_TOO_LONG');
+
+  const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile' }], {});
+  assert.equal(missingProfile.decision, 'none', 'unclassified assets must not be guessed by name or ID');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(image))), { type: 'custom', customId: 7 });
+  assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(css))), { type: 'custom-css', customStyleId: 'bcs-12345678' });
+  assert.equal(semantic.toLocalReference({ id: 'image:01' }), null);
+  assert.equal(semantic.toLocalReference({ id: 'file:///tmp/a.css' }), null);
+
+  let reread = 0;
+  sandbox.window.BackdropLibrary = {
+    async getAllBackdropsMaster() { return [image]; },
+    async getBackdropById(id) { reread++; return id === image.id ? Object.assign({}, image) : null; }
+  };
+  const resolved = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 });
+  assert.equal(resolved.decision, 'use');
+  assert.equal(resolved.id, 'image:7');
+  assert.equal(reread, 1, 'selected asset must be re-read before local reference is returned');
+  assert.deepEqual(JSON.parse(JSON.stringify(resolved.reference)), { type: 'custom', customId: 7 });
+
+  sandbox.window.BackdropLibrary.getBackdropById = async () => null;
+  const disappeared = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 });
+  assert.equal(disappeared.decision, 'none', 'disappearing asset must fail closed');
+
+  process.stdout.write('Backdrop semantic registry tests passed\\n');
+})().catch(error => { console.error(error); process.exitCode = 1; });
