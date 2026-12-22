@@ -198,7 +198,7 @@
         return coverage;
     }
 
-    async function getCatalogueDiagnostics() {
+    async function getCatalogueDiagnostics(catalogueSnapshot) {
         if (!w.BackdropDB || typeof w.BackdropDB.getBackdropInventoryDiagnostics !== 'function' ||
             !w.CustomBackdropStyleDB || typeof w.CustomBackdropStyleDB.getAll !== 'function') {
             fail('底衬底层库存诊断接口尚未就绪');
@@ -209,17 +209,27 @@
         ]);
         const cssRows = Array.isArray(results[1]) ? results[1] : [];
         const cssVisible = cssRows.filter(item => item && !item.backupArchived && !item.deletedAt && !item.portableImportId);
+        const cssInvalid = cssVisible.filter(item => typeof item.id !== 'string' ||
+            !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) || typeof item.name !== 'string' ||
+            !item.name.trim() || typeof item.css !== 'string' || !item.css.trim());
         const cssDiagnostics = {
             stored: cssRows.length,
-            available: cssVisible.length,
+            visible: cssVisible.length,
+            available: cssVisible.length - cssInvalid.length,
             archived: cssRows.filter(item => item && item.backupArchived === true).length,
             deleted: cssRows.filter(item => item && !!item.deletedAt).length,
             pendingImport: cssRows.filter(item => item && !!item.portableImportId).length,
-            invalid: cssVisible.filter(item => typeof item.id !== 'string' ||
-                !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) || typeof item.name !== 'string' ||
-                typeof item.css !== 'string').length
+            invalid: cssInvalid.length
         };
-        return { image: results[0], css: cssDiagnostics };
+        const image = results[0] || {};
+        const catalogue = Array.isArray(catalogueSnapshot) ? catalogueSnapshot : await getAllBackdropsMaster();
+        const byKind = { image: 0, mask: 0, css: 0 };
+        catalogue.forEach(item => { if (item && Object.prototype.hasOwnProperty.call(byKind, item.kind)) byKind[item.kind]++; });
+        return {
+            image: image,
+            css: cssDiagnostics,
+            catalogue: { total: catalogue.length, byKind: byKind }
+        };
     }
 
     async function getSemanticManifest() {
