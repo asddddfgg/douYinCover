@@ -213,12 +213,12 @@ function extractTopLevelFunction(source, name) {
     createElement(tag) { return new FakeNode(tag); }
   };
   const switcherWindow = { addEventListener() {}, __aiRefreshStepper() {} };
-  switcherWindow.state = switcherState;
   const switcherState = {
     pages: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
     currentPageId: 'page-A', selectedLayerId: null, selectedLayerIds: [], editingLayerId: null,
     history: { record() {} }
   };
+  switcherWindow.state = switcherState;
   const switcherContext = {
     window: switcherWindow, document: fakeDocument, state: switcherState,
     renderAll() {}, applyBackgroundToCanvases() {}, showResult() {},
