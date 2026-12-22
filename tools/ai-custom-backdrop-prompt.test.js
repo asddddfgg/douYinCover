@@ -210,9 +210,10 @@ function extractTopLevelFunction(source, name) {
   const fakeDocument = {
     body: new FakeNode('body'),
     querySelector(selector) { return selector === '.canvas-container' ? switcherContainer : null; },
+    getElementById() { return null; },
     createElement(tag) { return new FakeNode(tag); }
   };
-  const switcherWindow = { addEventListener() {}, __aiRefreshStepper() {} };
+  const switcherWindow = { addEventListener() {}, removeEventListener() {}, __aiRefreshStepper() {} };
   const switcherState = {
     pages: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
     currentPageId: 'page-A', selectedLayerId: null, selectedLayerIds: [], editingLayerId: null,
@@ -224,8 +225,9 @@ function extractTopLevelFunction(source, name) {
     renderAll() {}, applyBackgroundToCanvases() {}, showResult() {},
     JSON, Date, Array, Object, String, Math
   };
+  const removeSwitcherFunction = extractFunction(importUiSource, 'function removePlanSwitcher()');
   const switcherFunction = extractFunction(importUiSource, 'function injectPlanSwitcher(planMeta, plansByLabel)');
-  vm.runInNewContext(switcherFunction, switcherContext);
+  vm.runInNewContext(removeSwitcherFunction + '\\n' + switcherFunction, switcherContext);
   const planPages = {
     A: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
     B: [{ id: 'page-B', layers: [{ type: 'text', content: 'B 原文', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }] }],
