@@ -118,7 +118,7 @@
     }
     function splitJsonRoots(raw) {
         const fence = String.fromCharCode(96, 96, 96);
-        const source = String(raw || '').replace(/^\\uFEFF/, '')
+        const source = String(raw || '').replace(/^\uFEFF/, '')
             .replace(new RegExp('^\\s*' + fence + '(?:json)?\\s*$','gim'), '')
             .trim();
         if (!source) throw new Error('请粘贴底衬 JSON');
@@ -127,14 +127,14 @@
         for (let i = 0; i < source.length; i++) {
             const ch = source[i];
             if (start < 0) {
-                if (/\\s|,/.test(ch)) continue;
+                if (/\s|,/.test(ch)) continue;
                 if (ch !== '{') throw new Error('JSON 根内容必须是对象；每款对象都必须包含 format 和 version:1');
                 start = i; depth = 1; inString = false; escaped = false;
                 continue;
             }
             if (inString) {
                 if (escaped) escaped = false;
-                else if (ch === '\\\\') escaped = true;
+                else if (ch === '\\') escaped = true;
                 else if (ch === '"') inString = false;
                 continue;
             }
