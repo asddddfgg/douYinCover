@@ -12,6 +12,7 @@ const images = [
   { id: 10, name: '已删除图片', dataUrl: 'data:image/png;base64,AA==', deletedAt: 123, isMask: false }
 ];
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
+images.push({ id: 12, name: '测试图片', dataUrl: 'data:image/svg+xml;base64,NEW_MASK', version: 1, createdAt: 21, isMask: true });
 const semanticProfileFixture = {
   status: 'active', profileVersion: 1,
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
@@ -56,14 +57,16 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const api = window.BackdropLibrary;
   const coverage = await api.getSemanticCoverage();
   assert.deepEqual(JSON.parse(JSON.stringify(coverage)), {
-    total: 3, active: 1, draft: 1, unclassified: 1,
-    byKind: { image: 1, mask: 1, css: 1 }
+    total: 4, active: 1, draft: 1, unclassified: 2,
+    byKind: { image: 1, mask: 2, css: 1 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
     'coverage computed from the exact catalogue snapshot must match a fresh inventory');
-  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
+  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'image:12', 'css:bcs-87654321']);
+  assert.equal(all.filter(x => x.name === '测试图片').length, 2,
+    'same-name image and mask assets must both remain discoverable in the unified catalogue');
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
   assert.equal(all.find(x => x.id === 'image:11').semanticProfile.semanticTags[0], 'education');
@@ -72,6 +75,29 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(updatedImageProfile.profileVersion, 2, 'image semantic profile updates must go through the local DB API');
   const updatedCssProfile = await api.setSemanticProfile('css:bcs-87654321', semanticProfileFixture);
   assert.equal(updatedCssProfile.profileVersion, 2, 'CSS semantic profile updates must go through the workshop API');
+  const manifest = await api.getSemanticManifest();
+  assert.equal(manifest.format, 'douyin-backdrop-semantic-registry');
+  assert.equal(manifest.entries.length, all.length, 'semantic worklist must cover every current image, mask and CSS asset');
+  assert.equal(manifest.entries.some(item => Object.prototype.hasOwnProperty.call(item, 'id')), false,
+    'semantic worklist must not expose local asset IDs');
+  assert.equal(manifest.entries.some(item => Object.prototype.hasOwnProperty.call(item, 'dataUrl') ||
+    Object.prototype.hasOwnProperty.call(item, 'css')), false,
+    'semantic worklist must not expose local resource payloads');
+  const bulk = await api.setSemanticProfiles([
+    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture },
+    { kind: 'css', name: 'CSS 底衬', semanticProfile: semanticProfileFixture }
+  ]);
+  assert.equal(bulk.ok, true);
+  assert.equal(bulk.total, 2);
+  assert.equal(bulk.updated.length, 2);
+  assert.equal(bulk.failed.length, 0);
+  await assert.rejects(api.setSemanticProfiles([
+    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture },
+    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture }
+  ]), /重复项/);
+  await assert.rejects(api.setSemanticProfiles([
+    { kind: 'mask', name: '测试图片', id: 'image:12', semanticProfile: semanticProfileFixture }
+  ]), /只允许 kind、name、semanticProfile/);
   assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css', 'older CSS version remains resolvable by its stable ID');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
   const imageDetail = await api.getBackdropById('image:7');
