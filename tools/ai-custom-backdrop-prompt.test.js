@@ -83,6 +83,7 @@ function firstJsonAfter(markdown, heading) {
   }
   const backdropHarness = [
     extractTopLevelFunction(specSource, 'validateCustomBackdropRefs'),
+    extractTopLevelFunction(specSource, 'validateCustomBackdropUsage'),
     extractTopLevelFunction(specSource, 'applySpecBackdropRefsThroughLibrary'),
     extractTopLevelFunction(specSource, 'prepareSpecBackdropRefs')
   ].join('\n');
@@ -115,6 +116,12 @@ function firstJsonAfter(markdown, heading) {
   const invalidSpec = { pages: [{ layers: [{ type: 'text', backdrop: { type: 'custom', customId: 404 } }] }] };
   const invalidErrors = await backdropContext.prepareSpecBackdropRefs(invalidSpec, JSON.parse(JSON.stringify(invalidSpec.pages)));
   assert.equal(invalidErrors.length, 1, 'missing local IDs must be rejected');
+  const noUsageSpec = { pages: [{ notes: '', layers: [{ type: 'text', backdrop: null }] }] };
+  const noUsageErrors = await backdropContext.prepareSpecBackdropRefs(noUsageSpec, JSON.parse(JSON.stringify(noUsageSpec.pages)));
+  assert.equal(noUsageErrors.length, 1, 'available local candidates must not be silently ignored');
+  const explainedNoneSpec = { pages: [{ notes: '不使用底衬原因：现有底衬都会遮挡标题中的细字，降低识别度。', layers: [{ type: 'text', backdrop: null }] }] };
+  const explainedNoneErrors = await backdropContext.prepareSpecBackdropRefs(explainedNoneSpec, JSON.parse(JSON.stringify(explainedNoneSpec.pages)));
+  assert.deepEqual(JSON.parse(JSON.stringify(explainedNoneErrors)), [], 'none remains legal with a concrete explanation');
   const emptyLibrary = { async getAllBackdropsMaster() { return []; } };
   const emptyContext = { window: { BackdropLibrary: emptyLibrary }, BackdropLibrary: emptyLibrary };
   vm.runInNewContext(backdropHarness, emptyContext);
@@ -131,5 +138,7 @@ function firstJsonAfter(markdown, heading) {
   const compactSection = specSource.slice(compactStart, compactEnd);
   assert.match(compactSection, /每套方案封面页至少一个主标题\/副标题必须实际引用候选/);
   assert.match(specSource, /页面背景与文字图层自定义底衬是两种不同字段/);
+  assert.match(specSource, /本地存在自定义底衬候选，但封面页没有引用任何候选/);
+  assert.match(specSource, /不使用底衬原因：/);
   process.stdout.write('AI custom-backdrop prompt tests passed\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
