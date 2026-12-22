@@ -65,6 +65,9 @@ function extractTopLevelFunction(source, name) {
   const md = generated.markdown;
   assert.match(md, /backdropIntent/);
   assert.match(md, /正文中的核心论断、数据、案例、引用、警示、转折和关键词/);
+  assert.match(md, /普通正文默认判为 none/);
+  assert.match(md, /拿不准时用 optional/);
+  assert.match(md, /present_data 仅用于真实数据/);
   assert.match(md, /不设置每页或每套方案最低底衬数量/);
   assert.doesNotMatch(md, /image:7|bcs-12345678/, 'model prompt must not contain local asset IDs');
   assert.doesNotMatch(md, /"type": "custom-css"|customStyleId.*真实 sourceId/);
@@ -76,7 +79,7 @@ function extractTopLevelFunction(source, name) {
   assert.ok(minimalExample.pages[0].layers[0].backdropIntent);
   const fewShot = firstJsonAfter(md, '## 8. Few-shot 参考');
   assert.equal(fewShot.pages[0].layers[0].backdrop, undefined);
-  assert.equal(fewShot.pages[1].layers[0].backdropIntent.use, 'none');
+  assert.equal(fewShot.pages[1].layers[0].backdropIntent.use, 'optional', 'substantive explanatory body copy must not teach the model that all body text is none');
 
   const styleLeak = await runGenerator(localInventory, {
     format: 'douyin-cover-spec', version: 1,
@@ -160,6 +163,8 @@ function extractTopLevelFunction(source, name) {
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);
   assert.match(compactSection, /backdropIntent/);
+  assert.match(compactSection, /普通解释若承载关键因果\/论据\/背景应标 optional/);
+  assert.match(compactSection, /有信息价值但不确定是否需要时选 optional/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
