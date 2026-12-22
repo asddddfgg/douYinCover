@@ -91,6 +91,19 @@ function candidate(id, overrides) {
   }, {});
   assert.equal(noneWithoutCatalogue.ok, true, 'explicit none must not require a local catalogue');
   assert.equal(noneWithoutCatalogue.decision, 'none');
+  const requiredNoMatch = await semantic.resolve({
+    use: 'required', purpose: 'call_out_warning', semanticTags: ['no-match'],
+    visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
+  }, { role: 'body', text: '必须匹配' }, [image]);
+  assert.equal(requiredNoMatch.ok, false, 'required no-match must propagate as a failure from resolve');
+  assert.equal(requiredNoMatch.code, 'REQUIRED_BACKDROP_UNAVAILABLE');
+  const optionalNoMatch = await semantic.resolve({
+    use: 'optional', purpose: 'call_out_warning', semanticTags: ['no-match'],
+    visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
+  }, { role: 'body', text: '可选匹配' }, [image]);
+  assert.equal(optionalNoMatch.ok, true);
+  assert.equal(optionalNoMatch.unmatched, true);
+  assert.equal(optionalNoMatch.code, 'OPTIONAL_BACKDROP_UNMATCHED');
 
   const noMatch = semantic.select({
     use: 'required', purpose: 'call_out_warning', semanticTags: ['medical-alert'],
@@ -178,6 +191,12 @@ function candidate(id, overrides) {
     decorationDensity: 'low', priority: 'high'
   }, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '必须强调' });
   assert.equal(requiredLegacy.ok, false, 'inferred legacy profile cannot satisfy required intent');
+  ['image', 'mask', 'css'].forEach(kind => {
+    const legacy = { id: kind === 'css' ? 'css:bcs-legacy-0001' : 'image:90', name: 'old asset', kind };
+    const result = semantic.evaluate(legacy, valid.intent, { role: 'custom-paragraph', text: '旧素材参与可选匹配' });
+    assert.equal(result.eligible, true, kind + ' legacy asset must remain eligible for optional fallback');
+    assert.equal(result.profileSource, 'inferred');
+  });
 
   assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(image))), { type: 'custom', customId: 7 });
   assert.deepEqual(JSON.parse(JSON.stringify(semantic.toLocalReference(css))), { type: 'custom-css', customStyleId: 'bcs-12345678' });

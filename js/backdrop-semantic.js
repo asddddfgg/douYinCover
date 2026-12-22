@@ -241,15 +241,15 @@
     var compatibility = profile.compatibility;
     var role = String(context.role || '');
     var roleCandidates = [role].concat(uniqueStrings(context.roleCandidates, 12, 32));
-    if (compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
-    if (compatibility.roles.length && !compatibility.roles.some(function (allowedRole) { return roleCandidates.indexOf(allowedRole) >= 0; })) {
+    if (!inferred && compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
+    if (!inferred && compatibility.roles.length && !compatibility.roles.some(function (allowedRole) { return roleCandidates.indexOf(allowedRole) >= 0; })) {
       return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
     }
-    if (compatibility.allowedEffectFamilies.length && (context.effectFamilies || []).length &&
+    if (!inferred && compatibility.allowedEffectFamilies.length && (context.effectFamilies || []).length &&
         !(context.effectFamilies || []).some(function (family) { return compatibility.allowedEffectFamilies.indexOf(family) >= 0; })) {
       return reject('当前文字特效不在素材允许范围内', 'EFFECT_NOT_ALLOWED');
     }
-    if (compatibility.blockedEffectFamilies.some(function (family) {
+    if (!inferred && compatibility.blockedEffectFamilies.some(function (family) {
       return (context.effectFamilies || []).indexOf(family) >= 0;
     })) return reject('与当前文字特效冲突', 'EFFECT_CONFLICT');
     if (compatibility.renderers.length && compatibility.renderers.indexOf(context.renderer || 'editor') < 0) {
