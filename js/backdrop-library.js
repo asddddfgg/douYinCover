@@ -128,6 +128,32 @@
         }
         return w.CustomBackdropWorkshop.updateSemanticProfile(parsed.sourceId, profile);
     }
+    async function getSemanticCoverage() {
+        const catalogue = await getAllBackdropsMaster();
+        const coverage = {
+            total: catalogue.length,
+            active: 0,
+            draft: 0,
+            unclassified: 0,
+            byKind: { image: 0, mask: 0, css: 0 }
+        };
+        catalogue.forEach(item => {
+            if (item.kind === 'css') coverage.byKind.css++;
+            else if (item.kind === 'mask') coverage.byKind.mask++;
+            else if (item.kind === 'image') coverage.byKind.image++;
+            const profile = w.BackdropSemantic &&
+                typeof w.BackdropSemantic.normalizeStoredProfile === 'function'
+                ? w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile)
+                : null;
+            if (!profile) coverage.unclassified++;
+            else if (profile.status === 'active' &&
+                w.BackdropSemantic.normalizeProfile(item.semanticProfile)) coverage.active++;
+            else if (profile.status === 'draft') coverage.draft++;
+            else coverage.unclassified++;
+        });
+        return coverage;
+    }
+
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
         APPLY_GENERATIONS.set(layer, next);
@@ -201,5 +227,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, setSemanticProfile, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, setSemanticProfile, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);
