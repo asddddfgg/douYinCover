@@ -146,6 +146,16 @@ async function renderCustomBackdropGrid(grid) {
             throw new Error('统一底衬目录尚未就绪');
         }
         const catalogue = await BackdropLibrary.getAllBackdropsMaster();
+        const coverage = await BackdropLibrary.getSemanticCoverage(catalogue);
+        const coverageNotice = document.createElement('div');
+        coverageNotice.className = 'backdrop-semantic-coverage';
+        coverageNotice.setAttribute('role', 'status');
+        coverageNotice.style.cssText = 'grid-column:1/-1;padding:8px 10px;border:1px solid var(--border-color,#30363d);border-radius:8px;color:var(--text-secondary,#8b949e);font-size:12px;line-height:1.5;';
+        const pendingProfiles = coverage.draft + coverage.unclassified;
+        coverageNotice.textContent = 'AI 底衬语义覆盖：' + coverage.active + '/' + coverage.total +
+            ' 款可参与匹配；' + pendingProfiles + ' 款待完善（图片 ' + coverage.byKind.image +
+            '、蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）。';
+        grid.appendChild(coverageNotice);
         // 图片目录只展示统一目录选出的最新可用版本；旧版本仍可按 ID 为历史作品解析。
         const imageEntries = catalogue.filter(entry => entry &&
             (entry.kind === 'image' || entry.kind === 'mask'));
