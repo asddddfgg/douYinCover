@@ -349,7 +349,8 @@
                     purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
                     visualTone: ['minimal'], decorationDensity: 'low',
                     readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
-                    compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                    compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                    geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 240, maxAreaRatio: 0.35, allowsRotation: false },
                     renderCost: 1
                 };
                 const initial = item.semanticProfile || template;
