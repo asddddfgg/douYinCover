@@ -81,32 +81,12 @@
             w.BackdropDB.getAllBackdrops(),
             Promise.resolve(w.CustomBackdropWorkshop.getAll())
         ]);
-        const imageVersions = (Array.isArray(results[0]) ? results[0] : []).map(item => publicImage(item)).filter(Boolean);
-        // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
-        const latestByName = new Map();
-        imageVersions.forEach(item => {
-            // 同名图片/蒙版沿用底层共享的版本序列；目录只展示该名称的最新版本，
-            // 旧版本继续保留给历史作品引用，不能重新作为 AI 候选。
-            const key = item.name.trim().toLocaleLowerCase();
-            const previous = latestByName.get(key);
-            const newer = !previous || item.version > previous.version ||
-                (item.version === previous.version && (item.createdAt > previous.createdAt ||
-                (item.createdAt === previous.createdAt && item.sourceId > previous.sourceId)));
-            if (newer) latestByName.set(key, item);
-        });
-        const images = Array.from(latestByName.values());
-        const cssVersions = (Array.isArray(results[1]) ? results[1] : []).map(item => publicCss(item)).filter(Boolean);
-        const latestCssByName = new Map();
-        cssVersions.forEach(item => {
-            const key = item.name.trim().toLocaleLowerCase();
-            const previous = latestCssByName.get(key);
-            if (!previous || item.revision > previous.revision ||
-                (item.revision === previous.revision && (item.createdAt > previous.createdAt ||
-                (item.createdAt === previous.createdAt && item.sourceId > previous.sourceId)))) {
-                latestCssByName.set(key, item);
-            }
-        });
-        const css = Array.from(latestCssByName.values());
+        // AI 候选目录必须覆盖全部仍有效的用户自定义素材。不同 ID 即不同素材，
+        // 不得因同名、版本号或图片/蒙版类型相同而互相覆盖；旧作品仍可解析各自版本。
+        const images = (Array.isArray(results[0]) ? results[0] : [])
+            .map(item => publicImage(item)).filter(Boolean);
+        const css = (Array.isArray(results[1]) ? results[1] : [])
+            .map(item => publicCss(item)).filter(Boolean);
         const seen = new Set();
         return images.concat(css).filter(item => {
             if (seen.has(item.id)) return false;
