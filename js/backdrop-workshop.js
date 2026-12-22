@@ -102,7 +102,7 @@
         const after = item.after ? normalizeDeclarations(item.after, true) : '';
         let semanticProfile = null;
         if (item.semanticProfile != null) {
-            if (!w.BackdropSemantic || typeof w.BackdropSemantic.normalizeProfile !== 'function') {
+            if (!w.BackdropSemantic || typeof w.BackdropSemantic.normalizeStoredProfile !== 'function') {
                 throw new Error('底衬语义规范尚未就绪，无法导入 semanticProfile');
             }
             semanticProfile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
@@ -193,7 +193,7 @@
                 version: VERSION,
                 revision: Math.max(1, Number(item.revision) || 1)
             };
-            if (item.semanticProfile && w.BackdropSemantic && typeof w.BackdropSemantic.normalizeProfile === 'function') {
+            if (item.semanticProfile && w.BackdropSemantic && typeof w.BackdropSemantic.normalizeStoredProfile === 'function') {
                 const profile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
                 if (profile) normalized.semanticProfile = profile;
             }
