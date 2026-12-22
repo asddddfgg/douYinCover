@@ -262,16 +262,20 @@
     return match ? { type: 'custom-css', customStyleId: match[1] } : null;
   }
 
-  async function resolve(intent, context) {
+  async function resolve(intent, context, candidateSnapshot) {
     if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function' ||
         typeof w.BackdropLibrary.getBackdropById !== 'function') {
       return { ok: false, decision: 'none', errors: ['统一自定义底衬目录尚未就绪'] };
     }
     var candidates;
-    try {
-      candidates = await w.BackdropLibrary.getAllBackdropsMaster();
-    } catch (error) {
-      return { ok: false, decision: 'none', errors: ['读取本地底衬目录失败'] };
+    if (Array.isArray(candidateSnapshot)) {
+      candidates = candidateSnapshot;
+    } else {
+      try {
+        candidates = await w.BackdropLibrary.getAllBackdropsMaster();
+      } catch (error) {
+        return { ok: false, decision: 'none', errors: ['读取本地底衬目录失败'] };
+      }
     }
     var selected = select(intent, candidates, context);
     if (!selected.ok || selected.decision === 'none') return selected;
