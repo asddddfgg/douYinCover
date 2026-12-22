@@ -99,6 +99,7 @@
     var density = LEVELS.indexOf(input.decorationDensity) >= 0 ? input.decorationDensity : 'medium';
     var readability = isObject(input.readability) ? input.readability : {};
     var compatibility = isObject(input.compatibility) ? input.compatibility : {};
+    var geometry = isObject(input.geometry) ? input.geometry : {};
     var status = input.status === 'active' ? 'active' : (input.status === 'draft' ? 'draft' : 'unclassified');
     if (status === 'unclassified') return null;
     if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
@@ -121,11 +122,20 @@
       compatibility: {
         roles: uniqueStrings(compatibility.roles, 16, 32),
         blockedRoles: uniqueStrings(compatibility.blockedRoles, 16, 32),
+        allowedEffectFamilies: uniqueStrings(compatibility.allowedEffectFamilies, 24, 32),
         blockedEffectFamilies: uniqueStrings(compatibility.blockedEffectFamilies, 24, 32),
         renderers: uniqueStrings(compatibility.renderers, 8, 24),
         brandModes: uniqueStrings(compatibility.brandModes, 4, 24)
       },
-      renderCost: Number.isFinite(Number(input.renderCost)) ? Math.max(0, Number(input.renderCost)) : 1
+      geometry: {
+        minWidth: Number.isFinite(Number(geometry.minWidth)) && Number(geometry.minWidth) > 0 ? Number(geometry.minWidth) : null,
+        maxWidth: Number.isFinite(Number(geometry.maxWidth)) && Number(geometry.maxWidth) > 0 ? Number(geometry.maxWidth) : null,
+        minHeight: Number.isFinite(Number(geometry.minHeight)) && Number(geometry.minHeight) > 0 ? Number(geometry.minHeight) : null,
+        maxHeight: Number.isFinite(Number(geometry.maxHeight)) && Number(geometry.maxHeight) > 0 ? Number(geometry.maxHeight) : null,
+        maxAreaRatio: Number.isFinite(Number(geometry.maxAreaRatio)) && Number(geometry.maxAreaRatio) > 0 ? Number(geometry.maxAreaRatio) : null,
+        allowsRotation: geometry.allowsRotation !== false
+      },
+      renderCost: Number.isFinite(Number(input.renderCost)) ? Math.min(100, Math.max(0, Number(input.renderCost))) : 1
     };
   }
 
@@ -152,6 +162,10 @@
     var role = String(context.role || '');
     if (compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
     if (compatibility.roles.length && compatibility.roles.indexOf(role) < 0) return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
+    if (compatibility.allowedEffectFamilies.length && (context.effectFamilies || []).length &&
+        !(context.effectFamilies || []).some(function (family) { return compatibility.allowedEffectFamilies.indexOf(family) >= 0; })) {
+      return reject('当前文字特效不在素材允许范围内', 'EFFECT_NOT_ALLOWED');
+    }
     if (compatibility.blockedEffectFamilies.some(function (family) {
       return (context.effectFamilies || []).indexOf(family) >= 0;
     })) return reject('与当前文字特效冲突', 'EFFECT_CONFLICT');
@@ -163,6 +177,25 @@
     }
     if (candidate.brandSafe === false && context.brandMode === 'strict') return reject('不符合严格品牌约束', 'BRAND_UNSAFE');
     var read = profile.readability;
+    var geo = profile.geometry;
+    var width = Number(context.width) || 0;
+    var height = Number(context.height) || 0;
+    if (width && ((geo.minWidth !== null && width < geo.minWidth) || (geo.maxWidth !== null && width > geo.maxWidth))) {
+      return reject('图层宽度超出素材几何适配范围', 'GEOMETRY_WIDTH_UNSUPPORTED');
+    }
+    if (height && ((geo.minHeight !== null && height < geo.minHeight) || (geo.maxHeight !== null && height > geo.maxHeight))) {
+      return reject('图层高度超出素材几何适配范围', 'GEOMETRY_HEIGHT_UNSUPPORTED');
+    }
+    if (Number(context.rotation) && geo.allowsRotation === false) {
+      return reject('素材不支持旋转图层', 'GEOMETRY_ROTATION_UNSUPPORTED');
+    }
+    if (geo.maxAreaRatio !== null && Number(context.canvasWidth) > 0 && Number(context.canvasHeight) > 0 &&
+        width > 0 && height > 0 && (width * height) / (Number(context.canvasWidth) * Number(context.canvasHeight)) > geo.maxAreaRatio) {
+      return reject('图层面积超过素材适配上限', 'GEOMETRY_AREA_UNSUPPORTED');
+    }
+    if (Number.isFinite(Number(context.renderBudget)) && profile.renderCost > Number(context.renderBudget)) {
+      return reject('素材渲染成本超过当前预算', 'RENDER_BUDGET_EXCEEDED');
+    }
     var text = String(context.text || '');
     var length = Array.from(text.replace(/\s/g, '')).length;
     if (read.maxTextLength !== null && length > read.maxTextLength) return reject('文字长度超过素材可读性范围', 'TEXT_TOO_LONG');
