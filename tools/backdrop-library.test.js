@@ -17,8 +17,9 @@ const semanticProfileFixture = {
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
   contentTypes: ['knowledge'], audiences: ['general'],
   visualTone: ['professional', 'warm'], decorationDensity: 'low',
-  readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5 },
-  compatibility: { roles: ['headline', 'body'], renderers: ['editor'], brandModes: ['balanced'] },
+  readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+  compatibility: { roles: ['headline', 'body'], blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor'], brandModes: ['balanced'] },
+  geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
   renderCost: 1
 };
 images.find(item => item.id === 11).semanticProfile = semanticProfileFixture;
