@@ -539,7 +539,7 @@
                 const catalogue = await w.BackdropLibrary.getAllBackdropsMaster();
                 const coverage = await w.BackdropLibrary.getSemanticCoverage(catalogue);
                 const coverageLine = document.createElement('p');
-                coverageLine.textContent = 'AI 语义覆盖：' + coverage.active + '/' + coverage.total + ' 款已启用；草稿 ' + coverage.draft + '，未登记 ' + coverage.unclassified + '，无效 ' + coverage.invalid + '。';
+                coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；已确认启用 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；草稿 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
                 imageSemanticPanel.appendChild(coverageLine);
                 const entries = catalogue.filter(entry => entry && (entry.kind === 'image' || entry.kind === 'mask'));
                 if (!entries.length) {
