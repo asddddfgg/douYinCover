@@ -282,7 +282,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     'AI apply must resolve semantic intent before project mutation');
   assert.doesNotMatch(coverApplySource, /validateCustomBackdropUsage/);
   assert.match(aiSpecSource, /AI 不得直接输出底衬资源引用/);
-  assert.match(aiSpecSource, /BackdropSemantic\.resolve\(intent, context\)/);
+  assert.match(aiSpecSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
   assert.match(dbSource, /updateBackdropSemanticProfile/);
   assert.match(dbSource, /async function updateSemanticProfile/);
   assert.match(source, /async function setSemanticProfile/);
