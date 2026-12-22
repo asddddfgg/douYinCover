@@ -23,7 +23,6 @@ const semanticProfileFixture = {
   renderCost: 1
 };
 images.find(item => item.id === 11).semanticProfile = semanticProfileFixture;
-styles[1].semanticProfile = Object.assign({}, semanticProfileFixture, { status: 'draft' });
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
   { id: 'bcs-87654321', name: 'CSS 底衬', css: 'background:blue', version: 1, revision: 2, createdAt: 20 },
@@ -31,7 +30,12 @@ const styles = [
   { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true },
   { id: 'bcs-deleted01', name: '已删除 CSS', css: 'background:green', deletedAt: 123 }
 ];
+styles[1].semanticProfile = Object.assign({}, semanticProfileFixture, { status: 'draft' });
 const window = {
+  BackdropSemantic: {
+    normalizeStoredProfile(profile) { return profile && ['active', 'draft'].includes(profile.status) ? profile : null; },
+    normalizeProfile(profile) { return profile && profile.status === 'active' ? profile : null; }
+  },
   BackdropDB: {
     async getAllBackdrops() { return images.slice(); },
     async getBackdropById(id) {
