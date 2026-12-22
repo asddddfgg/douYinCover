@@ -69,6 +69,16 @@ function candidate(id, overrides) {
   assert.equal(selected.ok, true);
   assert.equal(selected.decision, 'use');
   assert.equal(selected.candidate.id, 'image:7', 'purpose and semantic tags should win over inventory order');
+  
+  const strictColorCandidate = candidate('image:71', {
+    brandSafe: false,
+    semanticProfile: profile({ compatibility: { brandModes: ['balanced'] } })
+  });
+  const strictColorResult = semantic.evaluate(strictColorCandidate, valid.intent, {
+    role: 'body', text: '重要内容', fontSize: 24, brandMode: 'strict'
+  });
+  assert.equal(strictColorResult.eligible, true,
+    'strict color mode must not filter custom backdrop candidates or apply brandSafe gating');
 
   const none = semantic.select({
     use: 'none', purpose: 'emphasize_conclusion', semanticTags: ['education'],
