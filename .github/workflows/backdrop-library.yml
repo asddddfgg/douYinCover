@@ -4,6 +4,7 @@ on:
   push:
     branches: [feat/custom-backdrops-only, fix/ai-v1-custom-backdrop-usage]
     paths:
+      - 'js/db.js'
       - 'js/backdrop-library.js'
       - 'js/backdrop-semantic.js'
       - 'tools/backdrop-semantic.test.js'
@@ -26,6 +27,7 @@ on:
       - '.github/workflows/backdrop-library.yml'
   pull_request:
     paths:
+      - 'js/db.js'
       - 'js/backdrop-library.js'
       - 'js/backdrop-semantic.js'
       - 'tools/backdrop-semantic.test.js'
@@ -36,6 +38,9 @@ on:
       - 'js/ai-spec-generator.js'
       - 'js/ai-spec.js'
       - 'js/ai-import-ui.js'
+      - 'js/backdrop-panel.js'
+      - 'js/backdrop-workshop.js'
+      - 'index.html'
       - '.github/workflows/backdrop-library.yml'
 
 permissions:
@@ -51,6 +56,7 @@ jobs:
           node-version: 22
       - name: Syntax check
         run: |
+          node --check js/db.js
           node --check js/backdrop-library.js
           node --check js/backdrop-semantic.js
           node --check tools/backdrop-semantic.test.js
