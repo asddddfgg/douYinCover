@@ -39,6 +39,8 @@ function candidate(id, overrides) {
   assert.equal(semantic.normalizeIntent({ use: 'optional', customId: 42 }).ok, false, 'direct asset identity must not enter intent');
   assert.equal(semantic.normalizeIntent({ use: 'optional', purpose: 'made-up-purpose' }).ok, false);
   assert.equal(semantic.normalizeIntent({ use: 'optional', semanticTags: Array(9).fill('tag') }).ok, false);
+  assert.equal(semantic.normalizeStoredProfile(profile({ geometry: { maxWidth: 999 } })), null, 'out-of-range geometry must be rejected');
+  assert.equal(semantic.normalizeStoredProfile(profile({ readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 30 } })), null, 'out-of-range contrast must be rejected');
 
   const image = candidate('image:7');
   const css = candidate('css:bcs-12345678', {
