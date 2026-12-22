@@ -65,6 +65,13 @@ function candidate(id, overrides) {
   assert.equal(noMatch.ok, true);
   assert.equal(noMatch.decision, 'none', 'required must not bypass missing semantic match');
 
+  const gradientOnly = candidate('image:15', {
+    semanticProfile: profile({ readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['gradient'] } })
+  });
+  const wrongBackground = semantic.evaluate(gradientOnly, valid.intent, { role: 'body', text: '结论', fontSize: 18, backgroundMode: 'solid' });
+  assert.equal(wrongBackground.eligible, false);
+  assert.equal(wrongBackground.code, 'BACKGROUND_UNSUPPORTED');
+
   const wrongContentType = semantic.evaluate(image, valid.intent, { role: 'body', text: '结论', fontSize: 18, contentType: 'tutorial' });
   assert.equal(wrongContentType.eligible, false);
   assert.equal(wrongContentType.code, 'CONTENT_TYPE_UNSUPPORTED');
