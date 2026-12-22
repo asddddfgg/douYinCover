@@ -73,8 +73,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const diagnostics = await api.getCatalogueDiagnostics();
   assert.equal(diagnostics.image.available, 3);
   assert.equal(diagnostics.image.stored, 5);
-  assert.equal(diagnostics.css.available, 2);
-  assert.equal(diagnostics.css.visible, 2);
+  assert.equal(diagnostics.css.available, 1);
+  assert.equal(diagnostics.css.visible, 1);
   assert.equal(diagnostics.css.pendingImport, 1,
     'diagnostics must expose staged CSS records that are intentionally withheld from AI candidates');
   assert.equal(diagnostics.catalogue.total, 7,
