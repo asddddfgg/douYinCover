@@ -183,6 +183,12 @@
     var toneMatches = countMatches(intent.visualTone, profile.visualTone);
     score += toneMatches * TONE_WEIGHT;
     if (toneMatches) reasons.push('视觉气质匹配 ' + toneMatches + ' 项');
+    var contentTypeMatches = countMatches(intent.semanticTags, profile.contentTypes);
+    score += contentTypeMatches * 4;
+    if (contentTypeMatches) reasons.push('内容类型匹配 ' + contentTypeMatches + ' 项');
+    var audienceMatches = countMatches(intent.semanticTags, profile.audiences);
+    score += audienceMatches * 3;
+    if (audienceMatches) reasons.push('受众匹配 ' + audienceMatches + ' 项');
     var densityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
     score += Math.max(0, 4 - densityDistance * 2);
     score += Math.max(0, 3 - profile.renderCost);
