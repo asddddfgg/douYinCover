@@ -169,39 +169,29 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   await assert.rejects(api.getAllBackdropsMaster(), /IndexedDB read failed/);
 
   const aiSource = fs.readFileSync(__dirname + '/../js/ai-spec-generator.js', 'utf8');
-  const aiWindow = {
-    BG_PRESETS: [],
-    BackdropLibrary: {
-      async getAllBackdropsMaster() {
-        return [
-          { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
-          { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
-        ];
-      }
-    }
-  };
-  vm.runInNewContext(aiSource, { window: aiWindow, BackdropLibrary: aiWindow.BackdropLibrary, console });
+  const aiWindow = { BG_PRESETS: [] };
+  vm.runInNewContext(aiSource, { window: aiWindow, console });
   const aiDoc = await aiWindow.generateAiSpecDoc();
-  assert.deepEqual(JSON.parse(JSON.stringify(aiDoc.backdrops)), [
-    { id: 'image:7', kind: 'image', name: 'AI 测试图片' },
-    { id: 'css:bcs-12345678', kind: 'css', name: 'AI 测试 CSS' }
-  ]);
+  assert.equal(aiDoc.backdrops, undefined, 'local inventory must not be part of the model contract');
+  assert.ok(aiDoc.backdropIntentSchema && aiDoc.backdropIntentSchema.use.includes('none'));
   const aiMarkdown = await aiWindow.generateAiSpecMarkdown();
-  assert.equal(aiMarkdown.includes('image:7'), true);
-  assert.equal(aiMarkdown.includes('css:bcs-12345678'), true);
-  assert.equal(aiMarkdown.includes('backdrop: null'), true);
+  assert.equal(aiMarkdown.includes('backdropIntent'), true);
+  assert.equal(aiMarkdown.includes('image:7'), false);
+  assert.equal(aiMarkdown.includes('css:bcs-12345678'), false);
+  assert.equal(aiMarkdown.includes('真实素材 ID'), false);
+  assert.equal(aiMarkdown.includes('每套方案的封面页必须'), false);
+  assert.equal(aiMarkdown.includes('backdrop: null'), false);
   assert.equal(aiMarkdown.includes('paper / grid / sticky'), false);
-  aiWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue unavailable'); };
-  await assert.rejects(aiWindow.generateAiSpecDoc(), /catalogue unavailable/);
-  assert.equal(aiSource.includes('BACKDROP_PRESETS'), false);
+  assert.equal(aiSource.includes('toAiBackdropReference'), false);
 
-  // Exercise the production AI reference validator and applicator, not just prompt generation.
+  // Exercise semantic intent resolution and the unified local applicator.
   const aiSpecSource = fs.readFileSync(__dirname + '/../js/ai-spec.js', 'utf8');
   const validateStart = aiSpecSource.indexOf('async function validateCustomBackdropRefs(spec) {');
   const applyStart = aiSpecSource.indexOf('async function applySpecBackdropRefsThroughLibrary(pages) {');
+  const prepareStart = aiSpecSource.indexOf('async function prepareSpecBackdropRefs(spec, pages) {');
   const coverApplyStart = aiSpecSource.indexOf('async function applyCoverSpec(spec, options) {');
-  assert.ok(validateStart >= 0 && applyStart > validateStart && coverApplyStart > applyStart,
-    'AI validation and application functions must remain explicit and testable');
+  assert.ok(validateStart >= 0 && applyStart > validateStart && prepareStart > applyStart && coverApplyStart > prepareStart,
+    'AI semantic resolution and application functions must remain explicit and testable');
   const aiRefs = [];
   const aiApplyWindow = {
     BackdropLibrary: {
@@ -215,57 +205,66 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
         if (id === 'image:7') layer.backdrop = { type: 'custom', customId: 7 };
         else if (id === 'css:bcs-12345678') layer.backdrop = { type: 'custom-css', customStyleId: 'bcs-12345678' };
         else if (id === 'none') delete layer.backdrop;
+        else return false;
         return true;
+      }
+    },
+    BackdropSemantic: {
+      async resolve(intent) {
+        if (intent.use === 'none') return { ok: true, decision: 'none', reason: 'explicit none' };
+        if (intent.semanticTags && intent.semanticTags.includes('missing')) {
+          return { ok: true, decision: 'use', id: 'image:404', reference: { type: 'custom', customId: 404 } };
+        }
+        return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } };
       }
     }
   };
-  const validateFnSource = aiSpecSource.slice(validateStart, applyStart) +
-    '\nthis.__validateCustomBackdropRefs = validateCustomBackdropRefs;';
-  const validateContext = { window: aiApplyWindow, BackdropLibrary: aiApplyWindow.BackdropLibrary };
-  vm.runInNewContext(validateFnSource, validateContext);
-  const validateRefs = validateContext.__validateCustomBackdropRefs;
+  const helperSource = aiSpecSource.slice(validateStart, coverApplyStart) +
+    '\nthis.__validateCustomBackdropRefs = validateCustomBackdropRefs;' +
+    '\nthis.__prepareSpecBackdropRefs = prepareSpecBackdropRefs;';
+  const helperContext = {
+    window: aiApplyWindow, BackdropLibrary: aiApplyWindow.BackdropLibrary,
+    BackdropSemantic: aiApplyWindow.BackdropSemantic,
+    Promise, Array, Number, String, Error, Object, JSON
+  };
+  vm.runInNewContext(helperSource, helperContext);
   const validSpec = { pages: [{ layers: [
-    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
-    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
-    { type: 'text', backdrop: null },
-    { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
+    { type: 'text', content: '核心论断', role: 'body', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion', semanticTags: ['education'] } },
+    { type: 'text', content: '普通说明', backdropIntent: { use: 'none' } }
   ] }] };
-  assert.deepEqual(Array.from(await validateRefs(validSpec)), [],
-    'AI may reference existing image/CSS custom backdrops and may omit backdrop; non-text layers are not backdrop targets');
-  const missingRefErrors = await validateRefs({ pages: [{ layers: [
-    { type: 'text', backdrop: { type: 'custom', customId: 404 } }
-  ] }] });
-  assert.equal(missingRefErrors.length, 1, 'AI reference to a missing custom backdrop must be rejected');
-  assert.match(missingRefErrors[0], /image:404/);
+  const normalizedPages = [{ layers: [
+    { type: 'text', content: '核心论断' },
+    { type: 'text', content: '普通说明' }
+  ] }];
+  const prepareErrors = await helperContext.__prepareSpecBackdropRefs(validSpec, normalizedPages);
+  assert.deepEqual(Array.from(prepareErrors), [],
+    'AI semantic intent must resolve locally and apply through BackdropLibrary');
+  assert.deepEqual(JSON.parse(JSON.stringify(normalizedPages[0].layers[0].backdrop)),
+    { type: 'custom', customId: 7 });
+  assert.equal(normalizedPages[0].layers[1].backdrop, undefined, 'explicit none must remain unbacked');
+  assert.equal(validSpec.pages[0].layers[0].backdrop, undefined,
+    'the local ID must not be written back into raw AI output');
+  assert.equal(aiRefs.includes('apply:image:7'), true);
+
+  const forgedSpec = { pages: [{ layers: [
+    { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
+  ] }] };
+  const forgedErrors = await helperContext.__prepareSpecBackdropRefs(forgedSpec, [{ layers: [{ type: 'text' }] }]);
+  assert.equal(forgedErrors.length, 1, 'direct AI asset references must be rejected');
+
+  const missingSpec = { pages: [{ layers: [
+    { type: 'text', content: '未登记素材', backdropIntent: { use: 'required', semanticTags: ['missing'] } }
+  ] }] };
+  const missingErrors = await helperContext.__prepareSpecBackdropRefs(missingSpec, [{ layers: [{ type: 'text' }] }]);
+  assert.equal(missingErrors.length, 1, 'resolved local references must be revalidated before application');
   assert.equal(aiRefs.includes('image:404'), true);
 
-  const applyFnSource = aiSpecSource.slice(applyStart, coverApplyStart) +
-    '\nthis.__applySpecBackdropRefsThroughLibrary = applySpecBackdropRefsThroughLibrary;';
-  const applyContext = { window: aiApplyWindow, BackdropLibrary: aiApplyWindow.BackdropLibrary };
-  vm.runInNewContext(applyFnSource, applyContext);
-  const applyRefs = applyContext.__applySpecBackdropRefsThroughLibrary;
-  const aiPages = [{ layers: [
-    { type: 'text', backdrop: { type: 'custom', customId: 7 } },
-    { type: 'text', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } },
-    { type: 'text', backdrop: { type: 'none' } },
-    { type: 'shape', backdrop: { type: 'custom', customId: 404 } }
-  ] }];
-  assert.deepEqual(Array.from(await applyRefs(aiPages)), [],
-    'AI application must route image, CSS, and none through the unified library');
-  assert.equal(aiRefs.includes('apply:image:7'), true);
-  assert.equal(aiRefs.includes('apply:css:bcs-12345678'), true);
-  assert.equal(aiRefs.includes('apply:none'), true);
-  const failedApplyErrors = await applyRefs([{ layers: [
-    { type: 'text', backdrop: { type: 'custom', customId: 404 } }
-  ] }]);
-  assert.equal(failedApplyErrors.length, 1, 'a rejected unified-library apply must fail the AI application');
-  assert.match(failedApplyErrors[0], /应用被更新选择覆盖/);
   const coverApplySource = aiSpecSource.slice(coverApplyStart);
-  assert.match(coverApplySource, /await validateCustomBackdropRefs\(spec\)/,
-    'AI apply must validate all local references before normalizing or mutating project state');
-  assert.match(coverApplySource, /await applySpecBackdropRefsThroughLibrary\(newPages\)/,
-    'AI apply must use the unified custom backdrop library');
-
+  assert.match(coverApplySource, /await prepareSpecBackdropRefs\(spec, newPages\)/,
+    'AI apply must resolve semantic intent before project mutation');
+  assert.doesNotMatch(coverApplySource, /validateCustomBackdropUsage/);
+  assert.match(aiSpecSource, /AI 不得直接输出 backdrop 或本地底衬引用/);
+  assert.match(aiSpecSource, /BackdropSemantic\.resolve\(intent, context\)/);
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
