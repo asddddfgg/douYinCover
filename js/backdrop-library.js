@@ -249,7 +249,7 @@
                     if (ch === '\r' && input[i + 1] === '\n') i++;
                     continue;
                 }
-                if (ch === ' ' || ch === '\\t') continue;
+                if (ch === ' ' || ch === '\t') continue;
                 fail('CSV 引号后出现无效字符');
             }
             if (ch === '"') {
