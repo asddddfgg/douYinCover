@@ -374,9 +374,14 @@
   function evaluate(candidate, intent, context) {
     context = context || {};
     if (!candidate) return reject('底衬素材不存在', 'ASSET_UNAVAILABLE');
-    var profile = normalizeProfile(candidate.semanticProfile);
+    var storedProfile = candidate.semanticProfile;
+    if (candidate.semanticProfileInvalid ||
+        (storedProfile && !normalizeStoredProfile(storedProfile))) {
+      return reject('素材已有语义档案但档案无效；不会将损坏档案伪装成未登记旧素材', 'PROFILE_INVALID');
+    }
+    var profile = normalizeProfile(storedProfile);
     var inferred = false;
-    if (!profile) {
+    if (!storedProfile) {
       profile = inferLegacyProfile(candidate);
       inferred = !!profile;
     }
@@ -580,8 +585,9 @@
     }
     // 对缺少有效语义档案的旧素材，在本地读取真实素材内容，提取视觉特征；不向 AI 暴露素材。
     var legacyCandidates = candidates.filter(function (candidate) {
-      return candidate && !normalizeProfile(candidate.semanticProfile) &&
-        !(candidate.semanticProfile && candidate.semanticProfile.status === 'draft');
+      // 只对真正未登记的旧素材做视觉推断；草稿与损坏档案必须保持独立状态，
+      // 不能被自动推断覆盖或伪装成未登记素材。
+      return candidate && !candidate.semanticProfile && !candidate.semanticProfileInvalid;
     });
     for (var batchStart = 0; batchStart < legacyCandidates.length; batchStart += 4) {
       var batch = legacyCandidates.slice(batchStart, batchStart + 4);
