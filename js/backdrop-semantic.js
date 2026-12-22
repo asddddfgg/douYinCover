@@ -89,7 +89,7 @@
     };
   }
 
-  function normalizeProfile(input) {
+  function normalizeStoredProfile(input) {
     if (!isObject(input)) return null;
     var purposes = enumList(input.purposes, PURPOSES, PURPOSES.length);
     var semanticTags = uniqueStrings(input.semanticTags, 32, 32);
@@ -99,11 +99,11 @@
     var density = LEVELS.indexOf(input.decorationDensity) >= 0 ? input.decorationDensity : 'medium';
     var readability = isObject(input.readability) ? input.readability : {};
     var compatibility = isObject(input.compatibility) ? input.compatibility : {};
-    var status = input.status === 'active' ? 'active' : (input.status || 'unclassified');
-    if (status !== 'active') return null;
+    var status = input.status === 'active' ? 'active' : (input.status === 'draft' ? 'draft' : 'unclassified');
+    if (status === 'unclassified') return null;
     if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
     return {
-      status: 'active',
+      status: status,
       profileVersion: Number.isSafeInteger(input.profileVersion) && input.profileVersion > 0 ? input.profileVersion : 1,
       purposes: purposes,
       semanticTags: semanticTags,
@@ -127,6 +127,11 @@
       },
       renderCost: Number.isFinite(Number(input.renderCost)) ? Math.max(0, Number(input.renderCost)) : 1
     };
+  }
+
+  function normalizeProfile(input) {
+    var profile = normalizeStoredProfile(input);
+    return profile && profile.status === 'active' ? profile : null;
   }
 
   function countMatches(wanted, available) {
@@ -310,6 +315,7 @@
     TONES: TONES.slice(),
     normalizeIntent: normalizeIntent,
     normalizeProfile: normalizeProfile,
+    normalizeStoredProfile: normalizeStoredProfile,
     evaluate: evaluate,
     select: select,
     toLocalReference: toLocalReference,
