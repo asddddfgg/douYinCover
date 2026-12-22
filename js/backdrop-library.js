@@ -146,8 +146,7 @@
                 ? w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile)
                 : null;
             if (!profile) coverage.unclassified++;
-            else if (profile.status === 'active' &&
-                w.BackdropSemantic.normalizeProfile(item.semanticProfile)) coverage.active++;
+            else if (profile.status === 'active') coverage.active++;
             else if (profile.status === 'draft') coverage.draft++;
             else coverage.unclassified++;
         });
