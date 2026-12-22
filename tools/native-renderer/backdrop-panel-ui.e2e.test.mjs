@@ -191,6 +191,7 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
+    page.on('dialog', dialog => dialog.accept());
     const editorPath = fileURLToPath(new URL('../../index.html', import.meta.url));
     await page.goto(pathToFileURL(editorPath).href, { waitUntil: 'load', timeout: 30000 });
     await page.waitForFunction(() => window.state && window.BackdropLibrary &&
