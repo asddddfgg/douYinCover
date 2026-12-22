@@ -1134,14 +1134,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
     }
     const errors = [];
     let candidateSnapshot;
-    try {
-        if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
-            return ['统一自定义底衬目录尚未就绪'];
-        }
-        candidateSnapshot = await BackdropLibrary.getAllBackdropsMaster();
-    } catch (error) {
-        return ['读取本地底衬语义注册表失败，未应用任何底衬'];
-    }
+    let candidateSnapshotReady = false;
     const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
     for (let pageIndex = 0; pageIndex < sourcePages.length; pageIndex++) {
         const sourcePage = sourcePages[pageIndex];
@@ -1173,6 +1166,19 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 use: 'optional', purpose: inferredPurpose, semanticTags: [], visualTone: [],
                 decorationDensity: 'low', priority: semanticRole === 'body' ? 'low' : 'medium'
             };
+            if (intent.use !== 'none' && !candidateSnapshotReady) {
+                try {
+                    if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
+                        errors.push('统一自定义底衬目录尚未就绪');
+                        continue;
+                    }
+                    candidateSnapshot = await BackdropLibrary.getAllBackdropsMaster();
+                    candidateSnapshotReady = true;
+                } catch (error) {
+                    errors.push('读取本地底衬语义注册表失败，未应用任何底衬');
+                    continue;
+                }
+            }
             const effectFamilies = [];
             try {
                 if (sourceLayer.effectClass && typeof getAllEffectsMaster === 'function' && typeof inferSemantics === 'function') {
