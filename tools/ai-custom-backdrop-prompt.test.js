@@ -178,6 +178,10 @@ function extractTopLevelFunction(source, name) {
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
+  assert.match(specSource, /use: 'optional', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
+    'missing backdropIntent must remain optional and must not infer purpose from headline/body role');
+  assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
+    'role labels must not be used to infer backdrop intent purpose');
   const previewStart = importUiSource.indexOf('async function doPreview()');
   const previewEnd = importUiSource.indexOf('function injectPlanSwitcher', previewStart);
   const multiPreview = importUiSource.slice(previewStart, previewEnd);

@@ -1159,14 +1159,10 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 continue;
             }
             const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || 'body';
-            const inferredPurpose = ({
-                headline: 'emphasize_conclusion', subheadline: 'highlight_concept',
-                quote: 'frame_quote', data: 'present_data', warning: 'call_out_warning',
-                keyword: 'highlight_concept', step: 'organize_steps', section: 'separate_section'
-            }[semanticRole] || 'other');
-            // 规范规定缺少意图时按 optional 处理；不得把“模型未提供字段”误判成明确 none。
+            // role 只用于本地兼容性校验，不得替 AI 推断用途或决定是否需要底衬。
+            // 缺少 backdropIntent 时保持 optional + other，不按标题/正文、字重或字号猜测语义。
             const intent = sourceLayer.backdropIntent || {
-                use: 'optional', purpose: inferredPurpose, semanticTags: [], visualTone: [],
+                use: 'optional', purpose: 'other', semanticTags: [], visualTone: [],
                 decorationDensity: 'low', priority: 'medium'
             };
             if (intent.use !== 'none' && !candidateSnapshotReady) {
