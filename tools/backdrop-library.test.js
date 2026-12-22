@@ -276,6 +276,15 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(resolvedIntents.at(-1).use, 'optional', 'missing intent must not be converted to explicit none');
   assert.equal(resolvedIntents.at(-1).purpose, 'other', 'ordinary body text remains eligible for local semantic matching');
 
+  aiApplyWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue must not be read for explicit none'); };
+  const noCatalogueNoneSpec = { pages: [{ layers: [
+    { type: 'text', content: '无需底衬', backdropIntent: { use: 'none' } }
+  ] }] };
+  const noCatalogueNonePages = [{ layers: [{ type: 'text', content: '无需底衬' }] }];
+  const noCatalogueNoneErrors = await helperContext.__prepareSpecBackdropRefs(noCatalogueNoneSpec, noCatalogueNonePages);
+  assert.deepEqual(Array.from(noCatalogueNoneErrors), [], 'explicit none must not depend on catalogue availability');
+  aiApplyWindow.BackdropLibrary.getAllBackdropsMaster = async () => [{ id: 'image:7' }, { id: 'css:bcs-12345678' }];
+
   const forgedSpec = { pages: [{ layers: [
     { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
   ] }] };
