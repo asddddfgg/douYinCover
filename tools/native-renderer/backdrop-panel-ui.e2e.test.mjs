@@ -79,7 +79,17 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
         geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
         renderCost: 1
       };
-      await window.BackdropLibrary.setSemanticProfile('image:' + rawId, profile);
+      const manifest = await window.BackdropLibrary.getSemanticManifest();
+      if (manifest.entries.some(item => Object.prototype.hasOwnProperty.call(item, 'id') ||
+          Object.prototype.hasOwnProperty.call(item, 'dataUrl') ||
+          Object.prototype.hasOwnProperty.call(item, 'css'))) {
+        throw new Error('semantic manifest must not expose local IDs or resource payloads');
+      }
+      const target = manifest.entries.find(item => item.kind === 'image' && item.name === 'ui-backdrop.png');
+      if (!target) throw new Error('uploaded image is missing from the full-library semantic manifest');
+      target.semanticProfile = profile;
+      const registration = await window.BackdropLibrary.setSemanticProfiles([target]);
+      if (!registration.ok || registration.updated.length !== 1) throw new Error('bulk semantic registration failed');
       const coverage = await window.BackdropLibrary.getSemanticCoverage();
       const intent = {
         use: 'optional', purpose: 'emphasize_conclusion',
