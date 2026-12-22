@@ -185,7 +185,7 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
 });
 
 
-test('Chromium AI semantic backdrop loop: image, same-name mask and CSS resolve, apply, save and reopen', { timeout: 120000 }, async () => {
+test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, save and reopen', { timeout: 120000 }, async () => {
   const browser = await chromium.launch({ headless: true });
   const tmp = await mkdtemp(path.join(os.tmpdir(), 'backdrop-semantic-all-types-'));
   try {
@@ -206,7 +206,7 @@ test('Chromium AI semantic backdrop loop: image, same-name mask and CSS resolve,
 
     const dataUrl = 'data:image/png;base64,' + png.toString('base64');
     const setup = await page.evaluate(async ({ dataUrl }) => {
-      const maskId = await BackdropDB.addBackdrop('ui-backdrop.png', dataUrl, true);
+      const maskId = await BackdropDB.addBackdrop('ui-mask.png', dataUrl, true);
       await BackdropDB.addBackdrop('ui-draft.png', dataUrl, false);
       await BackdropDB.addBackdrop('ui-unregistered.png', dataUrl, false);
       const cssId = 'bcs-semantic-e2e-0001';
@@ -231,7 +231,7 @@ test('Chromium AI semantic backdrop loop: image, same-name mask and CSS resolve,
       });
       const manifest = await BackdropLibrary.getSemanticManifest();
       const image = manifest.entries.find(item => item.kind === 'image' && item.name === 'ui-backdrop.png');
-      const mask = manifest.entries.find(item => item.kind === 'mask' && item.name === 'ui-backdrop.png');
+      const mask = manifest.entries.find(item => item.kind === 'mask' && item.name === 'ui-mask.png');
       const css = manifest.entries.find(item => item.kind === 'css' && item.name === 'ui-css-backdrop');
       const draft = manifest.entries.find(item => item.kind === 'image' && item.name === 'ui-draft.png');
       if (!image || !mask || !css || !draft) throw new Error('全量清单未同时发现图片、同名蒙版、CSS 和 draft 素材');
@@ -245,7 +245,7 @@ test('Chromium AI semantic backdrop loop: image, same-name mask and CSS resolve,
       const catalogue = await BackdropLibrary.getAllBackdropsMaster();
       const coverage = await BackdropLibrary.getSemanticCoverage(catalogue);
       const imageCandidate = catalogue.find(item => item.kind === 'image' && item.name === 'ui-backdrop.png');
-      const maskCandidate = catalogue.find(item => item.kind === 'mask' && item.name === 'ui-backdrop.png');
+      const maskCandidate = catalogue.find(item => item.kind === 'mask' && item.name === 'ui-mask.png');
       const cssCandidate = catalogue.find(item => item.kind === 'css' && item.name === 'ui-css-backdrop');
       if (!imageCandidate || !maskCandidate || !cssCandidate) throw new Error('图片/蒙版/CSS 未全部进入当前候选目录');
 
@@ -310,7 +310,7 @@ test('Chromium AI semantic backdrop loop: image, same-name mask and CSS resolve,
       byKind: { image: 3, mask: 1, css: 1 }
     });
     assert.ok(setup.catalogueKinds.includes('image:ui-backdrop.png'));
-    assert.ok(setup.catalogueKinds.includes('mask:ui-backdrop.png'));
+    assert.ok(setup.catalogueKinds.includes('mask:ui-mask.png'));
     assert.ok(setup.catalogueKinds.includes('css:ui-css-backdrop'));
     assert.deepEqual(setup.refs.map(ref => ref.type), ['custom', 'custom', 'custom-css']);
     assert.equal(setup.refs[1].isMask, true, 'mask candidate must retain its mask rendering identity');

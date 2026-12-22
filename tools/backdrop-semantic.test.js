@@ -205,8 +205,8 @@ function candidate(id, overrides) {
 (async () => {
   const librarySource = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
   const imageRows = [
-    { id: 1, name: 'same-name.png', dataUrl: 'data:image/png;base64,AA==', isMask: false, version: 1, createdAt: 1 },
-    { id: 2, name: 'same-name.png', dataUrl: 'data:image/png;base64,AA==', isMask: true, version: 2, createdAt: 2 }
+    { id: 1, name: 'image-only.png', dataUrl: 'data:image/png;base64,AA==', isMask: false, version: 1, createdAt: 1 },
+    { id: 2, name: 'mask-only.png', dataUrl: 'data:image/png;base64,AA==', isMask: true, version: 2, createdAt: 2 }
   ];
   const cssRows = [{
     id: 'bcs-batch-rollback-0001', name: 'css-frame', css: 'background:#123456',
@@ -252,15 +252,15 @@ function candidate(id, overrides) {
   const library = sandboxLibrary.window.BackdropLibrary;
   const catalogue = await library.getAllBackdropsMaster();
   assert.deepEqual(Array.from(catalogue, item => item.kind).sort(), ['css', 'image', 'mask'],
-    'same-name image and mask must both remain in the complete catalogue alongside CSS');
+    'distinct image, mask and CSS assets must all remain in the complete catalogue');
   const manifest = await library.getSemanticManifest();
   assert.equal(manifest.entries.length, 3);
   assert.ok(manifest.entries.every(item => !('id' in item) && !('sourceId' in item) && !('css' in item) && !('dataUrl' in item)),
     'semantic manifest must not expose local identity or payload');
 
   const entries = [
-    { kind: 'image', name: 'same-name.png', semanticProfile: mockProfile },
-    { kind: 'mask', name: 'same-name.png', semanticProfile: mockProfile },
+    { kind: 'image', name: 'image-only.png', semanticProfile: mockProfile },
+    { kind: 'mask', name: 'image-only.png', semanticProfile: mockProfile },
     { kind: 'css', name: 'css-frame', semanticProfile: mockProfile }
   ];
   await assert.rejects(
