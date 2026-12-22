@@ -564,13 +564,25 @@
             const list = modal.querySelector('[data-batch-list]');
             list.replaceChildren();
             pendingItems.forEach((item, index) => {
-                const row = document.createElement('label');
+                const row = document.createElement('div');
                 row.className = 'backdrop-workshop-batch-row';
                 const check = document.createElement('input');
                 check.type = 'checkbox'; check.checked = true; check.dataset.batchIndex = String(index);
                 const title = document.createElement('span');
                 title.textContent = '✓ ' + item.name;
-                row.append(check, title);
+                title.style.flex = '1';
+                const previewButton = document.createElement('button');
+                previewButton.type = 'button';
+                previewButton.textContent = draft && draft.id === item.id ? '正在预览' : '预览此款';
+                previewButton.dataset.previewIndex = String(index);
+                previewButton.addEventListener('click', () => {
+                    draft = item;
+                    previewItem(item);
+                    list.querySelectorAll('[data-preview-index]').forEach(button => {
+                        button.textContent = button === previewButton ? '正在预览' : '预览此款';
+                    });
+                });
+                row.append(check, title, previewButton);
                 list.appendChild(row);
             });
             (errors || []).forEach(entry => {
@@ -615,11 +627,11 @@
             for (const file of files) {
                 try {
                     const result = parsePayloadPartial(await file.text());
-                    total += result.total;
-                    if (pendingItems.length + result.valid.length > 100) {
-                        errors.push({ index: 1, name: file.name, error: '本次多文件导入超过 100 款上限，后续文件未加入' });
+                    if (total + result.total > 100) {
+                        errors.push({ index: 1, name: file.name, error: '本次多文件导入总数超过 100 款上限，该文件未加入' });
                         break;
                     }
+                    total += result.total;
                     pendingItems.push(...result.valid.map(entry => entry.item));
                     errors.push(...result.invalid.map(entry => ({ ...entry, name: file.name + ' / ' + entry.name })));
                 } catch (error) {
@@ -637,22 +649,33 @@
         });
         saveBtn.addEventListener('click', async () => {
             const selected = Array.from(modal.querySelectorAll('[data-batch-index]:checked'))
-                .map(input => pendingItems[Number(input.dataset.batchIndex)]).filter(Boolean);
+                .map(input => ({ index: Number(input.dataset.batchIndex), item: pendingItems[Number(input.dataset.batchIndex)] }))
+                .filter(entry => entry.item);
             if (!selected.length) { statusText('请至少勾选一款合格底衬。', true); return; }
             saveBtn.disabled = true;
-            let success = 0, failed = [];
-            for (const item of selected) {
-                try { await save(item); success++; }
-                catch (error) { failed.push(item.name + '：' + error.message); }
+            const savedIds = new Set();
+            const failed = [];
+            for (const entry of selected) {
+                try {
+                    await save(entry.item);
+                    savedIds.add(entry.item.id);
+                } catch (error) {
+                    failed.push({ index: entry.index + 1, name: entry.item.name, error: error && error.message ? error.message : String(error) });
+                }
             }
-            const allFailures = validationErrors.concat(failed.map((message, index) => ({
-                index: index + 1, name: '导入失败', error: message
-            })));
-            statusText('批量导入完成：成功 ' + success + ' 款，跳过/失败 ' + allFailures.length + ' 款。' +
-                (allFailures.length ? ' ' + allFailures.map(entry => '第 ' + entry.index + ' 款「' + entry.name + '」：' + entry.error).join('；') : ''));
-            pendingItems = pendingItems.filter(item => !selected.includes(item));
-            renderBatchList(allFailures);
+            pendingItems = pendingItems.filter(item => !savedIds.has(item.id));
+            validationErrors = validationErrors.concat(failed);
+            const success = savedIds.size;
+            statusText('批量导入结束：成功 ' + success + ' 款，失败 ' + failed.length + ' 款。' +
+                (failed.length ? ' 失败项目已保留并重新勾选，可修复后重试。' : ''));
+            renderBatchList(validationErrors);
             draft = pendingItems[0] || null;
+            if (draft) previewItem(draft);
+            else {
+                shape.removeAttribute('style');
+                shape.removeAttribute('data-custom-backdrop-style');
+                const old = modal.querySelector('#backdrop-workshop-preview-style'); if (old) old.remove();
+            }
         });
         modal.querySelector('[data-discard]').addEventListener('click', () => {
             draft = null; pendingItems = []; validationErrors = []; code.value = ''; modal.querySelector('[data-files]').value = ''; saveBtn.disabled = true;
