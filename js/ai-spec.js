@@ -215,8 +215,6 @@ function validateSpec(spec) {
             ? getAllEffectsMaster().map(e => e.id)
             : []
     );
-    // 底衬只允许空值或两种真实自定义引用；旧内置类型不再进入 AI 新方案。
-    const validBackdropTypes = new Set(['custom', 'custom-css', 'none']);
     let brandColors = new Set();
     let brandFonts = new Set();
     let brandBgPresetIds = new Set();
@@ -378,24 +376,25 @@ function validateSpec(spec) {
                 }
             }
 
-            // 2f. 底衬
-            if (layer.backdrop && typeof layer.backdrop === 'object') {
-                const bd = layer.backdrop;
-                if (bd.type && !validBackdropTypes.has(bd.type)) {
-                    errors.push(lw + '：不支持旧内置底衬类型 "' + bd.type + '"；只能使用本地自定义底衬或 null');
+            // 2f. AI 只能表达底衬语义意图；本地资源引用只能由语义注册表解析生成。
+            if (Object.prototype.hasOwnProperty.call(layer, 'backdrop')) {
+                errors.push(lw + '：AI 不得直接输出 backdrop 或本地底衬引用，必须输出 backdropIntent');
+            }
+            ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].forEach(key => {
+                if (Object.prototype.hasOwnProperty.call(layer, key)) {
+                    errors.push(lw + '：AI 不得直接输出底衬资源字段 ' + key);
                 }
-                if (bd.type === 'custom') {
-                    if (!Number.isSafeInteger(bd.customId) || bd.customId < 0) {
-                        errors.push(lw + '：图片/形状/蒙版底衬必须引用真实数字 customId');
+            });
+            if (layer.backdropIntent !== undefined) {
+                if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeIntent !== 'function') {
+                    errors.push(lw + '：底衬语义解析器尚未就绪');
+                } else {
+                    const intentResult = BackdropSemantic.normalizeIntent(layer.backdropIntent);
+                    if (!intentResult.ok) {
+                        intentResult.errors.forEach(message => errors.push(lw + '：' + message));
+                    } else {
+                        layer.backdropIntent = intentResult.intent;
                     }
-                } else if (bd.type === 'custom-css') {
-                    if (typeof bd.customStyleId !== 'string' || !/^bcs-[a-z0-9-]{8,80}$/i.test(bd.customStyleId)) {
-                        errors.push(lw + '：CSS 底衬必须引用真实 customStyleId');
-                    }
-                }
-                if (bd.color && !HEX_RE.test(String(bd.color))) {
-                    warnings.push(lw + '：backdrop.color 不是合法 HEX，已删除');
-                    delete bd.color;
                 }
             }
 
@@ -1099,33 +1098,6 @@ async function validateCustomBackdropRefs(spec) {
     return results.filter(Boolean);
 }
 
-async function validateCustomBackdropUsage(spec) {
-    if (!spec || !Array.isArray(spec.pages) || !spec.pages.length) return ['AI 方案缺少封面页，无法检查自定义底衬使用情况'];
-    let candidates;
-    try {
-        if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
-            return ['统一自定义底衬目录尚未就绪，无法检查底衬使用情况'];
-        }
-        candidates = await BackdropLibrary.getAllBackdropsMaster();
-    } catch (error) {
-        return ['读取本地自定义底衬目录失败：' + (error && error.message || String(error))];
-    }
-    if (!Array.isArray(candidates) || !candidates.length) return [];
-    const cover = spec.pages[0];
-    const layers = Array.isArray(cover && cover.layers) ? cover.layers : [];
-    const hasCustomBackdrop = layers.some(layer => {
-        const bd = layer && layer.type === 'text' ? layer.backdrop : null;
-        return !!bd && typeof bd === 'object' &&
-            ((bd.type === 'custom' && Number.isSafeInteger(bd.customId)) ||
-             (bd.type === 'custom-css' && typeof bd.customStyleId === 'string'));
-    });
-    if (hasCustomBackdrop) return [];
-    const note = String(cover && cover.notes || '').trim();
-    const hasReasonPrefix = note.indexOf('不使用底衬原因：') === 0 || note.indexOf('不使用底衬原因:') === 0;
-    if (hasReasonPrefix && note.slice(8).trim().length >= 8) return [];
-    return ['本地存在自定义底衬候选，但封面页没有引用任何候选；如全部候选确实不适合，请在该页 notes 中以“不使用底衬原因：”开头写明具体原因'];
-}
-
 async function applySpecBackdropRefsThroughLibrary(pages) {
     const refs = [];
     (pages || []).forEach((page, pageIndex) => {
@@ -1158,10 +1130,67 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
 }
 
 async function prepareSpecBackdropRefs(spec, pages) {
-    const usageErrors = await validateCustomBackdropUsage(spec);
-    if (usageErrors.length) return usageErrors;
-    const validationErrors = await validateCustomBackdropRefs(spec);
-    if (validationErrors.length) return validationErrors;
+    if (!window.BackdropSemantic || typeof BackdropSemantic.resolve !== 'function') {
+        return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
+    }
+    const errors = [];
+    const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
+    for (let pageIndex = 0; pageIndex < sourcePages.length; pageIndex++) {
+        const sourcePage = sourcePages[pageIndex];
+        const targetPage = (pages || [])[pageIndex];
+        const sourceLayers = Array.isArray(sourcePage && sourcePage.layers) ? sourcePage.layers : [];
+        const targetLayers = Array.isArray(targetPage && targetPage.layers) ? targetPage.layers : [];
+        for (let layerIndex = 0; layerIndex < sourceLayers.length; layerIndex++) {
+            const sourceLayer = sourceLayers[layerIndex];
+            if (!sourceLayer || sourceLayer.type !== 'text') continue;
+            const targetLayer = targetLayers[layerIndex];
+            if (!targetLayer || targetLayer.type !== 'text') {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层无法建立本地底衬映射');
+                continue;
+            }
+            if (Object.prototype.hasOwnProperty.call(sourceLayer, 'backdrop') ||
+                ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].some(key =>
+                    Object.prototype.hasOwnProperty.call(sourceLayer, key))) {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已拒绝');
+                continue;
+            }
+            const intent = sourceLayer.backdropIntent || {
+                use: 'none', purpose: 'other', semanticTags: [], visualTone: [],
+                decorationDensity: 'low', priority: 'low'
+            };
+            const effectFamilies = [];
+            try {
+                if (sourceLayer.effectClass && typeof getAllEffectsMaster === 'function' && typeof inferSemantics === 'function') {
+                    const effect = getAllEffectsMaster().find(item => item && item.id === sourceLayer.effectClass);
+                    const semantics = effect ? inferSemantics(effect) : null;
+                    if (semantics && semantics.family) effectFamilies.push(String(semantics.family));
+                }
+            } catch (e) {}
+            const fontSize = parseFloat(sourceLayer.fontSize) || 0;
+            const context = {
+                role: sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body'),
+                text: String(sourceLayer.content || '').replace(/<[^>]*>/g, ''),
+                fontSize: fontSize,
+                effectFamilies: effectFamilies,
+                renderer: 'editor',
+                brandMode: window.BrandManager && BrandManager.isStrictColors && BrandManager.isStrictColors() ? 'strict' : 'balanced'
+            };
+            const resolved = await BackdropSemantic.resolve(intent, context);
+            if (!resolved || !resolved.ok) {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' +
+                    ((resolved && resolved.errors) || ['本地解析失败']).join('；'));
+                continue;
+            }
+            if (resolved.decision === 'use' && resolved.reference) {
+                targetLayer.backdrop = resolved.reference;
+            } else {
+                delete targetLayer.backdrop;
+            }
+        }
+    }
+    if (errors.length) return errors;
+    const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
+    if (referenceErrors.length) return referenceErrors;
     return applySpecBackdropRefsThroughLibrary(pages);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
@@ -1201,14 +1230,6 @@ async function applyCoverSpec(spec, options) {
     }
 
     const { ok, errors, warnings } = validateSpec(spec);
-    const backdropUsageErrors = await validateCustomBackdropUsage(spec);
-    if (backdropUsageErrors.length) {
-        return { ok: false, errors: (errors || []).concat(backdropUsageErrors), warnings, applied: false, pages: null };
-    }
-    const backdropRefErrors = await validateCustomBackdropRefs(spec);
-    if (backdropRefErrors.length) {
-        return { ok: false, errors: (errors || []).concat(backdropRefErrors), warnings, applied: false, pages: null };
-    }
     if (!ok && !dryRun) {
         return { ok: false, errors, warnings, applied: false, pages: null };
     }
@@ -1255,7 +1276,7 @@ async function applyCoverSpec(spec, options) {
     }
 
     const newPages = (spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
-    const backdropApplyErrors = await applySpecBackdropRefsThroughLibrary(newPages);
+    const backdropApplyErrors = await prepareSpecBackdropRefs(spec, newPages);
     if (backdropApplyErrors.length) {
         return { ok: false, errors: (errors || []).concat(backdropApplyErrors), warnings, applied: false, pages: null };
     }
