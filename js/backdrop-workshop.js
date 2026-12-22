@@ -346,15 +346,28 @@
         return {
             format: FORMAT, version: VERSION, name: '自然撕边牛皮纸',
             css: 'background:linear-gradient(180deg,#e8d0a5,#d8b98a);box-shadow:0 3px 8px rgba(0,0,0,.16);clip-path:polygon(0 5%,5% 0,12% 4%,20% 1%,30% 5%,40% 0,52% 4%,64% 1%,75% 5%,88% 0,100% 4%,98% 95%,90% 100%,78% 96%,65% 100%,52% 96%,40% 100%,28% 96%,15% 100%,0 95%)',
-            before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)'
+            before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)',
+            semanticProfile: {
+                status: 'active', profileVersion: 1,
+                purposes: ['frame_quote', 'support_theme', 'highlight_concept'],
+                semanticTags: ['paper', 'handmade', 'editorial', 'education'],
+                contentTypes: ['knowledge', 'story', 'opinion'],
+                audiences: ['general', 'educator', 'parent'],
+                visualTone: ['warm', 'handmade', 'editorial'],
+                decorationDensity: 'medium',
+                readability: { minFontSize: 18, maxTextLength: 28, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid', 'gradient'] },
+                compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                renderCost: 1
+            }
         };
     }
     function makeAiPrompt() {
         return [
             '你是 DouYinCover 底衬工坊的 CSS 底衬设计器。根据我给出的视觉要求设计一款可导入底衬。',
             '【输出】只输出一个合法 JSON 对象；禁止 Markdown 代码围栏、解释文字、注释、尾随逗号和额外字段。',
-            '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略"}',
-            '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串。禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
+            '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略","semanticProfile":{...}}',
+            '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串；semanticProfile 必填，用于本地语义注册表，禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
+            '【semanticProfile】status 固定 active，profileVersion=1；purposes/semanticTags/contentTypes/audiences/visualTone 描述适用语义；decorationDensity=low/medium/high；readability 包含 minFontSize/maxTextLength/allowsMultiLine/minContrast/backgroundModes；compatibility 包含 roles/blockedRoles/blockedEffectFamilies/renderers/brandModes；renderCost 为非负数字。只描述素材本身真实支持的场景，不要夸大。',
             '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
             '【before/after 允许属性】content、background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、inset、top、right、bottom、left、width、height、border、border-color、border-width、border-style、border-radius、box-shadow、clip-path、opacity、transform、transform-origin。',
             '【允许值】颜色 HEX/RGB/RGBA/HSL；linear-gradient、radial-gradient、repeating-linear-gradient、repeating-radial-gradient；box-shadow；border-radius；clip-path polygon/circle/ellipse/inset；filter blur/brightness/contrast/saturate/grayscale/sepia/hue-rotate/drop-shadow；transform rotate/scale/translate/skew；mix-blend-mode 标准关键字。',
