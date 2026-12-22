@@ -196,7 +196,7 @@ function candidate(id, overrides) {
   const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
   assert.equal(missingProfile.decision, 'use', 'legacy unclassified assets remain eligible as low-confidence optional fallbacks');
   assert.equal(missingProfile.profileSource, 'inferred');
-  assert.equal(missingProfile.confidence, 0.2);
+  assert.equal(missingProfile.confidence, 0.15, 'fallback without inspectable payload uses conservative baseline confidence');
   const requiredLegacy = semantic.select({
     use: 'required', purpose: 'other', semanticTags: [], visualTone: [],
     decorationDensity: 'low', priority: 'high'
