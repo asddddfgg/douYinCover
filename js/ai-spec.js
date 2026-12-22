@@ -1135,6 +1135,15 @@ async function prepareSpecBackdropRefs(spec, pages) {
         return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
     }
     const errors = [];
+    let candidateSnapshot;
+    try {
+        if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
+            return ['统一自定义底衬目录尚未就绪'];
+        }
+        candidateSnapshot = await BackdropLibrary.getAllBackdropsMaster();
+    } catch (error) {
+        return ['读取本地底衬语义注册表失败，未应用任何底衬'];
+    }
     const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
     for (let pageIndex = 0; pageIndex < sourcePages.length; pageIndex++) {
         const sourcePage = sourcePages[pageIndex];
@@ -1179,7 +1188,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
                 backgroundMode: sourcePage && sourcePage.bg && (sourcePage.bg.mode || sourcePage.bg.type) || ''
             };
-            const resolved = await BackdropSemantic.resolve(intent, context);
+            const resolved = await BackdropSemantic.resolve(intent, context, candidateSnapshot);
             if (!resolved || !resolved.ok) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' +
                     ((resolved && resolved.errors) || ['本地解析失败']).join('；'));
