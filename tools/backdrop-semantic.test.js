@@ -74,7 +74,8 @@ function candidate(id, overrides) {
   assert.equal(effectResult.eligible, false);
   assert.equal(effectResult.code, 'EFFECT_CONFLICT');
 
-  const tooLong = semantic.evaluate(image, valid.intent, { role: 'body', text: '这是一段明显超过当前底衬可读性文字长度限制的长文本内容', fontSize: 18 });
+  const shortLimit = candidate('image:10', { semanticProfile: profile({ readability: { minFontSize: 16, maxTextLength: 8, allowsMultiLine: true, minContrast: 4.5 } }) });
+  const tooLong = semantic.evaluate(shortLimit, valid.intent, { role: 'body', text: '这是一段明显超过当前底衬可读性文字长度限制的长文本内容', fontSize: 18 });
   assert.equal(tooLong.eligible, false);
   assert.equal(tooLong.code, 'TEXT_TOO_LONG');
 
