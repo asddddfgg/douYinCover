@@ -13,6 +13,7 @@ const images = [
 ];
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
 images.push({ id: 12, name: '测试图片', dataUrl: 'data:image/svg+xml;base64,NEW_MASK', version: 1, createdAt: 21, isMask: true });
+images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'active', profileVersion: 0 } });
 const semanticProfileFixture = {
   status: 'active', profileVersion: 1,
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
@@ -57,14 +58,14 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const api = window.BackdropLibrary;
   const coverage = await api.getSemanticCoverage();
   assert.deepEqual(JSON.parse(JSON.stringify(coverage)), {
-    total: 3, active: 1, draft: 1, unclassified: 1,
-    byKind: { image: 1, mask: 1, css: 1 }
+    total: 4, active: 1, draft: 1, unclassified: 1, invalid: 1,
+    byKind: { image: 2, mask: 1, css: 1 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
     'coverage computed from the exact catalogue snapshot must match a fresh inventory');
-  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
+  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'image:13', 'css:bcs-87654321']);
   assert.equal(all.filter(x => x.name === '测试图片').length, 1,
     'same-name image/mask records must follow the shared name-based version stream');
   assert.equal(all.find(x => x.name === '测试图片').id, 'image:11',

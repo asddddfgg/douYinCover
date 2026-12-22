@@ -151,9 +151,10 @@ async function renderCustomBackdropGrid(grid) {
         coverageNotice.className = 'backdrop-semantic-coverage';
         coverageNotice.setAttribute('role', 'status');
         coverageNotice.style.cssText = 'grid-column:1/-1;padding:8px 10px;border:1px solid var(--border-color,#30363d);border-radius:8px;color:var(--text-secondary,#8b949e);font-size:12px;line-height:1.5;';
-        const pendingProfiles = coverage.draft + coverage.unclassified;
+        const pendingProfiles = coverage.draft + coverage.unclassified + coverage.invalid;
         coverageNotice.textContent = 'AI 底衬语义覆盖：' + coverage.active + '/' + coverage.total +
-            ' 款可参与匹配；' + pendingProfiles + ' 款待完善（图片 ' + coverage.byKind.image +
+            ' 款可参与匹配；草稿 ' + coverage.draft + '、未登记 ' + coverage.unclassified +
+            '、无效档案 ' + coverage.invalid + ' 款（图片 ' + coverage.byKind.image +
             '、蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）。';
         grid.appendChild(coverageNotice);
 

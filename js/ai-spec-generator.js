@@ -83,7 +83,7 @@ async function generateAiSpecDoc() {
                 styleRef = JSON.parse(JSON.stringify(s));
                 // 风格参考可以保留排版和视觉语言，但绝不能把本机底衬身份泄漏给模型。
                 const forbiddenLocalBackdropFields = new Set([
-                    'backdrop', 'customId', 'customStyleId', 'customImageId', 'customImageVersionId', 'customBackgroundId', 'assetId', 'assetVersionId',
+                    'backdrop', 'customId', 'customStyleId', 'assetId', 'assetVersionId',
                     'versionId', 'sourceId', 'resourceId', 'backdropId', 'backdropVersionId',
                     'backdropName', 'backdropFileName', 'path', 'url', 'resourceUrl', 'assetUrl',
                     'filePath', 'assetPath', 'fileName', 'filename', 'css', 'dataUrl',

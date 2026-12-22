@@ -193,9 +193,14 @@
                 version: VERSION,
                 revision: Math.max(1, Number(item.revision) || 1)
             };
-            if (item.semanticProfile && w.BackdropSemantic && typeof w.BackdropSemantic.normalizeStoredProfile === 'function') {
-                const profile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
-                if (profile) normalized.semanticProfile = profile;
+            if (item.semanticProfile) {
+                if (w.BackdropSemantic && typeof w.BackdropSemantic.normalizeStoredProfile === 'function') {
+                    const profile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
+                    if (profile) normalized.semanticProfile = profile;
+                    else normalized.semanticProfileInvalid = true;
+                } else {
+                    normalized.semanticProfileInvalid = true;
+                }
             }
             if (item.backupArchived === true) normalized.backupArchived = true;
             if (item.deletedAt) normalized.deletedAt = Number(item.deletedAt) || Date.now();

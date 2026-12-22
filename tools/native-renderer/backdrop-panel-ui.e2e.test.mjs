@@ -307,7 +307,7 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     }, { dataUrl });
 
     assert.deepEqual(setup.coverage, {
-      total: 5, active: 3, draft: 1, unclassified: 1,
+      total: 5, active: 3, draft: 1, unclassified: 1, invalid: 0,
       byKind: { image: 3, mask: 1, css: 1 }
     });
     assert.ok(setup.catalogueKinds.includes('image:ui-backdrop.png'));

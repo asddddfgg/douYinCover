@@ -32,7 +32,10 @@
             version: Number(item.version) || 1,
             createdAt: Number(item.createdAt) || 0,
             semanticProfile: item.semanticProfile && typeof item.semanticProfile === 'object'
-                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null
+                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null,
+            semanticProfileInvalid: !!(item.semanticProfile && w.BackdropSemantic &&
+                typeof w.BackdropSemantic.normalizeStoredProfile === 'function' &&
+                !w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile))
         };
         if (includePayload) result.dataUrl = item.dataUrl;
         return result;
@@ -44,7 +47,10 @@
         const result = { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
             revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0,
             semanticProfile: item.semanticProfile && typeof item.semanticProfile === 'object'
-                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null };
+                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null,
+            semanticProfileInvalid: item.semanticProfileInvalid === true || !!(item.semanticProfile && w.BackdropSemantic &&
+                typeof w.BackdropSemantic.normalizeStoredProfile === 'function' &&
+                !w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile)) };
         if (includePayload) {
             result.css = item.css;
             result.before = typeof item.before === 'string' ? item.before : '';
@@ -152,6 +158,7 @@
             active: 0,
             draft: 0,
             unclassified: 0,
+            invalid: 0,
             byKind: { image: 0, mask: 0, css: 0 }
         };
         catalogue.forEach(item => {
@@ -162,10 +169,11 @@
                 typeof w.BackdropSemantic.normalizeStoredProfile === 'function'
                 ? w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile)
                 : null;
-            if (!profile) coverage.unclassified++;
-            else if (profile.status === 'active') coverage.active++;
-            else if (profile.status === 'draft') coverage.draft++;
-            else coverage.unclassified++;
+            if (item.semanticProfileInvalid || (item.semanticProfile && !profile)) coverage.invalid++;
+            else if (!item.semanticProfile) coverage.unclassified++;
+            else if (profile && profile.status === 'active') coverage.active++;
+            else if (profile && profile.status === 'draft') coverage.draft++;
+            else coverage.invalid++;
         });
         return coverage;
     }
@@ -179,7 +187,9 @@
                 kind: item.kind,
                 name: item.name,
                 semanticProfile: item.semanticProfile
-                    ? JSON.parse(JSON.stringify(item.semanticProfile)) : null
+                    ? JSON.parse(JSON.stringify(item.semanticProfile)) : null,
+                semanticState: item.semanticProfileInvalid ? 'invalid' :
+                    (item.semanticProfile && item.semanticProfile.status) || 'unclassified'
             }))
         };
     }
@@ -200,8 +210,11 @@
         const seen = new Set();
         const prepared = entries.map((entry, index) => {
             if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-                Object.keys(entry).some(key => !['kind', 'name', 'semanticProfile'].includes(key))) {
+                Object.keys(entry).some(key => !['kind', 'name', 'semanticProfile', 'semanticState'].includes(key))) {
                 fail('第 ' + (index + 1) + ' 项格式无效；只允许 kind、name、semanticProfile');
+            }
+            if (entry.semanticState !== undefined && !['active', 'draft', 'unclassified', 'invalid'].includes(entry.semanticState)) {
+                fail('第 ' + (index + 1) + ' 项 semanticState 无效');
             }
             const kind = typeof entry.kind === 'string' ? entry.kind : '';
             const name = typeof entry.name === 'string' ? entry.name.trim() : '';
