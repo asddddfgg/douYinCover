@@ -3088,6 +3088,7 @@ async function buildCompactSystemPrompt() {
     lines.push('底衬语义意图（不提供本地素材清单）：');
     lines.push('- 每个文字层输出 backdropIntent：use=none/optional/required；purpose、semanticTags、visualTone、decorationDensity、priority 必须符合注册词表。');
     lines.push('- AI 只描述表意目的，不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
+    lines.push('- semanticTags 可包含主题、内容类型（knowledge/tutorial/checklist/story/opinion/data/case-study/news）和受众（general/beginner/professional/parent/educator/business-owner/consumer/student/creator）标签。');
     lines.push('- required 只是较强意图，本地仍可因语义不匹配、可读性、品牌、特效、几何或渲染兼容问题选择 none。');
     lines.push('- 正文中的核心论断、数据、案例、引用、警示、转折和关键词都可成为目标；不按标题/正文硬编码。');
     lines.push('- 不设置最低调用数量；没有明确视觉价值时 use:none。每个文字层最多一个主底衬。');
