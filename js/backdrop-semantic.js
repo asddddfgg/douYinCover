@@ -359,6 +359,13 @@
   }
 
   async function resolve(intent, context, candidateSnapshot) {
+    var normalizedIntent = normalizeIntent(intent);
+    if (!normalizedIntent.ok) {
+      return { ok: false, decision: 'none', errors: normalizedIntent.errors, reason: '意图契约无效' };
+    }
+    if (normalizedIntent.intent.use === 'none') {
+      return { ok: true, decision: 'none', reason: 'AI 明确判断无需底衬', candidates: [] };
+    }
     if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function' ||
         typeof w.BackdropLibrary.getBackdropById !== 'function') {
       return { ok: false, decision: 'none', errors: ['统一自定义底衬目录尚未就绪'] };
@@ -373,7 +380,7 @@
         return { ok: false, decision: 'none', errors: ['读取本地底衬目录失败'] };
       }
     }
-    var selected = select(intent, candidates, context);
+    var selected = select(normalizedIntent.intent, candidates, context);
     if (!selected.ok || selected.decision === 'none') return selected;
     var id = selected.candidate && selected.candidate.id;
     try {
