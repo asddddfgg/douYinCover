@@ -476,7 +476,9 @@
                 return true;
             });
             if (matches.length !== 1) {
-                fail('第 ' + (index + 1) + ' 项无法唯一对应当前素材：' + kind + ' / ' + name);
+                fail(matches.length > 1
+                    ? '第 ' + (index + 1) + ' 项存在同名素材；请补充素材创建时间和版本以唯一定位：' + kind + ' / ' + name
+                    : '第 ' + (index + 1) + ' 项无法对应当前有效素材：' + kind + ' / ' + name);
             }
             const profile = w.BackdropSemantic.normalizeStoredProfile(entry.semanticProfile);
             if (!profile) fail('第 ' + (index + 1) + ' 项语义档案无效：' + name);

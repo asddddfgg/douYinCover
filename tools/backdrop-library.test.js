@@ -131,7 +131,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     'invalid profile payload must not leak into the portable semantic manifest');
   const bulk = await api.setSemanticProfiles([
     { kind: 'mask', name: '测试蒙版', semanticProfile: semanticProfileFixture },
-    { kind: 'css', name: 'CSS 底衬', semanticProfile: semanticProfileFixture }
+    { kind: 'css', name: 'CSS 底衬', createdAt: 0, assetVersion: 1, semanticProfile: semanticProfileFixture }
   ]);
   assert.equal(bulk.ok, true);
   assert.equal(bulk.total, 2);
