@@ -1207,7 +1207,6 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 fontSize: fontSize,
                 effectFamilies: effectFamilies,
                 renderer: 'editor',
-                brandMode: window.BrandManager && BrandManager.isStrictColors && BrandManager.isStrictColors() ? 'strict' : 'balanced',
                 contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
                 backgroundMode: String(backgroundMode).toLowerCase(),
