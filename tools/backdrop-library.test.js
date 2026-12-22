@@ -93,7 +93,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const csvImport = await api.setSemanticProfilesFromCsv(csv);
   assert.equal(csvImport.total, 2, 'blank unregistered/invalid rows must be skippable for incremental batch registration');
   await assert.rejects(api.setSemanticProfilesFromCsv(csv.replace('"active","active"', '"active","invalid-status"')),
-    /CSV 校验失败[\s\S]*状态必须填写/,
+    error => {
+      assert.match(error.message, /CSV 校验失败/);
+      assert.match(error.message, /状态必须填写/);
+      return true;
+    },
     'invalid CSV rows must fail before any batch write');
   const invalidManifestEntry = manifest.entries.find(item => item.name === '无效档案图片');
   assert.equal(invalidManifestEntry.semanticState, 'invalid');
