@@ -229,10 +229,8 @@
     if (compatibility.renderers.length && compatibility.renderers.indexOf(context.renderer || 'editor') < 0) {
       return reject('当前渲染器不受支持', 'RENDERER_UNSUPPORTED');
     }
-    if (compatibility.brandModes.length && compatibility.brandModes.indexOf(context.brandMode || 'balanced') < 0) {
-      return reject('当前品牌模式不兼容', 'BRAND_MODE_UNSUPPORTED');
-    }
-    if (candidate.brandSafe === false && context.brandMode === 'strict') return reject('不符合严格品牌约束', 'BRAND_UNSAFE');
+    // 严格色彩模式只约束颜色值，不得过滤图片、形状、蒙版或 CSS 底衬素材。
+    // brandModes 保留为语义档案兼容字段，但当前没有独立于严格色彩的品牌模式可用于候选门禁。
     var read = profile.readability;
     var geo = profile.geometry;
     var width = Number(context.width) || 0;
