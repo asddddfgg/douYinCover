@@ -162,7 +162,7 @@ function extractTopLevelFunction(source, name) {
   assert.match(compactSection, /backdropIntent/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
-  assert.match(specSource, /BackdropSemantic\.resolve\(intent, context\)/);
+  assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
   const previewStart = importUiSource.indexOf('async function doPreview()');
   const previewEnd = importUiSource.indexOf('function injectPlanSwitcher', previewStart);
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
