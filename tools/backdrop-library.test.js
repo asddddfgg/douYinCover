@@ -61,6 +61,22 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     total: 4, active: 1, draft: 1, unclassified: 1, invalid: 1,
     byKind: { image: 2, mask: 1, css: 1 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
+  window.BackdropDB.getBackdropInventoryDiagnostics = async () => ({
+    stored: 5, available: 3, archived: 1, deleted: 1, pendingImport: 0, invalid: 0
+  });
+  window.CustomBackdropStyleDB = { async getAll() {
+    return [
+      { id: 'bcs-12345678', name: 'CSS A', css: 'background:red' },
+      { id: 'bcs-87654321', name: 'CSS pending', css: 'background:blue', portableImportId: 'pending' }
+    ];
+  } };
+  const diagnostics = await api.getCatalogueDiagnostics();
+  assert.equal(diagnostics.image.available, 3);
+  assert.equal(diagnostics.image.stored, 5);
+  assert.equal(diagnostics.css.available, 1);
+  assert.equal(diagnostics.css.pendingImport, 1,
+    'diagnostics must expose staged CSS records that are intentionally withheld from AI candidates');
+
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
