@@ -11,19 +11,6 @@
 
 window.__AI_SPEC_GENERATOR_READY__ = true;
 
-// Convert a unified local catalogue ID into the exact portable AI contract shape.
-function toAiBackdropReference(item) {
-    const id = String(item && item.id || '');
-    let match = /^image:(0|[1-9][0-9]*)$/.exec(id);
-    if (match) {
-        const customId = Number(match[1]);
-        return Number.isSafeInteger(customId) ? { type: 'custom', customId: customId } : null;
-    }
-    match = /^css:(bcs-[a-z0-9-]{8,80})$/i.exec(id);
-    return match ? { type: 'custom-css', customStyleId: match[1] } : null;
-}
-window.AiSpecGeneratorPrompt = Object.freeze({ toBackdropReference: toAiBackdropReference });
-
 /**
  * 生成结构化契约对象（供 JSON 输出与内部消费）
  * @returns {object}
@@ -67,12 +54,7 @@ async function generateAiSpecDoc() {
         texture: p.texture || 'none'
     }));
 
-    if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
-        throw new Error('统一自定义底衬目录尚未就绪，无法生成 AI 契约');
-    }
-    const backdrops = (await BackdropLibrary.getAllBackdropsMaster()).map(item => ({
-        id: item.id, kind: item.kind, name: item.name
-    }));
+    // AI 契约只描述语义意图；本地素材目录、名称和运行时 ID 不进入模型上下文。
 
     let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: false, strictFonts: false };
     try {
@@ -111,7 +93,12 @@ async function generateAiSpecDoc() {
         canvas: { width: 360, height: 640, minFontSize: 12, maxFontSize: 120 },
         effects,
         backgrounds,
-        backdrops,
+        backdropIntentSchema: {
+            use: ['none', 'optional', 'required'],
+            purpose: ['emphasize_conclusion', 'highlight_concept', 'frame_quote', 'present_data', 'call_out_warning', 'support_theme', 'organize_steps', 'separate_section', 'other'],
+            visualTone: ['professional', 'warm', 'playful', 'retro', 'minimal', 'editorial', 'handmade', 'technology', 'natural', 'luxurious', 'energetic', 'calm'],
+            decorationDensity: ['low', 'medium', 'high'], priority: ['low', 'medium', 'high']
+        },
         brand,
         styleReference: styleRef
     };
@@ -124,7 +111,7 @@ window.generateAiSpecDoc = generateAiSpecDoc;
  */
 async function generateAiSpecMarkdown() {
     const doc = await generateAiSpecDoc();
-    const sampleBackdrop = doc.backdrops.map(toAiBackdropReference).find(Boolean) || null;
+    const sampleBackdropIntent = { use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['key-point'], visualTone: ['professional'], decorationDensity: 'low', priority: 'medium' };
     const noStrokePref = !!(window.EffectPrefs && EffectPrefs.getNoStroke && EffectPrefs.getNoStroke());
     const lines = [];
 
@@ -178,7 +165,7 @@ async function generateAiSpecMarkdown() {
                         heightMode: 'auto',
                         rotation: -1, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdrop: sampleBackdrop
+                        backdropIntent: sampleBackdropIntent
                     }
                 ]
             }
@@ -262,22 +249,15 @@ async function generateAiSpecMarkdown() {
         lines.push(`- \`${b.id}\` (${b.name}) [${b.cat}] ${b.type}`);
     });
     lines.push('');
-    lines.push('## 5. 可用自定义底衬（只能从本地目录选择）');
-    lines.push('- backdrop: null 对单个文字图层仍然合法；不要给每个文字图层强行添加底衬。');
-    if (doc.backdrops.length) {
-        lines.push('- 本次本地目录存在可用候选：A/B/C 每套方案的封面页（pages[0]）必须在主标题或副标题文字层中选择至少一个合适的自定义底衬；其他文字层可以 backdrop: null。');
-        lines.push('- 只有当全部候选都会明显损害文字可读性或与内容语义冲突时，才允许该方案封面页全部不使用底衬；必须在该页 notes 以“不使用底衬原因：”开头写明具体原因。');
-        if (sampleBackdrop) lines.push('- 下面 JSON 示例已经填入本机真实底衬引用；请按对应候选 ID 选择，不得照抄其他设备的 ID。');
-    } else {
-        lines.push('- 当前本地没有可用自定义底衬，所有图层必须输出 backdrop: null。');
-    }
-    lines.push('- 只能使用下列目录中真实存在的 ID；禁止编造 ID、文件路径、URL、CSS 或其他资源引用。');
-    lines.push('- image / mask 使用：{"type":"custom","customId":真实数字 sourceId}；CSS 使用：{"type":"custom-css","customStyleId":真实 sourceId}。');
-    lines.push('- 下列统一 ID 仅用于识别：image:数字 对应图片/形状/蒙版；css:bcs-... 对应 CSS。写入 JSON 时按上述格式拆出 sourceId。');
-    if (!doc.backdrops.length) lines.push('- 当前本地没有可用自定义底衬，请全部使用 backdrop: null。');
-    doc.backdrops.forEach(b => {
-        lines.push('- `' + b.id + '` (' + b.name + ') [' + b.kind + ']，真实素材 ID，不得改写');
-    });
+    lines.push('## 5. 底衬语义意图（不提供任何本地素材候选）');
+    lines.push('- AI 只根据原文、受众、表意功能和页面视觉层级输出每个文字层的 backdropIntent；不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
+    lines.push('- use 只能为 none / optional / required。none 是明确不使用；optional 允许本地系统决定；required 只是较强的设计意图，不得绕过本地兼容性与可读性门禁。');
+    lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
+    lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
+    lines.push('- 根据表意功能决定是否使用：正文中的核心论断、数据、案例、引用、警示、转折和关键词都可以使用；不得按标题/正文类别硬编码。');
+    lines.push('- 不设置每页或每套方案最低底衬数量；不得为了丰富度机械添加。没有明确价值时输出 use:none。');
+    lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
+    lines.push('- 示例：' + JSON.stringify({ use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'], decorationDensity: 'low', priority: 'high' }));
     lines.push('');
     if (doc.brand.strictMode) {
         lines.push('## 5b. 画布安全区（重要）');
@@ -348,7 +328,7 @@ async function generateAiSpecMarkdown() {
                         x: 30, y: 140, width: 300, height: 160,
                         heightMode: 'auto',
                         rotation: -1, flipH: false, flipV: false,
-                        locked: false, groupId: null, backdrop: sampleBackdrop
+                        locked: false, groupId: null, backdropIntent: sampleBackdropIntent
                     }
                 ]
             }
@@ -398,11 +378,11 @@ async function generateAiSpecMarkdown() {
     lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀（并给品牌色参数），不得全部无特效');
     lines.push('- 每页至少有 1 个文字图层带特效，不得整页无特效');
     lines.push('');
-    lines.push('### 强制 B：底衬多样化（backdrop）');
-    lines.push('- 单个图层可以 backdrop: null；但只要本地候选存在且有适合标题的素材，每套方案封面页至少有一个主标题/副标题图层实际引用一个候选。');
-    lines.push('- 只有全部候选都不适合且会损害可读性时，才允许封面页不使用底衬，并在 notes 说明；没有候选时全部使用 null。');
-    lines.push('- 需要底衬时，只能选择第 5 节列出的本地真实素材 ID，不得使用内置预设名称或虚构类型。');
-    lines.push('- 图片/形状/蒙版与 CSS 底衬必须使用对应的真实引用字段；不得把 CSS ID 写入 customId，反之亦然。');
+    lines.push('### 底衬语义意图（backdropIntent）');
+    lines.push('- 每个文字层按其表意功能决定是否需要底衬，允许 none、optional、required；required 不是强制应用指令。');
+    lines.push('- 输出语义目的、语义标签、视觉气质、装饰密度和优先级，不得输出任何本地资源引用。');
+    lines.push('- 核心论断、数据、案例、引用、警示、转折和关键词均可成为目标；普通正文不预设禁用。');
+    lines.push('- 一层最多一个主底衬；允许整页/整套方案完全不使用；不设置最低数量。');
     lines.push('');
     lines.push('### 强制 C：字号与字重层次（fontSize / bold）');
     lines.push('- 每页必须至少有 **3 个不同字号**（例如 44px / 24px / 18px），不得所有文字同一字号');
@@ -427,11 +407,9 @@ async function generateAiSpecMarkdown() {
     lines.push('- 贴纸必须用系统提供的贴纸库（type: "sticker"），不得凭空想象不存在的贴纸');
     lines.push('- 贴纸不能遮挡正文，必须放在安全区内，且不覆盖主标题');
     lines.push('');
-    lines.push('### 强制 G：本地自定义素材引用');
-    lines.push('- 底衬候选只包含本地目录实际读取到的自定义素材；候选非空且有适合标题的素材时，每套方案封面页必须实际引用一个；没有候选时必须输出 backdrop: null。');
-    lines.push('- 禁止输出旧内置底衬类型或虚构素材 ID。');
-    lines.push('- 图片/形状/蒙版引用格式：{ "type": "custom", "customId": <真实数字 sourceId> }。');
-    lines.push('- CSS 引用格式：{ "type": "custom-css", "customStyleId": <真实 bcs-... sourceId> }。');
+    lines.push('### 强制 G：本地资源引用边界');
+    lines.push('- 底衬由本地语义注册表解析；AI 只输出 backdropIntent，禁止输出 backdrop 或任何素材身份/版本/路径/URL/CSS。');
+    lines.push('- 自定义贴纸和自定义背景沿用各自既有契约；本条不授权 AI 指定底衬资源。');
     lines.push('- 自定义贴纸用 { "type": "sticker", "assetId": "<id>" } 引用');
     lines.push('- 自定义背景用 { "presetId": null, "customImageId": "<id>" } 引用');
     lines.push('');
@@ -439,8 +417,8 @@ async function generateAiSpecMarkdown() {
     lines.push('输出 JSON 前，在心里逐条数一遍：');
     lines.push('');
     lines.push('- □ effectClass 用了 ≥4 种？');
-    lines.push('- □ 每套方案封面页是否至少有一个真实自定义底衬引用（若候选存在且适合）？');
-    lines.push('- □ 每个非空底衬 ID 都能在第 5 节本地目录中找到？');
+    lines.push('- □ 每个文字层是否根据表意功能输出合法 backdropIntent，或明确 use:none？');
+    lines.push('- □ 是否完全没有输出底衬素材 ID、版本 ID、路径、URL、CSS 或资源载荷？');
     lines.push('- □ 每页有 ≥3 个不同字号？');
     lines.push('- □ 每页有 ≥1 处行内装饰？');
     lines.push('- □ 每页有 ≥1 个色块标签？');
@@ -762,7 +740,7 @@ async function generateAiSpecMarkdown() {
                         effectParams: { 'effect-black-stroke': { fill: '#263B32', stroke: '#292B27', width: 2 } },
                         x: 30, y: 130, width: 300, height: 180,
                         heightMode: 'auto', rotation: -1, flipH: false, flipV: false,
-                        locked: false, groupId: null, backdrop: sampleBackdrop
+                        locked: false, groupId: null, backdropIntent: sampleBackdropIntent
                     }
                 ]
             },
@@ -778,7 +756,7 @@ async function generateAiSpecMarkdown() {
                         x: 28, y: 100, width: 304, height: 260,
                         heightMode: 'auto', rotation: 0, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdrop: null
+                        backdropIntent: { use: 'none', purpose: 'other', semanticTags: [], visualTone: [], decorationDensity: 'low', priority: 'low' }
                     }
                 ]
             }
