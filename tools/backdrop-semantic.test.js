@@ -148,6 +148,11 @@ function candidate(id, overrides) {
   const changedAsset = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 }, [image]);
   assert.equal(changedAsset.decision, 'none', 'an asset version change during resolution must fail closed');
 
+  const cssCandidate = candidate('css:bcs-87654321', { kind: 'css', version: 1, revision: 3 });
+  sandbox.window.BackdropLibrary.getBackdropById = async () => Object.assign({}, cssCandidate, { revision: 4 });
+  const changedCssRevision = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 }, [cssCandidate]);
+  assert.equal(changedCssRevision.decision, 'none', 'CSS revision changes must be detected independently of format version');
+
   sandbox.window.BackdropLibrary.getBackdropById = async () => null;
   const disappeared = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 });
   assert.equal(disappeared.decision, 'none', 'disappearing asset must fail closed');
