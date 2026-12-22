@@ -60,6 +60,9 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     byKind: { image: 1, mask: 1, css: 1 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   const all = await api.getAllBackdropsMaster();
+  const snapshotCoverage = await api.getSemanticCoverage(all);
+  assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
+    'coverage computed from the exact catalogue snapshot must match a fresh inventory');
   assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
