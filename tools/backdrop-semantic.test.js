@@ -63,6 +63,13 @@ function candidate(id, overrides) {
   assert.equal(noMatch.ok, true);
   assert.equal(noMatch.decision, 'none', 'required must not bypass missing semantic match');
 
+  const wrongContentType = semantic.evaluate(image, valid.intent, { role: 'body', text: '结论', fontSize: 18, contentType: 'tutorial' });
+  assert.equal(wrongContentType.eligible, false);
+  assert.equal(wrongContentType.code, 'CONTENT_TYPE_UNSUPPORTED');
+  const wrongAudience = semantic.evaluate(image, valid.intent, { role: 'body', text: '结论', fontSize: 18, audience: 'business_owner' });
+  assert.equal(wrongAudience.eligible, false);
+  assert.equal(wrongAudience.code, 'AUDIENCE_UNSUPPORTED');
+
   const blockedRole = semantic.evaluate(image, valid.intent, { role: 'source', text: '来源', fontSize: 18 });
   assert.equal(blockedRole.eligible, false);
   assert.equal(blockedRole.code, 'ROLE_UNSUPPORTED');
