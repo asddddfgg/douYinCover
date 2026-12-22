@@ -485,6 +485,10 @@
             try {
                 if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function') throw new Error('统一底衬目录尚未就绪');
                 const catalogue = await w.BackdropLibrary.getAllBackdropsMaster();
+                const coverage = await w.BackdropLibrary.getSemanticCoverage(catalogue);
+                const coverageLine = document.createElement('p');
+                coverageLine.textContent = 'AI 语义覆盖：' + coverage.active + '/' + coverage.total + ' 款已启用；草稿 ' + coverage.draft + '，未登记 ' + coverage.unclassified + '，无效 ' + coverage.invalid + '。';
+                imageSemanticPanel.appendChild(coverageLine);
                 const entries = catalogue.filter(entry => entry && (entry.kind === 'image' || entry.kind === 'mask'));
                 if (!entries.length) {
                     const empty = document.createElement('p'); empty.textContent = '当前没有可管理的图片或形状/蒙版底衬。'; imageSemanticPanel.appendChild(empty); return;
