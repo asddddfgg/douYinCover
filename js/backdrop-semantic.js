@@ -94,14 +94,50 @@
     };
   }
 
+  function hasRequiredProfileShape(input) {
+    if (!isObject(input)) return false;
+    var arrays = ['purposes', 'semanticTags', 'contentTypes', 'audiences', 'visualTone'];
+    if (!arrays.every(function (key) { return Array.isArray(input[key]); })) return false;
+    if (input.status !== 'active' && input.status !== 'draft') return false;
+    if (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1) return false;
+    if (LEVELS.indexOf(input.decorationDensity) < 0) return false;
+
+    var readability = input.readability;
+    var compatibility = input.compatibility;
+    var geometry = input.geometry;
+    if (!isObject(readability) || !isObject(compatibility) || !isObject(geometry)) return false;
+    if (typeof readability.allowsMultiLine !== 'boolean' || !Array.isArray(readability.backgroundModes)) return false;
+    if (typeof geometry.allowsRotation !== 'boolean') return false;
+
+    var compatibilityArrays = ['roles', 'blockedRoles', 'allowedEffectFamilies', 'blockedEffectFamilies', 'renderers', 'brandModes'];
+    if (!compatibilityArrays.every(function (key) { return Array.isArray(compatibility[key]); })) return false;
+    if (!compatibility.roles.length || !compatibility.renderers.length || !compatibility.brandModes.length) return false;
+
+    var numericFields = [
+      [readability, 'minFontSize', 8, 120],
+      [readability, 'maxTextLength', 1, 500],
+      [readability, 'minContrast', 1, 21],
+      [geometry, 'minWidth', 1, 360],
+      [geometry, 'maxWidth', 1, 360],
+      [geometry, 'minHeight', 1, 640],
+      [geometry, 'maxHeight', 1, 640],
+      [geometry, 'maxAreaRatio', 0.01, 1],
+      [input, 'renderCost', 0, 100]
+    ];
+    return numericFields.every(function (field) {
+      var value = field[0][field[1]];
+      return typeof value === 'number' && Number.isFinite(value) && value >= field[2] && value <= field[3];
+    });
+  }
+
   function normalizeStoredProfile(input) {
-    if (!isObject(input)) return null;
+    if (!hasRequiredProfileShape(input)) return null;
     var purposes = enumList(input.purposes, PURPOSES, PURPOSES.length);
     var semanticTags = uniqueStrings(input.semanticTags, 32, 32);
     var contentTypes = uniqueStrings(input.contentTypes, 24, 32);
     var audiences = uniqueStrings(input.audiences, 24, 32);
     var visualTone = enumList(input.visualTone, TONES, TONES.length);
-    var density = LEVELS.indexOf(input.decorationDensity) >= 0 ? input.decorationDensity : 'medium';
+    var density = input.decorationDensity;
     var readability = isObject(input.readability) ? input.readability : {};
     var compatibility = isObject(input.compatibility) ? input.compatibility : {};
     var geometry = isObject(input.geometry) ? input.geometry : {};
@@ -118,13 +154,12 @@
     if ([minFontSize, maxTextLength, minContrast, minWidth, maxWidth, minHeight, maxHeight, maxAreaRatio, renderCost].some(Number.isNaN)) return null;
     if ((minWidth !== null && maxWidth !== null && minWidth > maxWidth) ||
         (minHeight !== null && maxHeight !== null && minHeight > maxHeight)) return null;
-    if (input.profileVersion !== undefined &&
-        (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1)) return null;
+    if (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1) return null;
     if (status === 'unclassified') return null;
     if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
     return {
       status: status,
-      profileVersion: input.profileVersion === undefined ? 1 : input.profileVersion,
+      profileVersion: input.profileVersion,
       purposes: purposes,
       semanticTags: semanticTags,
       contentTypes: contentTypes,
