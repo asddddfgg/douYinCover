@@ -183,14 +183,18 @@
         return {
             format: 'douyin-backdrop-semantic-registry',
             version: 1,
-            entries: catalogue.map(item => ({
-                kind: item.kind,
-                name: item.name,
-                semanticProfile: item.semanticProfile
-                    ? JSON.parse(JSON.stringify(item.semanticProfile)) : null,
-                semanticState: item.semanticProfileInvalid ? 'invalid' :
-                    (item.semanticProfile && item.semanticProfile.status) || 'unclassified'
-            }))
+            entries: catalogue.map(item => {
+                const profile = w.BackdropSemantic &&
+                    typeof w.BackdropSemantic.normalizeStoredProfile === 'function'
+                    ? w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile) : null;
+                return {
+                    kind: item.kind,
+                    name: item.name,
+                    semanticProfile: profile ? JSON.parse(JSON.stringify(profile)) : null,
+                    semanticState: item.semanticProfileInvalid || (item.semanticProfile && !profile)
+                        ? 'invalid' : (profile && profile.status) || 'unclassified'
+                };
+            })
         };
     }
     async function setSemanticProfiles(entries) {

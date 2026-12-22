@@ -13,7 +13,7 @@ const images = [
 ];
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
 images.push({ id: 12, name: '测试图片', dataUrl: 'data:image/svg+xml;base64,NEW_MASK', version: 1, createdAt: 21, isMask: true });
-images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'active', profileVersion: 0 } });
+images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'active', profileVersion: 0, sourceId: 'private-invalid-source', dataUrl: 'data:image/png;base64,PRIVATE_INVALID_PROFILE' } });
 const semanticProfileFixture = {
   status: 'active', profileVersion: 1,
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
@@ -86,6 +86,12 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(manifest.entries.some(item => Object.prototype.hasOwnProperty.call(item, 'dataUrl') ||
     Object.prototype.hasOwnProperty.call(item, 'css')), false,
     'semantic worklist must not expose local resource payloads');
+  const invalidManifestEntry = manifest.entries.find(item => item.name === '无效档案图片');
+  assert.equal(invalidManifestEntry.semanticState, 'invalid');
+  assert.equal(invalidManifestEntry.semanticProfile, null,
+    'invalid stored profile content must not be exported as a trusted semantic profile');
+  assert.doesNotMatch(JSON.stringify(manifest), /private-invalid-source|PRIVATE_INVALID_PROFILE/,
+    'invalid profile payload must not leak into the portable semantic manifest');
   const bulk = await api.setSemanticProfiles([
     { kind: 'mask', name: '测试蒙版', semanticProfile: semanticProfileFixture },
     { kind: 'css', name: 'CSS 底衬', semanticProfile: semanticProfileFixture }
