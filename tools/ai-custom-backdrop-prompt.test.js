@@ -22,7 +22,7 @@ function makeWindow(backdrops) {
   return window;
 }
 
-async function runGenerator(backdrops) {
+async function runGenerator(backdrops, styleReference) {
   const window = makeWindow(backdrops);
   const sandbox = {
     window, console: { log() {}, warn() {} }, Date,
@@ -30,7 +30,7 @@ async function runGenerator(backdrops) {
     EffectPrefs: window.EffectPrefs, AppSelfTest: window.AppSelfTest,
     getAllEffectsMaster() { return []; }, getEffectCategory() { return 'text'; },
     inferSemantics() { return null; }, getLastStyle() { return null; },
-    exportCanvasAsSpec() { return null; },
+    exportCanvasAsSpec() { return styleReference || null; },
     JSON, Math, Number, String, Array, Object, Set, Map, Promise, RegExp, Error
   };
   vm.runInNewContext(generatorSource, sandbox, { filename: 'ai-spec-generator.js' });
@@ -77,6 +77,15 @@ function extractTopLevelFunction(source, name) {
   const fewShot = firstJsonAfter(md, '## 8. Few-shot 参考');
   assert.equal(fewShot.pages[0].layers[0].backdrop, undefined);
   assert.equal(fewShot.pages[1].layers[0].backdropIntent.use, 'none');
+
+  const styleLeak = await runGenerator(localInventory, {
+    format: 'douyin-cover-spec', version: 1,
+    pages: [{ layers: [{ type: 'text', content: '参考', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }] }]
+  });
+  assert.doesNotMatch(styleLeak.markdown, /bcs-12345678|customStyleId.*bcs-/,
+    'current-canvas style reference must not leak local backdrop identity');
+  assert.match(specSource, /'heightMode', 'backdropIntent'/,
+    'few-shot export must preserve semantic intent rather than local resource references');
 
   const emptyInventory = await runGenerator([]);
   assert.doesNotMatch(emptyInventory.markdown, /image:7|bcs-12345678/);
