@@ -80,7 +80,14 @@ async function generateAiSpecDoc() {
         if (typeof exportCanvasAsSpec === 'function') {
             const s = exportCanvasAsSpec();
             if (s && Array.isArray(s.pages) && s.pages.length > 0) {
-                styleRef = s;
+                styleRef = JSON.parse(JSON.stringify(s));
+                // 风格参考可以保留排版和视觉语言，但绝不能把本机底衬身份泄漏给模型。
+                styleRef.pages.forEach(page => (page.layers || []).forEach(layer => {
+                    if (!layer) return;
+                    ['backdrop', 'customId', 'customStyleId', 'assetId', 'versionId', 'path', 'url', 'css'].forEach(key => {
+                        delete layer[key];
+                    });
+                }));
             }
         }
     } catch (e) {
