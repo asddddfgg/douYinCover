@@ -98,7 +98,9 @@ function extractTopLevelFunction(source, name) {
   ].join('\n');
   const known = new Set(['image:7']);
   let appliedCount = 0;
+  let catalogueReads = 0;
   const fakeLibrary = {
+    async getAllBackdropsMaster() { catalogueReads++; return [{ id: 'image:7' }]; },
     async getBackdropById(id) { return known.has(id) ? { id } : null; },
     async applyBackdropToLayer(layer, id) {
       appliedCount++;
@@ -129,6 +131,7 @@ function extractTopLevelFunction(source, name) {
   assert.deepEqual(JSON.parse(JSON.stringify(normalizedPages[0].layers[0].backdrop)), { type: 'custom', customId: 7 });
   assert.equal(aiSpec.pages[0].layers[0].backdrop, undefined, 'local ID must not be written back into raw AI output');
   assert.equal(appliedCount, 1);
+  assert.equal(catalogueReads, 1, 'one catalogue snapshot must be reused for every text layer in a plan');
 
   const noneSpec = { pages: [{ layers: [
     { type: 'text', content: '普通说明', backdropIntent: { use: 'none' } }
