@@ -197,9 +197,13 @@
                 if (w.BackdropSemantic && typeof w.BackdropSemantic.normalizeStoredProfile === 'function') {
                     const profile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
                     if (profile) normalized.semanticProfile = profile;
-                    else normalized.semanticProfileInvalid = true;
+                    else {
+                        normalized.semanticProfileInvalid = true;
+                        normalized.semanticProfileRaw = JSON.parse(JSON.stringify(item.semanticProfile));
+                    }
                 } else {
                     normalized.semanticProfileInvalid = true;
+                    normalized.semanticProfileRaw = JSON.parse(JSON.stringify(item.semanticProfile));
                 }
             }
             if (item.backupArchived === true) normalized.backupArchived = true;
@@ -266,6 +270,21 @@
         }
         await CustomBackdropStyleDB.clearSemanticProfile(id);
         delete item.semanticProfile;
+        item.updatedAt = Date.now();
+        return true;
+    }
+    async function restoreSemanticProfile(id, profile) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义档案恢复');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.restoreSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案恢复接口尚未就绪');
+        }
+        await CustomBackdropStyleDB.restoreSemanticProfile(id, profile);
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
+        if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+        else delete item.semanticProfile;
         item.updatedAt = Date.now();
         return true;
     }
@@ -602,7 +621,7 @@
         }
     }
     w.CustomBackdropWorkshop = {
-        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile, clearSemanticProfile,
+        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile,
         // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
         getSample: () => JSON.stringify(makeSample(), null, 2),

@@ -51,6 +51,11 @@
             semanticProfileInvalid: item.semanticProfileInvalid === true || !!(item.semanticProfile && w.BackdropSemantic &&
                 typeof w.BackdropSemantic.normalizeStoredProfile === 'function' &&
                 !w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile)) };
+        if (item.semanticProfileRaw && typeof item.semanticProfileRaw === 'object') {
+            Object.defineProperty(result, 'semanticProfileRaw', {
+                value: JSON.parse(JSON.stringify(item.semanticProfileRaw)), enumerable: false
+            });
+        }
         if (includePayload) {
             result.css = item.css;
             result.before = typeof item.before === 'string' ? item.before : '';
@@ -151,6 +156,21 @@
         }
         return w.CustomBackdropWorkshop.clearSemanticProfile(parsed.sourceId);
     }
+    async function restoreSemanticProfile(id, profile) {
+        const parsed = parseId(id);
+        if (!parsed) fail('底衬身份无效，无法恢复语义档案');
+        if (parsed.kind === 'image') {
+            if (!w.BackdropDB || typeof w.BackdropDB.restoreSemanticProfile !== 'function') {
+                fail('图片底衬语义档案恢复接口尚未就绪');
+            }
+            return w.BackdropDB.restoreSemanticProfile(parsed.sourceId, profile);
+        }
+        await ensureWorkshopReady();
+        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.restoreSemanticProfile !== 'function') {
+            fail('CSS 底衬语义档案恢复接口尚未就绪');
+        }
+        return w.CustomBackdropWorkshop.restoreSemanticProfile(parsed.sourceId, profile);
+    }
     async function getSemanticCoverage(catalogueSnapshot) {
         const catalogue = Array.isArray(catalogueSnapshot) ? catalogueSnapshot : await getAllBackdropsMaster();
         const coverage = {
@@ -234,7 +254,8 @@
             }
             const profile = w.BackdropSemantic.normalizeStoredProfile(entry.semanticProfile);
             if (!profile) fail('第 ' + (index + 1) + ' 项语义档案无效：' + name);
-            return { id: matches[0].id, kind, name, profile, previousProfile: matches[0].semanticProfile ? JSON.parse(JSON.stringify(matches[0].semanticProfile)) : null };
+            return { id: matches[0].id, kind, name, profile, previousProfile: matches[0].semanticProfileRaw ? JSON.parse(JSON.stringify(matches[0].semanticProfileRaw)) :
+                    (matches[0].semanticProfile ? JSON.parse(JSON.stringify(matches[0].semanticProfile)) : null) };
         });
         const updated = [];
         try {
@@ -249,7 +270,7 @@
             const rollbackFailures = [];
             for (const item of updated.slice().reverse()) {
                 try {
-                    if (item.previousProfile) await setSemanticProfile(item.id, item.previousProfile);
+                    if (item.previousProfile) await restoreSemanticProfile(item.id, item.previousProfile);
                     else await clearSemanticProfile(item.id);
                 } catch (rollbackError) {
                     rollbackFailures.push(item.kind + ' / ' + item.name + '：' +
@@ -342,5 +363,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, clearSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);

@@ -211,6 +211,33 @@ const BackdropDB = (function () {
         });
     }
 
+    async function restoreBackdropSemanticProfile(id, profile) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案恢复');
+                        return;
+                    }
+                    if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+                    else delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案恢复读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案恢复写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案恢复已取消'));
+            });
+        });
+    }
+
     async function markBackdropDeleted(id) {
         return withBackdropWriteLock(async () => {
             const db = await openDB();
@@ -239,7 +266,7 @@ const BackdropDB = (function () {
 
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile };
+        return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
 })();
 window.BackdropDB = BackdropDB;
 
@@ -416,6 +443,33 @@ const CustomBackdropStyleDB = (function () {
         });
     }
 
+    async function restoreSemanticProfile(id, profile) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案恢复');
+                        return;
+                    }
+                    if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+                    else delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案恢复读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案恢复写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案恢复已取消'));
+            });
+        });
+    }
+
     async function markDeleted(id) {
         return withBackdropWriteLock(async () => {
             const db = await openDB();
@@ -438,6 +492,6 @@ const CustomBackdropStyleDB = (function () {
         });
     }
 
-    return { getAll, put, markDeleted, updateSemanticProfile, clearSemanticProfile };
+    return { getAll, put, markDeleted, updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;

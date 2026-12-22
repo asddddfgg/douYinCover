@@ -205,7 +205,7 @@ function candidate(id, overrides) {
 (async () => {
   const librarySource = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
   const imageRows = [
-    { id: 1, name: 'image-only.png', dataUrl: 'data:image/png;base64,AA==', isMask: false, version: 1, createdAt: 1 },
+    { id: 1, name: 'image-only.png', dataUrl: 'data:image/png;base64,AA==', isMask: false, version: 1, createdAt: 1, semanticProfile: { status: 'corrupt', profileVersion: 1 } },
     { id: 2, name: 'mask-only.png', dataUrl: 'data:image/png;base64,AA==', isMask: true, version: 2, createdAt: 2 }
   ];
   const cssRows = [{
@@ -233,6 +233,12 @@ function candidate(id, overrides) {
           if (!row) throw new Error('image missing');
           delete row.semanticProfile;
           return true;
+        },
+        async restoreSemanticProfile(id, value) {
+          const row = imageRows.find(item => item.id === id);
+          if (!row) throw new Error('image missing');
+          row.semanticProfile = value;
+          return true;
         }
       },
       CustomBackdropWorkshop: {
@@ -243,6 +249,12 @@ function candidate(id, overrides) {
           const row = cssRows.find(item => item.id === id);
           if (!row) throw new Error('CSS missing');
           delete row.semanticProfile;
+          return true;
+        },
+        async restoreSemanticProfile(id, value) {
+          const row = cssRows.find(item => item.id === id);
+          if (!row) throw new Error('CSS missing');
+          row.semanticProfile = value;
           return true;
         }
       }
@@ -268,7 +280,7 @@ function candidate(id, overrides) {
     /批量语义登记未完成.*已回滚本批次此前完成的写入/,
     'a failure in the CSS storage backend must reject the whole batch after rollback'
   );
-  assert.equal(imageRows[0].semanticProfile, undefined, 'image profile must roll back');
+  assert.equal(imageRows[0].semanticProfile.status, 'corrupt', 'previous invalid image profile must be restored exactly');
   assert.equal(imageRows[1].semanticProfile, undefined, 'mask profile must roll back');
   assert.equal(cssRows[0].semanticProfile, undefined, 'failed CSS write must remain unchanged');
   process.stdout.write('Backdrop semantic batch rollback tests passed\\n');
