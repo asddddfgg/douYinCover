@@ -330,13 +330,13 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     page.on('console', message => { if (message.type() === 'error') reloadErrors.push(message.text()); });
     await page.reload({ waitUntil: 'load', timeout: 30000 });
     try {
-      await page.waitForFunction(() => window.state && window.ProjectManager && window.ProjectDB && window.BackdropLibrary,
+      await page.waitForFunction(() => window.state && window.ProjectManager && typeof ProjectDB !== 'undefined' && window.BackdropLibrary,
         null, { timeout: 30000 });
     } catch (error) {
       const boot = await page.evaluate(() => ({
         href: location.href, readyState: document.readyState,
         hasState: !!window.state, hasProjectManager: !!window.ProjectManager,
-        hasProjectDB: !!window.ProjectDB, hasBackdropLibrary: !!window.BackdropLibrary,
+        hasProjectDB: typeof ProjectDB !== 'undefined', hasBackdropLibrary: !!window.BackdropLibrary,
         title: document.title
       })).catch(e => ({ evaluateError: String(e) }));
       throw new Error('保存后重新打开应用初始化失败：' + JSON.stringify(boot) +
