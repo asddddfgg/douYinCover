@@ -288,7 +288,10 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(source, /async function setSemanticProfile/);
   const workshopForSemantic = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(workshopForSemantic, /semanticProfile/);
-  assert.match(workshopForSemantic, /BackdropSemantic\.normalizeProfile/);
+  assert.match(workshopForSemantic, /BackdropSemantic\.normalizeStoredProfile/);
+  assert.match(workshopForSemantic, /semanticProfile/);
+  assert.match(workshopForSemantic, /status: 'draft'/);
+  assert.match(workshopForSemantic, /updateSemanticProfile/);
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
@@ -298,6 +301,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(rawId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
+  assert.match(panelSource, /BackdropLibrary\.setSemanticProfile\(item\.id, profile\)/, 'image semantic profiles must use the unified local registry API');
   assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
   const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
   const renderGridEnd = panelSource.indexOf("console.log('[BackdropPanel]", renderGridStart);
