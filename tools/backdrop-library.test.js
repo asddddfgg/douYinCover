@@ -58,8 +58,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const api = window.BackdropLibrary;
   const coverage = await api.getSemanticCoverage();
   assert.deepEqual(JSON.parse(JSON.stringify(coverage)), {
-    total: 4, active: 1, draft: 1, unclassified: 1, invalid: 1,
-    byKind: { image: 2, mask: 1, css: 1 }
+    total: 7, active: 1, draft: 1, unclassified: 4, invalid: 1,
+    byKind: { image: 3, mask: 2, css: 2 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   window.BackdropDB.getBackdropInventoryDiagnostics = async () => ({
     stored: 5, available: 3, archived: 1, deleted: 1, pendingImport: 0, invalid: 0
@@ -73,25 +73,27 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const diagnostics = await api.getCatalogueDiagnostics();
   assert.equal(diagnostics.image.available, 3);
   assert.equal(diagnostics.image.stored, 5);
-  assert.equal(diagnostics.css.available, 1);
-  assert.equal(diagnostics.css.visible, 1);
+  assert.equal(diagnostics.css.available, 2);
+  assert.equal(diagnostics.css.visible, 2);
   assert.equal(diagnostics.css.pendingImport, 1,
     'diagnostics must expose staged CSS records that are intentionally withheld from AI candidates');
-  assert.equal(diagnostics.catalogue.total, 4,
+  assert.equal(diagnostics.catalogue.total, 7,
     'diagnostics must reconcile raw storage counts with the exact unified AI catalogue');
   assert.deepEqual(JSON.parse(JSON.stringify(diagnostics.catalogue.byKind)),
-    { image: 2, mask: 1, css: 1 },
+    { image: 3, mask: 2, css: 2 },
     'diagnostic catalogue counts must expose per-kind omissions rather than reporting only raw storage');
 
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
     'coverage computed from the exact catalogue snapshot must match a fresh inventory');
-  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'image:13', 'css:bcs-87654321']);
-  assert.equal(all.filter(x => x.name === '测试图片').length, 1,
-    'same-name image/mask records must follow the shared name-based version stream');
-  assert.equal(all.find(x => x.name === '测试图片').id, 'image:11',
-    'only the latest version may enter the current candidate catalogue');
+  assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'image:11', 'image:12', 'image:13', 'css:bcs-12345678', 'css:bcs-87654321']);
+  assert.equal(all.filter(x => x.name === '测试图片').length, 2,
+    'distinct same-name uploads must both remain available as semantic candidates');
+  assert.equal(all.find(x => x.id === 'image:11').version, 2,
+    'a newer upload must retain its own immutable version identity');
+  assert.equal(all.find(x => x.id === 'image:12').kind, 'mask',
+    'same-name image and mask assets must never suppress one another');
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
   assert.equal(all.find(x => x.id === 'image:11').semanticProfile.semanticTags[0], 'education');
@@ -404,7 +406,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   // canonical "image:N" string, or the delete silently hits a nonexistent key.
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(rawId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
-  assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
+  assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show all valid custom assets');
   assert.doesNotMatch(panelSource, /导出全库语义清单|批量导入语义档案|douyin-backdrop-semantic-registry/, 'the image picker must not expose a second semantic registry UI');
   assert.match(workshopSource, /getSemanticCoverage\(catalogue\)/, 'semantic coverage must be displayed inside the backdrop workshop');
   assert.match(workshopSource, /当前自定义底衬目录：.*coverage\.byKind\.image.*coverage\.byKind\.mask.*coverage\.byKind\.css/s, 'coverage must show all discovered asset kinds, not only confirmed profiles');
