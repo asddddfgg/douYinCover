@@ -129,6 +129,16 @@ function candidate(id, overrides) {
   assert.equal(reread, 1, 'selected asset must be re-read before local reference is returned');
   assert.deepEqual(JSON.parse(JSON.stringify(resolved.reference)), { type: 'custom', customId: 7 });
 
+  sandbox.window.BackdropLibrary.getBackdropById = async () => Object.assign({}, image, {
+    semanticProfile: profile({ profileVersion: 2 })
+  });
+  const changedProfile = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 }, [image]);
+  assert.equal(changedProfile.decision, 'none', 'a profile version change during resolution must fail closed');
+
+  sandbox.window.BackdropLibrary.getBackdropById = async () => Object.assign({}, image, { version: 2 });
+  const changedAsset = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 }, [image]);
+  assert.equal(changedAsset.decision, 'none', 'an asset version change during resolution must fail closed');
+
   sandbox.window.BackdropLibrary.getBackdropById = async () => null;
   const disappeared = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 });
   assert.equal(disappeared.decision, 'none', 'disappearing asset must fail closed');
