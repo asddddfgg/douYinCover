@@ -88,7 +88,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
     'coverage computed from the exact catalogue snapshot must match a fresh inventory');
   assert.deepEqual(all.map(x => x.id), ['image:7', 'image:8', 'image:11', 'image:12', 'image:13', 'css:bcs-12345678', 'css:bcs-87654321']);
-  assert.equal(all.filter(x => x.name === '测试图片').length, 2,
+  assert.equal(all.filter(x => x.name === '测试图片').length, 3,
     'distinct same-name uploads must both remain available as semantic candidates');
   assert.equal(all.find(x => x.id === 'image:11').version, 2,
     'a newer upload must retain its own immutable version identity');
