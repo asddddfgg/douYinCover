@@ -171,6 +171,14 @@
     if (read.backgroundModes.length && context.backgroundMode &&
         read.backgroundModes.indexOf(context.backgroundMode) < 0) return reject('页面背景类型不兼容', 'BACKGROUND_UNSUPPORTED');
 
+    if (profile.contentTypes.length && context.contentType &&
+        profile.contentTypes.indexOf(String(context.contentType).toLowerCase()) < 0) {
+      return reject('素材不适合当前内容类型', 'CONTENT_TYPE_UNSUPPORTED');
+    }
+    if (profile.audiences.length && context.audience &&
+        profile.audiences.indexOf(String(context.audience).toLowerCase()) < 0) {
+      return reject('素材不适合当前目标受众', 'AUDIENCE_UNSUPPORTED');
+    }
     var score = 0;
     var reasons = [];
     if (profile.purposes.indexOf(intent.purpose) >= 0) {
@@ -183,12 +191,16 @@
     var toneMatches = countMatches(intent.visualTone, profile.visualTone);
     score += toneMatches * TONE_WEIGHT;
     if (toneMatches) reasons.push('视觉气质匹配 ' + toneMatches + ' 项');
-    var contentTypeMatches = countMatches(intent.semanticTags, profile.contentTypes);
+    var contentTypeMatches = context.contentType
+      ? (profile.contentTypes.indexOf(String(context.contentType).toLowerCase()) >= 0 ? 1 : 0)
+      : countMatches(intent.semanticTags, profile.contentTypes);
     score += contentTypeMatches * 4;
-    if (contentTypeMatches) reasons.push('内容类型匹配 ' + contentTypeMatches + ' 项');
-    var audienceMatches = countMatches(intent.semanticTags, profile.audiences);
+    if (contentTypeMatches) reasons.push('内容类型匹配');
+    var audienceMatches = context.audience
+      ? (profile.audiences.indexOf(String(context.audience).toLowerCase()) >= 0 ? 1 : 0)
+      : countMatches(intent.semanticTags, profile.audiences);
     score += audienceMatches * 3;
-    if (audienceMatches) reasons.push('受众匹配 ' + audienceMatches + ' 项');
+    if (audienceMatches) reasons.push('受众匹配');
     var densityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
     score += Math.max(0, 4 - densityDistance * 2);
     score += Math.max(0, 3 - profile.renderCost);
