@@ -227,7 +227,7 @@ function extractTopLevelFunction(source, name) {
   };
   const removeSwitcherFunction = extractFunction(importUiSource, 'function removePlanSwitcher()');
   const switcherFunction = extractFunction(importUiSource, 'function injectPlanSwitcher(planMeta, plansByLabel)');
-  vm.runInNewContext(removeSwitcherFunction + '\\n' + switcherFunction, switcherContext);
+  vm.runInNewContext(removeSwitcherFunction + '\n' + switcherFunction, switcherContext);
   const planPages = {
     A: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
     B: [{ id: 'page-B', layers: [{ type: 'text', content: 'B 原文', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }] }],
