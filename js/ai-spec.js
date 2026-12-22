@@ -853,7 +853,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
-        '5. 每个文字层根据表意功能输出 backdropIntent；AI 不得指定本地素材 ID、版本、路径、URL 或 CSS。正文核心论断、数据、案例、引用、警示、转折和关键词均可成为底衬目标；允许 none，不设最低数量。',
+        '5. 每个文字层先按表意功能和页面层级判断 backdropIntent，不按标题/正文、字号或加粗状态一刀切。核心论断、重要解释、关键事实、数据、案例、引用、警示、转折、问题引出和关键词均可成为目标。普通解释若承载关键因果/论据/背景应标 optional；只有页码、来源、重复导航、纯辅助标记、重复复述或确认没有独立视觉价值的内容才标 none。拿不准用 optional（本地匹配仍可返回 none）；已有行内高亮、色块或特效不自动禁止底衬。AI 不得指定本地素材 ID、版本、路径、URL 或 CSS；不设最低数量。',
         '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
         '7. 严格只输出 JSON，不要任何解释',
@@ -865,7 +865,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
         '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
-        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用。',
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用。use:none 是明确排除，不是默认值；有信息价值但不确定是否需要时选 optional。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -3130,7 +3130,10 @@ async function buildCompactSystemPrompt() {
     lines.push('- semanticTags 可包含主题、内容类型（knowledge/tutorial/checklist/story/opinion/data/case-study/news）和受众（general/beginner/professional/parent/educator/business-owner/consumer/student/creator）标签。');
     lines.push('- required 只是较强意图，本地仍可因语义不匹配、可读性、品牌、特效、几何或渲染兼容问题选择 none。');
     lines.push('- 正文中的核心论断、数据、案例、引用、警示、转折和关键词都可成为目标；不按标题/正文硬编码。');
-    lines.push('- 不设置最低调用数量；没有明确视觉价值时 use:none。每个文字层最多一个主底衬。');
+    lines.push('- 不设置最低调用数量，但也不以少用为目标。每个有信息价值的文字层都必须先评估；拿不准选 optional，只有确认没有独立视觉价值才选 none。页码、来源、重复导航等辅助层通常 none；核心观点、关键解释、事实、案例、警示和问题引导均可 optional。');
+    lines.push('- 不得因图层属于正文、文字较长、已有行内高亮/色块/特效而自动设 none；这些因素只参与最终视觉取舍。');
+    lines.push('- present_data 仅用于真实数据或数值比较；单独的年份/天数/时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于顺序步骤，问题集合不是步骤。');
+    lines.push('- priority 按内容重要性判断；decorationDensity 按底衬自身视觉密度判断。required 仅用于少数确实依赖底衬才能表达清楚的情况。每个文字层最多一个主底衬。');
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {
