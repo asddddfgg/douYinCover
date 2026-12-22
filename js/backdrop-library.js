@@ -113,6 +113,21 @@
         const item = w.CustomBackdropWorkshop.getAll().find(x => x && x.id === parsed.sourceId);
         return publicCss(item, includeHidden, true);
     }
+    async function setSemanticProfile(id, profile) {
+        const parsed = parseId(id);
+        if (!parsed) fail('底衬身份无效，无法更新语义档案');
+        if (parsed.kind === 'image') {
+            if (!w.BackdropDB || typeof w.BackdropDB.updateSemanticProfile !== 'function') {
+                fail('图片底衬语义档案接口尚未就绪');
+            }
+            return w.BackdropDB.updateSemanticProfile(parsed.sourceId, profile);
+        }
+        await ensureWorkshopReady();
+        if (!w.CustomBackdropWorkshop || typeof w.CustomBackdropWorkshop.updateSemanticProfile !== 'function') {
+            fail('CSS 底衬语义档案接口尚未就绪');
+        }
+        return w.CustomBackdropWorkshop.updateSemanticProfile(parsed.sourceId, profile);
+    }
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
         APPLY_GENERATIONS.set(layer, next);
@@ -186,5 +201,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, setSemanticProfile, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);
