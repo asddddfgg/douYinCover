@@ -368,6 +368,9 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     assert.ok(reopened.lookups.every(item => item.exists && item.hasPayload), 'all three payloads must resolve after save/reopen');
 
     const afterDelete = await page.evaluate(async maskId => {
+      const deletedCandidate = (await BackdropLibrary.getAllBackdropsMaster())
+        .find(item => item.id === 'image:' + maskId);
+      if (!deletedCandidate) throw new Error('删除前的蒙版候选快照不存在');
       await BackdropDB.markBackdropDeleted(maskId);
       const intent = {
         use: 'optional', purpose: 'highlight_concept', semanticTags: ['mask-only'],
@@ -375,10 +378,10 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
       };
       const fresh = await BackdropSemantic.resolve(intent, {
         role: 'headline', text: '删除后的蒙版', fontSize: 28, renderer: 'editor', brandMode: 'balanced'
-      });
+      }, [deletedCandidate]);
       const historical = await BackdropLibrary.getBackdropById('image:' + maskId, { includeHidden: true });
       const visible = await BackdropLibrary.getBackdropById('image:' + maskId);
-      return { freshDecision: fresh.decision, historicalKind: historical && historical.kind, visible };
+      return { freshDecision: fresh.decision, freshOk: fresh.ok, historicalKind: historical && historical.kind, visible };
     }, setup.maskId);
     assert.equal(afterDelete.freshDecision, 'none', 'soft-deleted mask must not enter new AI matches');
     assert.equal(afterDelete.historicalKind, 'mask', 'historical project references must still resolve the deleted mask');
