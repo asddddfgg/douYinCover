@@ -455,14 +455,15 @@
       }
       var inferredToneMatches = countMatches(intent.visualTone, profile.visualTone);
       var inferredDensityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
-      var inferredDensityMatches = inferredDensityDistance === 0;
-      if (!inferredToneMatches && (intent.visualTone || []).length > 0) {
-        return reject('旧素材的可见视觉气质与当前文字层意图不匹配', 'LEGACY_VISUAL_MISMATCH');
-      }
-      if (!inferredToneMatches && !inferredDensityMatches) {
+      var inferredToneConflict = (intent.visualTone || []).length > 0 && inferredToneMatches === 0;
+      // 旧素材的视觉气质只是像素/CSS 统计推断，尤其透明蒙版可能没有可判定色相。
+      // 低可信度的“未匹配/未知”不能作为硬排除条件；仍以可观察的装饰密度等证据参与排序。
+      // 只有视觉气质无匹配且装饰密度跨越两个等级时，才认为缺乏最低限度的适配证据。
+      if (inferredToneConflict && inferredDensityDistance >= 2) {
         return reject('旧素材缺少足够的视觉特征匹配证据', 'LEGACY_VISUAL_MISMATCH');
       }
-      var inferredVisualScore = inferredToneMatches * 8 + Math.max(0, 4 - inferredDensityDistance * 2);
+      var inferredVisualScore = inferredToneMatches * 8 -
+        (inferredToneConflict ? 4 : 0) + Math.max(0, 4 - inferredDensityDistance * 2);
       return {
         eligible: true, score: -100 + inferredVisualScore - profile.renderCost,
         reasons: ['旧素材无人工语义档案：依据本地可见视觉特征低可信匹配' +
