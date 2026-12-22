@@ -265,6 +265,12 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(coverApplySource, /validateCustomBackdropUsage/);
   assert.match(aiSpecSource, /AI 不得直接输出 backdrop 或本地底衬引用/);
   assert.match(aiSpecSource, /BackdropSemantic\.resolve\(intent, context\)/);
+  assert.match(dbSource, /updateBackdropSemanticProfile/);
+  assert.match(dbSource, /async function updateSemanticProfile/);
+  assert.match(source, /async function setSemanticProfile/);
+  const workshopForSemantic = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
+  assert.match(workshopForSemantic, /semanticProfile/);
+  assert.match(workshopForSemantic, /BackdropSemantic\.normalizeProfile/);
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
