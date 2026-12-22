@@ -81,7 +81,8 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     assert.match(result.prompt, /【禁止】/);
     assert.match(result.prompt, /background-position-x/);
     assert.match(result.prompt, /background-repeat-y/);
-    assert.match(result.prompt, /只输出一个合法 JSON 对象/);
+    assert.match(result.prompt, /每款输出一个完整合法 JSON 对象/);
+    assert.match(result.prompt, /可连续输出多个对象/);
     assert.ok(result.prompt.includes('\\n') === false, '提示词必须使用真实换行而不是字面量反斜杠 n');
     assert.ok(result.prompt.includes('\n'), '提示词必须分行，方便直接复制给 AI');
     assert.equal(result.normalizedSample.name, '自然撕边牛皮纸');
@@ -125,6 +126,18 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     await page.waitForFunction(() => window.__storedBackdrops.length === 2);
     assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), ['批量导入甲', '批量导入乙']);
 
+    // One physical file / paste buffer may contain multiple independent JSON roots.
+    const rootA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象甲', css: 'background:#123456' });
+    const rootBad = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象错误项', css: 'position:absolute;background:red' });
+    const rootB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象乙', css: 'background:#abcdef' });
+    await page.locator('.backdrop-workshop-code').fill([rootA, rootBad, rootB].join('\\n'));
+    await page.locator('[data-parse]').click();
+    assert.equal(await page.locator('[data-batch-index]').count(), 2);
+    assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 1);
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 4);
+    assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.slice(2).map(x => x.name)), ['连续对象甲', '连续对象乙']);
+
     const fileA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '文件导入丙', css: 'background:#123456' });
     const fileB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, backdrops: [
       { name: '文件导入丁', css: 'background:#abcdef' }
@@ -135,9 +148,9 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     ]);
     await page.waitForFunction(() => document.querySelectorAll('[data-batch-index]').length === 2);
     await page.locator('[data-save]').click();
-    await page.waitForFunction(() => window.__storedBackdrops.length === 4);
+    await page.waitForFunction(() => window.__storedBackdrops.length === 6);
     assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), [
-      '批量导入甲', '批量导入乙', '文件导入丙', '文件导入丁'
+      '批量导入甲', '批量导入乙', '连续对象甲', '连续对象乙', '文件导入丙', '文件导入丁'
     ]);
   } finally {
     await browser.close();
