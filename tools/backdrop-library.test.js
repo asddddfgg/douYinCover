@@ -92,8 +92,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     'CSV must not contain local IDs or invalid profile payload');
   const csvImport = await api.setSemanticProfilesFromCsv(csv);
   assert.equal(csvImport.total, 2, 'blank unregistered/invalid rows must be skippable for incremental batch registration');
-  await assert.rejects(api.setSemanticProfilesFromCsv(csv.replace('active', 'invalid-status')),
-    /CSV 校验失败.*状态必须填写/,
+  await assert.rejects(api.setSemanticProfilesFromCsv(csv.replace('"active","active"', '"active","invalid-status"')),
+    /CSV 校验失败[\\s\\S]*状态必须填写/,
     'invalid CSV rows must fail before any batch write');
   const invalidManifestEntry = manifest.entries.find(item => item.name === '无效档案图片');
   assert.equal(invalidManifestEntry.semanticState, 'invalid');

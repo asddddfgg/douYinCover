@@ -230,7 +230,7 @@
     }
     function csvParseRows(source) {
         if (typeof source !== 'string' || source.length > 8 * 1024 * 1024) fail('CSV 文件无效或超过 8 MiB');
-        const input = source.replace(/^\\uFEFF/, '');
+        const input = source.replace(/^\uFEFF/, '');
         const rows = [];
         let row = [], cell = '', quoted = false, afterQuote = false;
         for (let i = 0; i < input.length; i++) {
@@ -244,9 +244,9 @@
             }
             if (afterQuote) {
                 if (ch === ',') { row.push(cell); cell = ''; afterQuote = false; continue; }
-                if (ch === '\\r' || ch === '\\n') {
+                if (ch === '\r' || ch === '\n') {
                     row.push(cell); rows.push(row); row = []; cell = ''; afterQuote = false;
-                    if (ch === '\\r' && input[i + 1] === '\\n') i++;
+                    if (ch === '\r' && input[i + 1] === '\n') i++;
                     continue;
                 }
                 if (ch === ' ' || ch === '\\t') continue;
@@ -257,9 +257,9 @@
                 quoted = true;
             } else if (ch === ',') {
                 row.push(cell); cell = '';
-            } else if (ch === '\\r' || ch === '\\n') {
+            } else if (ch === '\r' || ch === '\n') {
                 row.push(cell); rows.push(row); row = []; cell = '';
-                if (ch === '\\r' && input[i + 1] === '\\n') i++;
+                if (ch === '\r' && input[i + 1] === '\n') i++;
             } else cell += ch;
         }
         if (quoted) fail('CSV 引号未闭合');
@@ -300,7 +300,7 @@
             };
             rows.push(SEMANTIC_CSV_COLUMNS.map(key => row[key]));
         });
-        return '\\uFEFF' + rows.map(row => row.map(csvEscape).join(',')).join('\\r\\n') + '\\r\\n';
+        return '\uFEFF' + rows.map(row => row.map(csvEscape).join(',')).join('\r\n') + '\r\n';
     }
     async function setSemanticProfilesFromCsv(source) {
         const rows = csvParseRows(source);
@@ -398,7 +398,7 @@
             seen.add(key);
             entries.push({ kind, name, semanticProfile: normalized });
         }
-        if (errors.length) fail('CSV 校验失败，未写入任何素材：\\n' + errors.join('\\n'));
+        if (errors.length) fail('CSV 校验失败，未写入任何素材：\n' + errors.join('\n'));
         if (!entries.length) fail('CSV 中没有可导入的有效语义档案');
         return setSemanticProfiles(entries);
     }
