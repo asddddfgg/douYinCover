@@ -57,16 +57,18 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const api = window.BackdropLibrary;
   const coverage = await api.getSemanticCoverage();
   assert.deepEqual(JSON.parse(JSON.stringify(coverage)), {
-    total: 4, active: 1, draft: 1, unclassified: 2,
-    byKind: { image: 1, mask: 2, css: 1 }
+    total: 3, active: 1, draft: 1, unclassified: 1,
+    byKind: { image: 1, mask: 1, css: 1 }
   }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
   assert.deepEqual(JSON.parse(JSON.stringify(snapshotCoverage)), JSON.parse(JSON.stringify(coverage)),
     'coverage computed from the exact catalogue snapshot must match a fresh inventory');
-  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'image:12', 'css:bcs-87654321']);
-  assert.equal(all.filter(x => x.name === '测试图片').length, 2,
-    'same-name image and mask assets must both remain discoverable in the unified catalogue');
+  assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
+  assert.equal(all.filter(x => x.name === '测试图片').length, 1,
+    'same-name image/mask records must follow the shared name-based version stream');
+  assert.equal(all.find(x => x.name === '测试图片').id, 'image:11',
+    'only the latest version may enter the current candidate catalogue');
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
   assert.equal(all.find(x => x.id === 'image:11').semanticProfile.semanticTags[0], 'education');
@@ -84,7 +86,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     Object.prototype.hasOwnProperty.call(item, 'css')), false,
     'semantic worklist must not expose local resource payloads');
   const bulk = await api.setSemanticProfiles([
-    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture },
+    { kind: 'mask', name: '测试蒙版', semanticProfile: semanticProfileFixture },
     { kind: 'css', name: 'CSS 底衬', semanticProfile: semanticProfileFixture }
   ]);
   assert.equal(bulk.ok, true);
@@ -92,11 +94,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(bulk.updated.length, 2);
   assert.equal(bulk.failed.length, 0);
   await assert.rejects(api.setSemanticProfiles([
-    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture },
-    { kind: 'mask', name: '测试图片', semanticProfile: semanticProfileFixture }
+    { kind: 'mask', name: '测试蒙版', semanticProfile: semanticProfileFixture },
+    { kind: 'mask', name: '测试蒙版', semanticProfile: semanticProfileFixture }
   ]), /重复项/);
   await assert.rejects(api.setSemanticProfiles([
-    { kind: 'mask', name: '测试图片', id: 'image:12', semanticProfile: semanticProfileFixture }
+    { kind: 'mask', name: '测试蒙版', id: 'image:8', semanticProfile: semanticProfileFixture }
   ]), /只允许 kind、name、semanticProfile/);
   assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css', 'older CSS version remains resolvable by its stable ID');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
