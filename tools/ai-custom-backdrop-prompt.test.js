@@ -154,6 +154,49 @@ function extractTopLevelFunction(source, name) {
   assert.deepEqual(JSON.parse(JSON.stringify(noneErrors)), []);
   assert.equal(nonePages[0].layers[0].backdrop, undefined);
 
+  const optionalWarningContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve() {
+          return {
+            ok: true, decision: 'none', unmatched: true,
+            code: 'OPTIONAL_BACKDROP_UNMATCHED', reason: '没有视觉气质匹配的素材'
+          };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, Promise, Array, Number, String, Error, Object
+  };
+  vm.runInNewContext(backdropHarness, optionalWarningContext);
+  const optionalSpec = { pages: [{ layers: [
+    { type: 'text', content: '可选强调', backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
+  ] }] };
+  const optionalPages = [{ layers: [{ type: 'text', content: '可选强调' }] }];
+  const optionalErrors = await optionalWarningContext.prepareSpecBackdropRefs(optionalSpec, optionalPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(optionalErrors)), []);
+  assert.equal(optionalWarningContext.window.__lastBackdropIntentWarnings.length, 1);
+  assert.match(optionalWarningContext.window.__lastBackdropIntentWarnings[0].message, /没有视觉气质匹配的素材/);
+
+  const requiredWarningContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve() {
+          return { ok: false, decision: 'none', code: 'REQUIRED_BACKDROP_UNAVAILABLE', errors: ['required no match'] };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, Promise, Array, Number, String, Error, Object
+  };
+  vm.runInNewContext(backdropHarness, requiredWarningContext);
+  const requiredSpec = { pages: [{ layers: [
+    { type: 'text', content: '必须强调', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+  ] }] };
+  const requiredPages = [{ layers: [{ type: 'text', content: '必须强调' }] }];
+  const requiredErrors = await requiredWarningContext.prepareSpecBackdropRefs(requiredSpec, requiredPages);
+  assert.equal(requiredErrors.length, 1, 'required no-match must block the plan from application');
+
   const forgedSpec = { pages: [{ layers: [
     { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
   ] }] };

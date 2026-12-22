@@ -52,6 +52,37 @@ function candidate(id, overrides) {
   assert.ok(cssVisual.visualTone.includes('warm'));
   assert.equal(cssVisual.decorationDensity, 'medium');
   assert.equal(cssVisual.confidence, 0.35);
+  sandbox.window.Image = class FakeImage {
+    constructor() { this.naturalWidth = 640; this.naturalHeight = 480; }
+    set src(value) { this.onload(); }
+  };
+  sandbox.window.document = {
+    createElement() {
+      return {
+        width: 0, height: 0,
+        getContext() {
+          return {
+            drawImage() {},
+            getImageData() {
+              const data = new Uint8ClampedArray(32 * 32 * 4);
+              for (let i = 0; i < data.length; i += 4) {
+                data[i] = 242; data[i + 1] = 179; data[i + 2] = 109; data[i + 3] = 255;
+              }
+              return { data };
+            }
+          };
+        }
+      };
+    }
+  };
+  const imageVisual = await semantic.inferVisualMetadata({
+    id: 'image:visual-test', kind: 'image', version: 1,
+    dataUrl: 'data:image/png;base64,synthetic'
+  });
+  assert.equal(imageVisual.source, 'inferred-from-image-pixels');
+  assert.equal(imageVisual.features.width, 640);
+  assert.ok(imageVisual.visualTone.includes('warm'));
+  assert.equal(imageVisual.decorationDensity, 'low');
   assert.equal(semantic.normalizeStoredProfile(profile({ geometry: { maxWidth: 999 } })), null, 'out-of-range geometry must be rejected');
   const incompleteProfile = profile();
   delete incompleteProfile.compatibility.roles;
