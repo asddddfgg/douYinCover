@@ -198,7 +198,6 @@ async function renderCustomBackdropGrid(grid) {
             });
             card.appendChild(preview);
             card.appendChild(name);
-            card.appendChild(semanticButton);
             card.appendChild(del);
 
             card.addEventListener('click', async () => {
