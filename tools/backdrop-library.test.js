@@ -23,6 +23,7 @@ const semanticProfileFixture = {
   renderCost: 1
 };
 images.find(item => item.id === 11).semanticProfile = semanticProfileFixture;
+styles[1].semanticProfile = Object.assign({}, semanticProfileFixture, { status: 'draft' });
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
   { id: 'bcs-87654321', name: 'CSS 底衬', css: 'background:blue', version: 1, revision: 2, createdAt: 20 },
@@ -49,6 +50,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(dbSource, /async function update\(item\)/, 'CSS backdrop records must remain immutable');
   assert.match(workshopSourceForVersionTest(), /item\.revision = sameName\.reduce/, 'CSS imports must append a new immutable version');
   const api = window.BackdropLibrary;
+  const coverage = await api.getSemanticCoverage();
+  assert.deepEqual(JSON.parse(JSON.stringify(coverage)), {
+    total: 3, active: 1, draft: 1, unclassified: 1,
+    byKind: { image: 1, mask: 1, css: 1 }
+  }, 'semantic coverage must account for every current image, mask, and CSS asset, including incomplete profiles');
   const all = await api.getAllBackdropsMaster();
   assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
