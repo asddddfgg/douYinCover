@@ -292,21 +292,26 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
       if (typeof renderCanvas === 'function') renderCanvas();
       if (!targetLayers.every(layer => layer.backdrop)) throw new Error('切换页面后底衬引用丢失');
 
+      const draftCatalogue = catalogue.filter(item => item.semanticProfile && item.semanticProfile.status === 'draft');
       const draftResult = await BackdropSemantic.resolve({
         use: 'optional', purpose: 'support_theme', semanticTags: ['draft-only'],
         visualTone: ['professional'], decorationDensity: 'low', priority: 'low'
-      }, { role: 'headline', text: '草稿不应被调用', fontSize: 28, renderer: 'editor', brandMode: 'balanced' });
+      }, { role: 'headline', text: '草稿不应被调用', fontSize: 28, renderer: 'editor', brandMode: 'balanced' }, draftCatalogue);
+      const legacyCatalogue = catalogue.filter(item => !item.semanticProfile);
+      const legacyAsset = await BackdropLibrary.getBackdropById(legacyCatalogue[0].id);
+      const legacyVisual = await BackdropSemantic.inferVisualMetadata(legacyAsset);
       const unregisteredResult = await BackdropSemantic.resolve({
-        use: 'optional', purpose: 'other', semanticTags: ['unregistered-only'],
-        visualTone: ['professional'], decorationDensity: 'low', priority: 'low'
-      }, { role: 'headline', text: '未登记素材不应被调用', fontSize: 28, renderer: 'editor', brandMode: 'balanced' });
+        use: 'optional', purpose: 'other', semanticTags: [],
+        visualTone: legacyVisual.visualTone, decorationDensity: legacyVisual.decorationDensity, priority: 'low'
+      }, { role: 'headline', text: '旧素材低可信视觉匹配', fontSize: 28, renderer: 'editor', brandMode: 'balanced' }, legacyCatalogue);
 
       return {
         maskId, cssId, coverage,
         catalogueKinds: catalogue.map(item => item.kind + ':' + item.name),
         refs: targetLayers.map(layer => layer.backdrop),
         draftDecision: draftResult.decision,
-        unregisteredDecision: unregisteredResult.decision
+        unregisteredDecision: unregisteredResult.decision,
+        unregisteredProfileSource: unregisteredResult.profileSource
       };
     }, { dataUrl });
 
@@ -321,7 +326,8 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     assert.equal(setup.refs[1].isMask, true, 'mask candidate must retain its mask rendering identity');
     assert.equal(setup.refs[2].customStyleId, setup.cssId);
     assert.equal(setup.draftDecision, 'none', 'draft profiles must not participate in AI matching');
-    assert.equal(setup.unregisteredDecision, 'none', 'unregistered assets must not participate in AI matching');
+    assert.equal(setup.unregisteredDecision, 'use', 'unclassified legacy assets with matching local visual evidence must remain callable');
+    assert.equal(setup.unregisteredProfileSource, 'inferred');
 
     await page.evaluate(async () => { await window.ProjectManager.save(true); });
     const projectId = await page.evaluate(() => window.ProjectManager.getCurrentId());

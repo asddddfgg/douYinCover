@@ -224,19 +224,27 @@ function candidate(id, overrides) {
   assert.equal(semantic.select(valid.intent, [draftCandidate], {}).decision, 'none',
     'draft semantic profiles must never enter the AI candidate set');
 
-  const missingProfile = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
-  assert.equal(missingProfile.decision, 'use', 'legacy unclassified assets remain eligible as low-confidence optional fallbacks');
+  const noVisualEvidence = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
+  assert.equal(noVisualEvidence.decision, 'none', 'unclassified assets without inspectable visual evidence must not be selected');
+  const missingProfile = semantic.select(valid.intent, [{
+    id: 'image:9', name: 'no profile', kind: 'image',
+    inferredVisual: { source: 'inferred-from-image-pixels', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
+  }], { role: 'body', text: '普通正文' });
+  assert.equal(missingProfile.decision, 'use', 'legacy assets with matching local visual evidence remain eligible as low-confidence optional fallbacks');
   assert.equal(missingProfile.profileSource, 'inferred');
-  assert.equal(missingProfile.confidence, 0.15, 'fallback without inspectable payload uses conservative baseline confidence');
+  assert.equal(missingProfile.confidence, 0.35);
   const requiredLegacy = semantic.select({
     use: 'required', purpose: 'other', semanticTags: [], visualTone: [],
     decorationDensity: 'low', priority: 'high'
-  }, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '必须强调' });
+  }, [{ id: 'image:9', name: 'no profile', kind: 'image', inferredVisual: { visualTone: ['warm'], decorationDensity: 'low' } }], { role: 'body', text: '必须强调' });
   assert.equal(requiredLegacy.ok, false, 'inferred legacy profile cannot satisfy required intent');
   ['image', 'mask', 'css'].forEach(kind => {
-    const legacy = { id: kind === 'css' ? 'css:bcs-legacy-0001' : 'image:90', name: 'old asset', kind };
+    const legacy = {
+      id: kind === 'css' ? 'css:bcs-legacy-0001' : 'image:90', name: 'old asset', kind,
+      inferredVisual: { source: 'synthetic', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
+    };
     const result = semantic.evaluate(legacy, valid.intent, { role: 'custom-paragraph', text: '旧素材参与可选匹配' });
-    assert.equal(result.eligible, true, kind + ' legacy asset must remain eligible for optional fallback');
+    assert.equal(result.eligible, true, kind + ' legacy asset must remain eligible when visual features match');
     assert.equal(result.profileSource, 'inferred');
   });
 

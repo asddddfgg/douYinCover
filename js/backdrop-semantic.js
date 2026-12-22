@@ -445,15 +445,25 @@
       if (intent.use === 'required') {
         return reject('旧素材缺少已确认的语义档案，不能满足 required 底衬要求', 'REQUIRED_PROFILE_UNAVAILABLE');
       }
+      if (!candidate.inferredVisual) {
+        return reject('旧素材无法读取足够的视觉特征，不能安全参与匹配', 'LEGACY_VISUAL_METADATA_UNAVAILABLE');
+      }
       var inferredToneMatches = countMatches(intent.visualTone, profile.visualTone);
       var inferredDensityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
+      var inferredDensityMatches = inferredDensityDistance === 0;
+      if (!inferredToneMatches && (intent.visualTone || []).length > 0) {
+        return reject('旧素材的可见视觉气质与当前文字层意图不匹配', 'LEGACY_VISUAL_MISMATCH');
+      }
+      if (!inferredToneMatches && !inferredDensityMatches) {
+        return reject('旧素材缺少足够的视觉特征匹配证据', 'LEGACY_VISUAL_MISMATCH');
+      }
       var inferredVisualScore = inferredToneMatches * 8 + Math.max(0, 4 - inferredDensityDistance * 2);
       return {
         eligible: true, score: -100 + inferredVisualScore - profile.renderCost,
         reasons: ['旧素材无人工语义档案：依据本地可见视觉特征低可信匹配' +
-          (inferredToneMatches ? '，视觉气质匹配 ' + inferredToneMatches + ' 项' : '')],
+          (inferredToneMatches ? '，视觉气质匹配 ' + inferredToneMatches + ' 项' : '，装饰密度匹配')],
         profile: profile, profileSource: 'inferred',
-        confidence: candidate.inferredVisual ? Number(candidate.inferredVisual.confidence) || 0.2 : 0.15
+        confidence: Number(candidate.inferredVisual.confidence) || 0.2
       };
     }
     var score = 0;
