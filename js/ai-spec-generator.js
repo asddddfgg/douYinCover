@@ -5,7 +5,7 @@
 //            自动生成给 DeepSeek 的契约文档（Markdown + JSON）
 //   ❌ 不负责：校验（在 ai-spec.js）、分块（在 ai-spec.js）、应用（在 ai-spec.js）
 // 依赖：getAllEffectsMaster / getEffectCategory / getEffectParamsDef /
-//       BG_PRESETS / BackdropLibrary / BrandManager
+//       BG_PRESETS / BackdropSemantic / BrandManager
 // 加载顺序：必须晚于 effects.js 和 backdrop-panel.js
 // ============================================================
 
@@ -822,7 +822,7 @@ if (window.AppSelfTest && typeof AppSelfTest.register === 'function') {
       rows.push({ name: name, pass: !!pass, detail: detail || '' });
     }
     check('generateAiSpecMarkdown', typeof generateAiSpecMarkdown === 'function');
-    check('统一底衬目录 API', !!(window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function'));
+    check('底衬语义解析器', !!(window.BackdropSemantic && typeof BackdropSemantic.normalizeIntent === 'function'));
     check('异步契约生成器', generateAiSpecMarkdown.constructor.name === 'AsyncFunction');
     return rows;
   });
