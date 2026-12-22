@@ -115,6 +115,28 @@ const BackdropDB = (function () {
         });
     }
 
+    async function getBackdropInventoryDiagnostics() {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('backdrops', 'readonly');
+            const req = tx.objectStore('backdrops').getAll();
+            req.onsuccess = () => {
+                const rows = Array.isArray(req.result) ? req.result : [];
+                const visible = rows.filter(item => item && !item.backupArchived && !item.deletedAt && !item.portableImportId);
+                resolve({
+                    stored: rows.length,
+                    available: visible.length,
+                    archived: rows.filter(item => item && item.backupArchived === true).length,
+                    deleted: rows.filter(item => item && !!item.deletedAt).length,
+                    pendingImport: rows.filter(item => item && !!item.portableImportId).length,
+                    invalid: visible.filter(item => !Number.isSafeInteger(item.id) || item.id < 0 ||
+                        typeof item.name !== 'string' || typeof item.dataUrl !== 'string' || !/^data:image\\//i.test(item.dataUrl)).length
+                });
+            };
+            req.onerror = () => reject(req.error || new Error('图片底衬库存诊断读取失败'));
+        });
+    }
+
     async function getBackdropById(id) {
         const db = await openDB();
         return new Promise((resolve, reject) => {
@@ -266,7 +288,7 @@ const BackdropDB = (function () {
 
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
+        return { addBackdrop, getAllBackdrops, getBackdropInventoryDiagnostics, getBackdropById, markBackdropDeleted, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
 })();
 window.BackdropDB = BackdropDB;
 
