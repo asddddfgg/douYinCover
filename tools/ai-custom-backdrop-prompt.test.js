@@ -89,6 +89,7 @@ function firstJsonAfter(markdown, heading) {
   const known = new Set(['image:7', 'css:bcs-12345678']);
   let appliedCount = 0;
   const fakeLibrary = {
+    async getAllBackdropsMaster() { return Array.from(known).map(id => ({ id })); },
     async getBackdropById(id) { return known.has(id) ? { id } : null; },
     async applyBackdropToLayer(layer, id) {
       appliedCount++;
@@ -114,7 +115,8 @@ function firstJsonAfter(markdown, heading) {
   const invalidSpec = { pages: [{ layers: [{ type: 'text', backdrop: { type: 'custom', customId: 404 } }] }] };
   const invalidErrors = await backdropContext.prepareSpecBackdropRefs(invalidSpec, JSON.parse(JSON.stringify(invalidSpec.pages)));
   assert.equal(invalidErrors.length, 1, 'missing local IDs must be rejected');
-  const emptyContext = {};
+  const emptyLibrary = { async getAllBackdropsMaster() { return []; } };
+  const emptyContext = { window: { BackdropLibrary: emptyLibrary }, BackdropLibrary: emptyLibrary };
   vm.runInNewContext(backdropHarness, emptyContext);
   const noBackdropSpec = { pages: [{ layers: [{ type: 'text', backdrop: null }] }] };
   assert.deepEqual(JSON.parse(JSON.stringify(await emptyContext.prepareSpecBackdropRefs(noBackdropSpec, JSON.parse(JSON.stringify(noBackdropSpec.pages))))), []);
