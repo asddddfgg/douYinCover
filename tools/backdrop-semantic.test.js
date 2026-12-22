@@ -226,6 +226,14 @@ function candidate(id, overrides) {
 
   const noVisualEvidence = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
   assert.equal(noVisualEvidence.decision, 'none', 'unclassified assets without inspectable visual evidence must not be selected');
+  const invalidStoredProfile = semantic.evaluate({
+    id: 'image:invalid-profile', name: 'invalid profile', kind: 'image',
+    semanticProfile: { status: 'active', profileVersion: 999 },
+    inferredVisual: { source: 'inferred-from-image-pixels', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
+  }, valid.intent, { role: 'body', text: '不可静默回退' });
+  assert.equal(invalidStoredProfile.eligible, false,
+    'invalid stored semantic profiles must not be silently reclassified as unregistered legacy assets');
+  assert.equal(invalidStoredProfile.code, 'PROFILE_INVALID');
   const missingProfile = semantic.select(valid.intent, [{
     id: 'image:9', name: 'no profile', kind: 'image',
     inferredVisual: { source: 'inferred-from-image-pixels', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
