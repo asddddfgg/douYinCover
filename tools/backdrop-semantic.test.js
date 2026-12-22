@@ -260,7 +260,7 @@ function candidate(id, overrides) {
 
   const entries = [
     { kind: 'image', name: 'image-only.png', semanticProfile: mockProfile },
-    { kind: 'mask', name: 'image-only.png', semanticProfile: mockProfile },
+    { kind: 'mask', name: 'mask-only.png', semanticProfile: mockProfile },
     { kind: 'css', name: 'css-frame', semanticProfile: mockProfile }
   ];
   await assert.rejects(
