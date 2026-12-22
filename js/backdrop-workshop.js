@@ -147,14 +147,14 @@
         if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
             throw new Error('顶层必须包含正确的 format 和 version:1');
         }
-        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
+        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops', 'semanticProfile']);
         Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
         let list;
         if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
             if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
             if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
             list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
+        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
         if (!list.length || list.length > 100) throw new Error('每批最多校验 100 款底衬');
         const valid = [], invalid = [];
         list.forEach((item, index) => {
