@@ -25,6 +25,11 @@
   function isObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
   }
+  function optionalRange(value, min, max) {
+    if (value === undefined || value === null || value === '') return null;
+    var number = Number(value);
+    return Number.isFinite(number) && number >= min && number <= max ? number : NaN;
+  }
   function uniqueStrings(value, max, maxLength) {
     if (!Array.isArray(value)) return [];
     var out = [];
@@ -101,11 +106,25 @@
     var compatibility = isObject(input.compatibility) ? input.compatibility : {};
     var geometry = isObject(input.geometry) ? input.geometry : {};
     var status = input.status === 'active' ? 'active' : (input.status === 'draft' ? 'draft' : 'unclassified');
+    var minFontSize = optionalRange(readability.minFontSize, 8, 120);
+    var maxTextLength = optionalRange(readability.maxTextLength, 1, 500);
+    var minContrast = optionalRange(readability.minContrast, 1, 21);
+    var minWidth = optionalRange(geometry.minWidth, 1, 360);
+    var maxWidth = optionalRange(geometry.maxWidth, 1, 360);
+    var minHeight = optionalRange(geometry.minHeight, 1, 640);
+    var maxHeight = optionalRange(geometry.maxHeight, 1, 640);
+    var maxAreaRatio = optionalRange(geometry.maxAreaRatio, 0.01, 1);
+    var renderCost = optionalRange(input.renderCost, 0, 100);
+    if ([minFontSize, maxTextLength, minContrast, minWidth, maxWidth, minHeight, maxHeight, maxAreaRatio, renderCost].some(Number.isNaN)) return null;
+    if ((minWidth !== null && maxWidth !== null && minWidth > maxWidth) ||
+        (minHeight !== null && maxHeight !== null && minHeight > maxHeight)) return null;
+    if (input.profileVersion !== undefined &&
+        (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1)) return null;
     if (status === 'unclassified') return null;
     if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
     return {
       status: status,
-      profileVersion: Number.isSafeInteger(input.profileVersion) && input.profileVersion > 0 ? input.profileVersion : 1,
+      profileVersion: input.profileVersion === undefined ? 1 : input.profileVersion,
       purposes: purposes,
       semanticTags: semanticTags,
       contentTypes: contentTypes,
@@ -113,10 +132,10 @@
       visualTone: visualTone,
       decorationDensity: density,
       readability: {
-        minFontSize: Number.isFinite(Number(readability.minFontSize)) ? Number(readability.minFontSize) : null,
-        maxTextLength: Number.isFinite(Number(readability.maxTextLength)) ? Number(readability.maxTextLength) : null,
+        minFontSize: minFontSize,
+        maxTextLength: maxTextLength,
         allowsMultiLine: readability.allowsMultiLine !== false,
-        minContrast: Number.isFinite(Number(readability.minContrast)) ? Number(readability.minContrast) : null,
+        minContrast: minContrast,
         backgroundModes: uniqueStrings(readability.backgroundModes, 8, 24)
       },
       compatibility: {
@@ -128,14 +147,14 @@
         brandModes: uniqueStrings(compatibility.brandModes, 4, 24)
       },
       geometry: {
-        minWidth: Number.isFinite(Number(geometry.minWidth)) && Number(geometry.minWidth) > 0 ? Number(geometry.minWidth) : null,
-        maxWidth: Number.isFinite(Number(geometry.maxWidth)) && Number(geometry.maxWidth) > 0 ? Number(geometry.maxWidth) : null,
-        minHeight: Number.isFinite(Number(geometry.minHeight)) && Number(geometry.minHeight) > 0 ? Number(geometry.minHeight) : null,
-        maxHeight: Number.isFinite(Number(geometry.maxHeight)) && Number(geometry.maxHeight) > 0 ? Number(geometry.maxHeight) : null,
-        maxAreaRatio: Number.isFinite(Number(geometry.maxAreaRatio)) && Number(geometry.maxAreaRatio) > 0 ? Number(geometry.maxAreaRatio) : null,
+        minWidth: minWidth,
+        maxWidth: maxWidth,
+        minHeight: minHeight,
+        maxHeight: maxHeight,
+        maxAreaRatio: maxAreaRatio,
         allowsRotation: geometry.allowsRotation !== false
       },
-      renderCost: Number.isFinite(Number(input.renderCost)) ? Math.min(100, Math.max(0, Number(input.renderCost))) : 1
+      renderCost: renderCost === null ? 1 : renderCost
     };
   }
 
