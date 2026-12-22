@@ -210,6 +210,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.ok(validateStart >= 0 && applyStart > validateStart && prepareStart > applyStart && coverApplyStart > prepareStart,
     'AI semantic resolution and application functions must remain explicit and testable');
   const aiRefs = [];
+  const resolvedIntents = [];
   const aiApplyWindow = {
     BackdropLibrary: {
       async getAllBackdropsMaster() { return [{ id: 'image:7' }, { id: 'css:bcs-12345678' }]; },
@@ -229,6 +230,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     },
     BackdropSemantic: {
       async resolve(intent) {
+        resolvedIntents.push(intent);
         if (intent.use === 'none') return { ok: true, decision: 'none', reason: 'explicit none' };
         if (intent.semanticTags && intent.semanticTags.includes('missing')) {
           return { ok: true, decision: 'use', id: 'image:404', reference: { type: 'custom', customId: 404 } };
@@ -264,6 +266,15 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
     'the local ID must not be written back into raw AI output');
   assert.equal(aiRefs.includes('apply:image:7'), true);
 
+  const omittedIntentSpec = { pages: [{ layers: [
+    { type: 'text', content: '普通正文', role: 'body' }
+  ] }] };
+  const omittedIntentPages = [{ layers: [{ type: 'text', content: '普通正文', role: 'body' }] }];
+  const omittedIntentErrors = await helperContext.__prepareSpecBackdropRefs(omittedIntentSpec, omittedIntentPages);
+  assert.deepEqual(Array.from(omittedIntentErrors), [], 'omitted backdropIntent must use local optional matching');
+  assert.equal(resolvedIntents.at(-1).use, 'optional', 'missing intent must not be converted to explicit none');
+  assert.equal(resolvedIntents.at(-1).purpose, 'other', 'ordinary body text remains eligible for local semantic matching');
+
   const forgedSpec = { pages: [{ layers: [
     { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
   ] }] };
@@ -281,7 +292,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(coverApplySource, /await prepareSpecBackdropRefs\(spec, newPages\)/,
     'AI apply must resolve semantic intent before project mutation');
   assert.doesNotMatch(coverApplySource, /validateCustomBackdropUsage/);
-  assert.match(aiSpecSource, /AI 不得直接输出底衬资源引用/);
+  assert.match(aiSpecSource, /AI 不得直接输出底衬资源引用，必须使用 backdropIntent/);
   assert.match(aiSpecSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
   assert.match(dbSource, /updateBackdropSemanticProfile/);
   assert.match(dbSource, /async function updateSemanticProfile/);
