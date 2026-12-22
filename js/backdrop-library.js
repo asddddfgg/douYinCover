@@ -30,7 +30,9 @@
             kind: item.isMask ? 'mask' : 'image', name: item.name,
             isMask: !!item.isMask,
             version: Number(item.version) || 1,
-            createdAt: Number(item.createdAt) || 0
+            createdAt: Number(item.createdAt) || 0,
+            semanticProfile: item.semanticProfile && typeof item.semanticProfile === 'object'
+                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null
         };
         if (includePayload) result.dataUrl = item.dataUrl;
         return result;
@@ -40,7 +42,9 @@
             typeof item.name !== 'string' || typeof item.css !== 'string' ||
             (!includeHidden && (item.backupArchived === true || item.deletedAt))) return null;
         const result = { id: 'css:' + item.id, sourceId: item.id, kind: 'css', name: item.name,
-            revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0 };
+            revision: Math.max(1, Number(item.revision) || 1), createdAt: Number(item.createdAt) || 0,
+            semanticProfile: item.semanticProfile && typeof item.semanticProfile === 'object'
+                ? JSON.parse(JSON.stringify(item.semanticProfile)) : null };
         if (includePayload) {
             result.css = item.css;
             result.before = typeof item.before === 'string' ? item.before : '';
