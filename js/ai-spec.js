@@ -1175,6 +1175,15 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 }
             } catch (e) {}
             const fontSize = parseFloat(sourceLayer.fontSize) || 0;
+            const pageBg = sourcePage && sourcePage.bg || {};
+            let backgroundMode = pageBg.mode || pageBg.type || '';
+            if (!backgroundMode && pageBg.customImageId) backgroundMode = 'image';
+            if (!backgroundMode && pageBg.presetId && Array.isArray(window.BG_PRESETS)) {
+                const preset = window.BG_PRESETS.find(item => item && item.id === pageBg.presetId);
+                backgroundMode = preset && preset.type ? preset.type : 'solid';
+            }
+            if (!backgroundMode && pageBg.color1 && pageBg.color2) backgroundMode = 'gradient';
+            if (!backgroundMode) backgroundMode = 'solid';
             const context = {
                 role: sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body'),
                 roleCandidates: ({
@@ -1189,7 +1198,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 brandMode: window.BrandManager && BrandManager.isStrictColors && BrandManager.isStrictColors() ? 'strict' : 'balanced',
                 contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
-                backgroundMode: sourcePage && sourcePage.bg && (sourcePage.bg.mode || sourcePage.bg.type) || '',
+                backgroundMode: String(backgroundMode).toLowerCase(),
                 width: Number(sourceLayer.width) || 0,
                 height: Number(sourceLayer.height) || 0,
                 rotation: Number(sourceLayer.rotation) || 0,
