@@ -196,9 +196,38 @@ async function renderCustomBackdropGrid(grid) {
                 delete backdropCache[rawId];
                 renderBackdropGrid();
             });
+            const semanticButton = document.createElement('button');
+            semanticButton.type = 'button';
+            semanticButton.className = 'bd-semantic';
+            semanticButton.textContent = item.semanticProfile
+                ? (item.semanticProfile.status === 'active' ? '编辑语义' : '完善语义')
+                : '添加语义';
+            semanticButton.title = '编辑本地语义档案；审核通过后将 status 改为 active';
+            semanticButton.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                const template = {
+                    status: 'draft', profileVersion: 1,
+                    purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
+                    visualTone: ['minimal'], decorationDensity: 'low',
+                    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+                    compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                    renderCost: 1
+                };
+                const raw = window.prompt('编辑底衬语义档案 JSON。先保持 status=draft；完成视觉预览与兼容检查后，再将 status 改为 active。', JSON.stringify(item.semanticProfile || template, null, 2));
+                if (raw == null) return;
+                try {
+                    const profile = JSON.parse(raw);
+                    await BackdropLibrary.setSemanticProfile(item.id, profile);
+                    alert(profile.status === 'active' ? '语义档案已启用，可参与 AI 本地匹配。' : '语义草稿已保存，尚未参与 AI 匹配。');
+                    renderBackdropGrid();
+                } catch (error) {
+                    alert('语义档案保存失败：' + (error && error.message ? error.message : error));
+                }
+            });
 
             card.appendChild(preview);
             card.appendChild(name);
+            card.appendChild(semanticButton);
             card.appendChild(del);
 
             card.addEventListener('click', async () => {
