@@ -130,7 +130,7 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     const rootA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象甲', css: 'background:#123456' });
     const rootBad = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象错误项', css: 'position:absolute;background:red' });
     const rootB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象乙', css: 'background:#abcdef' });
-    await page.locator('.backdrop-workshop-code').fill([rootA, rootBad, rootB].join('\\n'));
+    await page.locator('.backdrop-workshop-code').fill([rootA, rootBad, rootB].join('\n'));
     await page.locator('[data-parse]').click();
     assert.equal(await page.locator('[data-batch-index]').count(), 2);
     assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 1);
