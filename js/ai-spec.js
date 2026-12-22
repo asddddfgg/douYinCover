@@ -1162,9 +1162,16 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已拒绝');
                 continue;
             }
+            const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body');
+            const inferredPurpose = ({
+                headline: 'emphasize_conclusion', subheadline: 'highlight_concept',
+                quote: 'frame_quote', data: 'present_data', warning: 'call_out_warning',
+                keyword: 'highlight_concept', step: 'organize_steps', section: 'separate_section'
+            }[semanticRole] || 'other');
+            // 规范规定缺少意图时按 optional 处理；不得把“模型未提供字段”误判成明确 none。
             const intent = sourceLayer.backdropIntent || {
-                use: 'none', purpose: 'other', semanticTags: [], visualTone: [],
-                decorationDensity: 'low', priority: 'low'
+                use: 'optional', purpose: inferredPurpose, semanticTags: [], visualTone: [],
+                decorationDensity: 'low', priority: semanticRole === 'body' ? 'low' : 'medium'
             };
             const effectFamilies = [];
             try {
@@ -1185,7 +1192,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
             if (!backgroundMode && pageBg.color1 && pageBg.color2) backgroundMode = 'gradient';
             if (!backgroundMode) backgroundMode = 'solid';
             const context = {
-                role: sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body'),
+                role: semanticRole,
                 roleCandidates: ({
                     frame_quote: ['quote'], present_data: ['data'], call_out_warning: ['warning'],
                     highlight_concept: ['keyword'], emphasize_conclusion: ['headline'],
