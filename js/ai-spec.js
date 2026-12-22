@@ -270,7 +270,10 @@ function validateSpec(spec) {
                 return;
             }
             if (Object.prototype.hasOwnProperty.call(layer, 'backdrop') ||
-                ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].some(key =>
+                ['customId', 'customStyleId', 'assetId', 'assetVersionId', 'versionId', 'sourceId', 'resourceId',
+                 'backdropId', 'backdropVersionId', 'backdropName', 'backdropFileName',
+                 'url', 'resourceUrl', 'assetUrl', 'path', 'filePath', 'assetPath', 'fileName',
+                 'filename', 'css', 'dataUrl', 'imageData', 'maskData', 'resourceData', 'payload'].some(key =>
                     Object.prototype.hasOwnProperty.call(layer, key))) {
                 errors.push(lw + '：AI 不得直接输出底衬资源引用，必须使用 backdropIntent');
             }

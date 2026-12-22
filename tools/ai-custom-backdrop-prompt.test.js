@@ -34,7 +34,7 @@ async function runGenerator(backdrops, styleReference) {
     JSON, Math, Number, String, Array, Object, Set, Map, Promise, RegExp, Error
   };
   vm.runInNewContext(generatorSource, sandbox, { filename: 'ai-spec-generator.js' });
-  return { window, markdown: await sandbox.generateAiSpecMarkdown() };
+  return { window, doc: await sandbox.generateAiSpecDoc(), markdown: await sandbox.generateAiSpecMarkdown() };
 }
 
 function firstJsonAfter(markdown, heading) {
@@ -71,6 +71,8 @@ function extractTopLevelFunction(source, name) {
   assert.match(md, /不设置每页或每套方案最低底衬数量/);
   assert.doesNotMatch(md, /image:7|bcs-12345678/, 'model prompt must not contain local asset IDs');
   assert.doesNotMatch(md, /"type": "custom-css"|customStyleId.*真实 sourceId/);
+  assert.equal(generated.doc.backdropIntentSchema.semanticTags.maxItems, 8,
+    'machine-readable AI contract must expose the semanticTags field and its limit');
   const topExample = firstJsonAfter(md, '## 1. 顶层结构');
   assert.equal(topExample.pages[0].layers[0].backdrop, undefined);
   assert.equal(topExample.pages[0].layers[0].backdropIntent.use, 'optional');
@@ -83,10 +85,18 @@ function extractTopLevelFunction(source, name) {
 
   const styleLeak = await runGenerator(localInventory, {
     format: 'douyin-cover-spec', version: 1,
-    pages: [{ layers: [{ type: 'text', content: '参考', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }] }]
+    pages: [{
+      bg: { presetId: 'brand-warm-cream', customImageId: 'private-background-id', dataUrl: 'data:image/png;base64,PRIVATE_BG' },
+      layers: [{
+        type: 'text', content: '参考',
+        backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' },
+        sourceId: 'private-source-id', dataUrl: 'data:image/png;base64,PRIVATE_LAYER',
+        fileName: 'private-local-file.png', resourceUrl: 'file:///private/local.png'
+      }]
+    }]
   });
-  assert.doesNotMatch(styleLeak.markdown, /bcs-12345678|customStyleId.*bcs-/,
-    'current-canvas style reference must not leak local backdrop identity');
+  assert.doesNotMatch(styleLeak.markdown, /bcs-12345678|private-background-id|private-source-id|PRIVATE_BG|PRIVATE_LAYER|private-local-file|file:\/\/\/private/,
+    'current-canvas style reference must not leak local asset identity, filename, URL or payload');
   assert.match(specSource, /'heightMode', 'backdropIntent'/,
     'few-shot export must preserve semantic intent rather than local resource references');
 

@@ -82,12 +82,25 @@ async function generateAiSpecDoc() {
             if (s && Array.isArray(s.pages) && s.pages.length > 0) {
                 styleRef = JSON.parse(JSON.stringify(s));
                 // 风格参考可以保留排版和视觉语言，但绝不能把本机底衬身份泄漏给模型。
-                styleRef.pages.forEach(page => (page.layers || []).forEach(layer => {
-                    if (!layer) return;
-                    ['backdrop', 'customId', 'customStyleId', 'assetId', 'versionId', 'path', 'url', 'css'].forEach(key => {
-                        delete layer[key];
+                const forbiddenLocalBackdropFields = new Set([
+                    'backdrop', 'customId', 'customStyleId', 'assetId', 'assetVersionId',
+                    'versionId', 'sourceId', 'resourceId', 'backdropId', 'backdropVersionId',
+                    'backdropName', 'backdropFileName', 'path', 'url', 'resourceUrl', 'assetUrl',
+                    'filePath', 'assetPath', 'fileName', 'filename', 'css', 'dataUrl',
+                    'imageData', 'maskData', 'resourceData', 'payload'
+                ]);
+                const stripLocalBackdropData = value => {
+                    if (!value || typeof value !== 'object') return;
+                    if (Array.isArray(value)) {
+                        value.forEach(stripLocalBackdropData);
+                        return;
+                    }
+                    Object.keys(value).forEach(key => {
+                        if (forbiddenLocalBackdropFields.has(key)) delete value[key];
+                        else stripLocalBackdropData(value[key]);
                     });
-                }));
+                };
+                styleRef.pages.forEach(page => stripLocalBackdropData(page));
             }
         }
     } catch (e) {
@@ -103,6 +116,7 @@ async function generateAiSpecDoc() {
         backdropIntentSchema: {
             use: ['none', 'optional', 'required'],
             purpose: ['emphasize_conclusion', 'highlight_concept', 'frame_quote', 'present_data', 'call_out_warning', 'support_theme', 'organize_steps', 'separate_section', 'other'],
+            semanticTags: { maxItems: 8, syntax: 'lowercase-kebab-case-or-snake_case', examples: ['education', 'knowledge', 'tutorial', 'key-point', 'case-study'] },
             visualTone: ['professional', 'warm', 'playful', 'retro', 'minimal', 'editorial', 'handmade', 'technology', 'natural', 'luxurious', 'energetic', 'calm'],
             decorationDensity: ['low', 'medium', 'high'], priority: ['low', 'medium', 'high']
         },
@@ -257,7 +271,7 @@ async function generateAiSpecMarkdown() {
     });
     lines.push('');
     lines.push('## 5. 底衬语义意图（不提供任何本地素材候选）');
-    lines.push('- AI 只根据原文、受众、表意功能和页面视觉层级输出每个文字层的 backdropIntent；不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
+    lines.push('- AI 只根据原文、受众、表意功能和页面视觉层级输出每个文字层的 backdropIntent；不得输出 backdrop、任何本机素材/版本 ID、文件名或路径、资源 URL、CSS、图片/蒙版数据或其他资源载荷。');
     lines.push('- use 只能为 none / optional / required。none 是明确不使用；optional 允许本地系统决定；required 只是较强的设计意图，不得绕过本地兼容性与可读性门禁。');
     lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
     lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；可包含 education / knowledge / tutorial / checklist / story / opinion / data / case-study / news 等内容标签，以及 general / beginner / professional / parent / educator / business-owner / consumer / student / creator 等受众标签。visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
