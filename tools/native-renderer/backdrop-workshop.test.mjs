@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const source = await readFile(new URL('../../js/backdrop-workshop.js', import.meta.url), 'utf8');
+const semanticSource = await readFile(new URL('../../js/backdrop-semantic.js', import.meta.url), 'utf8');
 
 test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保持一致', async () => {
   const browser = await chromium.launch({ headless: true });
@@ -11,6 +12,9 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     const page = await browser.newPage();
     await page.setContent('<!doctype html><html><head></head><body></body></html>');
     await page.addScriptTag({ content: source });
+    // The sample contains semanticProfile, so mirror the production dependency graph:
+    // load the local semantic contract before validating/importing that sample.
+    await page.addScriptTag({ content: semanticSource });
     const result = await page.evaluate(() => {
       const workshop = window.CustomBackdropWorkshop;
       const sample = workshop.getSample();
