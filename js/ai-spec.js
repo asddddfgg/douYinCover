@@ -1184,7 +1184,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 brandMode: window.BrandManager && BrandManager.isStrictColors && BrandManager.isStrictColors() ? 'strict' : 'balanced',
                 contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
-                backgroundMode: sourcePage && sourcePage.bg && (sourcePage.bg.mode || sourcePage.bg.type) || ''
+                backgroundMode: sourcePage && sourcePage.bg && (sourcePage.bg.mode || sourcePage.bg.type) || '',
+                width: Number(sourceLayer.width) || 0,
+                height: Number(sourceLayer.height) || 0,
+                rotation: Number(sourceLayer.rotation) || 0,
+                canvasWidth: 360,
+                canvasHeight: 640
             };
             const resolved = await BackdropSemantic.resolve(intent, context, candidateSnapshot);
             if (!resolved || !resolved.ok) {
