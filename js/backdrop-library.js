@@ -74,7 +74,8 @@
         // 同名图片的历史版本继续留在底层供旧作品解析，但素材目录只展示最新可用版本。
         const latestByName = new Map();
         imageVersions.forEach(item => {
-            const key = item.name.trim().toLocaleLowerCase();
+            // 图片与蒙版是不同素材类型；同名不能让其中一类从统一目录消失。
+            const key = item.kind + ':' + item.name.trim().toLocaleLowerCase();
             const previous = latestByName.get(key);
             const newer = !previous || item.version > previous.version ||
                 (item.version === previous.version && (item.createdAt > previous.createdAt ||
@@ -153,6 +154,71 @@
         return coverage;
     }
 
+    async function getSemanticManifest() {
+        const catalogue = await getAllBackdropsMaster();
+        return {
+            format: 'douyin-backdrop-semantic-registry',
+            version: 1,
+            entries: catalogue.map(item => ({
+                kind: item.kind,
+                name: item.name,
+                semanticProfile: item.semanticProfile
+                    ? JSON.parse(JSON.stringify(item.semanticProfile)) : null
+            }))
+        };
+    }
+    async function setSemanticProfiles(entries) {
+        if (!Array.isArray(entries) || !entries.length || entries.length > 5000) {
+            fail('批量语义清单必须包含 1 至 5000 款底衬');
+        }
+        if (!w.BackdropSemantic || typeof w.BackdropSemantic.normalizeStoredProfile !== 'function') {
+            fail('底衬语义规范尚未就绪');
+        }
+        const catalogue = await getAllBackdropsMaster();
+        const byKey = new Map();
+        catalogue.forEach(item => {
+            const key = item.kind + ':' + item.name.trim().toLocaleLowerCase();
+            if (!byKey.has(key)) byKey.set(key, []);
+            byKey.get(key).push(item);
+        });
+        const seen = new Set();
+        const prepared = entries.map((entry, index) => {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+                Object.keys(entry).some(key => !['kind', 'name', 'semanticProfile'].includes(key))) {
+                fail('第 ' + (index + 1) + ' 项格式无效；只允许 kind、name、semanticProfile');
+            }
+            const kind = typeof entry.kind === 'string' ? entry.kind : '';
+            const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+            if (!['image', 'mask', 'css'].includes(kind) || !name || name.length > 256) {
+                fail('第 ' + (index + 1) + ' 项必须提供有效的素材类型和名称');
+            }
+            const key = kind + ':' + name.toLocaleLowerCase();
+            if (seen.has(key)) fail('批量语义清单存在重复项：' + kind + ' / ' + name);
+            seen.add(key);
+            const matches = byKey.get(key) || [];
+            if (matches.length !== 1) {
+                fail('第 ' + (index + 1) + ' 项无法唯一对应当前素材：' + kind + ' / ' + name);
+            }
+            const profile = w.BackdropSemantic.normalizeStoredProfile(entry.semanticProfile);
+            if (!profile) fail('第 ' + (index + 1) + ' 项语义档案无效：' + name);
+            return { id: matches[0].id, kind, name, profile };
+        });
+        const updated = [];
+        const failed = [];
+        for (const item of prepared) {
+            try {
+                const saved = await setSemanticProfile(item.id, item.profile);
+                updated.push({ kind: item.kind, name: item.name, status: saved.status });
+            } catch (error) {
+                failed.push({
+                    kind: item.kind, name: item.name,
+                    error: error && error.message ? error.message : String(error)
+                });
+            }
+        }
+        return { ok: failed.length === 0, total: prepared.length, updated, failed };
+    }
+
     function nextGeneration(layer) {
         const next = (APPLY_GENERATIONS.get(layer) || 0) + 1;
         APPLY_GENERATIONS.set(layer, next);
@@ -226,5 +292,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, setSemanticProfile, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, setSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);
