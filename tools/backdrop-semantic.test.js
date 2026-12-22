@@ -45,6 +45,13 @@ function candidate(id, overrides) {
   assert.equal(semantic.normalizeIntent({ use: 'optional', customId: 42 }).ok, false, 'direct asset identity must not enter intent');
   assert.equal(semantic.normalizeIntent({ use: 'optional', purpose: 'made-up-purpose' }).ok, false);
   assert.equal(semantic.normalizeIntent({ use: 'optional', semanticTags: Array(9).fill('tag') }).ok, false);
+  const cssVisual = semantic.inferCssVisualMetadata({
+    kind: 'css', css: 'background:linear-gradient(90deg,#f2b36d,#9b5b2a); border:2px solid #7b4a2b; box-shadow:0 2px 8px #222'
+  });
+  assert.equal(cssVisual.source, 'inferred-from-css');
+  assert.ok(cssVisual.visualTone.includes('warm'));
+  assert.equal(cssVisual.decorationDensity, 'medium');
+  assert.equal(cssVisual.confidence, 0.35);
   assert.equal(semantic.normalizeStoredProfile(profile({ geometry: { maxWidth: 999 } })), null, 'out-of-range geometry must be rejected');
   const incompleteProfile = profile();
   delete incompleteProfile.compatibility.roles;
@@ -91,6 +98,10 @@ function candidate(id, overrides) {
   }, {});
   assert.equal(noneWithoutCatalogue.ok, true, 'explicit none must not require a local catalogue');
   assert.equal(noneWithoutCatalogue.decision, 'none');
+  sandbox.window.BackdropLibrary = {
+    async getAllBackdropsMaster() { return [image]; },
+    async getBackdropById(id) { return id === image.id ? Object.assign({}, image) : null; }
+  };
   const requiredNoMatch = await semantic.resolve({
     use: 'required', purpose: 'call_out_warning', semanticTags: ['no-match'],
     visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
