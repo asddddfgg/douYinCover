@@ -325,9 +325,24 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
 
     await page.evaluate(async () => { await window.ProjectManager.save(true); });
     const projectId = await page.evaluate(() => window.ProjectManager.getCurrentId());
+    const reloadErrors = [];
+    page.on('pageerror', error => reloadErrors.push(String(error && error.stack || error)));
+    page.on('console', message => { if (message.type() === 'error') reloadErrors.push(message.text()); });
     await page.reload({ waitUntil: 'load', timeout: 30000 });
-    await page.waitForFunction(() => window.state && window.ProjectManager && window.ProjectDB && window.BackdropLibrary,
-      null, { timeout: 30000 });
+    try {
+      await page.waitForFunction(() => window.state && window.ProjectManager && window.ProjectDB && window.BackdropLibrary,
+        null, { timeout: 30000 });
+    } catch (error) {
+      const boot = await page.evaluate(() => ({
+        href: location.href, readyState: document.readyState,
+        hasState: !!window.state, hasProjectManager: !!window.ProjectManager,
+        hasProjectDB: !!window.ProjectDB, hasBackdropLibrary: !!window.BackdropLibrary,
+        title: document.title
+      })).catch(e => ({ evaluateError: String(e) }));
+      throw new Error('保存后重新打开应用初始化失败：' + JSON.stringify(boot) +
+        '；pageErrors=' + JSON.stringify(reloadErrors.slice(-12)) +
+        '；cause=' + (error && error.message ? error.message : String(error)));
+    }
     const reopened = await page.evaluate(async ({ projectId }) => {
       const project = await ProjectDB.get(projectId);
       const savedPage = project.data.pages.find(item => item.id === 'semantic-e2e-page');
