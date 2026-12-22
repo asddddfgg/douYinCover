@@ -716,11 +716,11 @@
                     await save(entry.item);
                     savedIds.add(entry.item.id);
                 } catch (error) {
-                    failed.push({ index: entry.index + 1, name: entry.item.name, error: error && error.message ? error.message : String(error) });
+                    failed.push({ index: entry.index + 1, itemId: entry.item.id, name: entry.item.name, error: error && error.message ? error.message : String(error) });
                 }
             }
             pendingItems = pendingItems.filter(item => !savedIds.has(item.id));
-            validationErrors = validationErrors.concat(failed);
+            validationErrors = validationErrors.filter(entry => !entry.itemId || !savedIds.has(entry.itemId)).concat(failed);
             const success = savedIds.size;
             statusText('批量导入结束：成功 ' + success + ' 款，失败 ' + failed.length + ' 款。' +
                 (failed.length ? ' 失败项目已保留并重新勾选，可修复后重试。' : ''));
