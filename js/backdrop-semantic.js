@@ -256,7 +256,7 @@
   }
 
   function inferImageVisualMetadata(asset) {
-    if (!asset || typeof asset.dataUrl !== 'string' || !/^data:image\\//i.test(asset.dataUrl) ||
+    if (!asset || typeof asset.dataUrl !== 'string' || !/^data:image/i.test(asset.dataUrl) ||
         typeof w.Image !== 'function' || !w.document || typeof w.document.createElement !== 'function') {
       return Promise.resolve(null);
     }
