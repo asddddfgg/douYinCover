@@ -249,7 +249,7 @@
     return {
       source: 'inferred-from-css',
       confidence: 0.35,
-      visualTone: classifyVisualTone({ hue: hue, saturation: saturation, lightness: lightness, colorCount: colorCount }),
+      visualTone: colors.length ? classifyVisualTone({ hue: hue, saturation: saturation, lightness: lightness, colorCount: colorCount }) : [],
       decorationDensity: density,
       features: { colorCount: colorCount, cssComplexity: complexity, averageLightness: lightness }
     };
@@ -304,7 +304,7 @@
           var metadata = {
             source: 'inferred-from-image-pixels',
             confidence: 0.35,
-            visualTone: classifyVisualTone({
+            visualTone: alpha / samples < 0.02 ? [] : classifyVisualTone({
               hue: hueTotal / samples, saturation: averageSaturation,
               lightness: lightTotal / samples, colorCount: colorBins.size
             }),
@@ -573,14 +573,16 @@
       return candidate && !normalizeProfile(candidate.semanticProfile) &&
         !(candidate.semanticProfile && candidate.semanticProfile.status === 'draft');
     });
-    for (var legacyIndex = 0; legacyIndex < legacyCandidates.length; legacyIndex++) {
-      var legacy = legacyCandidates[legacyIndex];
-      try {
-        var assetForInference = await w.BackdropLibrary.getBackdropById(legacy.id);
-        if (assetForInference) legacy.inferredVisual = await inferVisualMetadata(assetForInference);
-      } catch (error) {
-        legacy.inferredVisual = null;
-      }
+    for (var batchStart = 0; batchStart < legacyCandidates.length; batchStart += 4) {
+      var batch = legacyCandidates.slice(batchStart, batchStart + 4);
+      await Promise.all(batch.map(async function (legacy) {
+        try {
+          var assetForInference = await w.BackdropLibrary.getBackdropById(legacy.id);
+          if (assetForInference) legacy.inferredVisual = await inferVisualMetadata(assetForInference);
+        } catch (error) {
+          legacy.inferredVisual = null;
+        }
+      }));
     }
     var selected = select(normalizedIntent.intent, candidates, context);
     if (!selected.ok || selected.decision === 'none') return selected;
