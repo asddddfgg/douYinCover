@@ -83,6 +83,15 @@ function candidate(id, overrides) {
 
   const shortLimit = candidate('image:10', { semanticProfile: profile({ readability: { minFontSize: 16, maxTextLength: 8, allowsMultiLine: true, minContrast: 4.5 } }) });
   const tooLong = semantic.evaluate(shortLimit, valid.intent, { role: 'body', text: '这是一段明显超过当前底衬可读性文字长度限制的长文本内容', fontSize: 18 });
+  const narrow = candidate('image:13', {
+    semanticProfile: profile({ geometry: { minWidth: 20, maxWidth: 100, minHeight: 20, maxHeight: 120, maxAreaRatio: 0.2, allowsRotation: false } })
+  });
+  const geometryResult = semantic.evaluate(narrow, valid.intent, { role: 'body', text: '短句', fontSize: 18, width: 180, height: 80, canvasWidth: 360, canvasHeight: 640 });
+  assert.equal(geometryResult.eligible, false);
+  assert.equal(geometryResult.code, 'GEOMETRY_WIDTH_UNSUPPORTED');
+  const rotationResult = semantic.evaluate(narrow, valid.intent, { role: 'body', text: '短句', fontSize: 18, width: 80, height: 80, rotation: 12 });
+  assert.equal(rotationResult.code, 'GEOMETRY_ROTATION_UNSUPPORTED');
+
   assert.equal(tooLong.eligible, false);
   assert.equal(tooLong.code, 'TEXT_TOO_LONG');
 
