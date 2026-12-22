@@ -52,6 +52,12 @@ function candidate(id, overrides) {
   const incompleteGeometry = profile();
   delete incompleteGeometry.geometry.maxAreaRatio;
   assert.equal(semantic.normalizeStoredProfile(incompleteGeometry), null, 'missing geometry limits must not silently become unrestricted');
+  const wildcardRoles = profile();
+  wildcardRoles.compatibility.roles = [];
+  assert.equal(semantic.normalizeStoredProfile(wildcardRoles), null, 'empty role allowlists must not silently match every text role');
+  const noRenderer = profile();
+  noRenderer.compatibility.renderers = [];
+  assert.equal(semantic.normalizeStoredProfile(noRenderer), null, 'semantic profiles must declare supported renderers');
   assert.equal(semantic.normalizeStoredProfile(profile({ readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 30 } })), null, 'out-of-range contrast must be rejected');
 
   const image = candidate('image:7');
