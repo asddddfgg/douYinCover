@@ -70,6 +70,15 @@ function candidate(id, overrides) {
   assert.equal(wrongAudience.eligible, false);
   assert.equal(wrongAudience.code, 'AUDIENCE_UNSUPPORTED');
 
+  const quoteOnly = candidate('image:14', {
+    semanticProfile: profile({ purposes: ['frame_quote'], semanticTags: ['quote'], compatibility: { roles: ['quote'] } })
+  });
+  const quoteRole = semantic.evaluate(quoteOnly, {
+    use: 'optional', purpose: 'frame_quote', semanticTags: ['quote'],
+    visualTone: ['editorial'], decorationDensity: 'low', priority: 'medium'
+  }, { role: 'body', roleCandidates: ['quote'], text: '引用内容', fontSize: 18 });
+  assert.equal(quoteRole.eligible, true, 'purpose-derived semantic roles may satisfy local role compatibility');
+
   const blockedRole = semantic.evaluate(image, valid.intent, { role: 'source', text: '来源', fontSize: 18 });
   assert.equal(blockedRole.eligible, false);
   assert.equal(blockedRole.code, 'ROLE_UNSUPPORTED');
