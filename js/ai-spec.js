@@ -1177,6 +1177,11 @@ async function prepareSpecBackdropRefs(spec, pages) {
             const fontSize = parseFloat(sourceLayer.fontSize) || 0;
             const context = {
                 role: sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || (sourceLayer.bold ? 'headline' : 'body'),
+                roleCandidates: ({
+                    frame_quote: ['quote'], present_data: ['data'], call_out_warning: ['warning'],
+                    highlight_concept: ['keyword'], emphasize_conclusion: ['headline'],
+                    separate_section: ['headline'], organize_steps: ['step', 'body']
+                }[intent.purpose] || []),
                 text: String(sourceLayer.content || '').replace(/<[^>]*>/g, ''),
                 fontSize: fontSize,
                 effectFamilies: effectFamilies,
