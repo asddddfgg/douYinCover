@@ -74,8 +74,14 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(diagnostics.image.available, 3);
   assert.equal(diagnostics.image.stored, 5);
   assert.equal(diagnostics.css.available, 1);
+  assert.equal(diagnostics.css.visible, 1);
   assert.equal(diagnostics.css.pendingImport, 1,
     'diagnostics must expose staged CSS records that are intentionally withheld from AI candidates');
+  assert.equal(diagnostics.catalogue.total, 4,
+    'diagnostics must reconcile raw storage counts with the exact unified AI catalogue');
+  assert.deepEqual(JSON.parse(JSON.stringify(diagnostics.catalogue.byKind)),
+    { image: 2, mask: 1, css: 1 },
+    'diagnostic catalogue counts must expose per-kind omissions rather than reporting only raw storage');
 
   const all = await api.getAllBackdropsMaster();
   const snapshotCoverage = await api.getSemanticCoverage(all);
