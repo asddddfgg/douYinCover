@@ -160,6 +160,47 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
 });
 
 
+test('批量导入保存失败后重试成功会清除旧失败状态', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__storedBackdrops = [];
+      window.__putAttempts = 0;
+      window.CustomBackdropStyleDB = {
+        getAll: async () => window.__storedBackdrops.slice(),
+        put: async item => {
+          window.__putAttempts++;
+          if (window.__putAttempts === 1) throw new Error('模拟一次性写入失败');
+          window.__storedBackdrops.push({ ...item });
+        }
+      };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    await page.locator('#btn-backdrop-workshop').click();
+    const payload = { format: 'douyin-custom-backdrop', version: 1, name: '重试闭环底衬', css: 'background:#123456' };
+    await page.locator('.backdrop-workshop-code').fill(JSON.stringify(payload));
+    await page.locator('[data-parse]').click();
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.backdrop-workshop-batch-row.is-error').length === 1);
+    assert.equal(await page.locator('[data-batch-index]').count(), 1, 'failed item must remain pending');
+    assert.equal(await page.locator('[data-batch-index]').isChecked(), true, 'failed item must remain retryable');
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 1);
+    assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 0,
+      'successful retry must clear the stale failure row');
+    assert.equal(await page.locator('[data-batch-index]').count(), 0, 'successfully saved item must leave the pending list');
+  } finally {
+    await browser.close();
+  }
+});
+
+
 test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史版本仍可用', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
