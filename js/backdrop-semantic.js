@@ -1,0 +1,296 @@
+/* ============================================================
+   backdrop-semantic.js — AI 底衬语义意图与本地素材匹配
+   AI 只输出 backdropIntent；本模块只在本地读取语义注册表并解析真实素材。
+   不向模型暴露候选 ID，不接受模型直接指定资源。
+   ============================================================ */
+(function (w) {
+  'use strict';
+
+  var PURPOSES = [
+    'emphasize_conclusion', 'highlight_concept', 'frame_quote',
+    'present_data', 'call_out_warning', 'support_theme',
+    'organize_steps', 'separate_section', 'other'
+  ];
+  var TONES = [
+    'professional', 'warm', 'playful', 'retro', 'minimal', 'editorial',
+    'handmade', 'technology', 'natural', 'luxurious', 'energetic', 'calm'
+  ];
+  var LEVELS = ['low', 'medium', 'high'];
+  var USE = ['none', 'optional', 'required'];
+  var PURPOSE_WEIGHT = 24;
+  var TAG_WEIGHT = 8;
+  var TONE_WEIGHT = 5;
+  var DENSITY = { low: 1, medium: 2, high: 3 };
+
+  function isObject(value) {
+    return !!value && typeof value === 'object' && !Array.isArray(value);
+  }
+  function uniqueStrings(value, max, maxLength) {
+    if (!Array.isArray(value)) return [];
+    var out = [];
+    value.forEach(function (item) {
+      if (typeof item !== 'string') return;
+      var text = item.trim().toLowerCase();
+      if (!text || text.length > maxLength || !/^[a-z0-9][a-z0-9_-]*$/.test(text)) return;
+      if (out.indexOf(text) < 0 && out.length < max) out.push(text);
+    });
+    return out;
+  }
+  function enumList(value, allowed, max) {
+    if (!Array.isArray(value)) return [];
+    var out = [];
+    value.forEach(function (item) {
+      if (allowed.indexOf(item) >= 0 && out.indexOf(item) < 0 && out.length < max) out.push(item);
+    });
+    return out;
+  }
+  function normalizeIntent(input) {
+    var errors = [];
+    if (!isObject(input)) {
+      return { ok: false, errors: ['backdropIntent 必须是对象'], intent: null };
+    }
+    var allowedKeys = ['use', 'purpose', 'semanticTags', 'visualTone', 'decorationDensity', 'priority'];
+    Object.keys(input).forEach(function (key) {
+      if (allowedKeys.indexOf(key) < 0) errors.push('backdropIntent 含未注册字段：' + key);
+    });
+    var use = input.use === undefined ? 'optional' : input.use;
+    if (USE.indexOf(use) < 0) errors.push('backdropIntent.use 必须为 none/optional/required');
+    var purpose = input.purpose === undefined ? 'other' : input.purpose;
+    if (PURPOSES.indexOf(purpose) < 0) errors.push('backdropIntent.purpose 未注册');
+    var density = input.decorationDensity === undefined ? 'low' : input.decorationDensity;
+    if (LEVELS.indexOf(density) < 0) errors.push('backdropIntent.decorationDensity 必须为 low/medium/high');
+    var priority = input.priority === undefined ? 'low' : input.priority;
+    if (LEVELS.indexOf(priority) < 0) errors.push('backdropIntent.priority 必须为 low/medium/high');
+    if (input.semanticTags !== undefined && !Array.isArray(input.semanticTags)) errors.push('backdropIntent.semanticTags 必须为数组');
+    if (input.visualTone !== undefined && !Array.isArray(input.visualTone)) errors.push('backdropIntent.visualTone 必须为数组');
+    var rawTags = Array.isArray(input.semanticTags) ? input.semanticTags : [];
+    if (rawTags.length > 8) errors.push('backdropIntent.semanticTags 最多 8 项');
+    rawTags.forEach(function (tag) {
+      if (typeof tag !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,31}$/i.test(tag.trim())) {
+        errors.push('backdropIntent.semanticTags 含无效标签');
+      }
+    });
+    var rawTones = Array.isArray(input.visualTone) ? input.visualTone : [];
+    if (rawTones.length > 4) errors.push('backdropIntent.visualTone 最多 4 项');
+    rawTones.forEach(function (tone) {
+      if (TONES.indexOf(tone) < 0) errors.push('backdropIntent.visualTone 含未注册气质：' + tone);
+    });
+    if (errors.length) return { ok: false, errors: errors, intent: null };
+    return {
+      ok: true, errors: [],
+      intent: {
+        use: use,
+        purpose: purpose,
+        semanticTags: uniqueStrings(rawTags, 8, 32),
+        visualTone: enumList(rawTones, TONES, 4),
+        decorationDensity: density,
+        priority: priority
+      }
+    };
+  }
+
+  function normalizeProfile(input) {
+    if (!isObject(input)) return null;
+    var purposes = enumList(input.purposes, PURPOSES, PURPOSES.length);
+    var semanticTags = uniqueStrings(input.semanticTags, 32, 32);
+    var contentTypes = uniqueStrings(input.contentTypes, 24, 32);
+    var audiences = uniqueStrings(input.audiences, 24, 32);
+    var visualTone = enumList(input.visualTone, TONES, TONES.length);
+    var density = LEVELS.indexOf(input.decorationDensity) >= 0 ? input.decorationDensity : 'medium';
+    var readability = isObject(input.readability) ? input.readability : {};
+    var compatibility = isObject(input.compatibility) ? input.compatibility : {};
+    var status = input.status === 'active' ? 'active' : (input.status || 'unclassified');
+    if (status !== 'active') return null;
+    if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
+    return {
+      status: 'active',
+      profileVersion: Number.isSafeInteger(input.profileVersion) && input.profileVersion > 0 ? input.profileVersion : 1,
+      purposes: purposes,
+      semanticTags: semanticTags,
+      contentTypes: contentTypes,
+      audiences: audiences,
+      visualTone: visualTone,
+      decorationDensity: density,
+      readability: {
+        minFontSize: Number.isFinite(Number(readability.minFontSize)) ? Number(readability.minFontSize) : null,
+        maxTextLength: Number.isFinite(Number(readability.maxTextLength)) ? Number(readability.maxTextLength) : null,
+        allowsMultiLine: readability.allowsMultiLine !== false,
+        minContrast: Number.isFinite(Number(readability.minContrast)) ? Number(readability.minContrast) : null,
+        backgroundModes: uniqueStrings(readability.backgroundModes, 8, 24)
+      },
+      compatibility: {
+        roles: uniqueStrings(compatibility.roles, 16, 32),
+        blockedRoles: uniqueStrings(compatibility.blockedRoles, 16, 32),
+        blockedEffectFamilies: uniqueStrings(compatibility.blockedEffectFamilies, 24, 32),
+        renderers: uniqueStrings(compatibility.renderers, 8, 24),
+        brandModes: uniqueStrings(compatibility.brandModes, 4, 24)
+      },
+      renderCost: Number.isFinite(Number(input.renderCost)) ? Math.max(0, Number(input.renderCost)) : 1
+    };
+  }
+
+  function countMatches(wanted, available) {
+    var count = 0;
+    (wanted || []).forEach(function (value) {
+      if ((available || []).indexOf(value) >= 0) count++;
+    });
+    return count;
+  }
+  function reject(reason, code) {
+    return { eligible: false, score: -Infinity, reasons: [reason], code: code };
+  }
+  function evaluate(candidate, intent, context) {
+    context = context || {};
+    var profile = normalizeProfile(candidate && candidate.semanticProfile);
+    if (!candidate || !profile) return reject('素材缺少有效的 active 语义档案', 'PROFILE_UNAVAILABLE');
+    var compatibility = profile.compatibility;
+    var role = String(context.role || '');
+    if (compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
+    if (compatibility.roles.length && compatibility.roles.indexOf(role) < 0) return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
+    if (compatibility.blockedEffectFamilies.some(function (family) {
+      return (context.effectFamilies || []).indexOf(family) >= 0;
+    })) return reject('与当前文字特效冲突', 'EFFECT_CONFLICT');
+    if (compatibility.renderers.length && compatibility.renderers.indexOf(context.renderer || 'editor') < 0) {
+      return reject('当前渲染器不受支持', 'RENDERER_UNSUPPORTED');
+    }
+    if (compatibility.brandModes.length && compatibility.brandModes.indexOf(context.brandMode || 'balanced') < 0) {
+      return reject('当前品牌模式不兼容', 'BRAND_MODE_UNSUPPORTED');
+    }
+    if (candidate.brandSafe === false && context.brandMode === 'strict') return reject('不符合严格品牌约束', 'BRAND_UNSAFE');
+    var read = profile.readability;
+    var text = String(context.text || '');
+    var length = Array.from(text.replace(/\s/g, '')).length;
+    if (read.maxTextLength !== null && length > read.maxTextLength) return reject('文字长度超过素材可读性范围', 'TEXT_TOO_LONG');
+    if (read.allowsMultiLine === false && /\n/.test(text)) return reject('素材不支持多行文字', 'MULTILINE_UNSUPPORTED');
+    if (read.minFontSize !== null && Number(context.fontSize) > 0 && Number(context.fontSize) < read.minFontSize) {
+      return reject('字号低于素材可读性下限', 'FONT_TOO_SMALL');
+    }
+    if (read.minContrast !== null && Number.isFinite(Number(context.contrastRatio)) && Number(context.contrastRatio) < read.minContrast) {
+      return reject('文字对比度低于素材要求', 'CONTRAST_TOO_LOW');
+    }
+    if (read.backgroundModes.length && context.backgroundMode &&
+        read.backgroundModes.indexOf(context.backgroundMode) < 0) return reject('页面背景类型不兼容', 'BACKGROUND_UNSUPPORTED');
+
+    var score = 0;
+    var reasons = [];
+    if (profile.purposes.indexOf(intent.purpose) >= 0) {
+      score += PURPOSE_WEIGHT;
+      reasons.push('表达目的匹配');
+    }
+    var tagMatches = countMatches(intent.semanticTags, profile.semanticTags);
+    score += tagMatches * TAG_WEIGHT;
+    if (tagMatches) reasons.push('语义标签匹配 ' + tagMatches + ' 项');
+    var toneMatches = countMatches(intent.visualTone, profile.visualTone);
+    score += toneMatches * TONE_WEIGHT;
+    if (toneMatches) reasons.push('视觉气质匹配 ' + toneMatches + ' 项');
+    var densityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
+    score += Math.max(0, 4 - densityDistance * 2);
+    score += Math.max(0, 3 - profile.renderCost);
+    if (intent.priority === 'high') score += 2;
+    if (intent.priority === 'medium') score += 1;
+    if (score < TAG_WEIGHT && profile.purposes.indexOf(intent.purpose) < 0) {
+      return reject('没有足够的语义匹配证据', 'SEMANTIC_MISMATCH');
+    }
+    return { eligible: true, score: score, reasons: reasons, profile: profile };
+  }
+
+  function select(intentInput, candidates, context) {
+    var normalized = normalizeIntent(intentInput);
+    if (!normalized.ok) return { ok: false, decision: 'none', errors: normalized.errors, reason: '意图契约无效' };
+    var intent = normalized.intent;
+    if (intent.use === 'none') return { ok: true, decision: 'none', reason: 'AI 明确判断无需底衬', candidates: [] };
+    var evaluated = (Array.isArray(candidates) ? candidates : []).map(function (candidate) {
+      var result = evaluate(candidate, intent, context);
+      return { candidate: candidate, result: result };
+    }).filter(function (entry) { return entry.result.eligible; });
+    evaluated.sort(function (a, b) {
+      if (b.result.score !== a.result.score) return b.result.score - a.result.score;
+      var an = String(a.candidate && a.candidate.name || '');
+      var bn = String(b.candidate && b.candidate.name || '');
+      if (an !== bn) return an < bn ? -1 : 1;
+      var ai = String(a.candidate && a.candidate.id || '');
+      var bi = String(b.candidate && b.candidate.id || '');
+      return ai < bi ? -1 : (ai > bi ? 1 : 0);
+    });
+    if (!evaluated.length) {
+      return {
+        ok: true, decision: 'none',
+        reason: intent.use === 'required'
+          ? '该文字层需要强调，但本地没有通过语义与兼容性验证的底衬'
+          : '本地没有足够匹配且兼容的底衬',
+        candidates: []
+      };
+    }
+    var best = evaluated[0];
+    return {
+      ok: true, decision: 'use',
+      candidate: best.candidate,
+      score: best.result.score,
+      reasons: best.result.reasons,
+      alternatives: evaluated.slice(1, 4).map(function (entry) {
+        return { id: entry.candidate.id, score: entry.result.score };
+      })
+    };
+  }
+
+  function toLocalReference(candidate) {
+    var id = String(candidate && candidate.id || '');
+    var match = /^image:(0|[1-9][0-9]*)$/.exec(id);
+    if (match) {
+      var customId = Number(match[1]);
+      return Number.isSafeInteger(customId) ? { type: 'custom', customId: customId } : null;
+    }
+    match = /^css:(bcs-[a-z0-9-]{8,80})$/i.exec(id);
+    return match ? { type: 'custom-css', customStyleId: match[1] } : null;
+  }
+
+  async function resolve(intent, context) {
+    if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function' ||
+        typeof w.BackdropLibrary.getBackdropById !== 'function') {
+      return { ok: false, decision: 'none', errors: ['统一自定义底衬目录尚未就绪'] };
+    }
+    var candidates;
+    try {
+      candidates = await w.BackdropLibrary.getAllBackdropsMaster();
+    } catch (error) {
+      return { ok: false, decision: 'none', errors: ['读取本地底衬目录失败'] };
+    }
+    var selected = select(intent, candidates, context);
+    if (!selected.ok || selected.decision === 'none') return selected;
+    var id = selected.candidate && selected.candidate.id;
+    try {
+      var current = await w.BackdropLibrary.getBackdropById(id);
+      if (!current || current.id !== id) {
+        return { ok: true, decision: 'none', reason: '候选底衬在应用前已不可用' };
+      }
+      var beforeProfile = normalizeProfile(selected.candidate.semanticProfile);
+      var currentProfile = normalizeProfile(current.semanticProfile);
+      if (!beforeProfile || !currentProfile ||
+          beforeProfile.profileVersion !== currentProfile.profileVersion ||
+          Number(selected.candidate.version || selected.candidate.revision || 1) !==
+            Number(current.version || current.revision || 1)) {
+        return { ok: true, decision: 'none', reason: '候选底衬版本或语义档案已变化' };
+      }
+      var reference = toLocalReference(current);
+      if (!reference) return { ok: false, decision: 'none', errors: ['本地底衬身份格式无效'] };
+      return {
+        ok: true, decision: 'use', id: id, reference: reference,
+        candidateName: current.name, reason: selected.reasons.join('；')
+      };
+    } catch (error) {
+      return { ok: true, decision: 'none', reason: '最终读取底衬失败，已安全降级为不使用' };
+    }
+  }
+
+  w.BackdropSemantic = Object.freeze({
+    VERSION: '1.0.0',
+    PURPOSES: PURPOSES.slice(),
+    TONES: TONES.slice(),
+    normalizeIntent: normalizeIntent,
+    normalizeProfile: normalizeProfile,
+    evaluate: evaluate,
+    select: select,
+    toLocalReference: toLocalReference,
+    resolve: resolve
+  });
+})(window);
