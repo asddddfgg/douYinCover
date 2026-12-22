@@ -383,17 +383,14 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(rawId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show only its latest versions');
-  assert.match(panelSource, /getSemanticCoverage\(catalogue\)/, 'the image picker must report semantic coverage for the complete unified catalogue');
-  assert.match(panelSource, /AI 底衬语义覆盖/, 'the UI must show how many custom backdrops are actually eligible for AI matching');
-  assert.match(source, /async function getSemanticManifest/);
-  assert.match(source, /async function setSemanticProfiles/);
-  assert.match(panelSource, /导出全库语义清单/);
-  assert.match(panelSource, /批量导入语义档案/);
-  assert.match(panelSource, /BackdropLibrary\.setSemanticProfiles\(manifest\.entries\)/);
-  assert.match(panelSource, /douyin-backdrop-semantic-registry/);
-
-  assert.match(panelSource, /BackdropLibrary\.setSemanticProfile\(item\.id, profile\)/, 'image semantic profiles must use the unified local registry API');
-  assert.match(panelSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
+  assert.doesNotMatch(panelSource, /导出全库语义清单|批量导入语义档案|douyin-backdrop-semantic-registry/, 'the image picker must not expose a second semantic registry UI');
+  assert.match(workshopSource, /getSemanticCoverage\(catalogue\)/, 'semantic coverage must be displayed inside the backdrop workshop');
+  assert.match(workshopSource, /data-image-semantic/, 'image and mask semantic editing must live inside the workshop');
+  assert.match(workshopSource, /BackdropLibrary\.setSemanticProfile\(item\.id, parsed\)/, 'image semantic profiles must use the unified local registry API');
+  assert.match(workshopSource, /BackdropLibrary\.getBackdropById\(entry\.id\)/, 'image payloads must be resolved by stable catalogue ID');
+  assert.match(workshopSource, /data-preview-index/, 'each valid batch item must expose its own preview action');
+  assert.match(workshopSource, /savedIds\.has\(item\.id\)/, 'failed batch items must remain pending for retry');
+  assert.match(workshopSource, /total \+ result\.total > 100/, 'multi-file limit must count invalid and valid input records');
   const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
   const renderGridEnd = panelSource.indexOf("console.log('[BackdropPanel]", renderGridStart);
   assert.ok(renderGridStart >= 0 && renderGridEnd > renderGridStart, 'image picker renderer must remain identifiable for its contract test');
