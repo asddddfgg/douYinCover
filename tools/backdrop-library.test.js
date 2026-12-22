@@ -12,6 +12,16 @@ const images = [
   { id: 10, name: '已删除图片', dataUrl: 'data:image/png;base64,AA==', deletedAt: 123, isMask: false }
 ];
 images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_VERSION', version: 2, createdAt: 20, isMask: false });
+const semanticProfileFixture = {
+  status: 'active', profileVersion: 1,
+  purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
+  contentTypes: ['knowledge'], audiences: ['general'],
+  visualTone: ['professional', 'warm'], decorationDensity: 'low',
+  readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5 },
+  compatibility: { roles: ['headline', 'body'], renderers: ['editor'], brandModes: ['balanced'] },
+  renderCost: 1
+};
+images.find(item => item.id === 11).semanticProfile = semanticProfileFixture;
 const styles = [
   { id: 'bcs-12345678', name: 'CSS 底衬', css: 'background:red' },
   { id: 'bcs-87654321', name: 'CSS 底衬', css: 'background:blue', version: 1, revision: 2, createdAt: 20 },
@@ -26,8 +36,9 @@ const window = {
       assert.equal(typeof id, 'number', 'numeric IndexedDB keys must remain numeric');
       return images.find(x => x.id === id) || null;
     }
+    ,async updateSemanticProfile(id, profile) { return Object.assign({}, profile, { profileVersion: 2 }); }
   },
-  CustomBackdropWorkshop: { async load() { return styles.slice(); }, getAll() { return styles.slice(); } }
+  CustomBackdropWorkshop: { async load() { return styles.slice(); }, getAll() { return styles.slice(); }, async updateSemanticProfile(id, profile) { return Object.assign({}, profile, { profileVersion: 2 }); } }
 };
 vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error });
 (async () => {
@@ -41,6 +52,12 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.deepEqual(all.map(x => x.id), ['image:11', 'image:8', 'css:bcs-87654321']);
   assert.equal(all.find(x => x.id === 'image:8').kind, 'mask');
   assert.equal(all.find(x => x.id === 'css:bcs-87654321').kind, 'css');
+  assert.equal(all.find(x => x.id === 'image:11').semanticProfile.semanticTags[0], 'education');
+  assert.equal((await api.getBackdropById('image:11')).semanticProfile.profileVersion, 1);
+  const updatedImageProfile = await api.setSemanticProfile('image:11', semanticProfileFixture);
+  assert.equal(updatedImageProfile.profileVersion, 2, 'image semantic profile updates must go through the local DB API');
+  const updatedCssProfile = await api.setSemanticProfile('css:bcs-87654321', semanticProfileFixture);
+  assert.equal(updatedCssProfile.profileVersion, 2, 'CSS semantic profile updates must go through the workshop API');
   assert.equal(await api.getBackdropById('css:bcs-12345678').then(x => x.kind), 'css', 'older CSS version remains resolvable by its stable ID');
   assert.equal('dataUrl' in all[0], false, 'catalogue must not expose image payloads');
   const imageDetail = await api.getBackdropById('image:7');
