@@ -541,6 +541,20 @@
                 const coverageLine = document.createElement('p');
                 coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；已确认启用 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；草稿 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
                 imageSemanticPanel.appendChild(coverageLine);
+                if (coverage.total === 0 && typeof w.BackdropLibrary.getCatalogueDiagnostics === 'function') {
+                    const diagnostics = await w.BackdropLibrary.getCatalogueDiagnostics();
+                    const image = diagnostics.image || {};
+                    const css = diagnostics.css || {};
+                    const diagnosticLine = document.createElement('p');
+                    diagnosticLine.textContent = '底层存储诊断：图片/蒙版 已存储 ' + (image.stored || 0) +
+                        '、可用 ' + (image.available || 0) + '、待完成导入 ' + (image.pendingImport || 0) +
+                        '、已归档 ' + (image.archived || 0) + '、已删除 ' + (image.deleted || 0) +
+                        '、记录无效 ' + (image.invalid || 0) + '；CSS 已存储 ' + (css.stored || 0) +
+                        '、可用 ' + (css.available || 0) + '、待完成导入 ' + (css.pendingImport || 0) +
+                        '、已归档 ' + (css.archived || 0) + '、已删除 ' + (css.deleted || 0) +
+                        '、记录无效 ' + (css.invalid || 0) + '。';
+                    imageSemanticPanel.appendChild(diagnosticLine);
+                }
                 const entries = catalogue.filter(entry => entry && (entry.kind === 'image' || entry.kind === 'mask'));
                 if (!entries.length) {
                     const empty = document.createElement('p'); empty.textContent = '当前没有可管理的图片或形状/蒙版底衬。'; imageSemanticPanel.appendChild(empty); return;
