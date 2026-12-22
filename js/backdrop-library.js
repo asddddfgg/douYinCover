@@ -128,8 +128,8 @@
         }
         return w.CustomBackdropWorkshop.updateSemanticProfile(parsed.sourceId, profile);
     }
-    async function getSemanticCoverage() {
-        const catalogue = await getAllBackdropsMaster();
+    async function getSemanticCoverage(catalogueSnapshot) {
+        const catalogue = Array.isArray(catalogueSnapshot) ? catalogueSnapshot : await getAllBackdropsMaster();
         const coverage = {
             total: catalogue.length,
             active: 0,
