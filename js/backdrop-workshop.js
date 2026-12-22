@@ -92,7 +92,7 @@
     }
     function normalizeItem(item) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('底衬项目格式无效：每款必须是 JSON 对象');
-        const allowed = new Set(['name', 'css', 'before', 'after']);
+        const allowed = new Set(['name', 'css', 'before', 'after', 'semanticProfile']);
         Object.keys(item).forEach(key => { if (!allowed.has(key)) throw new Error('底衬项目出现不支持的字段：' + key); });
         const name = cleanName(item.name);
         const css = normalizeDeclarations(item.css, false);
@@ -100,11 +100,20 @@
         if (item.after != null && typeof item.after !== 'string') throw new Error('after 必须是 CSS 字符串；没有伪元素时请省略该字段');
         const before = item.before ? normalizeDeclarations(item.before, true) : '';
         const after = item.after ? normalizeDeclarations(item.after, true) : '';
+        let semanticProfile = null;
+        if (item.semanticProfile != null) {
+            if (!w.BackdropSemantic || typeof w.BackdropSemantic.normalizeProfile !== 'function') {
+                throw new Error('底衬语义规范尚未就绪，无法导入 semanticProfile');
+            }
+            semanticProfile = w.BackdropSemantic.normalizeProfile(item.semanticProfile);
+            if (!semanticProfile) throw new Error('semanticProfile 无效：必须提供 active 状态及有效语义/兼容字段');
+        }
         const now = Date.now();
         return {
             id: 'bcs-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 9),
             format: FORMAT, version: VERSION, name, css, before, after,
-            createdAt: now, updatedAt: now
+            createdAt: now, updatedAt: now,
+            ...(semanticProfile ? { semanticProfile: semanticProfile } : {})
         };
     }
     function parsePayload(raw) {
@@ -117,14 +126,14 @@
         if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
             throw new Error('顶层必须包含 format:"' + FORMAT + '" 和 version:1。请使用工坊样例格式。');
         }
-        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
+        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops', 'semanticProfile']);
         Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
         let list;
         if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
             if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
             if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
             list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
+        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
         if (!list.length || list.length > 100) throw new Error('每批最多导入 100 款底衬');
         return list.map(normalizeItem);
     }
@@ -184,6 +193,10 @@
                 version: VERSION,
                 revision: Math.max(1, Number(item.revision) || 1)
             };
+            if (item.semanticProfile && w.BackdropSemantic && typeof w.BackdropSemantic.normalizeProfile === 'function') {
+                const profile = w.BackdropSemantic.normalizeProfile(item.semanticProfile);
+                if (profile) normalized.semanticProfile = profile;
+            }
             if (item.backupArchived === true) normalized.backupArchived = true;
             if (item.deletedAt) normalized.deletedAt = Number(item.deletedAt) || Date.now();
             return normalized;
@@ -226,6 +239,18 @@
         records.push(item);
         ensureStyleTag();
         renderCards();
+    }
+    async function updateSemanticProfile(id, profile) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义注册');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.updateSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案持久化接口尚未就绪');
+        }
+        const saved = await CustomBackdropStyleDB.updateSemanticProfile(id, profile);
+        item.semanticProfile = saved;
+        item.updatedAt = Date.now();
+        return saved;
     }
     async function remove(id) {
         const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
@@ -516,14 +541,14 @@
         }
     }
     w.CustomBackdropWorkshop = {
-        init, load, renderCards, getAll: () => records.slice(),
+        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile,
         // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
         getSample: () => JSON.stringify(makeSample(), null, 2),
         getAiPrompt: makeAiPrompt,
-        validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after })),
+        validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after, semanticProfile: item.semanticProfile || null })),
         buildExportCss: ids => records.filter(x => ids.includes(x.id)).map(x => ({
-            id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
+            id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || '', semanticProfile: x.semanticProfile || null
         })),
         installExternal: items => {
             records = (Array.isArray(items) ? items : []).filter(item =>
