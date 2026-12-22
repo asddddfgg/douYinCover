@@ -401,5 +401,45 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
   assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
   assert.match(workshopSource, /if \(item\.backupArchived \|\| item\.deletedAt\) return/);
-  console.log('PASS backdrop-library + AI + soft-delete protections: 50 checks / scenarios');
+  assert.match(workshopSource, /function splitJsonRoots\(raw\)/, 'workshop must split multiple independent JSON roots safely');
+  assert.match(workshopSource, /CustomBackdropStyleDB\.getAll\(\)/, 'each saved CSS backdrop must be read back from IndexedDB before success is reported');
+  assert.doesNotMatch(workshopSource, /安全跳过重复名称/, 'same-name imports must not be falsely reported as skipped');
+  const parserStart = workshopSource.indexOf('    function splitJsonRoots(raw) {');
+  const parserEnd = workshopSource.indexOf('    function ruleFor(item, selector) {', parserStart);
+  assert.ok(parserStart >= 0 && parserEnd > parserStart, 'multi-root parser functions must remain directly testable');
+  const parserContext = {
+    FORMAT: 'douyin-custom-backdrop', VERSION: 1,
+    normalizeItem(item) {
+      if (!item || item.name === '坏项' || typeof item.css !== 'string') throw new Error('项目字段无效');
+      return { name: item.name, css: item.css };
+    }
+  };
+  vm.runInNewContext(workshopSource.slice(parserStart, parserEnd) +
+    '\\nthis.__parsePayloadPartial = parsePayloadPartial;\\nthis.__parsePayload = parsePayload;', parserContext);
+  const multiJson = [
+    '```json',
+    JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '第一款', css: 'background:red' }),
+    '```',
+    '```json',
+    JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '坏项', css: 'background:blue' }),
+    '```',
+    JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '第三款', css: 'content:"{保留花括号}"' })
+  ].join('\\n');
+  const multiResult = parserContext.__parsePayloadPartial(multiJson);
+  assert.equal(multiResult.total, 3, 'separate fenced and unfenced JSON roots must all be counted');
+  assert.equal(multiResult.valid.length, 2, 'one invalid root item must not block other valid roots');
+  assert.equal(multiResult.invalid.length, 1);
+  assert.equal(multiResult.invalid[0].index, 2, 'invalid items must retain their global sequence number');
+  const batchRoot = JSON.stringify({
+    format: 'douyin-custom-backdrop', version: 1,
+    backdrops: [
+      { name: '批量一', css: 'background:red' },
+      { name: '批量二', css: 'background:blue' }
+    ]
+  });
+  assert.equal(parserContext.__parsePayloadPartial(batchRoot).total, 2,
+    'the original backdrops array format must remain supported');
+  assert.equal(parserContext.__parsePayload(multiJson).length, 3,
+    'strict validation API must accept multiple valid JSON roots');
+  console.log('PASS backdrop-library + AI + soft-delete protections: expanded multi-root import coverage');
 })().catch(error => { console.error(error); process.exitCode = 1; });
