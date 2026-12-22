@@ -27,6 +27,8 @@ on:
   pull_request:
     paths:
       - 'js/backdrop-library.js'
+      - 'js/backdrop-semantic.js'
+      - 'tools/backdrop-semantic.test.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
