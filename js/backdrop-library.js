@@ -198,6 +198,30 @@
         return coverage;
     }
 
+    async function getCatalogueDiagnostics() {
+        if (!w.BackdropDB || typeof w.BackdropDB.getBackdropInventoryDiagnostics !== 'function' ||
+            !w.CustomBackdropStyleDB || typeof w.CustomBackdropStyleDB.getAll !== 'function') {
+            fail('底衬底层库存诊断接口尚未就绪');
+        }
+        const results = await Promise.all([
+            w.BackdropDB.getBackdropInventoryDiagnostics(),
+            w.CustomBackdropStyleDB.getAll()
+        ]);
+        const cssRows = Array.isArray(results[1]) ? results[1] : [];
+        const cssVisible = cssRows.filter(item => item && !item.backupArchived && !item.deletedAt && !item.portableImportId);
+        const cssDiagnostics = {
+            stored: cssRows.length,
+            available: cssVisible.length,
+            archived: cssRows.filter(item => item && item.backupArchived === true).length,
+            deleted: cssRows.filter(item => item && !!item.deletedAt).length,
+            pendingImport: cssRows.filter(item => item && !!item.portableImportId).length,
+            invalid: cssVisible.filter(item => typeof item.id !== 'string' ||
+                !/^bcs-[a-z0-9-]{8,80}$/i.test(item.id) || typeof item.name !== 'string' ||
+                typeof item.css !== 'string').length
+        };
+        return { image: results[0], css: cssDiagnostics };
+    }
+
     async function getSemanticManifest() {
         const catalogue = await getAllBackdropsMaster();
         return {
@@ -549,5 +573,5 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getCatalogueDiagnostics, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
 })(window);
