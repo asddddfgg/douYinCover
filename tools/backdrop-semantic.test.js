@@ -79,6 +79,21 @@ function candidate(id, overrides) {
   assert.equal(wrongAudience.eligible, false);
   assert.equal(wrongAudience.code, 'AUDIENCE_UNSUPPORTED');
 
+  const contentTypeOnly = candidate('image:16', {
+    semanticProfile: profile({ purposes: [], semanticTags: [], contentTypes: ['tutorial'], audiences: [] })
+  });
+  const contentTypeEvidence = semantic.evaluate(contentTypeOnly, {
+    use: 'optional', purpose: 'other', semanticTags: [], visualTone: [],
+    decorationDensity: 'low', priority: 'low'
+  }, { role: 'body', text: '教程正文', fontSize: 18, contentType: 'tutorial' });
+  assert.equal(contentTypeEvidence.eligible, true, 'content-type compatibility is valid semantic evidence for body text');
+  const noEvidence = semantic.evaluate(contentTypeOnly, {
+    use: 'optional', purpose: 'other', semanticTags: [], visualTone: [],
+    decorationDensity: 'low', priority: 'low'
+  }, { role: 'body', text: '普通正文', fontSize: 18 });
+  assert.equal(noEvidence.eligible, false, 'generic score bonuses must not replace semantic evidence');
+  assert.equal(noEvidence.code, 'SEMANTIC_MISMATCH');
+
   const quoteOnly = candidate('image:14', {
     semanticProfile: profile({ purposes: ['frame_quote'], semanticTags: ['quote'], compatibility: { roles: ['quote'] } })
   });
