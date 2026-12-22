@@ -224,6 +224,8 @@
                 return {
                     kind: item.kind,
                     name: item.name,
+                    createdAt: Number(item.createdAt) || 0,
+                    assetVersion: item.kind === 'css' ? (Number(item.revision) || 1) : (Number(item.version) || 1),
                     semanticProfile: profile ? JSON.parse(JSON.stringify(profile)) : null,
                     semanticState: item.semanticProfileInvalid || (item.semanticProfile && !profile)
                         ? 'invalid' : (profile && profile.status) || 'unclassified'
@@ -237,7 +239,8 @@
         'purposes', 'semanticTags', 'contentTypes', 'audiences', 'visualTone', 'decorationDensity',
         'minFontSize', 'maxTextLength', 'allowsMultiLine', 'minContrast', 'backgroundModes',
         'roles', 'blockedRoles', 'allowedEffectFamilies', 'blockedEffectFamilies', 'renderers', 'brandModes',
-        'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'maxAreaRatio', 'allowsRotation', 'renderCost'
+        'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'maxAreaRatio', 'allowsRotation', 'renderCost',
+        'assetCreatedAt', 'assetVersion'
     ];
     function csvEscape(value) {
         return '"' + String(value === undefined || value === null ? '' : value).replace(/"/g, '""') + '"';
@@ -310,7 +313,9 @@
                 maxHeight: geo.maxHeight === undefined ? 640 : geo.maxHeight,
                 maxAreaRatio: geo.maxAreaRatio === undefined ? 1 : geo.maxAreaRatio,
                 allowsRotation: geo.allowsRotation === undefined ? true : geo.allowsRotation,
-                renderCost: p.renderCost === undefined ? 1 : p.renderCost
+                renderCost: p.renderCost === undefined ? 1 : p.renderCost,
+                assetCreatedAt: Number(entry.createdAt) || 0,
+                assetVersion: Number(entry.assetVersion) || 1
             };
             rows.push(SEMANTIC_CSV_COLUMNS.map(key => row[key]));
         });
@@ -410,7 +415,16 @@
                 continue;
             }
             seen.add(key);
-            entries.push({ kind, name, semanticProfile: normalized });
+            const assetCreatedAt = value('assetCreatedAt') ? number(row, 'assetCreatedAt', NaN) : undefined;
+            const assetVersion = value('assetVersion') ? number(row, 'assetVersion', NaN) : undefined;
+            if ((assetCreatedAt !== undefined && (!Number.isSafeInteger(assetCreatedAt) || assetCreatedAt < 0)) ||
+                (assetVersion !== undefined && (!Number.isSafeInteger(assetVersion) || assetVersion < 1))) {
+                errors.push('第 ' + line + ' 行（' + kind + ' / ' + name + '）：素材身份辅助字段无效');
+                continue;
+            }
+            entries.push(Object.assign({ kind, name, semanticProfile: normalized },
+                assetCreatedAt === undefined ? {} : { createdAt: assetCreatedAt },
+                assetVersion === undefined ? {} : { assetVersion: assetVersion }));
         }
         if (errors.length) fail('CSV 校验失败，未写入任何素材：\n' + errors.join('\n'));
         if (!entries.length) fail('CSV 中没有可导入的有效语义档案');
@@ -434,7 +448,7 @@
         const seen = new Set();
         const prepared = entries.map((entry, index) => {
             if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
-                Object.keys(entry).some(key => !['kind', 'name', 'semanticProfile', 'semanticState'].includes(key))) {
+                Object.keys(entry).some(key => !['kind', 'name', 'semanticProfile', 'semanticState', 'createdAt', 'assetVersion'].includes(key))) {
                 fail('第 ' + (index + 1) + ' 项格式无效；只允许 kind、name、semanticProfile');
             }
             if (entry.semanticState !== undefined && !['active', 'draft', 'unclassified', 'invalid'].includes(entry.semanticState)) {
@@ -448,7 +462,19 @@
             const key = kind + ':' + name.toLocaleLowerCase();
             if (seen.has(key)) fail('批量语义清单存在重复项：' + kind + ' / ' + name);
             seen.add(key);
-            const matches = byKey.get(key) || [];
+            const namedMatches = byKey.get(key) || [];
+            if (entry.createdAt !== undefined && (!Number.isSafeInteger(Number(entry.createdAt)) || Number(entry.createdAt) < 0)) {
+                fail('第 ' + (index + 1) + ' 项素材创建时间无效：' + name);
+            }
+            if (entry.assetVersion !== undefined && (!Number.isSafeInteger(Number(entry.assetVersion)) || Number(entry.assetVersion) < 1)) {
+                fail('第 ' + (index + 1) + ' 项素材版本无效：' + name);
+            }
+            const matches = namedMatches.filter(item => {
+                if (entry.createdAt !== undefined && Number(item.createdAt) !== Number(entry.createdAt)) return false;
+                const version = item.kind === 'css' ? item.revision : item.version;
+                if (entry.assetVersion !== undefined && (Number(version) || 1) !== Number(entry.assetVersion)) return false;
+                return true;
+            });
             if (matches.length !== 1) {
                 fail('第 ' + (index + 1) + ' 项无法唯一对应当前素材：' + kind + ' / ' + name);
             }
