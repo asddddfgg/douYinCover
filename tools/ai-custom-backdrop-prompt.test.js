@@ -163,8 +163,8 @@ function extractTopLevelFunction(source, name) {
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);
   assert.match(compactSection, /backdropIntent/);
-  assert.match(compactSection, /普通解释若承载关键因果\/论据\/背景应标 optional/);
-  assert.match(compactSection, /有信息价值但不确定是否需要时选 optional/);
+  assert.match(compactSection, /普通解释段若承载关键因果\/论据\/背景应标 optional/);
+  assert.match(compactSection, /拿不准选 optional/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
