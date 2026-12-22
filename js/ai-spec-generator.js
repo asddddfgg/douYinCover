@@ -778,7 +778,7 @@ async function generateAiSpecMarkdown() {
                         x: 28, y: 100, width: 304, height: 260,
                         heightMode: 'auto', rotation: 0, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdrop: sampleBackdrop
+                        backdrop: null
                     }
                 ]
             }

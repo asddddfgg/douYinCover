@@ -2,12 +2,13 @@ name: Custom Backdrop Library
 
 on:
   push:
-    branches: [feat/custom-backdrops-only]
+    branches: [feat/custom-backdrops-only, fix/ai-v1-custom-backdrop-usage]
     paths:
       - 'js/backdrop-library.js'
       - 'js/native-export-bundle.js'
       - 'tools/backdrop-library.test.js'
       - 'tools/backdrop-history-export.test.js'
+      - 'tools/ai-custom-backdrop-prompt.test.js'
       - 'js/ai-spec-generator.js'
       - 'js/ai-import-ui.js'
       - 'js/ai-spec.js'

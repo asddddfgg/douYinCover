@@ -857,10 +857,10 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
         '5. 若契约列出了本地自定义底衬，每套方案的封面页必须在主标题或副标题文字层实际引用至少一个合适候选；其他图层可 backdrop:null。只有全部候选都明显不适合、会损害可读性时才可不用，并在 notes 说明；没有候选时全部 null。',
-        '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：'
+        '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
-        '6. 严格只输出 JSON，不要任何解释',
-        '7. 【硬约束·违反视为失败】' + brandConstraintText(),
+        '7. 严格只输出 JSON，不要任何解释',
+        '8. 【硬约束·违反视为失败】' + brandConstraintText(),
         '',
         '## ⚠️ 视觉纪律（比"多上特效"更重要）',
         '',
