@@ -168,5 +168,87 @@ function extractTopLevelFunction(source, name) {
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
   assert.match(multiPreview, /runValidate\(item\.spec\)/);
   assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/);
+
+  // Exercise the actual A/B/C switcher: each prepared plan must retain only its
+  // own local backdrop reference, including user edits cached while switching.
+  function extractFunction(source, signature) {
+    const start = source.indexOf(signature);
+    assert.notEqual(start, -1, 'missing function: ' + signature);
+    const open = source.indexOf('{', start);
+    let depth = 0;
+    for (let i = open; i < source.length; i++) {
+      if (source[i] === '{') depth++;
+      else if (source[i] === '}') {
+        depth--;
+        if (depth === 0) return source.slice(start, i + 1);
+      }
+    }
+    throw new Error('unterminated function: ' + signature);
+  }
+  class FakeNode {
+    constructor(tag) {
+      this.tagName = tag;
+      this.style = {};
+      this.dataset = {};
+      this.children = [];
+      this.listeners = {};
+      this.className = '';
+      this.textContent = '';
+      this.firstChild = null;
+    }
+    addEventListener(type, callback) { this.listeners[type] = callback; }
+    appendChild(node) { this.children.push(node); this.firstChild = this.children[0] || null; return node; }
+    insertBefore(node) { this.children.unshift(node); this.firstChild = node; return node; }
+    querySelectorAll(selector) {
+      return selector === '.ai-plan-btn' ? this.children.filter(node => node.className === 'ai-plan-btn') : [];
+    }
+    getBoundingClientRect() { return { left: 10, top: 20 }; }
+    removeEventListener() {}
+    scrollIntoView() {}
+  }
+  const switcherContainer = new FakeNode('container');
+  const fakeDocument = {
+    body: new FakeNode('body'),
+    querySelector(selector) { return selector === '.canvas-container' ? switcherContainer : null; },
+    createElement(tag) { return new FakeNode(tag); }
+  };
+  const switcherWindow = { addEventListener() {}, __aiRefreshStepper() {} };
+  const switcherState = {
+    pages: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
+    currentPageId: 'page-A', selectedLayerId: null, selectedLayerIds: [], editingLayerId: null,
+    history: { record() {} }
+  };
+  const switcherContext = {
+    window: switcherWindow, document: fakeDocument, state: switcherState,
+    renderAll() {}, applyBackgroundToCanvases() {}, showResult() {},
+    JSON, Date, Array, Object, String, Math
+  };
+  const switcherFunction = extractFunction(importUiSource, 'function injectPlanSwitcher(planMeta, plansByLabel)');
+  vm.runInNewContext(switcherFunction, switcherContext);
+  const planPages = {
+    A: [{ id: 'page-A', layers: [{ type: 'text', content: 'A 原文', backdrop: { type: 'custom', customId: 7 } }] }],
+    B: [{ id: 'page-B', layers: [{ type: 'text', content: 'B 原文', backdrop: { type: 'custom-css', customStyleId: 'bcs-12345678' } }] }],
+    C: [{ id: 'page-C', layers: [{ type: 'text', content: 'C 原文' }] }]
+  };
+  switcherWindow.__currentActivePlanLabel = 'A';
+  switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }, { label: 'B', pageCount: 1 }, { label: 'C', pageCount: 1 }], planPages);
+  const planButtons = fakeDocument.body.children[0].querySelectorAll('.ai-plan-btn');
+  assert.equal(planButtons.length, 3, 'A/B/C switcher must expose all three validated plans');
+  planButtons[1].listeners.click({ stopPropagation() {} });
+  assert.equal(switcherState.pages[0].layers[0].backdrop.customStyleId, 'bcs-12345678',
+    'switching to B must apply B CSS backdrop, not A image backdrop');
+  switcherState.pages[0].layers[0].content = 'B 用户修改';
+  planButtons[2].listeners.click({ stopPropagation() {} });
+  assert.equal(switcherState.pages[0].layers[0].backdrop, undefined,
+    'switching to C must preserve its explicit no-backdrop decision');
+  planButtons[0].listeners.click({ stopPropagation() {} });
+  assert.equal(switcherState.pages[0].layers[0].backdrop.customId, 7,
+    'switching back to A must restore A image backdrop');
+  planButtons[1].listeners.click({ stopPropagation() {} });
+  assert.equal(switcherState.pages[0].layers[0].content, 'B 用户修改',
+    'switching back to B must restore B user edits');
+  assert.equal(switcherState.pages[0].layers[0].backdrop.customStyleId, 'bcs-12345678',
+    'B cache must retain its own CSS backdrop without cross-plan reference leakage');
+
   process.stdout.write('AI semantic-backdrop prompt and local resolution tests passed\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
