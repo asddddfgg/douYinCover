@@ -41,17 +41,17 @@ function firstJsonAfter(markdown, heading) {
   const fence = String.fromCharCode(96).repeat(3);
   const start = markdown.indexOf(heading);
   assert.notEqual(start, -1, 'missing heading: ' + heading);
-  const open = markdown.indexOf(fence + 'json\\n', start);
+  const open = markdown.indexOf(fence + 'json\n', start);
   assert.notEqual(open, -1, 'missing JSON example after: ' + heading);
-  const bodyStart = open + (fence + 'json\\n').length;
-  const bodyEnd = markdown.indexOf('\\n' + fence, bodyStart);
+  const bodyStart = open + (fence + 'json\n').length;
+  const bodyEnd = markdown.indexOf('\n' + fence, bodyStart);
   return JSON.parse(markdown.slice(bodyStart, bodyEnd));
 }
 
 function extractTopLevelFunction(source, name) {
   const start = source.indexOf('async function ' + name + '(');
   assert.notEqual(start, -1, 'missing helper: ' + name);
-  const end = source.indexOf('\\n}\\n', start);
+  const end = source.indexOf('\n}\n', start);
   assert.notEqual(end, -1, 'unterminated helper: ' + name);
   return source.slice(start, end + 3);
 }
@@ -86,7 +86,7 @@ function extractTopLevelFunction(source, name) {
     extractTopLevelFunction(specSource, 'validateCustomBackdropRefs'),
     extractTopLevelFunction(specSource, 'applySpecBackdropRefsThroughLibrary'),
     extractTopLevelFunction(specSource, 'prepareSpecBackdropRefs')
-  ].join('\\n');
+  ].join('\n');
   const known = new Set(['image:7']);
   let appliedCount = 0;
   const fakeLibrary = {
@@ -156,5 +156,5 @@ function extractTopLevelFunction(source, name) {
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
   assert.match(multiPreview, /runValidate\(item\.spec\)/);
   assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/);
-  process.stdout.write('AI semantic-backdrop prompt and local resolution tests passed\\n');
+  process.stdout.write('AI semantic-backdrop prompt and local resolution tests passed\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
