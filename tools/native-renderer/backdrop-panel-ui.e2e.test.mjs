@@ -248,7 +248,12 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
       const imageCandidate = catalogue.find(item => item.kind === 'image' && item.name === 'ui-backdrop.png');
       const maskCandidate = catalogue.find(item => item.kind === 'mask' && item.name === 'ui-backdrop.png');
       const cssCandidate = catalogue.find(item => item.kind === 'css' && item.name === 'ui-css-backdrop');
-      if (!imageCandidate || !maskCandidate || !cssCandidate) throw new Error('图片/蒙版/CSS 未全部进入当前候选目录');
+      if (!imageCandidate || !maskCandidate || !cssCandidate) {
+        throw new Error('图片/蒙版/CSS 未全部进入当前候选目录；manifest=' +
+          JSON.stringify(manifest.entries.map(item => item.kind + ':' + item.name)) +
+          '；catalogue=' + JSON.stringify(catalogue.map(item => item.kind + ':' + item.name)) +
+          '；workshop=' + JSON.stringify(CustomBackdropWorkshop.getAll().map(item => item.name)));
+      }
 
       const intents = [
         { use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['image-only'], visualTone: ['professional'], decorationDensity: 'low', priority: 'high' },
