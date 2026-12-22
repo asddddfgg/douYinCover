@@ -429,6 +429,16 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(multiResult.valid.length, 2, 'one invalid root item must not block other valid roots');
   assert.equal(multiResult.invalid.length, 1);
   assert.equal(multiResult.invalid[0].index, 2, 'invalid items must retain their global sequence number');
+  const badFormatRoot = { format: 'wrong-format', version: 1, name: '错误格式', css: 'background:blue' };
+  const malformedRoot = '{"format":"douyin-custom-backdrop","version":1,"name":"语法错误","css": }';
+  const mixedFailures = parserContext.__parsePayloadPartial([
+    JSON.stringify(firstRoot), JSON.stringify(badFormatRoot), malformedRoot, JSON.stringify(thirdRoot)
+  ].join(newline));
+  assert.equal(mixedFailures.total, 4, 'malformed roots must count as individual failed items');
+  assert.equal(mixedFailures.valid.length, 2, 'bad format or malformed JSON roots must not block later valid roots');
+  assert.equal(mixedFailures.invalid.length, 2);
+  assert.equal(mixedFailures.invalid[0].index, 2);
+  assert.equal(mixedFailures.invalid[1].index, 3);
   assert.equal(parserContext.__parsePayloadPartial(JSON.stringify({
     format: 'douyin-custom-backdrop', version: 1,
     backdrops: [{ name: '批量一', css: 'background:red' }, { name: '批量二', css: 'background:blue' }]
