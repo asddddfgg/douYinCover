@@ -79,3 +79,29 @@ jobs:
           node tools/ai-custom-backdrop-prompt.test.js
           node tools/layer-inspector-backdrop.test.js
           node tools/backdrop-history-export.test.js
+      - name: Package exact-source local test ZIP
+        if: always()
+        run: |
+          mkdir -p /tmp/douyincover-package dist
+          git archive "$GITHUB_SHA" | tar -x -C /tmp/douyincover-package
+          rm -rf /tmp/douyincover-package/backup /tmp/douyincover-package/.github
+          find /tmp/douyincover-package -maxdepth 1 -type f -name '*.md' ! -name '项目统一开发总纲.md' -delete
+          cat > /tmp/douyincover-package/LOCAL_TEST_STEPS.txt <<'EOF'
+          DouYinCover 本地验收包
+          1. 解压整个 ZIP，不要只复制其中部分文件。
+          2. 双击“打开设计器.vbs”启动本地设计器。
+          3. 在底衬工坊打开“管理图片/蒙版语义”，核对图片、蒙版、CSS 与统一 AI 目录数量。
+          4. 执行一次 AI 方案导入，分别观察 optional 与 required 底衬意图是否按本地真实素材匹配。
+          5. 将页面显示的完整统计行、错误提示和测试结果反馈给开发者；不要清理浏览器数据或删除已有素材。
+          本包构建提交：${GITHUB_SHA}
+          EOF
+          (cd /tmp/douyincover-package && zip -qr "$GITHUB_WORKSPACE/dist/douYinCover-local-test-$GITHUB_SHA.zip" .)
+          unzip -t "dist/douYinCover-local-test-$GITHUB_SHA.zip"
+      - name: Upload local test ZIP
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: douYinCover-local-test-${{ github.sha }}
+          path: dist/douYinCover-local-test-${{ github.sha }}.zip
+          if-no-files-found: error
+          retention-days: 14
