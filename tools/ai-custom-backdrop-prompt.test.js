@@ -468,9 +468,38 @@ function extractTopLevelFunction(source, name) {
   const requiredPlusOptionalPages = [{ layers: ['必需', '可选一', '可选二'].map(content => ({ type: 'text', content })) }];
   await budgetContext.prepareSpecBackdropRefs(requiredPlusOptionalSpec, requiredPlusOptionalPages);
   assert.deepEqual(JSON.parse(JSON.stringify(requiredPlusOptionalPages[0].layers[0].backdrop)), { type: 'custom', customId: 71 },
-    'required must never be silently downgraded by the optional budget');
+    'required must keep top priority within the per-page budget');
   assert.equal(requiredPlusOptionalPages[0].layers.filter(layer => layer.backdrop).length, 2,
-    'only one optional slot remains after a required backdrop on the page');
+    'per-page backdrop total (including required) must be capped at 2');
+
+  // Required is prioritized but no longer exempt from the per-page total budget;
+  // a dropped required emits an explicit diagnostic instead of being silently swallowed.
+  let requiredBudgetId = 90;
+  const requiredBudgetContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve() {
+          const id = 'image:' + (requiredBudgetId++);
+          return { ok: true, decision: 'use', id, reference: { type: 'custom', customId: Number(id.split(':')[1]) }, score: 10 };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null,
+    Promise, Array, Number, String, Error, Object
+  };
+  requiredBudgetContext.BackdropSemantic = requiredBudgetContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, requiredBudgetContext);
+  const threeRequiredSpec = { pages: [{ layers: ['一', '二', '三'].map(content => ({
+    type: 'text', content, backdropIntent: { use: 'required', purpose: 'call_out_warning', priority: 'high' }
+  })) }] };
+  const threeRequiredPages = [{ layers: ['一', '二', '三'].map(content => ({ type: 'text', content })) }];
+  await requiredBudgetContext.prepareSpecBackdropRefs(threeRequiredSpec, threeRequiredPages);
+  assert.equal(threeRequiredPages[0].layers.filter(layer => layer.backdrop).length, 2,
+    'required intents must share the same per-page total budget of 2');
+  assert.ok(requiredBudgetContext.window.__lastBackdropIntentWarnings.some(
+    item => item.code === 'REQUIRED_BACKDROP_BUDGET_DROPPED'),
+    'a required intent dropped by the budget must emit an explicit warning');
 
   // Strict brand context must reach the semantic resolver so brandModes and color
   // distance can gate custom backdrops without rewriting their pixels/CSS.
@@ -491,11 +520,14 @@ function extractTopLevelFunction(source, name) {
       }
     },
     BackdropLibrary: fakeLibrary, BackdropSemantic: brandGateSemantic,
+    getAllEffectsMaster() { return [{ id: 'effect-neon', family: 'neon-glow', intensity: 'high' }]; },
+    inferSemantics(eff) { return { family: eff.family, intensity: eff.intensity }; },
     Promise, Array, Number, String, Error, Object
   };
   vm.runInNewContext(backdropHarness, brandGateContext);
   const brandGateSpec = { pages: [{ layers: [
-    { type: 'text', content: '严格色彩下的论断', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+    { type: 'text', content: '严格色彩下的论断', effectClass: 'effect-neon',
+      backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
   ] }] };
   const brandGatePages = [{ layers: [{ type: 'text', content: '严格色彩下的论断' }] }];
   await brandGateContext.prepareSpecBackdropRefs(brandGateSpec, brandGatePages);
@@ -503,6 +535,8 @@ function extractTopLevelFunction(source, name) {
     'strict color mode must be passed into the semantic resolver');
   assert.deepEqual(JSON.parse(JSON.stringify(capturedBrandContext && capturedBrandContext.brandPalette)),
     ['#263B32', '#F5F1E8'], 'active brand palette must be passed into the semantic resolver');
+  assert.equal(capturedBrandContext && capturedBrandContext.effectIntensity, 'high',
+    'high-impact effect intensity must reach the semantic resolver for the local clash gate');
   const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);

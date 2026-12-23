@@ -869,7 +869,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
         '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none，每页最多 2 层 use 不为 none。',
-        '- 装饰软纪律：底衬与特效可并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，此时优先保留其中一种表达手段。',
+        '- 装饰互斥：底衬与特效可并存，但同一文字层若带高冲击特效，本地会拒绝高装饰/高饱和底衬（仅拒绝选型，不改写素材）；请在高冲击特效层让底衬留 none，或改用低档特效搭配素雅底衬。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -1171,15 +1171,17 @@ async function prepareSpecBackdropRefs(spec, pages) {
         }
         return chosen;
     };
-    // 必要性闸：每页最多 2 个 optional 底衬槽位（required 不计入、不被预算静默降级）。
-    // 落选 optional 降级为 none，避免“所有内容都套底衬”的泛滥。
-    const OPTIONAL_PAGE_BUDGET = 2;
+    // 表达手段预算（方案 A）：每页底衬总量（含 required 与 optional）不超过
+    // PAGE_BACKDROP_BUDGET，required 享有最高优先级但仍受总量上限约束，避免泛滥。
+    // 落选项降级为 none；落选的 required 会明确告警，不静默吞掉。
+    const PAGE_BACKDROP_BUDGET = 2;
     const PURPOSE_SCORE = {
         emphasize_conclusion: 5, call_out_warning: 5, present_data: 4, frame_quote: 4,
         highlight_concept: 3, separate_section: 2, organize_steps: 2, support_theme: 1, other: 0
     };
     const PRIORITY_SCORE = { high: 3, medium: 2, low: 1 };
-    const rankOptional = entry =>
+    const rankEntry = entry =>
+        (entry.intent.use === 'required' ? 1000 : 0) +
         (PRIORITY_SCORE[entry.intent.priority] || 1) * 10 +
         (PURPOSE_SCORE[entry.intent.purpose] || 0) +
         Math.min(6, Number(entry.resolved.score) || 0) / 10 -
@@ -1268,11 +1270,13 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 }
             }
             const effectFamilies = [];
+            let effectIntensity = '';
             try {
                 if (sourceLayer.effectClass && typeof getAllEffectsMaster === 'function' && typeof inferSemantics === 'function') {
                     const effect = getAllEffectsMaster().find(item => item && item.id === sourceLayer.effectClass);
                     const semantics = effect ? inferSemantics(effect) : null;
                     if (semantics && semantics.family) effectFamilies.push(String(semantics.family));
+                    if (semantics && semantics.intensity) effectIntensity = String(semantics.intensity);
                 }
             } catch (e) {}
             const fontSize = parseFloat(sourceLayer.fontSize) || 0;
@@ -1301,6 +1305,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 text: String(sourceLayer.content || '').replace(/<[^>]*>/g, ''),
                 fontSize: fontSize,
                 effectFamilies: effectFamilies,
+                effectIntensity: effectIntensity,
                 renderer: 'editor',
                 contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
@@ -1343,44 +1348,38 @@ async function prepareSpecBackdropRefs(spec, pages) {
             }
             resolvedEntries.push({ pageIndex: pageIndex, layerIndex: layerIndex, targetLayer: targetLayer, intent: intent, resolved: resolved });
         }
-        // 页级必要性闸：先落实 required，再让 optional 竞争剩余槽位，落选者降级 none。
-        const requiredEntries = resolvedEntries.filter(entry => entry.intent.use === 'required');
-        const optionalEntries = resolvedEntries.filter(entry => entry.intent.use === 'optional');
-        requiredEntries.forEach(entry => {
-            entry.targetLayer.backdrop = entry.resolved.reference;
-            if (entry.resolved.profileSource === 'inferred') {
-                window.__lastBackdropIntentWarnings.push({
-                    pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
-                    code: 'LEGACY_LOW_CONFIDENCE',
-                    message: '已使用旧底衬素材；该素材缺少已确认语义档案，匹配可信度较低'
-                });
-            }
-            window.__lastBackdropNecessityGate.push({
-                pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
-                code: 'NECESSITY_REQUIRED_APPLIED', refId: entry.resolved.id || ''
-            });
-        });
-        let slots = Math.max(0, OPTIONAL_PAGE_BUDGET - requiredEntries.length);
-        const usedOptionalIds = [];
-        optionalEntries.sort((a, b) => rankOptional(b) - rankOptional(a));
-        optionalEntries.forEach(entry => {
+        // 页级表达手段预算：required 与 optional 统一竞争同一份每页总量上限，
+        // required 靠 rankEntry 的 +1000 权重享有最高优先级，但不再豁免总量；
+        // 同页重复素材抑制；落选降级 none，落选的 required 明确告警而非静默吞掉。
+        let slots = Math.max(0, PAGE_BACKDROP_BUDGET);
+        const usedIds = [];
+        resolvedEntries.sort((a, b) => rankEntry(b) - rankEntry(a));
+        resolvedEntries.forEach(entry => {
             const refKey = entry.resolved.id ||
                 (entry.resolved.reference && (entry.resolved.reference.customStyleId || entry.resolved.reference.customId)) ||
                 ('ref-layer-' + entry.layerIndex);
-            if (slots <= 0) {
+            const drop = (code, reason) => {
                 delete entry.targetLayer.backdrop;
                 window.__lastBackdropNecessityGate.push({
                     pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
-                    code: 'NECESSITY_BUDGET_DROPPED', reason: '页级底衬预算已满，降级为不使用底衬', refId: refKey
+                    code: code, reason: reason, refId: refKey
                 });
+                if (entry.intent.use === 'required') {
+                    window.__lastBackdropIntentWarnings.push({
+                        pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
+                        code: 'REQUIRED_BACKDROP_BUDGET_DROPPED',
+                        message: '第 ' + (entry.pageIndex + 1) + ' 页第 ' + (entry.layerIndex + 1) +
+                            ' 层要求底衬，但每页底衬总量上限为 ' + PAGE_BACKDROP_BUDGET +
+                            '（' + reason + '），按必要性预算落选；仅拒绝选型，不改写用户素材'
+                    });
+                }
+            };
+            if (slots <= 0) {
+                drop('NECESSITY_BUDGET_DROPPED', '每页底衬总量预算已满，降级为不使用底衬');
                 return;
             }
-            if (usedOptionalIds.indexOf(refKey) >= 0) {
-                delete entry.targetLayer.backdrop;
-                window.__lastBackdropNecessityGate.push({
-                    pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
-                    code: 'NECESSITY_DUPLICATE_ASSET_DROPPED', reason: '同页重复使用同一底衬素材，降级为不使用底衬', refId: refKey
-                });
+            if (usedIds.indexOf(refKey) >= 0) {
+                drop('NECESSITY_DUPLICATE_ASSET_DROPPED', '同页重复使用同一底衬素材，降级为不使用底衬');
                 return;
             }
             entry.targetLayer.backdrop = entry.resolved.reference;
@@ -1391,11 +1390,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
                     message: '已使用旧底衬素材；该素材缺少已确认语义档案，匹配可信度较低'
                 });
             }
-            usedOptionalIds.push(refKey);
+            usedIds.push(refKey);
             slots--;
             window.__lastBackdropNecessityGate.push({
                 pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
-                code: 'NECESSITY_OPTIONAL_APPLIED', refId: refKey
+                code: entry.intent.use === 'required' ? 'NECESSITY_REQUIRED_APPLIED' : 'NECESSITY_OPTIONAL_APPLIED',
+                refId: refKey
             });
         });
     }
@@ -3311,7 +3311,7 @@ async function buildCompactSystemPrompt() {
     lines.push('- 不得因图层属于正文、文字较长、已有行内高亮/色块/特效而自动设 none；这些因素只参与最终视觉取舍。');
     lines.push('- present_data 仅用于真实数据或数值比较；单独的年份/天数/时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于顺序步骤，问题集合不是步骤。');
     lines.push('- priority 按内容重要性判断；decorationDensity 按底衬自身视觉密度判断。required 仅用于少数确实依赖底衬才能表达清楚的情况，每页至多 1 层。每个文字层最多一个主底衬。');
-    lines.push('- 装饰软纪律：底衬与特效允许并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，避免视觉过载；此时优先保留其中一种表达手段。');
+    lines.push('- 装饰软纪律：底衬与特效允许并存，但本地互斥闸会拒绝「高冲击特效」与「高装饰/高饱和底衬」叠加，避免视觉过载（仅拒绝选型，不改写素材）；高冲击特效层请让底衬留 none，或改用低档特效搭配素雅底衬。');
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {

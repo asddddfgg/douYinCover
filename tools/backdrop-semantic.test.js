@@ -277,6 +277,25 @@ function candidate(id, overrides) {
   assert.equal(effectResult.eligible, false);
   assert.equal(effectResult.code, 'EFFECT_CONFLICT');
 
+  // Local expression-means clash gate: a high-impact effect must not stack with a
+  // high-decoration or high-saturation backdrop; low-intensity effect + plain
+  // backdrop may still coexist; only selection is refused, never user assets.
+  const heavyByProfile = candidate('image:81', { semanticProfile: profile({ decorationDensity: 'high' }) });
+  const heavyBySaturation = candidate('css:82', {
+    semanticProfile: profile({ decorationDensity: 'low' }),
+    cssText: 'background:linear-gradient(90deg,#F6D58A,#F6D58A)'
+  });
+  const plain = candidate('image:83', { semanticProfile: profile({ decorationDensity: 'low' }) });
+  const clashCtx = { role: 'headline', text: '结论', fontSize: 32, effectIntensity: 'high' };
+  assert.equal(semantic.evaluate(heavyByProfile, valid.intent, clashCtx).code, 'EFFECT_BACKDROP_CLASH');
+  assert.equal(semantic.evaluate(heavyBySaturation, valid.intent, clashCtx).code, 'EFFECT_BACKDROP_CLASH');
+  assert.equal(semantic.evaluate(plain, valid.intent, clashCtx).eligible, true,
+    'plain backdrop must remain eligible under a high-impact effect');
+  assert.equal(semantic.evaluate(heavyByProfile, valid.intent,
+    Object.assign({}, clashCtx, { effectIntensity: 'low' })).eligible, true,
+    'low-intensity effect may coexist with a decorated backdrop');
+  assert.equal(clashCtx.effectIntensity, 'high', 'evaluation must not mutate the layer context or effect');
+
   const shortLimit = candidate('image:10', { semanticProfile: profile({ readability: { minFontSize: 16, maxTextLength: 8, allowsMultiLine: true, minContrast: 4.5 } }) });
   const tooLong = semantic.evaluate(shortLimit, valid.intent, { role: 'body', text: '这是一段明显超过当前底衬可读性文字长度限制的长文本内容', fontSize: 18 });
   const narrow = candidate('image:13', {

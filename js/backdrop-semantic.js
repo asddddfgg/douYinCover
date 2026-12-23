@@ -450,6 +450,13 @@
     }
     return null;
   }
+  // 判断底衬是否为「高装饰/高饱和」：用于与高冲击特效做本地表达手段互斥。
+  // 档案明确声明高装饰密度，或视觉签名饱和度达到高饱和阈值，均视为高装饰底衬。
+  function isHeavyBackdrop(candidate, profile) {
+    if (profile && profile.decorationDensity === 'high') return true;
+    var signature = brandColorSignature(candidate);
+    return !!(signature && Number.isFinite(Number(signature.saturation)) && Number(signature.saturation) >= 0.62);
+  }
   function hslToHex(h, s, l) {
     h = ((Number(h) % 360) + 360) % 360;
     s = Math.max(0, Math.min(1, Number(s)));
@@ -613,6 +620,13 @@
     if (!inferred && compatibility.blockedEffectFamilies.some(function (family) {
       return (context.effectFamilies || []).indexOf(family) >= 0;
     })) return reject('与当前文字特效冲突', 'EFFECT_CONFLICT');
+    // 表达手段互斥闸（本地执行，不依赖模型自觉）：高冲击特效（intensity=high）
+    // 不与高装饰/高饱和底衬叠加，避免视觉过载；仅拒绝选型，绝不改写用户素材或特效；
+    // required 同样受此约束，不放宽。低档特效 + 素雅底衬仍可共存。
+    if (String(context.effectIntensity || '').toLowerCase() === 'high' &&
+        isHeavyBackdrop(candidate, profile)) {
+      return reject('高冲击特效与高装饰/高饱和底衬叠加会造成视觉过载；仅拒绝选型，不改写用户素材', 'EFFECT_BACKDROP_CLASH');
+    }
     if (compatibility.renderers.length && compatibility.renderers.indexOf(context.renderer || 'editor') < 0) {
       return reject('当前渲染器不受支持', 'RENDERER_UNSUPPORTED');
     }

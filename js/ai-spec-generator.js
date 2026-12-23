@@ -280,7 +280,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题）绝对不得使用底衬，其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
     lines.push('- 判定顺序：先识别该图层承载的观点/事实/问题/解释/引导作用，再判断底衬是否真正带来独立视觉层级；不要先按标题/正文/字号/是否加粗分类。');
     lines.push('- 只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准时用 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。optional 不代表一定应用，最终由本地素材匹配、品牌合规与页级必要性预算决定；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
-    lines.push('- 装饰软纪律：底衬与特效允许并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，避免视觉过载；此时优先保留其中一种表达手段。AI 只表达语义意图，绝不指定或改写底衬颜色，实际素材与合规由本地品牌系统决定。');
+    lines.push('- 装饰软纪律：底衬与特效允许并存，但本地互斥闸会拒绝「高冲击特效」与「高装饰/高饱和底衬」叠加，避免视觉过载（仅拒绝选型，不改写素材）；高冲击特效层请让底衬留 none，或改用低档特效搭配素雅底衬。AI 只表达语义意图，绝不指定或改写底衬颜色，实际素材与合规由本地品牌系统决定。');
     lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
     lines.push('- 示例：' + JSON.stringify({ use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'], decorationDensity: 'low', priority: 'high' }));
     lines.push('');
