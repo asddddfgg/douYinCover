@@ -42,7 +42,7 @@ function candidate(id, overrides) {
   });
   assert.equal(valid.ok, true);
   assert.equal(valid.intent.semanticTags.length, 2);
-  assert.deepEqual(semantic.inferNameSemanticMetadata({ name: '自然撕边牛皮纸' }).semanticTags, [],
+  assert.equal(semantic.inferNameSemanticMetadata({ name: '自然撕边牛皮纸' }).semanticTags.length, 0,
     'a visual adjective such as natural must not be misclassified as environmental subject semantics');
   const englishNameHints = semantic.inferNameSemanticMetadata({ name: 'Education Key Point Card' });
   assert.ok(englishNameHints.semanticTags.includes('education'));
