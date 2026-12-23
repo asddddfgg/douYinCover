@@ -1137,8 +1137,9 @@ async function prepareSpecBackdropRefs(spec, pages) {
         const pick = obj => [obj && obj.color1, obj && obj.color2, obj && obj.color].filter(
             value => typeof value === 'string' && hexRegex.test(value));
         let colors = pick(pageBg);
-        if (!colors.length && pageBg && pageBg.presetId && Array.isArray(window.BG_PRESETS)) {
-            const preset = window.BG_PRESETS.find(item => item && item.id === pageBg.presetId);
+        if (!colors.length && pageBg && pageBg.presetId) {
+            const presets = typeof getAllBgPresets === 'function' ? getAllBgPresets() : (Array.isArray(window.BG_PRESETS) ? window.BG_PRESETS : []);
+            const preset = presets.find(item => item && item.id === pageBg.presetId);
             colors = pick(preset);
         }
         if (!colors.length) return '';
@@ -1223,8 +1224,9 @@ window.__lastBackdropIntentWarnings = [];
             const pageBg = sourcePage && sourcePage.bg || {};
             let backgroundMode = pageBg.mode || pageBg.type || '';
             if (!backgroundMode && pageBg.customImageId) backgroundMode = 'image';
-            if (!backgroundMode && pageBg.presetId && Array.isArray(window.BG_PRESETS)) {
-                const preset = window.BG_PRESETS.find(item => item && item.id === pageBg.presetId);
+            if (!backgroundMode && pageBg.presetId) {
+                const presets = typeof getAllBgPresets === 'function' ? getAllBgPresets() : (Array.isArray(window.BG_PRESETS) ? window.BG_PRESETS : []);
+                const preset = presets.find(item => item && item.id === pageBg.presetId);
                 backgroundMode = preset && preset.type ? preset.type : 'solid';
             }
             if (!backgroundMode && pageBg.color1 && pageBg.color2) backgroundMode = 'gradient';

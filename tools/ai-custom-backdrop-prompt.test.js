@@ -318,6 +318,31 @@ function extractTopLevelFunction(source, name) {
   const missingErrors = await missingSemanticContext.prepareSpecBackdropRefs(aiSpec, normalizedPages);
   assert.equal(missingErrors.length, 1, 'missing semantic resolver must fail closed');
 
+  // Brand background presets are merged via getAllBgPresets(), not window.BG_PRESETS;
+  // backgroundMode and backgroundTone must therefore resolve brand presetId correctly.
+  let capturedBgContext = null;
+  const brandBgSemantic = {
+    async resolve(intent, context) {
+      capturedBgContext = context;
+      return { ok: true, decision: 'use', id: 'css:bcs-brand-0001', reference: { type: 'custom-css', customStyleId: 'bcs-brand-0001' } };
+    }
+  };
+  const brandBgContext = {
+    window: { BackdropLibrary: fakeLibrary, BackdropSemantic: brandBgSemantic, BG_PRESETS: [] },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: brandBgSemantic,
+    getAllBgPresets() { return [{ id: 'brand-warm-cream', type: 'solid', color1: '#F5F1E8' }]; },
+    Promise, Array, Number, String, Error, Object
+  };
+  vm.runInNewContext(backdropHarness, brandBgContext);
+  const brandBgSpec = { pages: [{ bg: { presetId: 'brand-warm-cream' }, layers: [
+    { type: 'text', content: '品牌背景上的核心论断', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+  ] }] };
+  const brandBgPages = [{ layers: [{ type: 'text', content: '品牌背景上的核心论断' }] }];
+  await brandBgContext.prepareSpecBackdropRefs(brandBgSpec, brandBgPages);
+  assert.equal(capturedBgContext && capturedBgContext.backgroundMode, 'solid',
+    'brand preset type must resolve through getAllBgPresets()');
+  assert.equal(capturedBgContext && capturedBgContext.backgroundTone, 'light',
+    'brand preset brightness must be derived from real color via getAllBgPresets()');
   const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);
