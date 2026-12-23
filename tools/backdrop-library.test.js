@@ -419,8 +419,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(workshopSource, /savedIds\.has\(item\.id\)/, 'failed batch items must remain pending for retry');
   assert.match(workshopSource, /total \+ result\.total > 100/, 'multi-file limit must count invalid and valid input records');
   assert.match(workshopSource, /function brandComplianceHint\(item\)/, 'CSS workshop must expose a pre-import strict-color compliance hint');
-  assert.match(workshopSource, /guard\.auditCss\(cssText, palette\)/, 'pre-import hint must audit real CSS declarations against the brand palette');
-  assert.match(workshopSource, /严格色彩偏离：含非品牌色/, 'pre-import hint must report off-brand colors visibly');
+  assert.match(workshopSource, /semantic\.evaluateBackdropBrand\(/, 'pre-import hint must share the relaxed backdrop brand judge with AI selection');
+  assert.match(workshopSource, /严格色彩偏离：/, 'pre-import hint must report conflicts visibly');
   assert.match(workshopSource, /素材不会被改写/, 'pre-import hint must state that user assets are never rewritten');
   const renderGridStart = panelSource.indexOf('async function renderCustomBackdropGrid');
   const renderGridEnd = panelSource.indexOf("console.log('[BackdropPanel]", renderGridStart);

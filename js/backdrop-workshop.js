@@ -33,11 +33,12 @@
         if (!name) throw new Error('请填写底衬名称');
         return name;
     }
-    // 严格色彩模式下对 CSS 底衬做前置品牌合规提示：只提示、不阻断、不改写用户素材。
+    // 严格色彩模式下对 CSS 底衬做前置品牌合规提示：与 AI 选型共用宽松判据，
+    // 只提示、不阻断、不改写用户素材。
     function brandComplianceHint(item) {
-        const guard = w.EffectBrandGuard;
+        const semantic = w.BackdropSemantic;
         const bm = w.BrandManager;
-        if (!item || !guard || typeof guard.auditCss !== 'function' || !bm) return null;
+        if (!item || !semantic || typeof semantic.evaluateBackdropBrand !== 'function' || !bm) return null;
         let strict = false;
         let palette = [];
         try {
@@ -50,13 +51,15 @@
         } catch (e) { return null; }
         if (!strict || !palette.length) return null;
         const cssText = [item.css, item.before, item.after].filter(Boolean).join('\n');
-        const audit = guard.auditCss(cssText, palette);
+        const result = semantic.evaluateBackdropBrand({ kind: 'css', cssText: cssText }, {
+            brandMode: 'strict', brandPalette: palette
+        });
         return {
-            ok: audit.ok,
-            offenders: (audit.offenders || []).map(o => o.raw),
-            text: audit.ok
-                ? '严格色彩合规：颜色均在当前品牌色板内'
-                : '严格色彩偏离：含非品牌色 ' + (audit.offenders || []).slice(0, 3).map(o => o.raw).join('、') +
+            ok: result.ok,
+            offenders: result.ok ? [] : [result.code || 'BRAND_HUE_CONFLICT'],
+            text: result.ok
+                ? '严格色彩合规：与品牌色无明显色相冲突'
+                : '严格色彩偏离：' + (result.reason || '底衬主色与品牌色板色相冲突') +
                   '（可导入保存，但严格色彩模式下不会被 AI 选中；素材不会被改写）'
         };
     }

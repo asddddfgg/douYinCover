@@ -435,7 +435,11 @@
       };
     }
     if (candidate && candidate.kind === 'css') {
-      var cssVisual = inferCssVisualMetadata(candidate);
+      var cssVisual = inferCssVisualMetadata({
+        css: candidate.cssText || candidate.css,
+        before: candidate.before,
+        after: candidate.after
+      });
       if (cssVisual && cssVisual.features && cssVisual.features.colorCount) {
         return {
           hue: cssVisual.features.averageHue,
@@ -445,6 +449,55 @@
       }
     }
     return null;
+  }
+  function hslToHex(h, s, l) {
+    h = ((Number(h) % 360) + 360) % 360;
+    s = Math.max(0, Math.min(1, Number(s)));
+    l = Math.max(0, Math.min(1, Number(l)));
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2;
+    var r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    function chan(v) { return Math.max(0, Math.min(255, Math.round((v + m) * 255))); }
+    function hex(v) { return chan(v).toString(16).padStart(2, '0'); }
+    return ('#' + hex(r) + hex(g) + hex(b)).toUpperCase();
+  }
+  function relativeLuminance(hex) {
+    var rgb = hexToRgbLocal(hex);
+    if (!rgb) return null;
+    return [rgb.r, rgb.g, rgb.b].map(function (v) {
+      v /= 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    }).reduce(function (a, v, i) { return a + v * [0.2126, 0.7152, 0.0722][i]; }, 0);
+  }
+  function hexToRgbLocal(hex) {
+    var value = String(hex || '').trim().replace('#', '');
+    if (value.length === 3) value = value.split('').map(function (part) { return part + part; }).join('');
+    if (value.length !== 6 || !/^[0-9a-f]{6}$/i.test(value)) return null;
+    var n = parseInt(value, 16);
+    return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+  function contrastRatio(a, b) {
+    var la = relativeLuminance(a), lb = relativeLuminance(b);
+    if (la === null || lb === null) return NaN;
+    return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+  }
+  function brandHueConflict(signature, palette) {
+    if (signature.saturation < 0.45) return false;
+    var colors = (palette || []).map(function (hex) { return hexToHsl(hex); }).filter(Boolean);
+    var saturated = colors.filter(function (color) { return color.saturation >= 0.14; });
+    if (!saturated.length) return false;
+    return saturated.every(function (color) {
+      var diff = Math.abs(signature.hue - color.hue) % 360;
+      if (diff > 180) diff = 360 - diff;
+      return diff >= 120;
+    });
   }
   function brandColorDistance(signature, palette) {
     var colors = (palette || []).map(function (hex) { return hexToHsl(hex); }).filter(Boolean);
@@ -463,6 +516,47 @@
     });
     return nearest;
   }
+  // 底衬专用的宽松品牌合规判据：不要求逐色精确落在品牌色板，
+  // 只要求「与文字对比度达标 + 与品牌色无明显色相冲突」，并放宽色距容差。
+  // 只决定「选或不选」，绝不改写用户 CSS 声明或图片像素。
+  var BACKDROP_MIN_CONTRAST = 2.5;
+  var BACKDROP_MAX_DISTANCE = 0.72;
+  function evaluateBackdropBrand(candidate, context) {
+    context = context || {};
+    var palette = (Array.isArray(context.brandPalette) ? context.brandPalette : [])
+      .map(function (hex) { return String(hex || '').toUpperCase(); })
+      .filter(function (hex) { return /^#[0-9A-F]{6}$/.test(hex); });
+    if (!palette.length) return { ok: true, distance: null };
+    var signature = brandColorSignature(candidate);
+    if (!signature) return { ok: true, distance: null };
+    // 1) 与文字对比度达标（仅当能取得文字色时检查，避免误杀）
+    var textColor = typeof context.textColor === 'string' ? context.textColor.trim().toUpperCase() : '';
+    if (/^#[0-9A-F]{6}$/.test(textColor)) {
+      var backdropHex = hslToHex(signature.hue, signature.saturation, signature.lightness);
+      var ratio = contrastRatio(backdropHex, textColor);
+      if (Number.isFinite(ratio) && ratio < BACKDROP_MIN_CONTRAST) {
+        return {
+          ok: false, code: 'BACKDROP_TEXT_CONTRAST_LOW',
+          reason: '严格色彩模式下底衬与文字对比度不足（' + ratio.toFixed(2) + ' < ' + BACKDROP_MIN_CONTRAST.toFixed(2) + '）；仅拒绝选型，不改写用户素材'
+        };
+      }
+    }
+    // 2) 无色相冲突（放宽色距容差，只拦截与所有品牌色都强冲突的高饱和主色）
+    var distance = brandColorDistance(signature, palette);
+    if (distance !== null && Number.isFinite(distance) && distance > BACKDROP_MAX_DISTANCE) {
+      return {
+        ok: false, code: 'BRAND_HUE_CONFLICT',
+        reason: '严格色彩模式下底衬主色与品牌色板色相冲突（色距 ' + distance.toFixed(2) + ' > ' + BACKDROP_MAX_DISTANCE.toFixed(2) + '）；仅拒绝选型，不改写用户素材'
+      };
+    }
+    if (brandHueConflict(signature, palette)) {
+      return {
+        ok: false, code: 'BRAND_HUE_CONFLICT',
+        reason: '严格色彩模式下底衬高饱和主色与品牌色板色相冲突；仅拒绝选型，不改写用户素材'
+      };
+    }
+    return { ok: true, distance: distance };
+  }
   function checkBrandCompliance(candidate, profile, context, inferred) {
     var strict = context.brandMode === 'strict' || context.strictColors === true;
     if (!strict) return { ok: true, distance: null };
@@ -470,39 +564,7 @@
         profile.compatibility.brandModes.indexOf('strict') < 0) {
       return { ok: false, code: 'BRAND_MODE_UNSUPPORTED', reason: '素材语义档案未声明支持严格色彩模式' };
     }
-    var palette = (Array.isArray(context.brandPalette) ? context.brandPalette : [])
-      .map(function (hex) { return String(hex || '').toUpperCase(); })
-      .filter(function (hex) { return /^#[0-9A-F]{6}$/.test(hex); });
-    if (!palette.length) return { ok: true, distance: null };
-    // CSS 底衬的颜色是声明文本（HEX/RGB/RGBA/HSL），逐色做品牌合规判定；
-    // 只决定「选或不选」，绝不改写用户 CSS 声明或图片像素。
-    var cssText = candidate && candidate.cssText;
-    if (candidate && candidate.kind === 'css' && typeof cssText === 'string' && cssText &&
-        w.EffectBrandGuard && typeof w.EffectBrandGuard.auditCss === 'function') {
-      var audit = w.EffectBrandGuard.auditCss(cssText, palette);
-      if (!audit.ok) {
-        var offenders = audit.offenders.slice(0, 3).map(function (o) { return o.raw; }).join('、');
-        return {
-          ok: false, code: 'BRAND_COLOR_DISTANCE_EXCEEDED',
-          reason: '严格色彩模式下 CSS 底衬含非品牌色 ' + offenders + '；仅拒绝选型，不改写用户素材'
-        };
-      }
-      return { ok: true, distance: 0 };
-    }
-    // 图片/蒙版像素无法逐色判定，用平均 HSL 色距作为选型近似。
-    var signature = brandColorSignature(candidate);
-    if (!signature) return { ok: true, distance: null };
-    var distance = brandColorDistance(signature, palette);
-    if (distance === null) return { ok: true, distance: null };
-    var tolerance = Number.isFinite(Number(context.brandColorTolerance))
-      ? Number(context.brandColorTolerance) : 0.34;
-    if (distance > tolerance) {
-      return {
-        ok: false, code: 'BRAND_COLOR_DISTANCE_EXCEEDED',
-        reason: '严格色彩模式下底衬颜色偏离品牌色板（色距 ' + distance.toFixed(2) + ' > ' + tolerance.toFixed(2) + '）'
-      };
-    }
-    return { ok: true, distance: distance };
+    return evaluateBackdropBrand(candidate, context);
   }
   function evaluate(candidate, intent, context) {
     context = context || {};
@@ -795,10 +857,10 @@
       }));
     }
     // 已登记语义档案的 CSS 底衬在统一目录快照中不含 css/before/after 声明载荷，
-    // 严格色彩模式下必须在本地按需回读真实声明文本，才能逐色做品牌合规判定。
+    // 严格色彩模式下必须在本地按需回读真实声明文本，才能提取视觉签名做品牌合规判定。
     // 仅附加到候选副本供本次选择，绝不改写用户持久化的 CSS 声明。
     var strictBrand = context && (context.brandMode === 'strict' || context.strictColors === true);
-    if (strictBrand && w.EffectBrandGuard && typeof w.EffectBrandGuard.auditCss === 'function') {
+    if (strictBrand) {
       var cssCandidates = candidates.filter(function (candidate) {
         return candidate && candidate.kind === 'css';
       });
@@ -869,6 +931,7 @@
     inferVisualMetadata: inferVisualMetadata,
     inferCssVisualMetadata: inferCssVisualMetadata,
     brandColorDistance: brandColorDistance,
+    evaluateBackdropBrand: evaluateBackdropBrand,
     evaluate: evaluate,
     select: select,
     toLocalReference: toLocalReference,

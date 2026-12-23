@@ -279,7 +279,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- 不设置每页或每套方案最低底衬数量；同时必须克制：每页最多 2 个文字层使用底衬，不得为了丰富度机械添加，也不得让多数内容都套底衬。');
     lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题）绝对不得使用底衬，其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
     lines.push('- 判定顺序：先识别该图层承载的观点/事实/问题/解释/引导作用，再判断底衬是否真正带来独立视觉层级；不要先按标题/正文/字号/是否加粗分类。');
-    lines.push('- 只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准时用 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。optional 不代表一定应用，最终由本地素材匹配、品牌合规与页级必要性预算决定；严格色彩模式下偏离品牌色板的底衬会被本地拒绝。');
+    lines.push('- 只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准时用 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。optional 不代表一定应用，最终由本地素材匹配、品牌合规与页级必要性预算决定；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
     lines.push('- 装饰软纪律：底衬与特效允许并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，避免视觉过载；此时优先保留其中一种表达手段。AI 只表达语义意图，绝不指定或改写底衬颜色，实际素材与合规由本地品牌系统决定。');
     lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
     lines.push('- 示例：' + JSON.stringify({ use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'], decorationDensity: 'low', priority: 'high' }));
@@ -388,7 +388,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- 封面主标题必须带特效，不允许纯变色');
     lines.push('- 副标题可带描边或加底衬');
     lines.push('- 正文优先不用特效（effectClass: null），保证可读性');
-    lines.push('- 特效 id / 贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层）且严格色彩模式下颜色须与品牌色板协调；effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
+    lines.push('- 特效 id / 贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层）且严格色彩模式下只要求与文字对比度达标、与品牌无明显色相冲突；effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
     lines.push('- 品牌约束作用于所有可见颜色（图层、行内 span、特效参数、特效渲染结果），不只 layer.color');
     lines.push('');
     lines.push('## 6g-2. 强制丰富度规则（硬性，违反视为失败，不是建议）');
@@ -635,7 +635,7 @@ async function generateAiSpecMarkdown() {
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
-    lines.push('- □ 特效 id（effectClass）、贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层），严格色彩模式下底衬颜色须与品牌色板协调；effectParams 的颜色与行内 span 颜色必须来自品牌色板');
+    lines.push('- □ 特效 id（effectClass）、贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层），严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突；effectParams 的颜色与行内 span 颜色必须来自品牌色板');
     lines.push('');
     lines.push('**锁所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
     lines.push('');

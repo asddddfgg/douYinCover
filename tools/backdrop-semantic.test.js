@@ -136,8 +136,8 @@ function candidate(id, overrides) {
     role: 'body', text: '重要内容', fontSize: 24, brandMode: 'balanced'
   }).eligible, true, 'balanced mode must still allow balanced-only assets');
 
-  // Brand compliance gate: strict color mode selects brand-harmonious backdrops by
-  // hue/saturation/lightness distance instead of rewriting the user's pixels or CSS.
+  // Relaxed backdrop-only brand gate: strict color mode requires text contrast and
+  // no strong hue conflict (raised distance tolerance), never rewriting user CSS.
   const brandPalette = ['#263B32', '#F5F1E8'];
   assert.ok(
     semantic.brandColorDistance({ hue: 210, saturation: 0.9, lightness: 0.5 }, brandPalette) >
@@ -153,9 +153,8 @@ function candidate(id, overrides) {
   const strictColorful = semantic.evaluate(colorfulLegacyCss, valid.intent, {
     role: 'body', text: '重要内容', fontSize: 24, brandMode: 'strict', brandPalette
   });
-  assert.equal(strictColorful.eligible, false,
-    'strict color mode must reject colorful backdrops that deviate from the brand palette');
-  assert.equal(strictColorful.code, 'BRAND_COLOR_DISTANCE_EXCEEDED');
+  assert.equal(strictColorful.eligible, true,
+    'relaxed backdrop gate must allow colorful CSS that has no strong hue/contrast conflict under strict mode');
   assert.equal(semantic.evaluate(colorfulLegacyCss, valid.intent, {
     role: 'body', text: '重要内容', fontSize: 24, brandMode: 'balanced', brandPalette
   }).eligible, true, 'balanced mode must still allow colorful backdrops');
@@ -170,9 +169,25 @@ function candidate(id, overrides) {
   });
   assert.equal(strictBrandAligned.eligible, true,
     'brand-harmonious backdrop must remain eligible under strict color mode');
-  assert.ok(strictBrandAligned.reasons.some(reason => reason.includes('品牌色距合规')));
   assert.equal(brandAlignedCss.css, brandAlignedCssText,
     'brand compliance must select or reject assets, never rewrite user CSS');
+  // Contrast with text must still be enforced, and required must not be relaxed.
+  const lowContrast = semantic.evaluateBackdropBrand(
+    { kind: 'css', cssText: 'background:linear-gradient(90deg,#172B4D,#244C70,#286A83)' },
+    { brandMode: 'strict', brandPalette, textColor: '#263B32' }
+  );
+  assert.equal(lowContrast.ok, false, 'backdrop with insufficient text contrast must be rejected');
+  assert.equal(lowContrast.code, 'BACKDROP_TEXT_CONTRAST_LOW');
+  const readableDeepBlue = semantic.evaluateBackdropBrand(
+    { kind: 'css', cssText: 'background:linear-gradient(90deg,#172B4D,#244C70,#286A83)' },
+    { brandMode: 'strict', brandPalette, textColor: '#F5F1E8' }
+  );
+  assert.equal(readableDeepBlue.ok, true, 'deep blue backdrop with readable light text must pass');
+  const warmGold = semantic.evaluateBackdropBrand(
+    { kind: 'css', cssText: 'background:linear-gradient(90deg,#F6D58A,#F6D58A);box-shadow:0 3px 8px rgba(130,85,25,0.16)' },
+    { brandMode: 'strict', brandPalette, textColor: '#263B32' }
+  );
+  assert.equal(warmGold.ok, true, 'warm gold backdrop with readable dark text must pass');
 
   const none = semantic.select({
     use: 'none', purpose: 'emphasize_conclusion', semanticTags: ['education'],
@@ -605,8 +620,9 @@ function candidate(id, overrides) {
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 
-// Strict color mode must audit registered CSS backdrops color-by-color via real
-// declarations (hsl/hsla included), without ever rewriting user CSS or pixels.
+// Relaxed backdrop brand gate must read real declarations of registered CSS
+// candidates, allow warm/deep backdrops with readable text, still enforce text
+// contrast and required fail-closed, and never rewrite user CSS or pixels.
 (async () => {
   const guardSource = fs.readFileSync(__dirname + '/../js/effect-brand-guard.js', 'utf8');
   const guardSandbox = { window: {}, Array, Number, String, Object, Math, RegExp, Error, JSON };
@@ -637,13 +653,13 @@ function candidate(id, overrides) {
     geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
     renderCost: 1
   };
-  const offBrandCss = 'background:linear-gradient(90deg,#1E90FF,#7B2CBF)';
-  const brandCss = 'background:#263B32;border:2px solid #F5F1E8';
+  const warmGoldCss = 'background:linear-gradient(90deg,#F6D58A,#F6D58A);box-shadow:0 3px 8px rgba(130,85,25,0.16)';
+  const deepBlueCss = 'background:linear-gradient(90deg,#172B4D,#244C70,#286A83)';
   const catalogue = [
-    { id: 'css:bcs-offbrand-0001', name: 'off brand', kind: 'css', revision: 1, semanticProfile: activeProfile },
-    { id: 'css:bcs-brand-0001', name: 'brand aligned', kind: 'css', revision: 1, semanticProfile: activeProfile }
+    { id: 'css:bcs-warm-0001', name: 'warm gold', kind: 'css', revision: 1, semanticProfile: activeProfile },
+    { id: 'css:bcs-blue-0001', name: 'deep blue', kind: 'css', revision: 1, semanticProfile: activeProfile }
   ];
-  const declarations = { 'css:bcs-offbrand-0001': offBrandCss, 'css:bcs-brand-0001': brandCss };
+  const declarations = { 'css:bcs-warm-0001': warmGoldCss, 'css:bcs-blue-0001': deepBlueCss };
   fullSandbox.window.BackdropLibrary = {
     async getAllBackdropsMaster() { return catalogue.map(item => Object.assign({}, item)); },
     async getBackdropById(id) {
@@ -653,17 +669,20 @@ function candidate(id, overrides) {
     }
   };
   const intent = { use: 'required', purpose: 'highlight_concept', semanticTags: ['education'], visualTone: [], decorationDensity: 'low', priority: 'high' };
-  const context = { role: 'body', text: '关键观点', fontSize: 24, renderer: 'editor', brandMode: 'strict', brandPalette: palette };
-  const offBrand = fullSemantic.evaluate(Object.assign({}, catalogue[0], { cssText: offBrandCss }), intent, context);
-  assert.equal(offBrand.eligible, false, 'registered off-brand CSS must be rejected by per-color compliance');
-  assert.equal(offBrand.code, 'BRAND_COLOR_DISTANCE_EXCEEDED');
-  assert.match(offBrand.reasons[0], /仅拒绝选型，不改写用户素材/);
-  const brandMatched = fullSemantic.evaluate(Object.assign({}, catalogue[1], { cssText: brandCss }), intent, context);
-  assert.equal(brandMatched.eligible, true, 'registered brand-aligned CSS must remain eligible');
+  const context = { role: 'body', text: '关键观点', fontSize: 24, renderer: 'editor', brandMode: 'strict', brandPalette: palette, textColor: '#263B32' };
+  const warmGold = fullSemantic.evaluate(Object.assign({}, catalogue[0], { cssText: warmGoldCss }), intent, context);
+  assert.equal(warmGold.eligible, true, 'registered warm gold CSS with readable dark text must pass the relaxed gate');
   const resolved = await fullSemantic.resolve(intent, context);
   assert.equal(resolved.decision, 'use', 'resolve must re-read real CSS declarations for registered candidates');
-  assert.equal(resolved.id, 'css:bcs-brand-0001', 'resolve must select the brand-compliant CSS through the blind-spot fix');
-  assert.equal(declarations['css:bcs-offbrand-0001'], offBrandCss, 'user CSS text must never be rewritten');
-  assert.equal(declarations['css:bcs-brand-0001'], brandCss, 'user CSS text must never be rewritten');
-  process.stdout.write('Registered CSS per-color brand compliance tests passed\\n');
+  assert.equal(resolved.id, 'css:bcs-warm-0001', 'resolve must select a readable warm CSS through the blind-spot fix');
+  // Required must still fail closed when no backdrop meets text contrast.
+  const savedBlue = declarations['css:bcs-blue-0001'];
+  declarations['css:bcs-blue-0001'] = warmGoldCss;
+  const blocked = await fullSemantic.resolve(intent, Object.assign({}, context, { textColor: '#F5F1E8' }));
+  declarations['css:bcs-blue-0001'] = savedBlue;
+  assert.equal(blocked.decision, 'none', 'required must still fail closed when no backdrop meets text contrast');
+  assert.equal(blocked.code, 'REQUIRED_BACKDROP_UNAVAILABLE');
+  assert.equal(declarations['css:bcs-warm-0001'], warmGoldCss, 'user CSS text must never be rewritten');
+  assert.equal(declarations['css:bcs-blue-0001'], deepBlueCss, 'user CSS text must never be rewritten');
+  process.stdout.write('Registered CSS relaxed brand compliance tests passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
