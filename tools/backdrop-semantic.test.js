@@ -42,6 +42,12 @@ function candidate(id, overrides) {
   });
   assert.equal(valid.ok, true);
   assert.equal(valid.intent.semanticTags.length, 2);
+  assert.deepEqual(semantic.inferNameSemanticMetadata({ name: '自然撕边牛皮纸' }).semanticTags, [],
+    'a visual adjective such as natural must not be misclassified as environmental subject semantics');
+  const englishNameHints = semantic.inferNameSemanticMetadata({ name: 'Education Key Point Card' });
+  assert.ok(englishNameHints.semanticTags.includes('education'));
+  assert.ok(englishNameHints.semanticTags.includes('key-point'),
+    'English semantic tokens must be recognized without treating partial words as tags');
   assert.equal(semantic.normalizeIntent({ use: 'optional', customId: 42 }).ok, false, 'direct asset identity must not enter intent');
   assert.equal(semantic.normalizeIntent({ use: 'optional', purpose: 'made-up-purpose' }).ok, false);
   assert.equal(semantic.normalizeIntent({ use: 'optional', semanticTags: Array(9).fill('tag') }).ok, false);
