@@ -1262,8 +1262,9 @@ async function prepareSpecBackdropRefs(spec, pages) {
     // 单个图层的语义/资源错误只影响该图层，不得阻断同方案其他图层的有效底衬。
     // 先复核并应用所有已成功解析的本地引用，再把所有未完成项返回给 A/B/C 预览显示。
     const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
+    if (referenceErrors.length) return errors.concat(referenceErrors);
     const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
-    return errors.concat(referenceErrors || [], requiredBackdropErrors, applyErrors || []);
+    return errors.concat(requiredBackdropErrors, applyErrors || []);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
