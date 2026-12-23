@@ -1137,6 +1137,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
         return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
     }
     const errors = [];
+    const requiredBackdropErrors = [];
     let candidateSnapshot;
     let candidateSnapshotReady = false;
     const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
@@ -1222,7 +1223,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 const resolutionDetail = resolved && Array.isArray(resolved.errors) && resolved.errors.length
                     ? resolved.errors.join('；')
                     : [resolved && resolved.code, resolved && resolved.reason].filter(Boolean).join('：') || '本地解析失败';
-                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' + resolutionDetail);
+                const message = '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' + resolutionDetail;
+                if (intent.use === 'required' && resolved && resolved.code === 'REQUIRED_BACKDROP_UNAVAILABLE') {
+                    requiredBackdropErrors.push('[REQUIRED_BACKDROP_UNAVAILABLE] ' + message);
+                } else {
+                    errors.push(message);
+                }
                 continue;
             }
             if (resolved.decision === 'use' && resolved.reference) {
@@ -1237,7 +1243,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
             } else {
                 delete targetLayer.backdrop;
                 if (intent.use === 'required') {
-                    errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层要求底衬，但没有可用的匹配素材');
+                    requiredBackdropErrors.push('[REQUIRED_BACKDROP_UNAVAILABLE] 第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层要求底衬，但没有可用的匹配素材：' + (resolved.reason || '无匹配素材'));
                 } else if (intent.use === 'optional' && resolved.unmatched) {
                     window.__lastBackdropIntentWarnings.push({
                         pageIndex: pageIndex, layerIndex: layerIndex,
@@ -1251,7 +1257,8 @@ async function prepareSpecBackdropRefs(spec, pages) {
     if (errors.length) return errors;
     const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
     if (referenceErrors.length) return referenceErrors;
-    return applySpecBackdropRefsThroughLibrary(pages);
+    const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
+    return requiredBackdropErrors.concat(applyErrors || []);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
