@@ -29,17 +29,23 @@ function _brandBackdropColor(type, layer) {
     return null;
 }
 
+// 统一底衬面板：由本文件渲染图片/蒙版/CSS 全部三类到 #backdrop-grid，
+// 工坊不再往同一网格追加独立 CSS 卡片。
+window.__UNIFIED_BACKDROP_GRID__ = true;
+let currentBackdropFilter = 'all';
+
 function setupBackdropPanel() {
     setupBackdropImport();
     currentBackdropCategory = 'custom';
 
-    const tabsEl = document.getElementById('backdrop-tabs');
-    if (tabsEl) {
-        tabsEl.querySelectorAll('.backdrop-tab').forEach(tab => {
-            tab.addEventListener('click', () => {
-                tabsEl.querySelectorAll('.backdrop-tab').forEach(t => t.classList.remove('active'));
-                tab.classList.add('active');
-                currentBackdropCategory = tab.dataset.cat;
+    // 顶部三档类型筛选（图片 / 蒙版 / CSS）+ 全部，默认全部显示在同一个素材网格中。
+    const filterBar = document.getElementById('backdrop-filter-bar');
+    if (filterBar) {
+        filterBar.querySelectorAll('.backdrop-filter-chip').forEach(chip => {
+            chip.addEventListener('click', () => {
+                filterBar.querySelectorAll('.backdrop-filter-chip').forEach(c => c.classList.remove('active'));
+                chip.classList.add('active');
+                currentBackdropFilter = chip.dataset.filter || 'all';
                 renderBackdropGrid();
             });
         });
@@ -47,14 +53,15 @@ function setupBackdropPanel() {
 
     renderBackdropGrid();
 
-    const btnUpload = document.getElementById('btn-backdrop-upload');
+    // 统一添加入口：一个文件选择器自动分流图片 / 蒙版（SVG、shapes JSON、位图）。
+    const btnAdd = document.getElementById('btn-backdrop-add');
     const fileInput = document.getElementById('backdrop-file-input');
-    if (btnUpload && fileInput) {
-        btnUpload.addEventListener('click', () => fileInput.click());
+    if (btnAdd && fileInput) {
+        btnAdd.addEventListener('click', () => fileInput.click());
         fileInput.addEventListener('change', async (e) => {
             const files = Array.from(e.target.files || []);
             for (const file of files) {
-                await uploadBackdropImage(file);
+                await addBackdropFile(file);
             }
             fileInput.value = '';
             await refreshCustomBackdropCache();
@@ -62,9 +69,33 @@ function setupBackdropPanel() {
         });
     }
 
-    const btnFormat = document.getElementById('btn-backdrop-format');
-    if (btnFormat) {
-        btnFormat.addEventListener('click', showBackdropFormatModal);
+    // 撤销底衬：只移除当前选中文字图层的底衬，保留文字、字体、颜色、位置及其他属性。
+    const btnRevoke = document.getElementById('btn-backdrop-revoke');
+    if (btnRevoke) {
+        btnRevoke.addEventListener('click', async () => {
+            const layer = state.getSelectedLayer();
+            if (!layer || layer.type !== 'text') {
+                alert('请先选中一个文字图层');
+                return;
+            }
+            if (!layer.backdrop || layer.backdrop.type === 'none') {
+                alert('当前文字图层没有使用底衬');
+                return;
+            }
+            try {
+                const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, 'none');
+                if (!applied) {
+                    alert('撤销期间原图层已变化，本次操作未写入项目。');
+                    return;
+                }
+                state.saveState();
+                renderCanvas();
+                syncBackdropPanelToLayer(layer);
+                renderBackdropGrid();
+            } catch (error) {
+                alert('撤销底衬失败：' + error.message);
+            }
+        });
     }
 
     const colorInput = document.getElementById('backdrop-color');
@@ -130,75 +161,121 @@ function renderBackdropGrid() {
 }
 
 
+function _backdropKindLabel(kind) {
+    return kind === 'mask' ? '蒙版' : (kind === 'css' ? 'CSS' : '图片');
+}
+
+function _backdropStatusLabel(item) {
+    const profile = item.semanticProfile;
+    if (item.semanticProfileInvalid) return '语义异常';
+    if (!profile) return '未登记语义';
+    return profile.status === 'active' ? '已启用' : '草稿';
+}
+
 async function renderCustomBackdropGrid(grid) {
-    const uploadCard = document.createElement('div');
-    uploadCard.className = 'backdrop-card';
-    uploadCard.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:70px;border-style:dashed;';
-    uploadCard.innerHTML = '<div style="color:#8b949e;font-size:20px;">+</div>';
-    uploadCard.addEventListener('click', () => {
-        document.getElementById('backdrop-file-input').click();
+    const addCard = document.createElement('div');
+    addCard.className = 'backdrop-card';
+    addCard.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:70px;border-style:dashed;';
+    addCard.innerHTML = '<div style="color:#8b949e;font-size:20px;">+</div>';
+    addCard.title = '添加底衬（图片 / 蒙版）';
+    addCard.addEventListener('click', () => {
+        const input = document.getElementById('backdrop-file-input');
+        if (input) input.click();
     });
-    grid.appendChild(uploadCard);
+    grid.appendChild(addCard);
 
     try {
         if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function' ||
             typeof BackdropLibrary.getBackdropById !== 'function') {
             throw new Error('统一底衬目录尚未就绪');
         }
+        // 统一目录覆盖图片 / 蒙版 / CSS 全部三类，同一个素材网格中按类型筛选展示。
         const catalogue = await BackdropLibrary.getAllBackdropsMaster();
-        // 图片目录只展示统一目录选出的最新可用版本；旧版本仍可按 ID 为历史作品解析。
-        const imageEntries = catalogue.filter(entry => entry &&
-            (entry.kind === 'image' || entry.kind === 'mask'));
-        for (const entry of imageEntries) {
+        const entries = catalogue.filter(entry => entry &&
+            (currentBackdropFilter === 'all' || entry.kind === currentBackdropFilter));
+        for (const entry of entries) {
             const item = await BackdropLibrary.getBackdropById(entry.id);
             if (!item) continue;
-            // getBackdropById 返回规范对象：item.id 是带前缀的规范 ID（如 "image:1"），
-            // item.sourceId 才是底层数据库的裸数字 ID。图层引用 / 缓存键 / 删除接口
-            // 都使用裸数字 ID，只有统一库的 apply 接口使用规范 ID，不能混用。
             const rawId = item.sourceId;
-            backdropCache[rawId] = item.dataUrl;
+            if (item.kind !== 'css' && item.dataUrl) backdropCache[rawId] = item.dataUrl;
             const card = document.createElement('div');
-            card.className = 'backdrop-card';
-            card.dataset.backdropType = 'custom';
-            card.dataset.customId = String(rawId);
+            card.className = 'backdrop-card' + (item.kind === 'css' ? ' custom-css-backdrop-card' : '');
+            card.dataset.backdropType = item.kind === 'css' ? 'custom-css' : 'custom';
+            if (item.kind === 'css') card.dataset.customStyleId = String(rawId);
+            else card.dataset.customId = String(rawId);
             card.setAttribute('draggable', 'false');
             card.addEventListener('dragstart', (e) => e.preventDefault());
 
             const currentLayer = state.getSelectedLayer();
-            if (currentLayer && currentLayer.backdrop && currentLayer.backdrop.type === 'custom'
-                && String(currentLayer.backdrop.customId) === String(rawId)) {
-                card.classList.add('active');
-            }
+            const isActive = currentLayer && currentLayer.backdrop && (
+                (item.kind === 'css' && currentLayer.backdrop.type === 'custom-css'
+                    && String(currentLayer.backdrop.customStyleId) === String(rawId)) ||
+                (item.kind !== 'css' && currentLayer.backdrop.type === 'custom'
+                    && String(currentLayer.backdrop.customId) === String(rawId))
+            );
+            if (isActive) card.classList.add('active');
 
+            // 预览图：图片/蒙版用 dataUrl，CSS 用隔离内联声明渲染。
             const preview = document.createElement('div');
             preview.className = 'bd-preview';
-            preview.style.backgroundImage = `url(${item.dataUrl})`;
-            preview.style.backgroundSize = 'cover';
-            preview.style.backgroundPosition = 'center';
+            if (item.kind === 'css') {
+                preview.style.cssText = 'position:relative;overflow:hidden;';
+                const previewInner = document.createElement('div');
+                previewInner.className = 'workshop-card-preview';
+                previewInner.style.cssText = 'position:absolute;inset:8px;' + (item.css || '');
+                previewInner.style.borderRadius = '4px';
+                if (item.before || item.after) {
+                    const s = document.createElement('style');
+                    const sel = '.workshop-card-preview[data-preview-id="' + item.id + '"]';
+                    if (item.before) s.textContent += sel + '::before{position:absolute;pointer-events:none;content:"";' + item.before + '}';
+                    if (item.after) s.textContent += sel + '::after{position:absolute;pointer-events:none;content:"";' + item.after + '}';
+                    previewInner.dataset.previewId = item.id;
+                    preview.appendChild(s);
+                }
+                preview.appendChild(previewInner);
+            } else {
+                preview.style.backgroundImage = `url(${item.dataUrl})`;
+                preview.style.backgroundSize = 'cover';
+                preview.style.backgroundPosition = 'center';
+            }
+
+            // 类型标识 + 状态标识
+            const badge = document.createElement('span');
+            badge.className = 'bd-kind-badge';
+            badge.textContent = _backdropKindLabel(item.kind);
+            const statusBadge = document.createElement('span');
+            statusBadge.className = 'bd-status-badge';
+            statusBadge.textContent = _backdropStatusLabel(item);
 
             const name = document.createElement('div');
             name.className = 'bd-name';
             name.textContent = item.name;
 
+            // 右上角 X：永久删除（物理抹除记录/资产/索引，清理所有项目引用，不设回收站）。
             const del = document.createElement('div');
             del.className = 'bd-del';
             del.innerHTML = '×';
-            del.title = '删除此底衬';
+            del.title = '永久删除此底衬（同步清理所有项目引用，不可恢复）';
             del.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                if (!confirm(`确定删除底衬 "${item.name}" 吗？`)) return;
-                if (typeof BackdropDB.markBackdropDeleted !== 'function') {
-                    alert('安全删除接口尚未就绪，未删除任何素材。');
+                if (!BackdropLibrary || typeof BackdropLibrary.purgeBackdrop !== 'function') {
+                    alert('永久删除接口尚未就绪，未删除任何素材。');
                     return;
                 }
-                // 只从新素材目录隐藏；保留 IndexedDB 记录及 AssetRegistry 资产供历史作品解析。
-                await BackdropDB.markBackdropDeleted(rawId);
-                delete backdropCache[rawId];
-                renderBackdropGrid();
+                try {
+                    const result = await BackdropLibrary.purgeBackdrop(item.id);
+                    if (!result || !result.ok) {
+                        if (result && result.reason) alert(result.reason);
+                        return;
+                    }
+                    delete backdropCache[rawId];
+                    renderBackdropGrid();
+                    if (typeof renderCanvas === 'function') renderCanvas();
+                } catch (err) {
+                    alert('永久删除失败：' + (err && err.message ? err.message : err));
+                }
             });
-            card.appendChild(preview);
-            card.appendChild(name);
-            card.appendChild(del);
+            card.append(preview, badge, statusBadge, name, del);
 
             card.addEventListener('click', async () => {
                 const layer = state.getSelectedLayer();
@@ -207,7 +284,7 @@ async function renderCustomBackdropGrid(grid) {
                     return;
                 }
                 try {
-                    // 统一库接口使用规范 ID（item.id 已形如 "image:1"），不要再拼前缀。
+                    // 统一库接口使用规范 ID（item.id 已形如 "image:1" 或 "css:bcs-..."）。
                     const applied = await BackdropLibrary.applyBackdropToAttachedLayer(layer, item.id);
                     if (!applied) {
                         alert('应用期间原图层已移除或底衬已变化，本次操作未写入项目。');
@@ -216,8 +293,6 @@ async function renderCustomBackdropGrid(grid) {
                     state.saveState();
                     renderCanvas();
                     syncBackdropPanelToLayer(layer);
-                    // Keep the clicked card's active state in sync even if an overlapping
-                    // async catalogue render replaces the grid during the apply operation.
                     grid.querySelectorAll('.backdrop-card').forEach(candidateCard => {
                         candidateCard.classList.toggle('active', candidateCard === card);
                     });
@@ -229,10 +304,8 @@ async function renderCustomBackdropGrid(grid) {
             grid.appendChild(card);
         }
     } catch (e) {
-        console.error('读取自定义图片底衬失败:', e);
+        console.error('读取自定义底衬目录失败:', e);
     }
-    // 图片库读取失败不应隐藏另一套独立存储中的 CSS 自定义底衬。
-    if (window.CustomBackdropWorkshop) CustomBackdropWorkshop.renderCards();
 }
 
 console.log('[BackdropPanel] 第1批已接管：setupBackdropPanel / renderBackdropGrid / createBackdropCard / renderCustomBackdropGrid');
@@ -240,6 +313,87 @@ console.log('[BackdropPanel] 第1批已接管：setupBackdropPanel / renderBackd
 // ============================================================
 // 第2批：上传 / 缓存 / 同步 / 格式弹窗 / 形状导入
 // ============================================================
+
+// 上传后自动登记语义（二·补）：
+// 统一登记为 draft 草稿档案，并预填可从名称安全推断的字段；
+// 不假装已可调用、不强造 required 资格，用户补齐语义并改为 active 后才参与 AI 匹配。
+async function autoRegisterUploadSemantic(rawId, name, kind) {
+    if (!window.BackdropSemantic || typeof BackdropSemantic.inferNameSemanticMetadata !== 'function') return false;
+    const inferred = BackdropSemantic.inferNameSemanticMetadata({ name: name });
+    const hasEvidence = !!(inferred && inferred.semanticTags && inferred.semanticTags.length);
+    const profile = {
+        status: 'draft',
+        profileVersion: 1,
+        purposes: (inferred && inferred.purposes && inferred.purposes.length) ? inferred.purposes : ['support_theme'],
+        semanticTags: (inferred && inferred.semanticTags) || [],
+        contentTypes: [], audiences: [],
+        visualTone: ['minimal'],
+        decorationDensity: 'medium',
+        readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+        compatibility: {
+            roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'],
+            allowedEffectFamilies: [], blockedEffectFamilies: [],
+            renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict']
+        },
+        geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false },
+        renderCost: kind === 'css' ? 2 : 1
+    };
+    if (window.BackdropDB && typeof BackdropDB.updateSemanticProfile === 'function') {
+        await BackdropDB.updateSemanticProfile(rawId, profile);
+    }
+    return hasEvidence;
+}
+
+// 统一添加入口：按文件内容自动分流图片（位图）与蒙版（SVG / shapes JSON），
+// 添加成功后自动写入统一目录并登记语义档案。
+async function addBackdropFile(file) {
+    const name = (file && file.name) || '';
+    const isSvgOrJson = /\.svg$/i.test(name) || /\.json$/i.test(name) ||
+        /svg|json/i.test((file && file.type) || '');
+    if (isSvgOrJson) {
+        try {
+            const text = await file.text();
+            if (/\.svg$/i.test(name) || /^\s*<svg/i.test(text)) {
+                const dataUrl = await _svgToWhiteMaskDataUrl(text);
+                await _registerUploadedAsset(name, dataUrl, true, ['backdrop', 'shape', 'mask']);
+                return;
+            }
+            await _importShapesFromText(text);
+            return;
+        } catch (err) {
+            console.error('导入形状/蒙版失败:', err);
+            alert('导入形状/蒙版失败：' + err.message);
+            return;
+        }
+    }
+    await uploadBackdropImage(file);
+}
+
+async function _registerUploadedAsset(name, dataUrl, isMask, tags) {
+    let assetId = null;
+    if (window.AssetRegistry && AssetRegistry.registerBackdrop) {
+        assetId = await AssetRegistry.registerBackdrop({
+            name, data: dataUrl, tags: tags || ['backdrop', 'uploaded'],
+            colorable: !!isMask, source: 'user'
+        });
+    }
+    const legacyId = await BackdropDB.addBackdrop(name, dataUrl, !!isMask);
+    if (assetId && legacyId != null) {
+        try {
+            const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
+            map[legacyId] = assetId;
+            localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify(map));
+        } catch (e) {
+            if (window.Utils && Utils.log) Utils.log.warn('[BackdropPanel] 写底衬 asset 映射失败', name, e);
+        }
+    }
+    const hasEvidence = await autoRegisterUploadSemantic(legacyId, name, isMask ? 'mask' : 'image');
+    const kindLabel = isMask ? '蒙版' : '图片';
+    alert(`底衬${kindLabel} "${name}" 添加成功！已自动登记草稿语义` +
+        (hasEvidence ? '（已预填名称推断的标签与用途）' : '') +
+        '；如需被 AI 调用，请补充语义档案并将 status 改为 active。');
+    return legacyId;
+}
 
 async function uploadBackdropImage(file) {
     try {
@@ -249,26 +403,7 @@ async function uploadBackdropImage(file) {
             reader.onerror = reject;
             reader.readAsDataURL(file);
         });
-        let assetId = null;
-        if (window.AssetRegistry && AssetRegistry.registerBackdrop) {
-            assetId = await AssetRegistry.registerBackdrop({
-                name: file.name,
-                data: dataUrl,
-                tags: ['backdrop', 'uploaded'],
-                source: 'user'
-            });
-        }
-        const legacyId = await BackdropDB.addBackdrop(file.name, dataUrl, false);
-        if (assetId && legacyId != null) {
-            try {
-                const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
-                map[legacyId] = assetId;
-                localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify(map));
-            } catch (e) {
-                if (window.Utils && Utils.log) Utils.log.warn('[BackdropPanel] 写底衬 asset 映射失败', file.name, e);
-            }
-        }
-        alert(`底衬图片 "${file.name}" 上传成功！已保存到"自定义"分类。`);
+        return await _registerUploadedAsset(file.name, dataUrl, false, ['backdrop', 'uploaded']);
     } catch (err) {
         console.error('上传底衬失败:', err);
         alert('上传失败：' + err.message);
@@ -588,6 +723,7 @@ async function _importShapesFromText(text) {
                     if (window.Utils && Utils.log) Utils.log.warn('[BackdropPanel] 写形状蒙版 asset 映射失败', s.name, e);
                 }
             }
+            if (id != null) await autoRegisterUploadSemantic(id, s.name, 'mask');
             results.push({ name: s.name, ok: true, id, assetId });
             ok++;
             if (status) status.innerHTML = `处理中 ${i + 1}/${shapes.length}：${s.name} ✔`;
@@ -618,7 +754,7 @@ async function _importShapesFromText(text) {
 }
 
 function setupBackdropImport() {
-    const btnOpen = document.getElementById('btn-backdrop-import');
+    const btnOpen = document.getElementById('btn-backdrop-shapes-json');
     const panel = document.getElementById('backdrop-import-panel');
     const btnRun = document.getElementById('btn-backdrop-import-run');
     const btnCancel = document.getElementById('btn-backdrop-import-cancel');

@@ -403,10 +403,22 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
   assert.match(dbSource, /async function markBackdropDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
   assert.match(dbSource, /async function markDeleted[\s\S]*?item\.deletedAt = Date\.now\(\)/);
-  // Soft-delete must target the raw numeric DB id (item.sourceId / rawId), not the
-  // canonical "image:N" string, or the delete silently hits a nonexistent key.
-  assert.match(panelSource, /BackdropDB\.markBackdropDeleted\(rawId\)/);
-  assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(item\.id\)/);
+  // Permanent delete: physical purge interfaces exist on both DBs, still under the restore write lock.
+  assert.match(dbSource, /async function purgeBackdrop[\s\S]*?store\.delete\(id\)/);
+  assert.match(dbSource, /async function purge\(id\)[\s\S]*?store\.delete\(id\)/);
+  const librarySource = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
+  assert.match(librarySource, /async function purgeBackdrop\(canonicalId, options\)/, 'unified catalogue must own the permanent delete orchestration');
+  assert.match(librarySource, /isBackdropRestoreProtected/, 'permanent delete must refuse during restore protection');
+  assert.match(librarySource, /clearBackdropRefsInPages/, 'permanent delete must strip references across pages');
+  assert.match(librarySource, /w\.ProjectDB\.getAll\(\)/, 'permanent delete must scan historical projects');
+  assert.match(librarySource, /w\.AssetRegistry\.purgeBackdropAsset\(assetId\)/, 'permanent delete must purge linked backdrop asset');
+  // The unified panel renders all three kinds and uses the permanent delete entry with canonical IDs.
+  assert.match(panelSource, /BackdropLibrary\.purgeBackdrop\(item\.id\)/);
+  assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(/);
+  assert.match(panelSource, /__UNIFIED_BACKDROP_GRID__/, 'unified panel must suppress the workshop duplicate CSS grid');
+  assert.match(panelSource, /backdrop-filter-chip/, 'unified panel must expose type filter chips');
+  assert.match(panelSource, /applyBackdropToAttachedLayer\(layer, 'none'\)/, 'unified panel must support revoke backdrop');
+  assert.match(panelSource, /autoRegisterUploadSemantic/, 'uploads must auto-register semantic profiles');
   assert.match(panelSource, /BackdropLibrary\.getAllBackdropsMaster\(\)/, 'image picker must use the unified catalogue and show all valid custom assets');
   assert.doesNotMatch(panelSource, /导出全库语义清单|批量导入语义档案|douyin-backdrop-semantic-registry/, 'the image picker must not expose a second semantic registry UI');
   assert.match(workshopSource, /getSemanticCoverage\(catalogue\)/, 'semantic coverage must be displayed inside the backdrop workshop');
@@ -428,7 +440,11 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.doesNotMatch(panelSource.slice(renderGridStart, renderGridEnd), /BackdropDB\.getAllBackdrops\(\)/, 'the picker renderer must not bypass the unified catalogue');
   assert.doesNotMatch(panelSource, /AssetRegistry\.remove\(assetId\)/);
   assert.doesNotMatch(panelSource, /BackdropDB\.deleteBackdrop\(item\.id\)/);
-  assert.match(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
+  assert.match(workshopSource, /BackdropLibrary\.purgeBackdrop\('css:' \+ id\)/, 'CSS workshop delete must use the permanent delete orchestration');
+  assert.match(workshopSource, /function purgeLocal\(id\)/, 'workshop must sync memory records after a permanent delete');
+  assert.match(workshopSource, /一键复制样例模板/, 'workshop must offer a one-click copyable sample template');
+  assert.match(workshopSource, /activeItems\.length/, 'workshop must confirm once when importing active profiles');
+  assert.doesNotMatch(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
   assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
   assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
   assert.match(workshopSource, /if \(item\.backupArchived \|\| item\.deletedAt\) return/);
@@ -477,4 +493,88 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.equal(parserContext.__parsePayload([firstRoot, thirdRoot].map(JSON.stringify).join(newline)).length, 2,
     'strict validation API must accept multiple valid JSON roots');
   console.log('PASS backdrop-library + AI + soft-delete protections: expanded multi-root import coverage');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+
+// 真实行为测试：永久删除编排（purgeBackdrop）对图片、蒙版、CSS 三类均物理抹除记录/资产/索引，
+// 并清理当前项目与全部历史项目的引用（恢复无底衬状态、保留文字及其他属性）。
+(async () => {
+  const libSource = fs.readFileSync(__dirname + '/../js/backdrop-library.js', 'utf8');
+  const makeEnv = (opts) => {
+    const purged = { image: [], css: [], assets: [], putProjects: [], savedState: 0 };
+    const imageRecord = { id: 41, name: '图片底衬', dataUrl: 'data:image/png;base64,AAA', isMask: false, version: 1 };
+    const cssRecord = { id: 'bcs-abcdef12', name: 'CSS底衬', css: 'background:red', revision: 1 };
+    const currentLayer = { id: 'l1', type: 'text', content: '保留文字', color: '#123456', fontSize: 30, x: 9, y: 10, backdrop: { type: 'custom', customId: 41 } };
+    const historyImgLayer = { id: 'l2', type: 'text', content: '历史图片文字', color: '#654321', backdrop: { type: 'custom', customId: 41 } };
+    const historyCssLayer = { id: 'l3', type: 'text', content: '历史文字', color: '#abcdef', backdrop: { type: 'custom-css', customStyleId: 'bcs-abcdef12' } };
+    const store = { 'douyin_backdrop_asset_map': JSON.stringify({ '41': 'backdrop-asset-1' }) };
+    if (opts && opts.restoreProtected) store['douyin_local_backup_center_pending_restore_v1'] = JSON.stringify({ version: 1, category: 'backdrops', phase: 'applying' });
+    const w = {
+      localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = v; } },
+      state: { pages: [{ id: 'p1', layers: [currentLayer] }], saveState() { purged.savedState++; } },
+      BackdropDB: {
+        async getBackdropById(id) { return id === 41 ? imageRecord : null; },
+        async purgeBackdrop(id) { purged.image.push(id); return true; }
+      },
+      CustomBackdropStyleDB: { async purge(id) { purged.css.push('db:' + id); return true; } },
+      CustomBackdropWorkshop: { getAll: () => [cssRecord], load: async () => true, purgeLocal: id => purged.css.push('local:' + id) },
+      AssetRegistry: { async purgeBackdropAsset(id) { purged.assets.push(id); return true; } },
+      ProjectDB: {
+        async getAll() { return [{ id: 'proj-1', data: { pages: [{ id: 'hp1', layers: [historyImgLayer, historyCssLayer] }] } }]; },
+        async put(project) { purged.putProjects.push(project.id); }
+      },
+      confirm: () => (opts ? opts.confirm !== false : true)
+    };
+    const ctx = { window: w, console, Date, Set, Map, Array, Number, String, Object, Math, JSON, RegExp, Promise, Error };
+    vm.runInNewContext(libSource, ctx);
+    return { api: w.BackdropLibrary, purged, currentLayer, historyImgLayer, historyCssLayer, store };
+  };
+
+  // 1) 图片底衬：物理删除记录 + 资产 + 映射，清理当前/历史项目引用，保留文字属性。
+  {
+    const env = makeEnv({});
+    const res = await env.api.purgeBackdrop('image:41');
+    assert.equal(res.ok, true);
+    assert.deepEqual(env.purged.image, [41]);
+    assert.deepEqual(env.purged.assets, ['backdrop-asset-1']);
+    assert.equal(env.purged.savedState, 1);
+    assert.equal(env.purged.putProjects.length, 1);
+    assert.equal('backdrop' in env.currentLayer, false, 'current layer backdrop reference must be removed');
+    assert.equal('backdrop' in env.historyImgLayer, false, 'history image backdrop reference must be removed');
+    assert.equal('backdrop' in env.historyCssLayer, true, 'unrelated CSS reference must be left intact');
+    assert.equal(env.currentLayer.content, '保留文字');
+    assert.equal(env.currentLayer.color, '#123456');
+    assert.equal(env.currentLayer.fontSize, 30);
+    assert.equal(env.currentLayer.x, 9);
+    assert.equal(env.currentLayer.y, 10);
+  }
+  // 2) CSS 底衬：物理删除记录 + 同步工坊内存，清理历史项目引用。
+  {
+    const env = makeEnv({});
+    const res = await env.api.purgeBackdrop('css:bcs-abcdef12');
+    assert.equal(res.ok, true);
+    assert.deepEqual(env.purged.css, ['db:bcs-abcdef12', 'local:bcs-abcdef12']);
+    assert.equal(env.purged.putProjects.length, 1);
+    assert.equal('backdrop' in env.historyCssLayer, false, 'history CSS backdrop reference must be removed');
+    assert.equal('backdrop' in env.historyImgLayer, true, 'unrelated image reference must be left intact');
+    assert.equal(env.historyCssLayer.content, '历史文字');
+    assert.equal(env.historyCssLayer.color, '#abcdef');
+  }
+  // 3) 恢复保护态：只读拒绝删除，不触碰任何记录或项目。
+  {
+    const env = makeEnv({ restoreProtected: true });
+    const res = await env.api.purgeBackdrop('image:41');
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'RESTORE_PROTECTED');
+    assert.equal(env.purged.image.length, 0);
+    assert.equal(env.purged.savedState, 0);
+  }
+  // 4) 用户取消确认：不删除任何数据。
+  {
+    const env = makeEnv({ confirm: false });
+    const res = await env.api.purgeBackdrop('image:41');
+    assert.equal(res.ok, false);
+    assert.equal(res.code, 'CANCELLED');
+    assert.equal(env.purged.image.length, 0);
+  }
+  console.log('PASS permanent purge orchestration: image/mask/css physical delete, ref cleanup, restore guard, cancel');
 })().catch(error => { console.error(error); process.exitCode = 1; });

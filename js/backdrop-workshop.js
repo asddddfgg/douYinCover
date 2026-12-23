@@ -374,17 +374,26 @@
         item.updatedAt = Date.now();
         return true;
     }
+    // 永久删除后同步工坊内存记录与样式标签（由统一永久删除编排调用）。
+    function purgeLocal(id) {
+        records = records.filter(x => x.id !== id);
+        ensureStyleTag();
+        renderCards();
+    }
     async function remove(id) {
         const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
         if (!item) return;
-        if (!confirm('确定从底衬列表删除「' + item.name + '」吗？已有作品仍保留原底衬效果；不会改写任何历史项目。')) return;
-        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.markDeleted !== 'function') {
-            throw new Error('底衬安全删除接口尚未就绪，未删除任何数据。');
+        // 永久删除统一走 BackdropLibrary.purgeBackdrop 编排：清理当前与全部历史项目引用、
+        // 物理抹除记录与样式规则；恢复保护态与一次确认均在编排内完成。
+        if (!w.BackdropLibrary || typeof w.BackdropLibrary.purgeBackdrop !== 'function') {
+            throw new Error('底衬永久删除接口尚未就绪，未删除任何数据。');
         }
-        await CustomBackdropStyleDB.markDeleted(id);
-        item.deletedAt = Date.now();
-        ensureStyleTag();
-        renderCards();
+        const result = await w.BackdropLibrary.purgeBackdrop('css:' + id);
+        if (result && result.ok) {
+            purgeLocal(id);
+        } else if (result && result.reason) {
+            throw new Error(result.reason);
+        }
     }
     async function apply(id) {
         const layer = w.state && state.getSelectedLayer ? state.getSelectedLayer() : null;
@@ -411,6 +420,9 @@
         }
     }
     function renderCards() {
+        // 统一底衬面板由 backdrop-panel.js 渲染全部三类（图片/蒙版/CSS）到同一网格；
+        // 工坊不再往该网格追加独立 CSS 卡片，避免重复入口与重复素材网格。
+        if (w.__UNIFIED_BACKDROP_GRID__) return;
         const grid = document.getElementById('backdrop-grid');
         if (!grid || currentBackdropCategory !== 'custom') return;
         grid.querySelectorAll('.custom-css-backdrop-card').forEach(el => el.remove());
@@ -543,7 +555,11 @@
         modal.innerHTML = '<div class="backdrop-workshop-dialog">' +
             '<div class="backdrop-workshop-head"><strong>底衬工坊</strong><button type="button" data-close>×</button></div>' +
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
-            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-image-semantic>管理底衬语义</button></div>' +
+            '<div class="backdrop-workshop-actions"><button type="button" data-copy>一键复制样例模板</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-fields>字段说明</button><button type="button" data-image-semantic>补充语义</button></div>' +
+            '<div class="backdrop-workshop-fields" data-fields-panel hidden>' +
+            '<p>批量导入 <code>douyin-custom-backdrop</code> JSON：顶层只允许 format/version、name、css、before/after、semanticProfile；批量用 <code>{"format":"douyin-custom-backdrop","version":1,"backdrops":[...]}</code>。</p>' +
+            '<p><code>status</code> 可写 <code>active</code>（导入即启用并参与 AI 匹配）或 <code>draft</code>（草稿不参与）。标签类字段只能用小写英文 slug；purposes / visualTone 用规定枚举；compatibility 的 roles / renderers / brandModes 至少各 1 项。点击“一键复制样例模板”可直接复制一份完整样例。</p>' +
+            '</div>' +
             '<div class="backdrop-workshop-image-semantic" data-image-semantic-panel hidden></div>' +
             '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款、backdrops 批量 JSON，或连续多个独立 JSON 对象…"></textarea>' +
             '<label class="backdrop-workshop-file-label">或一次选择多个 JSON 文件 <input type="file" data-files accept=".json,application/json" multiple></label>' +
@@ -652,8 +668,12 @@
         modal.querySelector('[data-copy]').addEventListener('click', async () => {
             try {
                 await navigator.clipboard.writeText(JSON.stringify(makeSample(), null, 2));
-                statusText('样例已复制。把样例和你的视觉要求一起发给 AI。');
+                statusText('样例模板已一键复制。把样例和你的视觉要求一起发给 AI，或直接改字段后批量导入。');
             } catch (e) { code.value = sample; code.focus(); code.select(); statusText('浏览器未授权剪贴板，已将样例放入编辑框，请手动复制。'); }
+        });
+        modal.querySelector('[data-fields]').addEventListener('click', () => {
+            const panel = modal.querySelector('[data-fields-panel]');
+            panel.hidden = !panel.hidden;
         });
         modal.querySelector('[data-prompt]').addEventListener('click', async () => {
             const prompt = makeAiPrompt();
@@ -679,8 +699,17 @@
                 const check = document.createElement('input');
                 check.type = 'checkbox'; check.checked = true; check.dataset.batchIndex = String(index);
                 const title = document.createElement('span');
-                title.textContent = '✓ ' + item.name;
+                const profileStatus = item.semanticProfile && item.semanticProfile.status;
+                const statusLabel = profileStatus === 'active' ? '已启用'
+                    : (profileStatus === 'draft' ? '草稿' : '未登记语义');
+                title.textContent = '✓ ' + item.name + ' · ' + statusLabel;
                 title.style.flex = '1';
+                if (profileStatus === 'active') {
+                    const statusBadge = document.createElement('span');
+                    statusBadge.className = 'backdrop-workshop-compliance';
+                    statusBadge.textContent = ' · 导入后立即参与 AI 匹配';
+                    title.appendChild(statusBadge);
+                }
                 const compliance = brandComplianceHint(item);
                 if (compliance) {
                     const badge = document.createElement('span');
@@ -772,6 +801,15 @@
                 .map(input => ({ index: Number(input.dataset.batchIndex), item: pendingItems[Number(input.dataset.batchIndex)] }))
                 .filter(entry => entry.item);
             if (!selected.length) { statusText('请至少勾选一款合格底衬。', true); return; }
+            // 口径①：允许 active，但导入前给一次确认，列出将立即启用并参与 AI 匹配的底衬。
+            const activeItems = selected.filter(entry => entry.item.semanticProfile && entry.item.semanticProfile.status === 'active');
+            if (activeItems.length && !w.confirm(
+                '以下 ' + activeItems.length + ' 款底衬的语义档案为 active，导入后将立即启用并参与 AI 匹配：\n' +
+                activeItems.map(entry => '· ' + entry.item.name).join('\n') +
+                '\n\n确认导入吗？（草稿款仍不参与 AI 匹配）')) {
+                statusText('已取消导入。', true);
+                return;
+            }
             saveBtn.disabled = true;
             const savedIds = new Set();
             const failed = [];
@@ -811,7 +849,7 @@
             renderCards();
             if (typeof w.renderCanvas === 'function') w.renderCanvas();
         } catch (e) { console.error('[BackdropWorkshop] 初始化失败', e); }
-        const button = document.getElementById('btn-backdrop-workshop');
+        const button = document.getElementById('btn-backdrop-json');
         if (button && button.dataset.bound !== '1') {
             button.dataset.bound = '1';
             button.addEventListener('click', show);
@@ -821,6 +859,7 @@
         init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile,
         // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
+        purgeLocal,
         getSample: () => JSON.stringify(makeSample(), null, 2),
         getAiPrompt: makeAiPrompt,
         validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after, semanticProfile: item.semanticProfile || null })),

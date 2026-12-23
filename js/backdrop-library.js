@@ -591,5 +591,104 @@
         return true;
     }
 
-    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getCatalogueDiagnostics, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer };
+    // 口径③：只读判断本地备份恢复保护态，不修改备份中心内核。
+    // 仅在恢复未完成（applying / rollback-required）时拒绝删除，避免破坏一致性。
+    function isBackdropRestoreProtected() {
+        var raw;
+        try { raw = w.localStorage && w.localStorage.getItem('douyin_local_backup_center_pending_restore_v1'); }
+        catch (e) { return true; }
+        if (raw === null || raw === undefined) return false;
+        var journal;
+        try { journal = JSON.parse(raw); } catch (e) { return true; }
+        if (!journal || typeof journal !== 'object') return true;
+        return ['backdrops', 'style_packs'].indexOf(journal.category) >= 0 &&
+            ['applying', 'rollback-required'].indexOf(journal.phase) >= 0;
+    }
+
+    function clearBackdropRefsInPages(pages, kind, sourceId) {
+        var changed = false;
+        (pages || []).forEach(function (page) {
+            ((page && page.layers) || []).forEach(function (layer) {
+                if (!layer || !layer.backdrop || typeof layer.backdrop !== 'object') return;
+                var bd = layer.backdrop;
+                var match = kind === 'image'
+                    ? (bd.type === 'custom' && String(bd.customId) === String(sourceId))
+                    : (bd.type === 'custom-css' && String(bd.customStyleId) === String(sourceId));
+                if (match) { delete layer.backdrop; changed = true; }
+            });
+        });
+        return changed;
+    }
+
+    // 永久删除编排：一次确认 → 清理当前与全部历史项目引用（恢复无底衬状态，保留文字及其他属性）
+    // → 物理删除底衬记录 → 清理关联资产与索引/CSS 规则。删除后其他模块也无法再调用该素材。
+    async function purgeBackdrop(canonicalId, options) {
+        options = options || {};
+        if (isBackdropRestoreProtected()) {
+            return { ok: false, code: 'RESTORE_PROTECTED', reason: '本地备份恢复尚未完成，已拒绝永久删除。请先打开本地备份中心恢复保护版本。' };
+        }
+        var parsed = parseId(canonicalId);
+        if (!parsed) return { ok: false, code: 'INVALID_ID', reason: '底衬身份无效，无法永久删除' };
+        var kind = parsed.kind;
+        var sourceId = parsed.sourceId;
+        var item = await getBackdropById(canonicalId, { includeHidden: true });
+        var name = item && item.name ? item.name : '此底衬';
+        var confirmFn = typeof options.confirm === 'function' ? options.confirm : w.confirm;
+        var message = '确定永久删除底衬「' + name + '」吗？\n' +
+            '· 将物理删除该素材及其关联资产，不设回收站，不可恢复；\n' +
+            '· 会同步移除当前项目及所有历史项目中对该底衬的引用，恢复为无底衬状态（文字、字体、颜色、位置与其他属性全部保留）；\n' +
+            '· 删除后其他项目模块也无法再调用该素材。';
+        if (typeof confirmFn === 'function' && !confirmFn(message)) {
+            return { ok: false, code: 'CANCELLED', reason: '已取消删除' };
+        }
+        var currentRefsCleared = 0;
+        var cur = w.state;
+        if (cur && Array.isArray(cur.pages) && clearBackdropRefsInPages(cur.pages, kind, sourceId)) {
+            currentRefsCleared = 1;
+            if (typeof cur.saveState === 'function') cur.saveState();
+        }
+        var historicalProjectsCleaned = 0;
+        try {
+            if (w.ProjectDB && typeof w.ProjectDB.getAll === 'function') {
+                var projects = await w.ProjectDB.getAll();
+                for (var i = 0; i < (projects || []).length; i++) {
+                    var project = projects[i];
+                    if (!project || !project.data || !Array.isArray(project.data.pages)) continue;
+                    if (clearBackdropRefsInPages(project.data.pages, kind, sourceId)) {
+                        historicalProjectsCleaned++;
+                        if (typeof w.ProjectDB.put === 'function') await w.ProjectDB.put(project);
+                    }
+                }
+            }
+        } catch (e) {
+            return { ok: false, code: 'PROJECT_REF_CLEAN_FAILED', reason: '清理历史项目引用失败，已停止删除以保护数据：' + (e && e.message ? e.message : String(e)) };
+        }
+        if (kind === 'image') {
+            if (!w.BackdropDB || typeof w.BackdropDB.purgeBackdrop !== 'function') fail('图片底衬物理删除接口尚未就绪');
+            await w.BackdropDB.purgeBackdrop(sourceId);
+        } else {
+            if (!w.CustomBackdropStyleDB || typeof w.CustomBackdropStyleDB.purge !== 'function') fail('CSS 底衬物理删除接口尚未就绪');
+            await w.CustomBackdropStyleDB.purge(sourceId);
+        }
+        var assetId = null;
+        if (kind === 'image') {
+            try {
+                var map = JSON.parse((w.localStorage && w.localStorage.getItem('douyin_backdrop_asset_map')) || '{}');
+                assetId = map[String(sourceId)] || null;
+                if (assetId) {
+                    delete map[String(sourceId)];
+                    w.localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify(map));
+                    if (w.AssetRegistry && typeof w.AssetRegistry.purgeBackdropAsset === 'function') {
+                        await w.AssetRegistry.purgeBackdropAsset(assetId);
+                    }
+                }
+            } catch (e) { /* 资产映射清理失败不阻断底衬记录已物理删除的结果 */ }
+        } else if (w.CustomBackdropWorkshop && typeof w.CustomBackdropWorkshop.purgeLocal === 'function') {
+            w.CustomBackdropWorkshop.purgeLocal(sourceId);
+        }
+        return { ok: true, id: canonicalId, kind: kind, sourceId: sourceId, name: name, assetId: assetId,
+            currentRefsCleared: currentRefsCleared, historicalProjectsCleaned: historicalProjectsCleaned };
+    }
+
+    w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getCatalogueDiagnostics, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer, isBackdropRestoreProtected, purgeBackdrop };
 })(window);

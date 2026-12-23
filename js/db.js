@@ -285,10 +285,35 @@ const BackdropDB = (function () {
         });
     }
 
+    // 永久删除：物理抹除图片/蒙版底衬记录（面板 X 入口专用）。
+    // 仍走 withBackdropWriteLock，因此在恢复保护态下会被 assertBackdropRestoreUnlocked 拒绝。
+    async function purgeBackdrop(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let found = false;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    found = true;
+                    const delReq = store.delete(id);
+                    delReq.onerror = () => reject(delReq.error || new Error('图片底衬物理删除失败'));
+                };
+                req.onerror = () => reject(req.error || new Error('图片底衬删除读取失败'));
+                tx.oncomplete = () => resolve(found);
+                tx.onerror = () => reject(tx.error || new Error('图片底衬物理删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('图片底衬物理删除已取消'));
+            });
+        });
+    }
 
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropInventoryDiagnostics, getBackdropById, markBackdropDeleted, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
+
+        return { addBackdrop, getAllBackdrops, getBackdropInventoryDiagnostics, getBackdropById, markBackdropDeleted, purgeBackdrop, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
 })();
 window.BackdropDB = BackdropDB;
 
@@ -514,6 +539,31 @@ const CustomBackdropStyleDB = (function () {
         });
     }
 
-    return { getAll, put, markDeleted, updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile };
+    // 永久删除：物理抹除 CSS 底衬记录（面板 X 入口专用）。
+    // 同样走 withBackdropWriteLock，恢复保护态下会被拒绝。
+    async function purge(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let found = false;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    found = true;
+                    const delReq = store.delete(id);
+                    delReq.onerror = () => reject(delReq.error || new Error('CSS 底衬物理删除失败'));
+                };
+                req.onerror = () => reject(req.error || new Error('CSS 底衬删除读取失败'));
+                tx.oncomplete = () => resolve(found);
+                tx.onerror = () => reject(tx.error || new Error('CSS 底衬物理删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('CSS 底衬物理删除已取消'));
+            });
+        });
+    }
+
+    return { getAll, put, markDeleted, purge, updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;
