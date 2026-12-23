@@ -51,9 +51,9 @@ function firstJsonAfter(markdown, heading) {
 function extractTopLevelFunction(source, name) {
   const start = source.indexOf('async function ' + name + '(');
   assert.notEqual(start, -1, 'missing helper: ' + name);
-  const end = source.indexOf('\n}\n', start);
-  assert.notEqual(end, -1, 'unterminated helper: ' + name);
-  return source.slice(start, end + 3);
+  const match = /\r?\n\}\r?\n/.exec(source.slice(start));
+  assert.ok(match, 'unterminated helper: ' + name);
+  return source.slice(start, start + match.index + match[0].length);
 }
 
 (async () => {

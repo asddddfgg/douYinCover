@@ -111,7 +111,7 @@ const BackdropDB = (function () {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
             req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt && !item.portableImportId));
-            req.onerror = (e) => reject(e);
+            req.onerror = () => reject(req.error || new Error('图片底衬读取失败'));
         });
     }
 
@@ -143,7 +143,7 @@ const BackdropDB = (function () {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').get(id);
             req.onsuccess = () => resolve(req.result || null);
-            req.onerror = (e) => reject(e);
+            req.onerror = () => reject(req.error || new Error('图片底衬读取失败'));
         });
     }
 
