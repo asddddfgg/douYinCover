@@ -369,32 +369,18 @@
 
   function inferCssSemanticMetadata(asset) {
     if (!asset || typeof asset.css !== 'string') {
-      return { source: 'inferred-from-css-selectors', purposes: [], semanticTags: [], confidence: 0.25 };
+      return { source: 'inferred-from-css-name', purposes: [], semanticTags: [], confidence: 0.25 };
     }
-    // 只读取作者显式写入选择器的 class/id 语义标识；不从颜色、装饰属性或任意 CSS 值猜测主题。
-    var source = [asset.css, asset.before, asset.after].filter(function (value) {
-      return typeof value === 'string';
-    }).join(' ').replace(/\/\*[\s\S]*?\*\//g, '');
-    var selectors = [];
-    var selectorPattern = /([^{}]+)\{/g;
-    var match;
-    while ((match = selectorPattern.exec(source))) {
-      var selector = String(match[1] || '').trim();
-      if (!selector || selector.charAt(0) === '@') continue;
-      var tokenPattern = /[.#]([a-z_][a-z0-9_-]{1,63})/ig;
-      var token;
-      while ((token = tokenPattern.exec(selector))) selectors.push(token[1].replace(/[-_]+/g, ' '));
-    }
-    var combinedName = [asset.name || ''].concat(selectors).join(' ');
-    var metadata = inferNameSemanticMetadata({ name: combinedName });
+    // CSS 工坊只接受声明体，不接受选择器/规则块。旧 CSS 的可验证主题语义
+    // 因此只能来自作者提供的素材名称；颜色、渐变、阴影和裁切属性只用于视觉特征分析。
+    var metadata = inferNameSemanticMetadata({ name: asset.name || '' });
     return {
-      source: 'inferred-from-css-selectors',
+      source: 'inferred-from-css-name',
       purposes: metadata.purposes,
       semanticTags: metadata.semanticTags,
-      confidence: metadata.semanticTags.length ? Math.min(0.78, 0.62 + Math.max(0, metadata.semanticTags.length - 1) * 0.04) : 0.25
+      confidence: metadata.semanticTags.length ? metadata.confidence : 0.25
     };
   }
-
   function inferLegacyProfile(candidate) {
     if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
     if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
