@@ -58,6 +58,22 @@ function candidate(id, overrides) {
   assert.ok(cssVisual.visualTone.includes('warm'));
   assert.equal(cssVisual.decorationDensity, 'medium');
   assert.equal(cssVisual.confidence, 0.35);
+  const cssSemanticHints = semantic.inferCssSemanticMetadata({
+    name: '通用卡片',
+    css: '.education-key-point-card { background:linear-gradient(90deg,#f2b36d,#9b5b2a); }'
+  });
+  assert.ok(cssSemanticHints.semanticTags.includes('education'),
+    'explicit CSS selector names may provide inspectable semantic evidence');
+  assert.ok(cssSemanticHints.semanticTags.includes('key-point'));
+  const cssLegacyRequired = semantic.evaluate({
+    id: 'css:bcs-semantic-selector-0001', name: '通用卡片', kind: 'css', semanticProfile: null,
+    inferredVisual: cssVisual, inferredNameSemantics: cssSemanticHints
+  }, {
+    use: 'required', purpose: 'highlight_concept', semanticTags: ['education', 'key-point'],
+    visualTone: ['warm'], decorationDensity: 'medium', priority: 'high'
+  }, { role: 'body', text: '由 CSS 选择器提供明确语义证据', fontSize: 24 });
+  assert.equal(cssLegacyRequired.eligible, true,
+    'required may use legacy CSS when explicit selector semantics and local visual evidence both exist');
   sandbox.window.Image = class FakeImage {
     constructor() { this.naturalWidth = 640; this.naturalHeight = 480; }
     set src(value) { this.onload(); }
