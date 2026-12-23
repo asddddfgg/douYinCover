@@ -81,9 +81,12 @@ jobs:
           node tools/backdrop-history-export.test.js
       - name: Package exact-source local test ZIP
         if: always()
+        env:
+          PACKAGE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           mkdir -p /tmp/douyincover-package dist
-          git archive "$GITHUB_SHA" | tar -x -C /tmp/douyincover-package
+          git fetch --no-tags --depth=1 origin "$PACKAGE_SHA"
+          git archive "$PACKAGE_SHA" | tar -x -C /tmp/douyincover-package
           rm -rf /tmp/douyincover-package/backup /tmp/douyincover-package/.github
           find /tmp/douyincover-package -maxdepth 1 -type f -name '*.md' ! -name '项目统一开发总纲.md' -delete
           cat > /tmp/douyincover-package/LOCAL_TEST_STEPS.txt <<'EOF'
@@ -95,7 +98,7 @@ jobs:
           5. 将页面显示的完整统计行、错误提示和测试结果反馈给开发者；不要清理浏览器数据或删除已有素材。
           本包构建提交：${GITHUB_SHA}
           EOF
-          (cd /tmp/douyincover-package && zip -qr "$GITHUB_WORKSPACE/dist/douYinCover-local-test-$GITHUB_SHA.zip" .)
+          (cd /tmp/douyincover-package && zip -qr "$GITHUB_WORKSPACE/dist/douYinCover-local-test-$PACKAGE_SHA.zip" .)
           unzip -t "dist/douYinCover-local-test-$GITHUB_SHA.zip"
       - name: Upload local test ZIP
         if: always()
