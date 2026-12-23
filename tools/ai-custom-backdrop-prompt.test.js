@@ -179,6 +179,42 @@ function extractTopLevelFunction(source, name) {
   assert.match(optionalErrors[0], /没有视觉气质匹配的素材/);
   assert.equal(optionalWarningContext.window.__lastBackdropIntentWarnings.length, 1);
   assert.match(optionalWarningContext.window.__lastBackdropIntentWarnings[0].message, /没有视觉气质匹配的素材/);
+  const referenceFailureLibrary = {
+    async getAllBackdropsMaster() { return [{ id: 'image:7' }]; },
+    async getBackdropById() { return null; },
+    async applyBackdropToLayer() { return true; }
+  };
+  const referenceFailureContext = {
+    window: {
+      BackdropLibrary: referenceFailureLibrary,
+      BackdropSemantic: {
+        async resolve(intent) {
+          if (intent.purpose === 'highlight_concept') {
+            return { ok: true, decision: 'none', unmatched: true, code: 'OPTIONAL_BACKDROP_UNMATCHED', reason: '本方案语义未匹配' };
+          }
+          return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } };
+        }
+      }
+    },
+    BackdropLibrary: referenceFailureLibrary, BackdropSemantic: null,
+    Promise, Array, Number, String, Error, Object
+  };
+  referenceFailureContext.BackdropSemantic = referenceFailureContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, referenceFailureContext);
+  const referenceFailureSpec = { pages: [{ layers: [
+    { type: 'text', content: '可选但未匹配', backdropIntent: { use: 'optional', purpose: 'highlight_concept' } },
+    { type: 'text', content: '引用已失效', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+  ] }] };
+  const referenceFailurePages = [{ layers: [
+    { type: 'text', content: '可选但未匹配' },
+    { type: 'text', content: '引用已失效' }
+  ] }];
+  const referenceFailureErrors = await referenceFailureContext.prepareSpecBackdropRefs(referenceFailureSpec, referenceFailurePages);
+  assert.equal(referenceFailureErrors.length, 2,
+    'reference revalidation failure must not hide this plan’s optional semantic warning');
+  assert.match(referenceFailureErrors[0], /不存在或已删除的底衬/);
+  assert.match(referenceFailureErrors[1], /本方案语义未匹配/);
+
   const nextPlanErrors = await optionalWarningContext.prepareSpecBackdropRefs(noneSpec, nonePages);
   assert.deepEqual(JSON.parse(JSON.stringify(nextPlanErrors)), [], 'a later A/B/C plan must not inherit the previous plan warnings');
 

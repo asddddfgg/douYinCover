@@ -1266,13 +1266,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
     }
     // 单个图层的语义/资源错误只影响该图层，不得阻断同方案其他图层的有效底衬。
     // 先复核并应用所有已成功解析的本地引用，再把所有未完成项返回给 A/B/C 预览显示。
-    const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
-    if (referenceErrors.length) return errors.concat(referenceErrors);
-    const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
-    // optional 未匹配与旧素材低可信命中同样属于方案结果，必须随本次 A/B/C 调用返回；
-    // 不能只写入全局诊断数组，否则 UI 无法把原因归属到对应方案。
+    // 在任何提前返回之前捕获本方案的语义警告，避免引用复核失败时丢失 optional/低可信原因。
     const intentWarningMessages = (window.__lastBackdropIntentWarnings || [])
         .map(item => item && item.message).filter(Boolean);
+    const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
+    if (referenceErrors.length) return errors.concat(referenceErrors, intentWarningMessages);
+    const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
     return errors.concat(requiredBackdropErrors, applyErrors || [], intentWarningMessages);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
