@@ -1154,7 +1154,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层无法建立本地底衬映射');
                 continue;
             }
-            const forbiddenResourceKeys = ['backdrop', 'customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'];
+            const forbiddenResourceKeys = [
+                'backdrop', 'customId', 'customStyleId', 'assetId', 'assetVersionId', 'versionId',
+                'sourceId', 'resourceId', 'backdropId', 'backdropVersionId', 'backdropName', 'backdropFileName',
+                'url', 'resourceUrl', 'assetUrl', 'path', 'filePath', 'assetPath', 'fileName', 'filename',
+                'css', 'dataUrl', 'imageData', 'maskData', 'resourceData', 'payload'
+            ];
             const hasDirectResourceReference = forbiddenResourceKeys.some(key =>
                 Object.prototype.hasOwnProperty.call(sourceLayer, key)
             );
