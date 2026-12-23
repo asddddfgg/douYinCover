@@ -1269,7 +1269,11 @@ async function prepareSpecBackdropRefs(spec, pages) {
     const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
     if (referenceErrors.length) return errors.concat(referenceErrors);
     const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
-    return errors.concat(requiredBackdropErrors, applyErrors || []);
+    // optional 未匹配与旧素材低可信命中同样属于方案结果，必须随本次 A/B/C 调用返回；
+    // 不能只写入全局诊断数组，否则 UI 无法把原因归属到对应方案。
+    const intentWarningMessages = (window.__lastBackdropIntentWarnings || [])
+        .map(item => item && item.message).filter(Boolean);
+    return errors.concat(requiredBackdropErrors, applyErrors || [], intentWarningMessages);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
