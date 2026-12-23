@@ -339,14 +339,43 @@
     return result;
   }
 
+  function inferNameSemanticMetadata(candidate) {
+    var name = String(candidate && candidate.name || '').toLowerCase();
+    var rules = [
+      { pattern: /教育|教学|学校|教师|老师|儿童|育人|\\beducation\\b|\\bschool\\b|\\bteacher\\b/i, tags: ['education'], purposes: ['support_theme'] },
+      { pattern: /重点|关键|核心|概念|关键词|\\bkey[-_ ]?point\\b|\\bhighlight\\b|\\bfocus\\b/i, tags: ['key-point'], purposes: ['highlight_concept'] },
+      { pattern: /环境|自然|森林|生态|\\benvironment\\b|\\bnature\\b|\\bforest\\b/i, tags: ['environment'], purposes: ['support_theme'] },
+      { pattern: /引用|引语|名言|摘录|\\bquote\\b|\\bquotation\\b/i, tags: ['quotation'], purposes: ['frame_quote'] },
+      { pattern: /警示|警告|风险|注意|\\bwarning\\b|\\balert\\b|\\brisk\\b/i, tags: ['warning', 'risk'], purposes: ['call_out_warning'] },
+      { pattern: /数据|统计|指标|图表|\\bdata\\b|\\bstatistics?\\b|\\bchart\\b/i, tags: ['data', 'statistics'], purposes: ['present_data'] },
+      { pattern: /结论|总结|收尾|\\bconclusion\\b|\\bsummary\\b|\\bending\\b/i, tags: ['conclusion', 'summary'], purposes: ['emphasize_conclusion'] },
+      { pattern: /步骤|流程|清单|\\bstep\\b|\\bprocess\\b|\\bchecklist\\b/i, tags: ['process', 'steps'], purposes: ['organize_steps'] },
+      { pattern: /章节|分隔|过渡|\\bsection\\b|\\bdivider\\b/i, tags: ['section-divider'], purposes: ['separate_section'] },
+      { pattern: /主题|氛围|\\btheme\\b|\\batmosphere\\b/i, tags: ['theme'], purposes: ['support_theme'] }
+    ];
+    var purposes = [], semanticTags = [];
+    rules.forEach(function (rule) {
+      if (!rule.pattern.test(name)) return;
+      rule.purposes.forEach(function (value) { if (purposes.indexOf(value) < 0) purposes.push(value); });
+      rule.tags.forEach(function (value) { if (semanticTags.indexOf(value) < 0) semanticTags.push(value); });
+    });
+    return {
+      source: 'inferred-from-name',
+      purposes: purposes,
+      semanticTags: semanticTags,
+      confidence: semanticTags.length ? Math.min(0.78, 0.62 + Math.max(0, semanticTags.length - 1) * 0.04) : 0.25
+    };
+  }
+
   function inferLegacyProfile(candidate) {
     if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
     if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
-    // 不推断素材主题、用途或视觉气质；只提供低可信、非语义性的通用兼容回退。
-    // 该回退只允许 optional 使用，required 必须有明确语义档案支撑。
+    // 仅从素材名称中的明确词义提取语义标签；CSS/像素统计只提供视觉特征，绝不反推主题。
+    // 没有明确名称语义的旧素材仍只能作为低可信 optional 候选，不能满足 required。
+    var nameSemantics = inferNameSemanticMetadata(candidate);
     return {
       status: 'active', profileVersion: 1,
-      purposes: [], semanticTags: [], contentTypes: [], audiences: [],
+      purposes: nameSemantics.purposes, semanticTags: nameSemantics.semanticTags, contentTypes: [], audiences: [],
       visualTone: enumList(candidate.inferredVisual && candidate.inferredVisual.visualTone, TONES, TONES.length),
       decorationDensity: candidate.inferredVisual && LEVELS.indexOf(candidate.inferredVisual.decorationDensity) >= 0
         ? candidate.inferredVisual.decorationDensity : 'medium',
@@ -454,6 +483,14 @@
         return reject('旧素材无法读取足够的视觉特征，不能安全参与匹配', 'LEGACY_VISUAL_METADATA_UNAVAILABLE');
       }
       var inferredToneMatches = countMatches(intent.visualTone, profile.visualTone);
+      var inferredTagMatches = countMatches(intent.semanticTags, profile.semanticTags);
+      var inferredPurposeMatch = profile.purposes.indexOf(intent.purpose) >= 0;
+      var nameSemantics = inferNameSemanticMetadata(candidate);
+      var hasNameSemanticEvidence = inferredPurposeMatch || inferredTagMatches > 0;
+      if (intent.use === 'required' &&
+          (!hasNameSemanticEvidence || nameSemantics.confidence < 0.6)) {
+        return reject('旧素材名称没有提供与当前意图相符的明确语义证据；required 需要语义标签/表达目的匹配', 'REQUIRED_SEMANTIC_EVIDENCE_UNAVAILABLE');
+      }
       var inferredDensityDistance = Math.abs((DENSITY[intent.decorationDensity] || 1) - (DENSITY[profile.decorationDensity] || 2));
       var inferredToneConflict = (intent.visualTone || []).length > 0 && inferredToneMatches === 0;
       // 旧素材的视觉气质只是像素/CSS 统计推断，尤其透明蒙版可能没有可判定色相。
@@ -464,12 +501,17 @@
       }
       var inferredVisualScore = inferredToneMatches * 8 -
         (inferredToneConflict ? 4 : 0) + Math.max(0, 4 - inferredDensityDistance * 2);
+      var inferredSemanticScore = (inferredPurposeMatch ? PURPOSE_WEIGHT : 0) + inferredTagMatches * TAG_WEIGHT;
+      var inferredReasons = ['旧素材无人工语义档案：依据本地名称语义与可见视觉特征推断'];
+      if (inferredPurposeMatch) inferredReasons.push('名称表达目的匹配');
+      if (inferredTagMatches) inferredReasons.push('名称语义标签匹配 ' + inferredTagMatches + ' 项');
+      if (inferredToneMatches) inferredReasons.push('视觉气质匹配 ' + inferredToneMatches + ' 项');
+      else inferredReasons.push('装饰密度匹配');
       return {
-        eligible: true, score: -100 + inferredVisualScore - profile.renderCost,
-        reasons: ['旧素材无人工语义档案：依据本地可见视觉特征低可信匹配' +
-          (inferredToneMatches ? '，视觉气质匹配 ' + inferredToneMatches + ' 项' : '，装饰密度匹配')],
+        eligible: true, score: -100 + inferredSemanticScore + inferredVisualScore - profile.renderCost,
+        reasons: inferredReasons,
         profile: profile, profileSource: 'inferred',
-        confidence: Number(candidate.inferredVisual.confidence) || 0.2
+        confidence: hasNameSemanticEvidence ? nameSemantics.confidence : (Number(candidate.inferredVisual.confidence) || 0.2)
       };
     }
     var score = 0;
@@ -511,10 +553,11 @@
     if (!normalized.ok) return { ok: false, decision: 'none', errors: normalized.errors, reason: '意图契约无效' };
     var intent = normalized.intent;
     if (intent.use === 'none') return { ok: true, decision: 'none', reason: 'AI 明确判断无需底衬', candidates: [] };
-    var evaluated = (Array.isArray(candidates) ? candidates : []).map(function (candidate) {
+    var entries = (Array.isArray(candidates) ? candidates : []).map(function (candidate) {
       var result = evaluate(candidate, intent, context);
       return { candidate: candidate, result: result };
-    }).filter(function (entry) { return entry.result.eligible; });
+    });
+    var evaluated = entries.filter(function (entry) { return entry.result.eligible; });
     evaluated.sort(function (a, b) {
       if (b.result.score !== a.result.score) return b.result.score - a.result.score;
       var an = String(a.candidate && a.candidate.name || '');
@@ -528,12 +571,19 @@
       var reason = intent.use === 'required'
         ? '该文字层要求使用底衬，但本地没有通过语义与兼容性验证的素材'
         : '本地没有足够匹配且兼容的底衬';
+      var rejectionReasons = [];
+      entries.forEach(function (entry) {
+        var detail = entry.result && entry.result.reasons && entry.result.reasons[0];
+        if (detail && rejectionReasons.indexOf(detail) < 0 && rejectionReasons.length < 3) rejectionReasons.push(detail);
+      });
+      if (rejectionReasons.length) reason += '；筛选原因：' + rejectionReasons.join('；');
       return {
         ok: intent.use !== 'required',
         decision: 'none',
         code: intent.use === 'required' ? 'REQUIRED_BACKDROP_UNAVAILABLE' : 'OPTIONAL_BACKDROP_UNMATCHED',
         unmatched: true,
         reason: reason,
+        rejectionReasons: rejectionReasons,
         candidates: []
       };
     }
@@ -648,6 +698,7 @@
     normalizeProfile: normalizeProfile,
     normalizeStoredProfile: normalizeStoredProfile,
     inferLegacyProfile: inferLegacyProfile,
+    inferNameSemanticMetadata: inferNameSemanticMetadata,
     inferVisualMetadata: inferVisualMetadata,
     inferCssVisualMetadata: inferCssVisualMetadata,
     evaluate: evaluate,
