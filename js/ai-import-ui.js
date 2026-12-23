@@ -369,7 +369,7 @@ const AiImportUI = (function () {
             }
         }
         const spec = parseSpec();
-        if (!spec) return;
+        if (!spec) return { ok: false, applied: false, reason: 'NO_VALID_SPEC', errors: ['没有可应用的方案'] };
         const r = runValidate(spec);
         renderValidateResult(r);
     }
@@ -427,7 +427,7 @@ const AiImportUI = (function () {
                 if (totalPages === 0) {
                     const reasons = rejectedCandidates.map(x => x.label + ': ' + x.errors.join('；')).join(' | ');
                     showResult('❌ 所有 AI 候选方案均未通过校验或底衬验证：' + reasons, 'error');
-                    return;
+                    return { ok: false, applied: false, reason: 'NO_VALID_CANDIDATES', errors: rejectedCandidates };
                 }
                 try {
                     window.__aiSpecBackup = {
@@ -439,15 +439,21 @@ const AiImportUI = (function () {
                 } catch (e) {}
                 _lastSpecInputSnapshot = raw;
                 window.__aiChosen = true;
-                injectPlanSwitcher(planMeta, plansByLabel);
+                const switched = injectPlanSwitcher(planMeta, plansByLabel);
+                if (switched !== true) {
+                    removePlanSwitcher();
+                    const message = '候选方案已解析，但画布容器或渲染器未就绪；没有修改画布';
+                    showResult('❌ ' + message, 'error');
+                    return { ok: false, applied: false, reason: 'CANVAS_NOT_READY', errors: [message], validCandidates: planMeta.length };
+                }
                 window.__aiApplied = true;
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 try { refreshHistorySelect(); } catch (e) {}
                 const availableLabels = planMeta.map(x => x.label).join('/');
                 const rejectedSummary = rejectedCandidates.length ? '；已拒绝 ' + rejectedCandidates.map(x => x.label).join('/') + '（校验/底衬引用无效）' : '';
                 showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
-                if (typeof showBgToast === 'function') showBgToast('AI 方案已就绪，可切换 ' + availableLabels);
-                return;
+                if (typeof showBgToast === 'function') showBgToast('AI 方案已应用到画布，可切换 ' + availableLabels);
+                return { ok: true, applied: true, count: specs.length, validCandidates: planMeta.length, rejectedCandidates: rejectedCandidates };
             }
         }
 
@@ -468,11 +474,14 @@ const AiImportUI = (function () {
         const autoDecorate2 = !(decCb2 && !decCb2.checked);
         let r;
         try { r = await applyCoverSpec(spec, { dryRun: false, append: append2, autoDecorate: autoDecorate2 }); }
-        catch (e) { showResult('❌ 应用失败：' + e.message, 'error'); return; }
+        catch (e) {
+            showResult('❌ 应用失败：' + e.message, 'error');
+            return { ok: false, applied: false, reason: 'APPLY_THROWN', errors: [e && e.message || String(e)] };
+        }
         if (!r || r.ok === false || !r.applied) {
             const errs = (r && r.errors) ? r.errors.join('；') : '未知错误';
             showResult('❌ 方案不合规，无法应用：' + errs, 'error');
-            return;
+            return { ok: false, applied: false, reason: 'APPLY_REJECTED', errors: (r && r.errors) || [errs] };
         }
         removePlanSwitcher();
         window.__aiApplied = true;
@@ -480,13 +489,14 @@ const AiImportUI = (function () {
         try { refreshHistorySelect(); } catch (e) {}
         showResult('✅ 已应用到画布（共 ' + (r.pages ? r.pages.length : 0) + ' 页）', 'ok');
         if (typeof showBgToast === 'function') showBgToast('AI 方案已应用 ✓');
+        return { ok: true, applied: true, count: 1, pages: r.pages ? r.pages.length : 0 };
     }
 
     // ✅ 悬浮胶囊条：fixed 挂 body 上，按 canvas-container 位置定位，避免被 renderCanvas 的 innerHTML 清空
     function injectPlanSwitcher(planMeta, plansByLabel) {
         removePlanSwitcher();
         const container = document.querySelector('.canvas-container');
-        if (!container) return;
+        if (!container || !window.state || !Array.isArray(state.pages) || typeof renderAll !== 'function') return false;
 
         const bar = document.createElement('div');
         bar.id = 'ai-plan-switcher';
@@ -566,7 +576,7 @@ const AiImportUI = (function () {
 
         function applyPlan(label) {
             const pages = plansByLabel[label] || [];
-            if (!pages.length) return false;
+            if (!pages.length || !window.state || typeof renderAll !== 'function') return false;
 
             // ✅ 1. 如果画布现在有已应用的内容，先把用户的最新修改存入上一个方案的缓存
             if (window.__currentActivePlanLabel && window.__currentActivePlanLabel !== label && window.state && window.state.pages) {
@@ -634,9 +644,14 @@ const AiImportUI = (function () {
         container.addEventListener('scroll', reposition, { passive: true });
 
         paintBar();
-        applyPlan(activeLabel);
+        const initialApplied = applyPlan(activeLabel);
+        if (!initialApplied) {
+            removePlanSwitcher();
+            return false;
+        }
         paintBar();
         reposition();
+        return true;
     }
 
     function removePlanSwitcher() {
@@ -1523,23 +1538,34 @@ const AiImportUI = (function () {
         if (typeof showBgToast === 'function') {
             showBgToast('JSON 已' + (changed ? '替换' : '载入') + '，正在生成备选方案…');
         }
+        let previewResult;
         try {
-            await doPreview();
+            previewResult = await doPreview();
         } catch (e) {
-            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但方案预览/应用失败。', 'error', { undo: changed });
-            return { ok: false, reason: 'PREVIEW_FAILED', count: specs.length };
+            const reason = e && e.message ? e.message : String(e);
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但方案预览/应用失败：' + reason, 'error', { undo: changed });
+            return { ok: false, reason: 'PREVIEW_FAILED', count: specs.length, errors: [reason] };
+        }
+        if (!previewResult || previewResult.ok !== true || previewResult.applied !== true) {
+            const errors = previewResult && Array.isArray(previewResult.errors) ? previewResult.errors : [];
+            const details = errors.map(item => typeof item === 'string' ? item : (item.label + ': ' + (item.errors || []).join('；'))).filter(Boolean).join(' | ');
+            const reason = previewResult && previewResult.reason || 'NOT_APPLIED';
+            const message = details || '候选方案未能实际应用到画布';
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但画布未发生应用：' + message, 'error', { undo: changed });
+            if (typeof showBgToast === 'function') showBgToast('方案未应用到画布，请检查失败原因');
+            return { ok: false, reason, count: specs.length, errors };
         }
         const label = source === 'api' ? 'API 已返回' : 'AI 回复已粘贴';
         showReplyNotice(
             label + ' · JSON ' + (changed ? '已替换' : '已载入') + ' · ' +
-            specs.length + ' 套备选方案已生成',
+            specs.length + ' 套候选已处理，默认方案已应用到画布',
             'ok',
             { undo: changed }
         );
         if (typeof showBgToast === 'function') {
-            showBgToast(label + '：' + specs.length + ' 套备选方案已生成');
+            showBgToast(label + '：默认方案已应用到画布');
         }
-        return { ok: true, count: specs.length };
+        return { ok: true, applied: true, count: specs.length, validCandidates: previewResult.validCandidates || 1 };
     }
 
     async function generateViaApi() {
