@@ -1154,10 +1154,15 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层无法建立本地底衬映射');
                 continue;
             }
-            if (Object.prototype.hasOwnProperty.call(sourceLayer, 'backdrop') ||
-                ['customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'].some(key =>
-                    Object.prototype.hasOwnProperty.call(sourceLayer, key))) {
-                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已拒绝');
+            const forbiddenResourceKeys = ['backdrop', 'customId', 'customStyleId', 'assetId', 'versionId', 'url', 'path', 'css'];
+            const hasDirectResourceReference = forbiddenResourceKeys.some(key =>
+                Object.prototype.hasOwnProperty.call(sourceLayer, key)
+            );
+            if (hasDirectResourceReference) {
+                // 多方案恢复后不再用整份 validateSpec 拒绝候选；必须在目标层显式剥离
+                // AI 直接资源字段，确保模型无法绕过本地语义选择。
+                forbiddenResourceKeys.forEach(key => { delete targetLayer[key]; });
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已剥离并拒绝该引用');
                 continue;
             }
             const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || 'body';
@@ -1254,11 +1259,11 @@ async function prepareSpecBackdropRefs(spec, pages) {
             }
         }
     }
-    if (errors.length) return errors;
+    // 单个图层的语义/资源错误只影响该图层，不得阻断同方案其他图层的有效底衬。
+    // 先复核并应用所有已成功解析的本地引用，再把所有未完成项返回给 A/B/C 预览显示。
     const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
-    if (referenceErrors.length) return referenceErrors;
     const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
-    return requiredBackdropErrors.concat(applyErrors || []);
+    return errors.concat(referenceErrors || [], requiredBackdropErrors, applyErrors || []);
 }
 window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
