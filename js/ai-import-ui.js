@@ -1485,10 +1485,12 @@ const AiImportUI = (function () {
         el.style.color = kind === 'error' ? '#f85149' : (kind === 'warn' ? '#f1e05a' : '#7ee787');
         el.style.borderColor = kind === 'error' ? 'rgba(248,81,73,0.45)' : (kind === 'warn' ? 'rgba(241,224,90,0.4)' : 'rgba(126,231,135,0.35)');
         el.innerHTML = '';
-        const textEl = document.createElement('span');
-        textEl.textContent = text;
-        el.appendChild(textEl);
         if (options.undo && window.__aiReplyPrevious) {
+            // 用户要求撤销替换旁不再显示说明文案，只保留操作按钮。
+            el.style.background = 'transparent';
+            el.style.borderColor = 'transparent';
+            el.style.padding = '0';
+            el.style.margin = '0';
             const undo = document.createElement('button');
             undo.type = 'button';
             undo.className = 'btn';
@@ -1496,6 +1498,13 @@ const AiImportUI = (function () {
             undo.style.cssText = 'margin-left:8px;padding:0 7px;font-size:10px;height:20px;';
             undo.addEventListener('click', undoAiReplyReplacement);
             el.appendChild(undo);
+        } else {
+            const textEl = document.createElement('span');
+            textEl.textContent = text;
+            el.appendChild(textEl);
+            el.style.background = '#0d1117';
+            el.style.padding = '7px 9px';
+            el.style.margin = '8px 0 10px';
         }
     }
 
