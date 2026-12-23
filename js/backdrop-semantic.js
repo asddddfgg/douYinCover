@@ -411,6 +411,16 @@
       return reject('素材已有语义档案但档案无效；不会将损坏档案伪装成未登记旧素材', 'PROFILE_INVALID');
     }
     var profile = normalizeProfile(storedProfile);
+    // CSS 底衬的旧工坊默认几何模板把可用高度限制为 240px、面积限制为 35%。
+    // 这组默认值不是素材固有尺寸；CSS 可随目标文字层缩放。仅迁移完整匹配旧模板指纹的档案，
+    // 保留用户明确调整过的其他几何限制。
+    if (profile && candidate.kind === 'css' &&
+        profile.geometry.minWidth === 24 && profile.geometry.maxWidth === 340 &&
+        profile.geometry.minHeight === 24 && profile.geometry.maxHeight === 240 &&
+        profile.geometry.maxAreaRatio === 0.35 && profile.geometry.allowsRotation === false) {
+      profile.geometry.maxHeight = 640;
+      profile.geometry.maxAreaRatio = 1;
+    }
     var inferred = false;
     if (!storedProfile) {
       profile = inferLegacyProfile(candidate);
