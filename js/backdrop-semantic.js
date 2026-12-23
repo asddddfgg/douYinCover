@@ -367,12 +367,40 @@
     };
   }
 
+  function inferCssSemanticMetadata(asset) {
+    if (!asset || typeof asset.css !== 'string') {
+      return { source: 'inferred-from-css-selectors', purposes: [], semanticTags: [], confidence: 0.25 };
+    }
+    // 只读取作者显式写入选择器的 class/id 语义标识；不从颜色、装饰属性或任意 CSS 值猜测主题。
+    var source = [asset.css, asset.before, asset.after].filter(function (value) {
+      return typeof value === 'string';
+    }).join(' ').replace(/\/\*[\s\S]*?\*\//g, '');
+    var selectors = [];
+    var selectorPattern = /([^{}]+)\{/g;
+    var match;
+    while ((match = selectorPattern.exec(source))) {
+      var selector = String(match[1] || '').trim();
+      if (!selector || selector.charAt(0) === '@') continue;
+      var tokenPattern = /[.#]([a-z_][a-z0-9_-]{1,63})/ig;
+      var token;
+      while ((token = tokenPattern.exec(selector))) selectors.push(token[1].replace(/[-_]+/g, ' '));
+    }
+    var combinedName = [asset.name || ''].concat(selectors).join(' ');
+    var metadata = inferNameSemanticMetadata({ name: combinedName });
+    return {
+      source: 'inferred-from-css-selectors',
+      purposes: metadata.purposes,
+      semanticTags: metadata.semanticTags,
+      confidence: metadata.semanticTags.length ? Math.min(0.78, 0.62 + Math.max(0, metadata.semanticTags.length - 1) * 0.04) : 0.25
+    };
+  }
+
   function inferLegacyProfile(candidate) {
     if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
     if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
-    // 仅从素材名称中的明确词义提取语义标签；CSS/像素统计只提供视觉特征，绝不反推主题。
-    // 没有明确名称语义的旧素材仍只能作为低可信 optional 候选，不能满足 required。
-    var nameSemantics = inferNameSemanticMetadata(candidate);
+    // 仅从素材名称及 CSS 作者显式命名的选择器提取语义；视觉属性不反推主题。
+    // 没有明确语义证据的旧素材仍只能作为低可信 optional 候选，不能满足 required。
+    var nameSemantics = candidate.inferredNameSemantics || inferNameSemanticMetadata(candidate);
     return {
       status: 'active', profileVersion: 1,
       purposes: nameSemantics.purposes, semanticTags: nameSemantics.semanticTags, contentTypes: [], audiences: [],
@@ -654,7 +682,10 @@
       await Promise.all(batch.map(async function (legacy) {
         try {
           var assetForInference = await w.BackdropLibrary.getBackdropById(legacy.id);
-          if (assetForInference) legacy.inferredVisual = await inferVisualMetadata(assetForInference);
+          if (assetForInference) {
+            legacy.inferredVisual = await inferVisualMetadata(assetForInference);
+            if (legacy.kind === 'css') legacy.inferredNameSemantics = inferCssSemanticMetadata(assetForInference);
+          }
         } catch (error) {
           legacy.inferredVisual = null;
         }
@@ -708,6 +739,7 @@
     normalizeStoredProfile: normalizeStoredProfile,
     inferLegacyProfile: inferLegacyProfile,
     inferNameSemanticMetadata: inferNameSemanticMetadata,
+    inferCssSemanticMetadata: inferCssSemanticMetadata,
     inferVisualMetadata: inferVisualMetadata,
     inferCssVisualMetadata: inferCssVisualMetadata,
     evaluate: evaluate,
