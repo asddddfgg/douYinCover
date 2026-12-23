@@ -278,6 +278,19 @@ function candidate(id, overrides) {
     'legacy CSS with explicit name-derived semantic evidence may participate in required matching');
   assert.equal(requiredNamedLegacy.profileSource, 'inferred');
   assert.ok(requiredNamedLegacy.reasons.some(reason => reason.includes('名称语义标签匹配')));
+  const tallLegacyCss = {
+    id: 'css:bcs-tall-card-0001', name: 'Education Key Point Card', kind: 'css',
+    inferredVisual: { source: 'inferred-from-css', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
+  };
+  const tallLegacyResult = semantic.evaluate(tallLegacyCss, {
+    use: 'required', purpose: 'highlight_concept', semanticTags: ['education', 'key-point'],
+    visualTone: ['warm'], decorationDensity: 'medium', priority: 'high'
+  }, { role: 'body', text: '较高的文字层仍可使用可缩放旧底衬', fontSize: 24,
+    width: 320, height: 720, canvasWidth: 360, canvasHeight: 800 });
+  assert.equal(tallLegacyResult.eligible, true,
+    'inferred legacy assets must not be rejected by fabricated 360x640 bounds when the real target area is compatible');
+  assert.equal(semantic.inferLegacyProfile(tallLegacyCss).geometry.maxHeight, null,
+    'unknown legacy asset dimensions must remain unconstrained rather than inventing a 640px maximum');
   sandbox.window.BackdropLibrary = {
     async getAllBackdropsMaster() { return [namedLegacyCss]; },
     async getBackdropById(id) { return id === namedLegacyCss.id ? Object.assign({}, namedLegacyCss) : null; }
