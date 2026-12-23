@@ -229,13 +229,21 @@ function extractTopLevelFunction(source, name) {
     'successfully matched custom backdrops must still be prepared for an incomplete candidate');
 
   const forgedSpec = { pages: [{ layers: [
-    { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
+    {
+      type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 },
+      assetVersionId: 'private-version', dataUrl: 'data:image/png;base64,PRIVATE',
+      resourceId: 'private-resource', fileName: 'private.png'
+    }
   ] }] };
   const forgedPages = [{ layers: [{ type: 'text', content: '伪造引用' }] }];
   const forgedErrors = await backdropContext.prepareSpecBackdropRefs(forgedSpec, forgedPages);
   assert.equal(forgedErrors.length, 1, 'direct model asset references must be rejected');
   assert.equal(forgedPages[0].layers[0].backdrop, undefined,
     'restored multi-plan rendering must strip forged local resource references before canvas use');
+  assert.equal(forgedPages[0].layers[0].assetVersionId, undefined);
+  assert.equal(forgedPages[0].layers[0].dataUrl, undefined);
+  assert.equal(forgedPages[0].layers[0].resourceId, undefined);
+  assert.equal(forgedPages[0].layers[0].fileName, undefined);
 
   const partialSemanticContext = {
     window: {
