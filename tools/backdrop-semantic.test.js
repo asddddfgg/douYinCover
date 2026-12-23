@@ -278,6 +278,21 @@ function candidate(id, overrides) {
     'legacy CSS with explicit name-derived semantic evidence may participate in required matching');
   assert.equal(requiredNamedLegacy.profileSource, 'inferred');
   assert.ok(requiredNamedLegacy.reasons.some(reason => reason.includes('名称语义标签匹配')));
+  const oldDefaultCss = candidate('css:bcs-old-default-0001', {
+    name: 'Education Key Point Card',
+    semanticProfile: profile({
+      purposes: ['highlight_concept'], semanticTags: ['education', 'key-point'],
+      geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 240, maxAreaRatio: 0.35, allowsRotation: false }
+    })
+  });
+  const migratedCssGeometry = semantic.evaluate(oldDefaultCss, {
+    use: 'required', purpose: 'highlight_concept', semanticTags: ['education', 'key-point'],
+    visualTone: ['warm'], decorationDensity: 'medium', priority: 'high'
+  }, { role: 'body', text: '兼容旧默认几何档案的较高文字层', fontSize: 24,
+    width: 320, height: 500, canvasWidth: 360, canvasHeight: 640 });
+  assert.equal(migratedCssGeometry.eligible, true,
+    'legacy CSS profiles carrying the exact old workshop defaults must be migrated for scalable text-layer geometry');
+
   const tallLegacyCss = {
     id: 'css:bcs-tall-card-0001', name: 'Education Key Point Card', kind: 'css',
     inferredVisual: { source: 'inferred-from-css', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
