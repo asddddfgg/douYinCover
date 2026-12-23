@@ -442,7 +442,7 @@
                     visualTone: ['minimal'], decorationDensity: 'low',
                     readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
                     compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
-                    geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 240, maxAreaRatio: 0.35, allowsRotation: false },
+                    geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false },
                     renderCost: 1
                 };
                 const initial = item.semanticProfile || template;
@@ -479,7 +479,7 @@
                 decorationDensity: 'medium',
                 readability: { minFontSize: 18, maxTextLength: 28, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid', 'gradient'] },
                 compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
-                geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 240, maxAreaRatio: 0.35, allowsRotation: false },
+                geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false },
                 renderCost: 1
             }
         };
@@ -579,7 +579,7 @@
                             visualTone: ['minimal'], decorationDensity: 'low',
                             readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid'] },
                             compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
-                            geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 240, maxAreaRatio: 0.35, allowsRotation: false }, renderCost: 1
+                            geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false }, renderCost: 1
                         };
                         const raw = w.prompt('编辑该素材的语义档案 JSON。先保持 status=draft；完成视觉预览与兼容检查后，再将 status 改为 active。', JSON.stringify(profile || template, null, 2));
                         if (raw == null) return;
