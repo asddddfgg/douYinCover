@@ -197,7 +197,36 @@ function extractTopLevelFunction(source, name) {
   ] }] };
   const requiredPages = [{ layers: [{ type: 'text', content: '必须强调' }] }];
   const requiredErrors = await requiredWarningContext.prepareSpecBackdropRefs(requiredSpec, requiredPages);
-  assert.equal(requiredErrors.length, 1, 'required no-match must block the plan from application');
+  assert.equal(requiredErrors.length, 1, 'required no-match must remain an explicit incomplete-plan error');
+  assert.match(requiredErrors[0], /REQUIRED_BACKDROP_UNAVAILABLE/,
+    'required failure code must survive semantic resolution for the plan preview layer');
+
+  const mixedRequiredContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve(intent) {
+          if (intent.use === 'required') {
+            return { ok: false, decision: 'none', code: 'REQUIRED_BACKDROP_UNAVAILABLE', reason: 'required no match' };
+          }
+          return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null, Promise, Array, Number, String, Error, Object
+  };
+  mixedRequiredContext.BackdropSemantic = mixedRequiredContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, mixedRequiredContext);
+  const mixedSpec = { pages: [{ layers: [
+    { type: 'text', content: '必需层', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } },
+    { type: 'text', content: '可选层', backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
+  ] }] };
+  const mixedPages = [{ layers: [{ type: 'text', content: '必需层' }, { type: 'text', content: '可选层' }] }];
+  const mixedErrors = await mixedRequiredContext.prepareSpecBackdropRefs(mixedSpec, mixedPages);
+  assert.equal(mixedErrors.length, 1, 'required miss must be reported without discarding other resolved layers');
+  assert.match(mixedErrors[0], /REQUIRED_BACKDROP_UNAVAILABLE/);
+  assert.deepEqual(JSON.parse(JSON.stringify(mixedPages[0].layers[1].backdrop)), { type: 'custom', customId: 7 },
+    'successfully matched custom backdrops must still be prepared for an incomplete candidate');
 
   const forgedSpec = { pages: [{ layers: [
     { type: 'text', content: '伪造引用', backdrop: { type: 'custom', customId: 7 } }
@@ -236,6 +265,12 @@ function extractTopLevelFunction(source, name) {
     'all rejected alternatives must return a failure instead of looking like a successful preview');
   assert.match(multiPreview, /const switched = injectPlanSwitcher\(planMeta, plansByLabel\)/,
     'multi-plan preview must verify that the default plan actually entered the canvas');
+  assert.match(multiPreview, /REQUIRED_BACKDROP_UNAVAILABLE/,
+    'a required backdrop miss must be distinguished from structural or resource errors');
+  assert.match(multiPreview, /backdropWarnings: requiredBackdropErrors/,
+    'required backdrop misses must remain visible on their A/B/C candidate instead of removing it');
+  assert.match(importUiSource, /previewResult\.backdropComplete === false/,
+    'the pasted-reply flow must report incomplete required backdrops while keeping the canvas preview');
   assert.match(importUiSource, /previewResult = await doPreview\(\)/);
   assert.match(importUiSource, /previewResult\.ok !== true \|\| previewResult\.applied !== true/,
     'AI reply success must depend on actual canvas application, not only JSON parsing');
