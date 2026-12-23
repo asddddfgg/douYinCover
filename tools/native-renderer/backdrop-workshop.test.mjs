@@ -269,3 +269,48 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
     await browser.close();
   }
 });
+
+test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__semanticWrites = [];
+      window.CustomBackdropStyleDB = { getAll: async () => [], put: async () => {}, delete: async () => {} };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+      const css = { id: 'css:bcs-education-card-0001', kind: 'css', name: '教育重点卡片', semanticProfile: null };
+      const image = { id: 'image:7', kind: 'image', name: '重点图片底衬', semanticProfile: null };
+      window.BackdropLibrary = {
+        getAllBackdropsMaster: async () => [css, image],
+        getSemanticCoverage: async () => ({
+          total: 2, active: 0, draft: 0, unclassified: 2, invalid: 0,
+          byKind: { image: 1, mask: 0, css: 1 }
+        }),
+        getCatalogueDiagnostics: async () => ({
+          image: { stored: 1, available: 1, invalid: 0 },
+          css: { stored: 1, visible: 1, available: 1, invalid: 0 },
+          catalogue: { total: 2, byKind: { image: 1, mask: 0, css: 1 } }
+        }),
+        getBackdropById: async id => id === css.id ? { ...css } : { ...image },
+        setSemanticProfile: async (id, profile) => { window.__semanticWrites.push({ id, profile }); }
+      };
+      window.prompt = () => JSON.stringify({ status: 'active', profileVersion: 1 });
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('[data-image-semantic]').click();
+    assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /CSS · 教育重点卡片 · 未登记/);
+    assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /图片 · 重点图片底衬 · 未登记/);
+    const cssRow = page.locator('.backdrop-workshop-batch-row').filter({ hasText: 'CSS · 教育重点卡片' });
+    await cssRow.locator('button').click();
+    await page.waitForFunction(() => window.__semanticWrites.length === 1);
+    assert.equal(await page.evaluate(() => window.__semanticWrites[0].id), 'css:bcs-education-card-0001');
+  } finally {
+    await browser.close();
+  }
+});
+
