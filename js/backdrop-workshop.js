@@ -509,7 +509,7 @@
         modal.innerHTML = '<div class="backdrop-workshop-dialog">' +
             '<div class="backdrop-workshop-head"><strong>底衬工坊</strong><button type="button" data-close>×</button></div>' +
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
-            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-image-semantic>管理图片/蒙版语义</button></div>' +
+            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-image-semantic>管理底衬语义</button></div>' +
             '<div class="backdrop-workshop-image-semantic" data-image-semantic-panel hidden></div>' +
             '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款、backdrops 批量 JSON，或连续多个独立 JSON 对象…"></textarea>' +
             '<label class="backdrop-workshop-file-label">或一次选择多个 JSON 文件 <input type="file" data-files accept=".json,application/json" multiple></label>' +
@@ -532,7 +532,7 @@
             if (imageSemanticPanel.hidden) return;
             imageSemanticPanel.replaceChildren();
             const heading = document.createElement('strong');
-            heading.textContent = '图片与形状/蒙版语义档案';
+            heading.textContent = '全部自定义底衬语义档案';
             imageSemanticPanel.appendChild(heading);
             try {
                 if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function') throw new Error('统一底衬目录尚未就绪');
@@ -560,7 +560,7 @@
                         ((indexed.byKind && indexed.byKind.css) || 0) + '）。';
                     imageSemanticPanel.appendChild(diagnosticLine);
                 }
-                const entries = catalogue.filter(entry => entry && (entry.kind === 'image' || entry.kind === 'mask'));
+                const entries = catalogue.filter(entry => entry && ['image', 'mask', 'css'].includes(entry.kind));
                 if (!entries.length) {
                     const empty = document.createElement('p'); empty.textContent = '当前没有可管理的图片或形状/蒙版底衬。'; imageSemanticPanel.appendChild(empty); return;
                 }
@@ -570,7 +570,8 @@
                     const row = document.createElement('div'); row.className = 'backdrop-workshop-batch-row';
                     const label = document.createElement('span');
                     const profile = item.semanticProfile;
-                    label.textContent = item.name + ' · ' + (profile ? (profile.status === 'active' ? '已启用' : '草稿') : '未登记');
+                    const kindLabel = item.kind === 'css' ? 'CSS' : (item.kind === 'mask' ? '形状/蒙版' : '图片');
+                    label.textContent = kindLabel + ' · ' + item.name + ' · ' + (profile ? (profile.status === 'active' ? '已启用' : '草稿') : '未登记');
                     const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = profile ? '编辑语义' : '添加语义';
                     edit.addEventListener('click', async () => {
                         const template = {
@@ -585,15 +586,15 @@
                         try {
                             const parsed = JSON.parse(raw);
                             await w.BackdropLibrary.setSemanticProfile(item.id, parsed);
-                            label.textContent = item.name + ' · ' + (parsed.status === 'active' ? '已启用' : '草稿');
+                            label.textContent = kindLabel + ' · ' + item.name + ' · ' + (parsed.status === 'active' ? '已启用' : '草稿');
                             edit.textContent = '编辑语义';
-                            statusText(parsed.status === 'active' ? '图片/蒙版语义档案已启用，可参与 AI 本地匹配。' : '图片/蒙版语义草稿已保存，尚未参与 AI 匹配。');
+                            statusText(parsed.status === 'active' ? '自定义底衬语义档案已启用，可参与 AI 本地匹配。' : '自定义底衬语义草稿已保存，尚未参与 AI 匹配。');
                         } catch (error) { statusText('语义档案保存失败：' + (error && error.message ? error.message : error), true); }
                     });
                     row.append(label, edit); imageSemanticPanel.appendChild(row);
                 }
             } catch (error) {
-                const message = document.createElement('p'); message.textContent = '读取图片/蒙版底衬失败：' + (error && error.message ? error.message : error); imageSemanticPanel.appendChild(message);
+                const message = document.createElement('p'); message.textContent = '读取自定义底衬失败：' + (error && error.message ? error.message : error); imageSemanticPanel.appendChild(message);
             }
         });
         function statusText(msg, bad) {
