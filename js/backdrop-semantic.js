@@ -440,11 +440,19 @@
       profile = inferLegacyProfile(candidate);
       inferred = !!profile;
     }
-    if (!profile) return reject('素材缺少有效语义档案，且无法安全推断', 'PROFILE_UNAVAILABLE');
+    if (!profile) {
+      if (storedProfile && normalizeStoredProfile(storedProfile)) {
+        return reject('语义档案处于草稿状态，尚未启用，不得参与 AI 匹配', 'PROFILE_DRAFT');
+      }
+      return reject('素材缺少有效语义档案，且无法安全推断', 'PROFILE_UNAVAILABLE');
+    }
     var compatibility = profile.compatibility;
     var role = String(context.role || '');
     var roleCandidates = [role].concat(uniqueStrings(context.roleCandidates, 12, 32));
-    if (!inferred && compatibility.blockedRoles.indexOf(role) >= 0) return reject('文字角色不兼容', 'ROLE_BLOCKED');
+    if (!inferred && compatibility.blockedRoles.length &&
+        roleCandidates.every(function (candidateRole) { return compatibility.blockedRoles.indexOf(candidateRole) >= 0; })) {
+      return reject('文字角色不兼容', 'ROLE_BLOCKED');
+    }
     if (!inferred && compatibility.roles.length && !compatibility.roles.some(function (allowedRole) { return roleCandidates.indexOf(allowedRole) >= 0; })) {
       return reject('素材未声明支持该文字角色', 'ROLE_UNSUPPORTED');
     }
@@ -464,18 +472,23 @@
     var geo = profile.geometry;
     var width = Number(context.width) || 0;
     var height = Number(context.height) || 0;
-    if (width && ((geo.minWidth !== null && width < geo.minWidth) || (geo.maxWidth !== null && width > geo.maxWidth))) {
-      return reject('图层宽度超出素材几何适配范围', 'GEOMETRY_WIDTH_UNSUPPORTED');
-    }
-    if (height && ((geo.minHeight !== null && height < geo.minHeight) || (geo.maxHeight !== null && height > geo.maxHeight))) {
-      return reject('图层高度超出素材几何适配范围', 'GEOMETRY_HEIGHT_UNSUPPORTED');
+    // CSS 底衬是按目标文字层缩放的自适应样式，没有图片/蒙版那样的固有像素尺寸。
+    // 工坊几何模板中的宽度/高度/面积上限只是历史编辑约束，不得当作固定尺寸图片门禁
+    // 误拒可缩放的 CSS 素材；旋转兼容、可读性、角色、特效与语义证据门禁仍严格生效。
+    if (candidate.kind !== 'css') {
+      if (width && ((geo.minWidth !== null && width < geo.minWidth) || (geo.maxWidth !== null && width > geo.maxWidth))) {
+        return reject('图层宽度超出素材几何适配范围', 'GEOMETRY_WIDTH_UNSUPPORTED');
+      }
+      if (height && ((geo.minHeight !== null && height < geo.minHeight) || (geo.maxHeight !== null && height > geo.maxHeight))) {
+        return reject('图层高度超出素材几何适配范围', 'GEOMETRY_HEIGHT_UNSUPPORTED');
+      }
+      if (geo.maxAreaRatio !== null && Number(context.canvasWidth) > 0 && Number(context.canvasHeight) > 0 &&
+          width > 0 && height > 0 && (width * height) / (Number(context.canvasWidth) * Number(context.canvasHeight)) > geo.maxAreaRatio) {
+        return reject('图层面积超过素材适配上限', 'GEOMETRY_AREA_UNSUPPORTED');
+      }
     }
     if (Number(context.rotation) && geo.allowsRotation === false) {
       return reject('素材不支持旋转图层', 'GEOMETRY_ROTATION_UNSUPPORTED');
-    }
-    if (geo.maxAreaRatio !== null && Number(context.canvasWidth) > 0 && Number(context.canvasHeight) > 0 &&
-        width > 0 && height > 0 && (width * height) / (Number(context.canvasWidth) * Number(context.canvasHeight)) > geo.maxAreaRatio) {
-      return reject('图层面积超过素材适配上限', 'GEOMETRY_AREA_UNSUPPORTED');
     }
     if (Number.isFinite(Number(context.renderBudget)) && profile.renderCost > Number(context.renderBudget)) {
       return reject('素材渲染成本超过当前预算', 'RENDER_BUDGET_EXCEEDED');
@@ -490,8 +503,14 @@
     if (read.minContrast !== null && Number.isFinite(Number(context.contrastRatio)) && Number(context.contrastRatio) < read.minContrast) {
       return reject('文字对比度低于素材要求', 'CONTRAST_TOO_LOW');
     }
-    if (read.backgroundModes.length && context.backgroundMode &&
-        read.backgroundModes.indexOf(context.backgroundMode) < 0) return reject('页面背景类型不兼容', 'BACKGROUND_UNSUPPORTED');
+    if (read.backgroundModes.length && (context.backgroundMode || context.backgroundTone)) {
+      var toneModes = read.backgroundModes.filter(function (mode) { return mode === 'light' || mode === 'dark'; });
+      var renderModes = read.backgroundModes.filter(function (mode) { return mode === 'solid' || mode === 'gradient' || mode === 'image'; });
+      var backgroundCompatible = false;
+      if (toneModes.length && context.backgroundTone) backgroundCompatible = toneModes.indexOf(context.backgroundTone) >= 0;
+      if (!backgroundCompatible && renderModes.length && context.backgroundMode) backgroundCompatible = renderModes.indexOf(context.backgroundMode) >= 0;
+      if (!backgroundCompatible) return reject('页面背景类型不兼容', 'BACKGROUND_UNSUPPORTED');
+    }
 
     if (profile.contentTypes.length && context.contentType &&
         profile.contentTypes.indexOf(String(context.contentType).toLowerCase()) < 0) {

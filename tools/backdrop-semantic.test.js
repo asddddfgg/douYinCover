@@ -381,6 +381,97 @@ function candidate(id, overrides) {
   const disappeared = await semantic.resolve(valid.intent, { role: 'headline', text: '关键结论', fontSize: 42 });
   assert.equal(disappeared.decision, 'none', 'disappearing asset must fail closed');
 
+  // CSS adaptive backdrops must not be excluded by fixed pixel geometry carried over
+  // from old image-like workshop templates, while real incompatibilities stay rejected.
+  const adaptiveCss = candidate('css:bcs-adaptive-0001', {
+    name: '暖金结论强调', kind: 'css', revision: 1,
+    semanticProfile: profile({
+      purposes: ['emphasize_conclusion'], semanticTags: ['conclusion'],
+      geometry: { minWidth: 80, maxWidth: 360, minHeight: 36, maxHeight: 240, maxAreaRatio: 0.5, allowsRotation: true }
+    })
+  });
+  const tallCssResult = semantic.evaluate(adaptiveCss, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论与重要判据', fontSize: 28,
+    width: 300, height: 400, canvasWidth: 360, canvasHeight: 640, renderer: 'editor'
+  });
+  assert.equal(tallCssResult.eligible, true,
+    'CSS adaptive backdrop must not be rejected by image-like maxHeight/maxAreaRatio geometry');
+  const noRotateCss = candidate('css:bcs-no-rotate-0001', {
+    name: '深色科技数据面板', kind: 'css', revision: 1,
+    semanticProfile: profile({
+      purposes: ['emphasize_conclusion'], semanticTags: ['conclusion'],
+      geometry: { minWidth: 80, maxWidth: 360, minHeight: 36, maxHeight: 260, maxAreaRatio: 0.55, allowsRotation: false }
+    })
+  });
+  const cssRotationBlocked = semantic.evaluate(noRotateCss, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论', fontSize: 28,
+    width: 300, height: 400, rotation: 15, canvasWidth: 360, canvasHeight: 640, renderer: 'editor'
+  });
+  assert.equal(cssRotationBlocked.eligible, false, 'CSS rotation compat must still be enforced');
+  assert.equal(cssRotationBlocked.code, 'GEOMETRY_ROTATION_UNSUPPORTED');
+  const cssTooLong = semantic.evaluate(adaptiveCss, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '这'.repeat(60), fontSize: 28,
+    width: 300, height: 400, renderer: 'editor'
+  });
+  assert.equal(cssTooLong.eligible, false, 'CSS readability length limit must still be enforced');
+  assert.equal(cssTooLong.code, 'TEXT_TOO_LONG');
+  const cssWrongRenderer = semantic.evaluate(adaptiveCss, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论', fontSize: 28,
+    width: 300, height: 400, renderer: 'chromium',
+  });
+  assert.equal(cssWrongRenderer.eligible, false, 'CSS renderer compat must still be enforced');
+  assert.equal(cssWrongRenderer.code, 'RENDERER_UNSUPPORTED');
+  const narrowImage = candidate('image:16-narrow', {
+    semanticProfile: profile({ geometry: { minWidth: 20, maxWidth: 100, minHeight: 20, maxHeight: 120, maxAreaRatio: 0.2, allowsRotation: true } })
+  });
+  const tallImageResult = semantic.evaluate(narrowImage, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论', fontSize: 28,
+    width: 80, height: 400, canvasWidth: 360, canvasHeight: 640, renderer: 'editor'
+  });
+  assert.equal(tallImageResult.eligible, false, 'image/mask fixed geometry must still be enforced');
+  assert.equal(tallImageResult.code, 'GEOMETRY_HEIGHT_UNSUPPORTED');
+  const draftProfile = semantic.evaluate(candidate('css:bcs-draft-0001', {
+    semanticProfile: profile({ status: 'draft' })
+  }), valid.intent, { role: 'body', roleCandidates: ['headline'], text: '草稿档案不应参与', fontSize: 28 });
+  assert.equal(draftProfile.eligible, false, 'draft profile must not be treated as effective');
+  assert.equal(draftProfile.code, 'PROFILE_DRAFT', 'draft rejection must be distinguished from an unregistered legacy asset');
+  assert.match(draftProfile.reasons[0], /草稿/);
+  const blockedBodyOnly = candidate('image:17-blocked-body', {
+    semanticProfile: profile({ compatibility: { roles: ['quote'], blockedRoles: ['body'] } })
+  });
+  const purposeQuoteResult = semantic.evaluate(blockedBodyOnly, valid.intent, {
+    role: 'body', roleCandidates: ['quote'], text: '引用内容', fontSize: 24
+  });
+  assert.equal(purposeQuoteResult.eligible, true,
+    'purpose-derived quote role must not be discarded just because the default layer role is body');
+  const blockedAllRoles = candidate('image:18-blocked-all', {
+    semanticProfile: profile({ compatibility: { roles: ['quote'], blockedRoles: ['body', 'quote'] } })
+  });
+  const blockedRoleCandidates = semantic.evaluate(blockedAllRoles, valid.intent, {
+    role: 'body', roleCandidates: ['quote'], text: '引用内容', fontSize: 24
+  });
+  assert.equal(blockedRoleCandidates.eligible, false, 'blockedRoles covering all effective roles must still reject');
+  assert.equal(blockedRoleCandidates.code, 'ROLE_BLOCKED');
+  // backgroundModes may be expressed as page brightness (light/dark) or render type
+  // (solid/gradient/image); both must be honored without weakening real incompatibility.
+  const toneCandidate = candidate('css:bcs-tone-0001', {
+    semanticProfile: profile({ readability: { minFontSize: 12, maxTextLength: 100, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['light', 'dark'] } })
+  });
+  const toneMatched = semantic.evaluate(toneCandidate, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论', fontSize: 28,
+    backgroundMode: 'gradient', backgroundTone: 'light', renderer: 'editor'
+  });
+  assert.equal(toneMatched.eligible, true,
+    'light/dark backgroundModes must match derived page brightness rather than render type');
+  const lightOnly = candidate('css:bcs-light-0001', {
+    semanticProfile: profile({ readability: { minFontSize: 12, maxTextLength: 100, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['light'] } })
+  });
+  const darkPage = semantic.evaluate(lightOnly, valid.intent, {
+    role: 'body', roleCandidates: ['headline'], text: '核心结论', fontSize: 28,
+    backgroundMode: 'gradient', backgroundTone: 'dark', renderer: 'editor'
+  });
+  assert.equal(darkPage.eligible, false, 'a light-only backdrop must still be rejected on a dark page');
+  assert.equal(darkPage.code, 'BACKGROUND_UNSUPPORTED');
   process.stdout.write('Backdrop semantic registry tests passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 

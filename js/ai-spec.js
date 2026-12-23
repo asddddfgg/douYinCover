@@ -1132,7 +1132,28 @@ async function applySpecBackdropRefsThroughLibrary(pages) {
 }
 
 async function prepareSpecBackdropRefs(spec, pages) {
-    window.__lastBackdropIntentWarnings = [];
+        const backdropBackgroundTone = pageBg => {
+        const hexRegex = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
+        const pick = obj => [obj && obj.color1, obj && obj.color2, obj && obj.color].filter(
+            value => typeof value === 'string' && hexRegex.test(value));
+        let colors = pick(pageBg);
+        if (!colors.length && pageBg && pageBg.presetId && Array.isArray(window.BG_PRESETS)) {
+            const preset = window.BG_PRESETS.find(item => item && item.id === pageBg.presetId);
+            colors = pick(preset);
+        }
+        if (!colors.length) return '';
+        let luminance = 0;
+        colors.forEach(hex => {
+            let raw = hex.slice(1);
+            if (raw.length === 3) raw = raw.split('').map(ch => ch + ch).join('');
+            const r = parseInt(raw.slice(0, 2), 16) / 255;
+            const g = parseInt(raw.slice(2, 4), 16) / 255;
+            const b = parseInt(raw.slice(4, 6), 16) / 255;
+            luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        });
+        return luminance / colors.length >= 0.5 ? 'light' : 'dark';
+    };
+window.__lastBackdropIntentWarnings = [];
     if (!window.BackdropSemantic || typeof BackdropSemantic.resolve !== 'function') {
         return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
     }
@@ -1222,6 +1243,7 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
                 audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
                 backgroundMode: String(backgroundMode).toLowerCase(),
+                backgroundTone: backdropBackgroundTone(pageBg),
                 width: Number(sourceLayer.width) || 0,
                 height: Number(sourceLayer.height) || 0,
                 rotation: Number(sourceLayer.rotation) || 0,
