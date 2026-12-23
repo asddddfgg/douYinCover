@@ -232,6 +232,13 @@ function extractTopLevelFunction(source, name) {
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
   assert.match(multiPreview, /runValidate\(item\.spec\)/);
   assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/);
+  assert.match(multiPreview, /reason: 'NO_VALID_CANDIDATES'/,
+    'all rejected alternatives must return a failure instead of looking like a successful preview');
+  assert.match(multiPreview, /const switched = injectPlanSwitcher\(planMeta, plansByLabel\)/,
+    'multi-plan preview must verify that the default plan actually entered the canvas');
+  assert.match(importUiSource, /previewResult = await doPreview\(\)/);
+  assert.match(importUiSource, /previewResult\.ok !== true \|\| previewResult\.applied !== true/,
+    'AI reply success must depend on actual canvas application, not only JSON parsing');
 
   // Exercise the actual A/B/C switcher: each prepared plan must retain only its
   // own local backdrop reference, including user edits cached while switching.
@@ -271,9 +278,10 @@ function extractTopLevelFunction(source, name) {
     scrollIntoView() {}
   }
   const switcherContainer = new FakeNode('container');
+  let canvasAvailable = true;
   const fakeDocument = {
     body: new FakeNode('body'),
-    querySelector(selector) { return selector === '.canvas-container' ? switcherContainer : null; },
+    querySelector(selector) { return selector === '.canvas-container' && canvasAvailable ? switcherContainer : null; },
     getElementById() { return null; },
     createElement(tag) { return new FakeNode(tag); }
   };
@@ -298,7 +306,8 @@ function extractTopLevelFunction(source, name) {
     C: [{ id: 'page-C', layers: [{ type: 'text', content: 'C 原文' }] }]
   };
   switcherWindow.__currentActivePlanLabel = 'A';
-  switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }, { label: 'B', pageCount: 1 }, { label: 'C', pageCount: 1 }], planPages);
+  assert.equal(switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }, { label: 'B', pageCount: 1 }, { label: 'C', pageCount: 1 }], planPages), true,
+    'switcher must confirm that the default plan was applied to the canvas');
   const planButtons = fakeDocument.body.children[0].querySelectorAll('.ai-plan-btn');
   assert.equal(planButtons.length, 3, 'A/B/C switcher must expose all three validated plans');
   planButtons[1].listeners.click({ stopPropagation() {} });
@@ -316,6 +325,12 @@ function extractTopLevelFunction(source, name) {
     'switching back to B must restore B user edits');
   assert.equal(switcherState.pages[0].layers[0].backdrop.customStyleId, 'bcs-12345678',
     'B cache must retain its own CSS backdrop without cross-plan reference leakage');
+  const pagesBeforeMissingCanvas = JSON.stringify(switcherState.pages);
+  canvasAvailable = false;
+  assert.equal(switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }], { A: planPages.A }), false,
+    'missing canvas container must be reported as an application failure');
+  assert.equal(JSON.stringify(switcherState.pages), pagesBeforeMissingCanvas,
+    'missing canvas container must not mutate the project pages');
 
   process.stdout.write('AI semantic-backdrop prompt and local resolution tests passed\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
