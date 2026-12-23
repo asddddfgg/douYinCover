@@ -400,23 +400,15 @@ const AiImportUI = (function () {
                         rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
                         continue;
                     }
-                    const validation = runValidate(item.spec);
-                    if (!validation || !validation.ok) {
-                        rejectedCandidates.push({ label, errors: (validation && validation.errors) || ['方案校验失败'] });
-                        continue;
-                    }
-                    const backdropApplyErrors = (typeof prepareSpecBackdropRefs === 'function')
-                        ? await prepareSpecBackdropRefs(item.spec, normalized)
-                        : ['统一自定义底衬准备接口尚未就绪'];
-                    const requiredBackdropErrors = backdropApplyErrors.filter(message =>
-                        typeof message === 'string' && message.indexOf('REQUIRED_BACKDROP_UNAVAILABLE') >= 0
-                    );
-                    const blockingBackdropErrors = backdropApplyErrors.filter(message =>
-                        typeof message !== 'string' || message.indexOf('REQUIRED_BACKDROP_UNAVAILABLE') < 0
-                    );
-                    if (blockingBackdropErrors.length) {
-                        rejectedCandidates.push({ label, errors: blockingBackdropErrors });
-                        continue;
+                    // A/B/C 是完整封面方案；底衬语义匹配属于方案内的可选视觉能力，
+                    // 不得因单个图层未匹配/目录暂不可用而丢弃整套页面。
+                    let backdropWarnings = [];
+                    try {
+                        backdropWarnings = (typeof prepareSpecBackdropRefs === 'function')
+                            ? await prepareSpecBackdropRefs(item.spec, normalized)
+                            : ['统一自定义底衬准备接口尚未就绪'];
+                    } catch (error) {
+                        backdropWarnings = ['底衬准备失败：' + (error && error.message || String(error))];
                     }
                     normalized.forEach(p => { p._planLabel = label; });
                     // 页码：单页不加；多页每页加 "01 / 07"
@@ -428,7 +420,7 @@ const AiImportUI = (function () {
                     plansByLabel[label] = normalized;
                     planMeta.push({
                         label, pageCount: normalized.length, quality: item.quality,
-                        backdropWarnings: requiredBackdropErrors
+                        backdropWarnings: backdropWarnings
                     });
                 }
                 const validLabels = Object.keys(plansByLabel);
@@ -465,8 +457,8 @@ const AiImportUI = (function () {
                 const defaultWarnings = planMeta[0].backdropWarnings || [];
                 if (defaultWarnings.length) {
                     showResult('⚠️ 已将 ' + planMeta[0].label + ' 方案呈现在画布，可切换 ' + availableLabels +
-                        '；但必需底衬未匹配：' + defaultWarnings.join('；') + rejectedSummary, 'warn');
-                    if (typeof showBgToast === 'function') showBgToast('三套方案已呈现在画布；当前方案有必需底衬未匹配');
+                        '；部分底衬未能匹配或应用：' + defaultWarnings.join('；') + rejectedSummary, 'warn');
+                    if (typeof showBgToast === 'function') showBgToast('三套方案已呈现在画布；部分底衬未能匹配或应用');
                 } else {
                     showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
                     if (typeof showBgToast === 'function') showBgToast('AI 方案已应用到画布，可切换 ' + availableLabels);
@@ -649,7 +641,7 @@ const AiImportUI = (function () {
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 const backdropWarnings = m.backdropWarnings || [];
                 if (backdropWarnings.length) {
-                    showResult('⚠️ 已切换 ' + m.label + ' 方案（' + m.pageCount + ' 页），但必需底衬未匹配：' +
+                    showResult('⚠️ 已切换 ' + m.label + ' 方案（' + m.pageCount + ' 页），但部分底衬未能匹配或应用：' +
                         backdropWarnings.join('；'), 'warn');
                 } else {
                     showResult('✅ 已应用 ' + m.label + ' 方案（' + m.pageCount + ' 页）', 'ok');
@@ -1588,11 +1580,11 @@ const AiImportUI = (function () {
             const warningText = (previewResult.candidateWarnings || [])
                 .map(item => item.label + '：' + (item.errors || []).join('；')).join(' | ');
             showReplyNotice(
-                label + ' · A/B/C 备选方案已呈现在画布，可切换；但必需底衬未匹配：' + warningText,
+                label + ' · A/B/C 备选方案已呈现在画布，可切换；但部分底衬意图未能匹配或应用：' + warningText,
                 'warn',
                 { undo: changed }
             );
-            if (typeof showBgToast === 'function') showBgToast('A/B/C 已呈现在画布；必需底衬未匹配，方案尚不完整');
+            if (typeof showBgToast === 'function') showBgToast('A/B/C 已呈现在画布；部分底衬尚未完成匹配或应用');
             return {
                 ok: true, applied: true, count: specs.length,
                 validCandidates: previewResult.validCandidates || 1,
