@@ -585,8 +585,10 @@ const AiImportUI = (function () {
             });
         }
 
-        // ✅ 全局方案缓存：记录每个方案被用户修改后的真实页面数据
-        window.__aiPlansCache = window.__aiPlansCache || {};
+        // ✅ 每次呈现新方案都以本轮 A/B/C 的真实底衬引用重建缓存，
+        // 绝不继承上一轮同标签方案可能残留的用户修改或底衬引用。
+        window.__aiPlansCache = {};
+        window.__currentActivePlanLabel = null;
 
         function applyPlan(label) {
             const pages = plansByLabel[label] || [];

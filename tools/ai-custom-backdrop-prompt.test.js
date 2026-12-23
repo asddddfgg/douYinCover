@@ -445,6 +445,15 @@ function extractTopLevelFunction(source, name) {
     'switching back to B must restore B user edits');
   assert.equal(switcherState.pages[0].layers[0].backdrop.customStyleId, 'bcs-12345678',
     'B cache must retain its own CSS backdrop without cross-plan reference leakage');
+  // A new A/B/C presentation must rebuild from its own backdrop refs, never inherit
+  // a previous round's cached user edits/backdrops for the same plan label.
+  switcherWindow.__aiPlansCache = { A: [{ id: 'stale-page', layers: [{ type: 'text', content: '旧轮缓存', backdrop: { type: 'custom-css', customStyleId: 'bcs-stale-0001' } }] }] };
+  switcherWindow.__currentActivePlanLabel = 'B';
+  switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }], { A: planPages.A });
+  assert.equal(switcherState.pages[0].layers[0].backdrop && switcherState.pages[0].layers[0].backdrop.customId, 7,
+    'a fresh A/B/C presentation must use its own backdrop reference instead of a stale cached plan');
+  assert.equal(switcherState.pages[0].layers[0].content, 'A 原文',
+    'a fresh A/B/C presentation must not restore stale cached page content');
   const pagesBeforeMissingCanvas = JSON.stringify(switcherState.pages);
   canvasAvailable = false;
   assert.equal(switcherContext.injectPlanSwitcher([{ label: 'A', pageCount: 1 }], { A: planPages.A }), false,
