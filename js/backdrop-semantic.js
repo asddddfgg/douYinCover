@@ -522,7 +522,7 @@
       var inferredToneMatches = countMatches(intent.visualTone, profile.visualTone);
       var inferredTagMatches = countMatches(intent.semanticTags, profile.semanticTags);
       var inferredPurposeMatch = profile.purposes.indexOf(intent.purpose) >= 0;
-      var nameSemantics = inferNameSemanticMetadata(candidate);
+      var nameSemantics = candidate.inferredNameSemantics || inferNameSemanticMetadata(candidate);
       var hasNameSemanticEvidence = inferredPurposeMatch || inferredTagMatches > 0;
       if (intent.use === 'required' &&
           (!hasNameSemanticEvidence || nameSemantics.confidence < 0.6)) {
