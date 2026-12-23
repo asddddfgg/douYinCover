@@ -141,18 +141,6 @@ function candidate(id, overrides) {
   assert.equal(requiredNoMatch.code, 'REQUIRED_BACKDROP_UNAVAILABLE');
   assert.match(requiredNoMatch.reason, /筛选原因：/,
     'required failure must expose actual candidate rejection reasons');
-  sandbox.window.BackdropLibrary = {
-    async getAllBackdropsMaster() { return [namedLegacyCss]; },
-    async getBackdropById(id) { return id === namedLegacyCss.id ? Object.assign({}, namedLegacyCss) : null; }
-  };
-  const requiredLegacyCssResolved = await semantic.resolve({
-    use: 'required', purpose: 'highlight_concept', semanticTags: ['education', 'key-point'],
-    visualTone: ['warm'], decorationDensity: 'medium', priority: 'high'
-  }, { role: 'body', text: '教育理念中的关键观点', fontSize: 24 }, [Object.assign({}, namedLegacyCss)]);
-  assert.equal(requiredLegacyCssResolved.decision, 'use',
-    'name-derived semantics must survive real asset re-read before a required CSS reference is returned');
-  assert.deepEqual(JSON.parse(JSON.stringify(requiredLegacyCssResolved.reference)),
-    { type: 'custom-css', customStyleId: 'bcs-education-card-0001' });
   const optionalNoMatch = await semantic.resolve({
     use: 'optional', purpose: 'call_out_warning', semanticTags: ['no-match'],
     visualTone: ['technology'], decorationDensity: 'high', priority: 'high'
@@ -284,6 +272,18 @@ function candidate(id, overrides) {
     'legacy CSS with explicit name-derived semantic evidence may participate in required matching');
   assert.equal(requiredNamedLegacy.profileSource, 'inferred');
   assert.ok(requiredNamedLegacy.reasons.some(reason => reason.includes('名称语义标签匹配')));
+  sandbox.window.BackdropLibrary = {
+    async getAllBackdropsMaster() { return [namedLegacyCss]; },
+    async getBackdropById(id) { return id === namedLegacyCss.id ? Object.assign({}, namedLegacyCss) : null; }
+  };
+  const requiredLegacyCssResolved = await semantic.resolve({
+    use: 'required', purpose: 'highlight_concept', semanticTags: ['education', 'key-point'],
+    visualTone: ['warm'], decorationDensity: 'medium', priority: 'high'
+  }, { role: 'body', text: '教育理念中的关键观点', fontSize: 24 }, [Object.assign({}, namedLegacyCss)]);
+  assert.equal(requiredLegacyCssResolved.decision, 'use',
+    'name-derived semantics must survive real asset re-read before a required CSS reference is returned');
+  assert.deepEqual(JSON.parse(JSON.stringify(requiredLegacyCssResolved.reference)),
+    { type: 'custom-css', customStyleId: 'bcs-education-card-0001' });
   const unrelatedRequiredLegacy = semantic.evaluate({
     id: 'css:bcs-plain-card-0001', name: '圆角卡片', kind: 'css',
     inferredVisual: { source: 'inferred-from-css', confidence: 0.35, visualTone: ['warm'], decorationDensity: 'low' }
