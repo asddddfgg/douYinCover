@@ -603,3 +603,67 @@ function candidate(id, overrides) {
   assert.equal(cssRows[0].semanticProfile, undefined, 'failed CSS write must remain unchanged');
   process.stdout.write('Backdrop semantic batch rollback tests passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+
+// Strict color mode must audit registered CSS backdrops color-by-color via real
+// declarations (hsl/hsla included), without ever rewriting user CSS or pixels.
+(async () => {
+  const guardSource = fs.readFileSync(__dirname + '/../js/effect-brand-guard.js', 'utf8');
+  const guardSandbox = { window: {}, Array, Number, String, Object, Math, RegExp, Error, JSON };
+  vm.runInNewContext(guardSource, guardSandbox, { filename: 'effect-brand-guard.js' });
+  const guard = guardSandbox.window.EffectBrandGuard;
+  const palette = ['#263B32', '#F5F1E8'];
+  assert.match(guard.parseColor('hsl(152, 21%, 19%)').hex, /^#[0-9A-F]{6}$/,
+    'hsl() must be parsed to hex for brand compliance');
+  assert.equal(guard.auditCss('background:hsl(152, 21%, 19%)', palette).ok, true,
+    'brand-matched hsl() must be accepted');
+  assert.equal(guard.parseColor('hsla(152, 21%, 19%, 0.5)').alpha, 0.5, 'hsla() alpha must be preserved');
+  assert.equal(guard.parseColor('hsla(152, 21%, 19%, 0)'), null, 'fully transparent hsla() must be ignored');
+  assert.equal(guard.auditCss('background:hsl(210, 100%, 56%);border:1px solid #7B2CBF', palette).ok, false,
+    'off-brand HSL/RGB colors in CSS declarations must be detected');
+  assert.equal(guard.auditCss('background:#263B32;border:1px solid #F5F1E8', palette).ok, true,
+    'brand-aligned CSS declarations must pass');
+
+  const fullSandbox = { window: {}, Array, Number, String, Object, Math, RegExp, Promise, Map, Set, Error, JSON };
+  vm.runInNewContext(guardSource, fullSandbox, { filename: 'effect-brand-guard.js' });
+  vm.runInNewContext(source, fullSandbox, { filename: 'backdrop-semantic.js' });
+  const fullSemantic = fullSandbox.window.BackdropSemantic;
+  const activeProfile = {
+    status: 'active', profileVersion: 1,
+    purposes: ['highlight_concept'], semanticTags: ['education'], contentTypes: [], audiences: [],
+    visualTone: ['professional'], decorationDensity: 'low',
+    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+    compatibility: { roles: ['body'], blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor'], brandModes: ['balanced', 'strict'] },
+    geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
+    renderCost: 1
+  };
+  const offBrandCss = 'background:linear-gradient(90deg,#1E90FF,#7B2CBF)';
+  const brandCss = 'background:#263B32;border:2px solid #F5F1E8';
+  const catalogue = [
+    { id: 'css:bcs-offbrand-0001', name: 'off brand', kind: 'css', revision: 1, semanticProfile: activeProfile },
+    { id: 'css:bcs-brand-0001', name: 'brand aligned', kind: 'css', revision: 1, semanticProfile: activeProfile }
+  ];
+  const declarations = { 'css:bcs-offbrand-0001': offBrandCss, 'css:bcs-brand-0001': brandCss };
+  fullSandbox.window.BackdropLibrary = {
+    async getAllBackdropsMaster() { return catalogue.map(item => Object.assign({}, item)); },
+    async getBackdropById(id) {
+      return catalogue.some(item => item.id === id)
+        ? { id, name: 'x', kind: 'css', revision: 1, semanticProfile: activeProfile, css: declarations[id] }
+        : null;
+    }
+  };
+  const intent = { use: 'required', purpose: 'highlight_concept', semanticTags: ['education'], visualTone: [], decorationDensity: 'low', priority: 'high' };
+  const context = { role: 'body', text: '关键观点', fontSize: 24, renderer: 'editor', brandMode: 'strict', brandPalette: palette };
+  const offBrand = fullSemantic.evaluate(Object.assign({}, catalogue[0], { cssText: offBrandCss }), intent, context);
+  assert.equal(offBrand.eligible, false, 'registered off-brand CSS must be rejected by per-color compliance');
+  assert.equal(offBrand.code, 'BRAND_COLOR_DISTANCE_EXCEEDED');
+  assert.match(offBrand.reasons[0], /仅拒绝选型，不改写用户素材/);
+  const brandMatched = fullSemantic.evaluate(Object.assign({}, catalogue[1], { cssText: brandCss }), intent, context);
+  assert.equal(brandMatched.eligible, true, 'registered brand-aligned CSS must remain eligible');
+  const resolved = await fullSemantic.resolve(intent, context);
+  assert.equal(resolved.decision, 'use', 'resolve must re-read real CSS declarations for registered candidates');
+  assert.equal(resolved.id, 'css:bcs-brand-0001', 'resolve must select the brand-compliant CSS through the blind-spot fix');
+  assert.equal(declarations['css:bcs-offbrand-0001'], offBrandCss, 'user CSS text must never be rewritten');
+  assert.equal(declarations['css:bcs-brand-0001'], brandCss, 'user CSS text must never be rewritten');
+  process.stdout.write('Registered CSS per-color brand compliance tests passed\\n');
+})().catch(error => { console.error(error); process.exitCode = 1; });

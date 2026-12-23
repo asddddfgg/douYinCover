@@ -33,6 +33,33 @@
         if (!name) throw new Error('请填写底衬名称');
         return name;
     }
+    // 严格色彩模式下对 CSS 底衬做前置品牌合规提示：只提示、不阻断、不改写用户素材。
+    function brandComplianceHint(item) {
+        const guard = w.EffectBrandGuard;
+        const bm = w.BrandManager;
+        if (!item || !guard || typeof guard.auditCss !== 'function' || !bm) return null;
+        let strict = false;
+        let palette = [];
+        try {
+            strict = !!(bm.isStrictColors && bm.isStrictColors());
+            const active = (bm.getActiveColors && bm.getActiveColors()) || [];
+            const all = (bm.getAllColors && bm.getAllColors()) || [];
+            palette = (active.length ? active : all)
+                .map(c => String(c || '').toUpperCase())
+                .filter(c => /^#[0-9A-F]{6}$/.test(c));
+        } catch (e) { return null; }
+        if (!strict || !palette.length) return null;
+        const cssText = [item.css, item.before, item.after].filter(Boolean).join('\n');
+        const audit = guard.auditCss(cssText, palette);
+        return {
+            ok: audit.ok,
+            offenders: (audit.offenders || []).map(o => o.raw),
+            text: audit.ok
+                ? '严格色彩合规：颜色均在当前品牌色板内'
+                : '严格色彩偏离：含非品牌色 ' + (audit.offenders || []).slice(0, 3).map(o => o.raw).join('、') +
+                  '（可导入保存，但严格色彩模式下不会被 AI 选中；素材不会被改写）'
+        };
+    }
     function splitDeclarations(raw) {
         const parts = [];
         let start = 0, depth = 0, quote = '';
@@ -451,7 +478,11 @@
                 try {
                     const profile = JSON.parse(raw);
                     await updateSemanticProfile(item.id, profile);
-                    statusText(profile.status === 'active' ? '语义档案已启用，可参与 AI 本地匹配。' : '语义草稿已保存，尚未参与 AI 匹配。');
+                    const compliance = profile.status === 'active' ? brandComplianceHint(item) : null;
+                    statusText(
+                        (profile.status === 'active' ? '语义档案已启用，可参与 AI 本地匹配。' : '语义草稿已保存，尚未参与 AI 匹配。') +
+                        (compliance ? (compliance.ok ? ' ' + compliance.text : ' ' + compliance.text) : ''),
+                        !!(compliance && !compliance.ok));
                     renderCards();
                 } catch (error) {
                     alert('语义档案保存失败：' + (error && error.message ? error.message : error));
@@ -647,6 +678,13 @@
                 const title = document.createElement('span');
                 title.textContent = '✓ ' + item.name;
                 title.style.flex = '1';
+                const compliance = brandComplianceHint(item);
+                if (compliance) {
+                    const badge = document.createElement('span');
+                    badge.className = 'backdrop-workshop-compliance' + (compliance.ok ? '' : ' is-error');
+                    badge.textContent = compliance.ok ? ' · 严格色彩合规' : ' · ' + compliance.text;
+                    title.appendChild(badge);
+                }
                 const previewButton = document.createElement('button');
                 previewButton.type = 'button';
                 previewButton.textContent = draft && draft.id === item.id ? '正在预览' : '预览此款';
@@ -679,9 +717,12 @@
             }
             const duplicateNames = pendingItems.map(x => x.name.toLocaleLowerCase()).filter((name, i, all) => all.indexOf(name) !== i);
             const duplicateCount = new Set(duplicateNames).size;
+            const deviations = pendingItems.filter(x => { const h = brandComplianceHint(x); return h && !h.ok; });
             statusText(sourceLabel + '：共 ' + result.total + ' 款，合格 ' + result.valid.length + ' 款，失败 ' + result.invalid.length +
                 ' 款。当前待导入 ' + pendingItems.length + ' 款。' +
-                (duplicateCount ? ' 注意：同名底衬会作为新版本保存，不会覆盖旧版本。' : ''));
+                (duplicateCount ? ' 注意：同名底衬会作为新版本保存，不会覆盖旧版本。' : '') +
+                (deviations.length ? ' 其中 ' + deviations.length + ' 款偏离严格色彩品牌色板，严格模式下不会被 AI 选中（素材未被改写）。' : ''),
+                false);
         }
         modal.querySelector('[data-parse]').addEventListener('click', () => {
             try {

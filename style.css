@@ -3404,5 +3404,7 @@ input:focus, select:focus, textarea:focus {
     position: absolute; inset: 18px; border-radius: 4px;
 }
 .backdrop-workshop-status.is-error { color: #ff7b72; }
+.backdrop-workshop-compliance { color: #3fb950; font-size: 11px; }
+.backdrop-workshop-compliance.is-error { color: #ff7b72; }
 .backdrop-workshop-footer { justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
 .custom-css-backdrop-card .bd-preview { position: relative; overflow: hidden; }

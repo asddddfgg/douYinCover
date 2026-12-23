@@ -68,6 +68,8 @@ function extractTopLevelFunction(source, name) {
   assert.match(md, /拿不准时用 none/);
   assert.match(md, /封面最上面大标题.*绝对不得使用底衬/);
   assert.match(md, /每页最多 2 个文字层使用底衬/);
+  assert.match(md, /装饰软纪律：底衬与特效允许并存/);
+  assert.match(md, /绝不指定或改写底衬颜色/);
   assert.match(md, /present_data 仅用于真实数据/);
   assert.match(md, /不设置每页或每套方案最低底衬数量/);
   assert.doesNotMatch(md, /image:7|bcs-12345678/, 'model prompt must not contain local asset IDs');
@@ -508,6 +510,7 @@ function extractTopLevelFunction(source, name) {
   assert.match(compactSection, /拿不准选 none/);
   assert.match(compactSection, /封面最上面大标题.*禁止使用底衬/);
   assert.match(compactSection, /每页最多 2 个文字层使用底衬/);
+  assert.match(compactSection, /装饰软纪律：底衬与特效允许并存/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);

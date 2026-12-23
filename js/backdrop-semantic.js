@@ -474,6 +474,22 @@
       .map(function (hex) { return String(hex || '').toUpperCase(); })
       .filter(function (hex) { return /^#[0-9A-F]{6}$/.test(hex); });
     if (!palette.length) return { ok: true, distance: null };
+    // CSS 底衬的颜色是声明文本（HEX/RGB/RGBA/HSL），逐色做品牌合规判定；
+    // 只决定「选或不选」，绝不改写用户 CSS 声明或图片像素。
+    var cssText = candidate && candidate.cssText;
+    if (candidate && candidate.kind === 'css' && typeof cssText === 'string' && cssText &&
+        w.EffectBrandGuard && typeof w.EffectBrandGuard.auditCss === 'function') {
+      var audit = w.EffectBrandGuard.auditCss(cssText, palette);
+      if (!audit.ok) {
+        var offenders = audit.offenders.slice(0, 3).map(function (o) { return o.raw; }).join('、');
+        return {
+          ok: false, code: 'BRAND_COLOR_DISTANCE_EXCEEDED',
+          reason: '严格色彩模式下 CSS 底衬含非品牌色 ' + offenders + '；仅拒绝选型，不改写用户素材'
+        };
+      }
+      return { ok: true, distance: 0 };
+    }
+    // 图片/蒙版像素无法逐色判定，用平均 HSL 色距作为选型近似。
     var signature = brandColorSignature(candidate);
     if (!signature) return { ok: true, distance: null };
     var distance = brandColorDistance(signature, palette);
@@ -777,6 +793,29 @@
           legacy.inferredVisual = null;
         }
       }));
+    }
+    // 已登记语义档案的 CSS 底衬在统一目录快照中不含 css/before/after 声明载荷，
+    // 严格色彩模式下必须在本地按需回读真实声明文本，才能逐色做品牌合规判定。
+    // 仅附加到候选副本供本次选择，绝不改写用户持久化的 CSS 声明。
+    var strictBrand = context && (context.brandMode === 'strict' || context.strictColors === true);
+    if (strictBrand && w.EffectBrandGuard && typeof w.EffectBrandGuard.auditCss === 'function') {
+      var cssCandidates = candidates.filter(function (candidate) {
+        return candidate && candidate.kind === 'css';
+      });
+      for (var cssStart = 0; cssStart < cssCandidates.length; cssStart += 4) {
+        var cssBatch = cssCandidates.slice(cssStart, cssStart + 4);
+        await Promise.all(cssBatch.map(async function (cssItem) {
+          try {
+            var fullCss = await w.BackdropLibrary.getBackdropById(cssItem.id);
+            if (fullCss) {
+              cssItem.cssText = [fullCss.css, fullCss.before, fullCss.after]
+                .filter(Boolean).join('\n');
+            }
+          } catch (error) {
+            cssItem.cssText = '';
+          }
+        }));
+      }
     }
     var selected = select(normalizedIntent.intent, candidates, context);
     if (!selected.ok || selected.decision === 'none') return selected;

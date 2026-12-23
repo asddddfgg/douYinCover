@@ -868,7 +868,8 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
         '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
-        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none，每页最多 2 层 use 不为 none。',
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none，每页最多 2 层 use 不为 none。',
+        '- 装饰软纪律：底衬与特效可并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，此时优先保留其中一种表达手段。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -3309,6 +3310,7 @@ async function buildCompactSystemPrompt() {
     lines.push('- 不得因图层属于正文、文字较长、已有行内高亮/色块/特效而自动设 none；这些因素只参与最终视觉取舍。');
     lines.push('- present_data 仅用于真实数据或数值比较；单独的年份/天数/时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于顺序步骤，问题集合不是步骤。');
     lines.push('- priority 按内容重要性判断；decorationDensity 按底衬自身视觉密度判断。required 仅用于少数确实依赖底衬才能表达清楚的情况，每页至多 1 层。每个文字层最多一个主底衬。');
+    lines.push('- 装饰软纪律：底衬与特效允许并存，但同一文字层不要同时叠「高冲击特效」与「高饱和/高装饰密度底衬」，避免视觉过载；此时优先保留其中一种表达手段。');
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {
