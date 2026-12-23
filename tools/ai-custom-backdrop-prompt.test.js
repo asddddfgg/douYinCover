@@ -343,6 +343,19 @@ function extractTopLevelFunction(source, name) {
     'brand preset type must resolve through getAllBgPresets()');
   assert.equal(capturedBgContext && capturedBgContext.backgroundTone, 'light',
     'brand preset brightness must be derived from real color via getAllBgPresets()');
+  // When AI omits bg, the canvas keeps its real current background; backdrop context
+  // must derive brightness from that real background instead of an empty object.
+  brandBgContext.window.state = { background: { type: 'gradient', color1: '#172B4D', color2: '#0B162C' } };
+  capturedBgContext = null;
+  const noBgSpec = { pages: [{ layers: [
+    { type: 'text', content: '深色画布上的核心论断', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+  ] }] };
+  const noBgPages = [{ layers: [{ type: 'text', content: '深色画布上的核心论断' }] }];
+  await brandBgContext.prepareSpecBackdropRefs(noBgSpec, noBgPages);
+  assert.equal(capturedBgContext && capturedBgContext.backgroundMode, 'gradient',
+    'omitted AI bg must inherit the real canvas background type');
+  assert.equal(capturedBgContext && capturedBgContext.backgroundTone, 'dark',
+    'omitted AI bg must derive brightness from the real canvas background');
   const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);

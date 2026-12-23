@@ -1221,7 +1221,12 @@ window.__lastBackdropIntentWarnings = [];
                 }
             } catch (e) {}
             const fontSize = parseFloat(sourceLayer.fontSize) || 0;
-            const pageBg = sourcePage && sourcePage.bg || {};
+            // AI 方案未指定页面背景时，实际渲染沿用当前画布背景；以此真实背景推导
+            // 背景模式与明度，不得用空的 pageBg 误判底衬不兼容。
+            const declaredBg = sourcePage && sourcePage.bg || {};
+            const hasDeclaredBg = !!(declaredBg.presetId || declaredBg.mode || declaredBg.type ||
+                declaredBg.color || declaredBg.color1 || declaredBg.customImageId);
+            const pageBg = hasDeclaredBg ? declaredBg : ((window.state && window.state.background) || {});
             let backgroundMode = pageBg.mode || pageBg.type || '';
             if (!backgroundMode && pageBg.customImageId) backgroundMode = 'image';
             if (!backgroundMode && pageBg.presetId) {
