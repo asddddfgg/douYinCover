@@ -297,7 +297,7 @@ test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版
         getBackdropById: async id => id === css.id ? { ...css } : { ...image },
         setSemanticProfile: async (id, profile) => { window.__semanticWrites.push({ id, profile }); }
       };
-      window.prompt = () => JSON.stringify({ status: 'active', profileVersion: 1 });
+      window.prompt = (message, initial) => { window.__semanticPromptInitial = JSON.parse(initial); return JSON.stringify({ status: 'active', profileVersion: 1 }); };
     });
     await page.addScriptTag({ content: source });
     await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
@@ -309,6 +309,10 @@ test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版
     await cssRow.locator('button').click();
     await page.waitForFunction(() => window.__semanticWrites.length === 1);
     assert.equal(await page.evaluate(() => window.__semanticWrites[0].id), 'css:bcs-education-card-0001');
+    assert.equal(await page.evaluate(() => window.__semanticPromptInitial.geometry.maxHeight), 640,
+      'new CSS semantic profiles must support full-height text layers instead of the old 240px cap');
+    assert.equal(await page.evaluate(() => window.__semanticPromptInitial.geometry.maxAreaRatio), 1,
+      'new CSS semantic profiles must not reject otherwise compatible full-area text layers by the old 35% default');
   } finally {
     await browser.close();
   }
