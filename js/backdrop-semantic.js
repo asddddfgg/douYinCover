@@ -476,9 +476,6 @@
       return reject('素材不适合当前目标受众', 'AUDIENCE_UNSUPPORTED');
     }
     if (inferred) {
-      if (intent.use === 'required') {
-        return reject('旧素材缺少已确认的语义档案，不能满足 required 底衬要求', 'REQUIRED_PROFILE_UNAVAILABLE');
-      }
       if (!candidate.inferredVisual) {
         return reject('旧素材无法读取足够的视觉特征，不能安全参与匹配', 'LEGACY_VISUAL_METADATA_UNAVAILABLE');
       }
