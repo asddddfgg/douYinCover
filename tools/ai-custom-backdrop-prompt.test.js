@@ -175,9 +175,12 @@ function extractTopLevelFunction(source, name) {
   ] }] };
   const optionalPages = [{ layers: [{ type: 'text', content: '可选强调' }] }];
   const optionalErrors = await optionalWarningContext.prepareSpecBackdropRefs(optionalSpec, optionalPages);
-  assert.deepEqual(JSON.parse(JSON.stringify(optionalErrors)), []);
+  assert.equal(optionalErrors.length, 1, 'optional no-match reason must be returned to its own A/B/C plan');
+  assert.match(optionalErrors[0], /没有视觉气质匹配的素材/);
   assert.equal(optionalWarningContext.window.__lastBackdropIntentWarnings.length, 1);
   assert.match(optionalWarningContext.window.__lastBackdropIntentWarnings[0].message, /没有视觉气质匹配的素材/);
+  const nextPlanErrors = await optionalWarningContext.prepareSpecBackdropRefs(noneSpec, nonePages);
+  assert.deepEqual(JSON.parse(JSON.stringify(nextPlanErrors)), [], 'a later A/B/C plan must not inherit the previous plan warnings');
 
   const requiredWarningContext = {
     window: {
