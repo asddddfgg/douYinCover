@@ -65,8 +65,9 @@ function extractTopLevelFunction(source, name) {
   const md = generated.markdown;
   assert.match(md, /backdropIntent/);
   assert.match(md, /正文中的核心论断、数据、案例、引用、警示、转折和关键词/);
-  assert.match(md, /不能把普通正文默认判为 none/);
-  assert.match(md, /拿不准时用 optional/);
+  assert.match(md, /拿不准时用 none/);
+  assert.match(md, /封面最上面大标题.*绝对不得使用底衬/);
+  assert.match(md, /每页最多 2 个文字层使用底衬/);
   assert.match(md, /present_data 仅用于真实数据/);
   assert.match(md, /不设置每页或每套方案最低底衬数量/);
   assert.doesNotMatch(md, /image:7|bcs-12345678/, 'model prompt must not contain local asset IDs');
@@ -356,20 +357,165 @@ function extractTopLevelFunction(source, name) {
     'omitted AI bg must inherit the real canvas background type');
   assert.equal(capturedBgContext && capturedBgContext.backgroundTone, 'dark',
     'omitted AI bg must derive brightness from the real canvas background');
+
+  // Necessity gate: cover topmost big headline is forbidden from using any backdrop,
+  // even when AI marks it required, while other layers still resolve normally.
+  const coverHeadlineContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve() { return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } }; }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null,
+    Promise, Array, Number, String, Error, Object
+  };
+  coverHeadlineContext.BackdropSemantic = coverHeadlineContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, coverHeadlineContext);
+  const coverSpec = { pages: [{ layers: [
+    { type: 'text', content: '封面主标题', fontSize: '56px', bold: true, y: 40,
+      backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } },
+    { type: 'text', content: '封面副标题', fontSize: '20px', y: 140,
+      backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
+  ] }] };
+  const coverPages = [{ layers: [{ type: 'text', content: '封面主标题' }, { type: 'text', content: '封面副标题' }] }];
+  const coverErrors = await coverHeadlineContext.prepareSpecBackdropRefs(coverSpec, coverPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(coverErrors)), [],
+    'cover top headline restriction is an intentional policy, not an unmatched backdrop error');
+  assert.equal(coverPages[0].layers[0].backdrop, undefined,
+    'cover topmost big headline must never receive a backdrop, even on required intent');
+  assert.deepEqual(JSON.parse(JSON.stringify(coverPages[0].layers[1].backdrop)), { type: 'custom', customId: 7 });
+  assert.ok(coverHeadlineContext.window.__lastBackdropNecessityGate.some(
+    item => item.code === 'COVER_TOP_HEADLINE_BACKDROP_FORBIDDEN' && item.layerIndex === 0));
+  // A non-cover big title or a lower cover title must not be affected by the cover-top rule.
+  const lowerCoverSpec = { pages: [{ layers: [
+    { type: 'text', content: '封面副标题', fontSize: '20px', y: 40,
+      backdropIntent: { use: 'optional', purpose: 'highlight_concept' } },
+    { type: 'text', content: '下方大标题', fontSize: '48px', bold: true, y: 260,
+      backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
+  ] }] };
+  const lowerCoverPages = [{ layers: [{ type: 'text', content: '封面副标题' }, { type: 'text', content: '下方大标题' }] }];
+  await coverHeadlineContext.prepareSpecBackdropRefs(lowerCoverSpec, lowerCoverPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(lowerCoverPages[0].layers[0].backdrop)), { type: 'custom', customId: 7 },
+    'a 20px subtitle above the big title is not itself the cover big headline');
+  assert.equal(lowerCoverPages[0].layers[1].backdrop, undefined,
+    'only the topmost big headline on the cover is forbidden');
+
+  // Necessity gate: optional candidates compete for a bounded per-page budget,
+  // duplicate assets in the same page are suppressed, and required is never downgraded.
+  const budgetContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve(intent) {
+          const id = intent.purpose === 'call_out_warning' ? 'image:71'
+            : (intent.purpose === 'present_data' ? 'image:71' : 'image:72');
+          return { ok: true, decision: 'use', id, reference: { type: 'custom', customId: Number(id.split(':')[1]) }, score: 10 };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null,
+    Promise, Array, Number, String, Error, Object
+  };
+  budgetContext.BackdropSemantic = budgetContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, budgetContext);
+  const budgetSpec = { pages: [{ layers: [
+    { type: 'text', content: '高优先警示', backdropIntent: { use: 'optional', purpose: 'call_out_warning', priority: 'high' } },
+    { type: 'text', content: '重复的同类素材', backdropIntent: { use: 'optional', purpose: 'present_data', priority: 'medium' } },
+    { type: 'text', content: '低优先补充', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } }
+  ] }] };
+  const budgetPages = [{ layers: [{ type: 'text', content: '高优先警示' }, { type: 'text', content: '重复的同类素材' }, { type: 'text', content: '低优先补充' }] }];
+  await budgetContext.prepareSpecBackdropRefs(budgetSpec, budgetPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(budgetPages[0].layers[0].backdrop)), { type: 'custom', customId: 71 });
+  assert.equal(budgetPages[0].layers[1].backdrop, undefined, 'same asset reused on the same page must be suppressed');
+  assert.deepEqual(JSON.parse(JSON.stringify(budgetPages[0].layers[2].backdrop)), { type: 'custom', customId: 72 },
+    'freed budget slot must go to the next distinct ranked optional candidate');
+  assert.ok(budgetContext.window.__lastBackdropNecessityGate.some(item => item.code === 'NECESSITY_DUPLICATE_ASSET_DROPPED'));
+  let distinctId = 80;
+  const distinctBudgetContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve() {
+          const id = 'image:' + (distinctId++);
+          return { ok: true, decision: 'use', id, reference: { type: 'custom', customId: Number(id.split(':')[1]) }, score: 10 };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null,
+    Promise, Array, Number, String, Error, Object
+  };
+  distinctBudgetContext.BackdropSemantic = distinctBudgetContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, distinctBudgetContext);
+  const manyOptionalSpec = { pages: [{ layers: [
+    { type: 'text', content: '一', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } },
+    { type: 'text', content: '二', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } },
+    { type: 'text', content: '三', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } },
+    { type: 'text', content: '四', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } }
+  ] }] };
+  const manyOptionalPages = [{ layers: ['一', '二', '三', '四'].map(content => ({ type: 'text', content })) }];
+  await distinctBudgetContext.prepareSpecBackdropRefs(manyOptionalSpec, manyOptionalPages);
+  assert.equal(manyOptionalPages[0].layers.filter(layer => layer.backdrop).length, 2,
+    'per-page optional budget must cap backdrop saturation at 2');
+  assert.ok(distinctBudgetContext.window.__lastBackdropNecessityGate.some(item => item.code === 'NECESSITY_BUDGET_DROPPED'));
+  const requiredPlusOptionalSpec = { pages: [{ layers: [
+    { type: 'text', content: '必需', backdropIntent: { use: 'required', purpose: 'call_out_warning', priority: 'high' } },
+    { type: 'text', content: '可选一', backdropIntent: { use: 'optional', purpose: 'highlight_concept', priority: 'high' } },
+    { type: 'text', content: '可选二', backdropIntent: { use: 'optional', purpose: 'support_theme', priority: 'low' } }
+  ] }] };
+  const requiredPlusOptionalPages = [{ layers: ['必需', '可选一', '可选二'].map(content => ({ type: 'text', content })) }];
+  await budgetContext.prepareSpecBackdropRefs(requiredPlusOptionalSpec, requiredPlusOptionalPages);
+  assert.deepEqual(JSON.parse(JSON.stringify(requiredPlusOptionalPages[0].layers[0].backdrop)), { type: 'custom', customId: 71 },
+    'required must never be silently downgraded by the optional budget');
+  assert.equal(requiredPlusOptionalPages[0].layers.filter(layer => layer.backdrop).length, 2,
+    'only one optional slot remains after a required backdrop on the page');
+
+  // Strict brand context must reach the semantic resolver so brandModes and color
+  // distance can gate custom backdrops without rewriting their pixels/CSS.
+  let capturedBrandContext = null;
+  const brandGateSemantic = {
+    async resolve(intent, context) {
+      capturedBrandContext = context;
+      return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } };
+    }
+  };
+  const brandGateContext = {
+    window: {
+      BackdropLibrary: fakeLibrary, BackdropSemantic: brandGateSemantic,
+      BrandManager: {
+        getActiveColors() { return ['#263B32', '#F5F1E8']; },
+        getAllColors() { return ['#263B32', '#F5F1E8']; },
+        isStrictColors() { return true; }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: brandGateSemantic,
+    Promise, Array, Number, String, Error, Object
+  };
+  vm.runInNewContext(backdropHarness, brandGateContext);
+  const brandGateSpec = { pages: [{ layers: [
+    { type: 'text', content: '严格色彩下的论断', backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } }
+  ] }] };
+  const brandGatePages = [{ layers: [{ type: 'text', content: '严格色彩下的论断' }] }];
+  await brandGateContext.prepareSpecBackdropRefs(brandGateSpec, brandGatePages);
+  assert.equal(capturedBrandContext && capturedBrandContext.brandMode, 'strict',
+    'strict color mode must be passed into the semantic resolver');
+  assert.deepEqual(JSON.parse(JSON.stringify(capturedBrandContext && capturedBrandContext.brandPalette)),
+    ['#263B32', '#F5F1E8'], 'active brand palette must be passed into the semantic resolver');
   const compactStart = specSource.indexOf('async function buildCompactSystemPrompt');
   const compactEnd = specSource.indexOf('window.buildCompactSystemPrompt', compactStart);
   const compactSection = specSource.slice(compactStart, compactEnd);
   assert.match(compactSection, /backdropIntent/);
-  assert.match(compactSection, /普通解释段若承载关键因果\/论据\/背景应标 optional/);
-  assert.match(compactSection, /拿不准选 optional/);
+  assert.match(compactSection, /拿不准选 none/);
+  assert.match(compactSection, /封面最上面大标题.*禁止使用底衬/);
+  assert.match(compactSection, /每页最多 2 个文字层使用底衬/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
   assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
   assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
     'direct AI asset references must be stripped before a restored candidate is rendered');
-  assert.match(specSource, /use: 'optional', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
-    'missing backdropIntent must remain optional and must not infer purpose from headline/body role');
+  assert.match(specSource, /use: 'none', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
+    'missing backdropIntent must fall back to none and must not infer purpose from headline/body role');
   assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
     'role labels must not be used to infer backdrop intent purpose');
   const previewStart = importUiSource.indexOf('async function doPreview()');

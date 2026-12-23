@@ -357,9 +357,10 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   ] }] };
   const omittedIntentPages = [{ layers: [{ type: 'text', content: '普通正文', role: 'body' }] }];
   const omittedIntentErrors = await helperContext.__prepareSpecBackdropRefs(omittedIntentSpec, omittedIntentPages);
-  assert.deepEqual(Array.from(omittedIntentErrors), [], 'omitted backdropIntent must use local optional matching');
-  assert.equal(resolvedIntents.at(-1).use, 'optional', 'missing intent must not be converted to explicit none');
-  assert.equal(resolvedIntents.at(-1).purpose, 'other', 'ordinary body text remains eligible for local semantic matching');
+  assert.deepEqual(Array.from(omittedIntentErrors), [], 'omitted backdropIntent must degrade safely to none');
+  assert.equal(resolvedIntents.at(-1).use, 'none',
+    'missing intent must default to none so undeclared layers never receive a backdrop');
+  assert.equal(resolvedIntents.at(-1).purpose, 'other', 'omitted intent must not infer purpose from headline/body role');
 
   aiApplyWindow.BackdropLibrary.getAllBackdropsMaster = async () => { throw new Error('catalogue must not be read for explicit none'); };
   const noCatalogueNoneSpec = { pages: [{ layers: [

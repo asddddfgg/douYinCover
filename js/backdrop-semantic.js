@@ -251,7 +251,10 @@
       confidence: 0.35,
       visualTone: colors.length ? classifyVisualTone({ hue: hue, saturation: saturation, lightness: lightness, colorCount: colorCount }) : [],
       decorationDensity: density,
-      features: { colorCount: colorCount, cssComplexity: complexity, averageLightness: lightness }
+      features: {
+        colorCount: colorCount, cssComplexity: complexity,
+        averageHue: hue, averageSaturation: saturation, averageLightness: lightness
+      }
     };
   }
 
@@ -298,6 +301,8 @@
             }
           }
           var averageSaturation = saturationTotal / samples;
+          var averageHue = hueTotal / samples;
+          var averageLightness = lightTotal / samples;
           var edgeRatio = edgeChanges / (32 * 31 * 2);
           var density = edgeRatio > 0.22 || colorBins.size > 80 ? 'high' :
             (edgeRatio > 0.09 || colorBins.size > 28 ? 'medium' : 'low');
@@ -315,7 +320,9 @@
               alphaCoverage: alpha / samples,
               edgeRatio: edgeRatio,
               colorCount: colorBins.size,
-              averageSaturation: averageSaturation
+              averageSaturation: averageSaturation,
+              averageHue: averageHue,
+              averageLightness: averageLightness
             }
           };
           resolve(metadata);
@@ -416,6 +423,71 @@
   function reject(reason, code) {
     return { eligible: false, score: -Infinity, reasons: [reason], code: code };
   }
+  function brandColorSignature(candidate) {
+    var visual = candidate && candidate.inferredVisual;
+    var features = visual && visual.features;
+    if (features && Number.isFinite(Number(features.averageSaturation)) &&
+        Number.isFinite(Number(features.averageHue))) {
+      return {
+        hue: Number(features.averageHue),
+        saturation: Number(features.averageSaturation),
+        lightness: Number.isFinite(Number(features.averageLightness)) ? Number(features.averageLightness) : 0.5
+      };
+    }
+    if (candidate && candidate.kind === 'css') {
+      var cssVisual = inferCssVisualMetadata(candidate);
+      if (cssVisual && cssVisual.features && cssVisual.features.colorCount) {
+        return {
+          hue: cssVisual.features.averageHue,
+          saturation: cssVisual.features.averageSaturation,
+          lightness: cssVisual.features.averageLightness
+        };
+      }
+    }
+    return null;
+  }
+  function brandColorDistance(signature, palette) {
+    var colors = (palette || []).map(function (hex) { return hexToHsl(hex); }).filter(Boolean);
+    if (!colors.length || !signature) return null;
+    var nearest = Infinity;
+    colors.forEach(function (color) {
+      var hueDiff = Math.abs(signature.hue - color.hue) % 360;
+      if (hueDiff > 180) hueDiff = 360 - hueDiff;
+      hueDiff /= 180;
+      var satDiff = Math.abs(signature.saturation - color.saturation);
+      var lightDiff = Math.abs(signature.lightness - color.lightness);
+      var distance = signature.saturation < 0.14
+        ? (0.25 * hueDiff + 0.15 * satDiff + 0.60 * lightDiff)
+        : (0.55 * hueDiff + 0.25 * satDiff + 0.20 * lightDiff);
+      if (distance < nearest) nearest = distance;
+    });
+    return nearest;
+  }
+  function checkBrandCompliance(candidate, profile, context, inferred) {
+    var strict = context.brandMode === 'strict' || context.strictColors === true;
+    if (!strict) return { ok: true, distance: null };
+    if (!inferred && profile.compatibility.brandModes.length &&
+        profile.compatibility.brandModes.indexOf('strict') < 0) {
+      return { ok: false, code: 'BRAND_MODE_UNSUPPORTED', reason: '素材语义档案未声明支持严格色彩模式' };
+    }
+    var palette = (Array.isArray(context.brandPalette) ? context.brandPalette : [])
+      .map(function (hex) { return String(hex || '').toUpperCase(); })
+      .filter(function (hex) { return /^#[0-9A-F]{6}$/.test(hex); });
+    if (!palette.length) return { ok: true, distance: null };
+    var signature = brandColorSignature(candidate);
+    if (!signature) return { ok: true, distance: null };
+    var distance = brandColorDistance(signature, palette);
+    if (distance === null) return { ok: true, distance: null };
+    var tolerance = Number.isFinite(Number(context.brandColorTolerance))
+      ? Number(context.brandColorTolerance) : 0.34;
+    if (distance > tolerance) {
+      return {
+        ok: false, code: 'BRAND_COLOR_DISTANCE_EXCEEDED',
+        reason: '严格色彩模式下底衬颜色偏离品牌色板（色距 ' + distance.toFixed(2) + ' > ' + tolerance.toFixed(2) + '）'
+      };
+    }
+    return { ok: true, distance: distance };
+  }
   function evaluate(candidate, intent, context) {
     context = context || {};
     if (!candidate) return reject('底衬素材不存在', 'ASSET_UNAVAILABLE');
@@ -466,8 +538,10 @@
     if (compatibility.renderers.length && compatibility.renderers.indexOf(context.renderer || 'editor') < 0) {
       return reject('当前渲染器不受支持', 'RENDERER_UNSUPPORTED');
     }
-    // 严格色彩模式只约束颜色值，不得过滤图片、形状、蒙版或 CSS 底衬素材。
-    // brandModes 保留为语义档案兼容字段，但当前没有独立于严格色彩的品牌模式可用于候选门禁。
+    // 严格色彩/品牌一致性下启用合规闸：brandModes 与色相/饱和度/明度距离
+    // 只决定「选或不选」合规素材，绝不改写用户上传图片像素或 CSS 渐变声明。
+    var brand = checkBrandCompliance(candidate, profile, context, inferred);
+    if (!brand.ok) return reject(brand.reason, brand.code);
     var read = profile.readability;
     var geo = profile.geometry;
     var width = Number(context.width) || 0;
@@ -543,8 +617,12 @@
       }
       var inferredVisualScore = inferredToneMatches * 8 -
         (inferredToneConflict ? 4 : 0) + Math.max(0, 4 - inferredDensityDistance * 2);
+      if (brand.distance !== null) {
+        inferredVisualScore += Math.round((1 - brand.distance) * 3);
+      }
       var inferredSemanticScore = (inferredPurposeMatch ? PURPOSE_WEIGHT : 0) + inferredTagMatches * TAG_WEIGHT;
       var inferredReasons = ['旧素材无人工语义档案：依据本地名称语义与可见视觉特征推断'];
+      if (brand.distance !== null) inferredReasons.push('严格色彩模式品牌色距合规');
       if (inferredPurposeMatch) inferredReasons.push('名称表达目的匹配');
       if (inferredTagMatches) inferredReasons.push('名称语义标签匹配 ' + inferredTagMatches + ' 项');
       if (inferredToneMatches) inferredReasons.push('视觉气质匹配 ' + inferredToneMatches + ' 项');
@@ -583,6 +661,10 @@
     score += Math.max(0, 3 - profile.renderCost);
     if (intent.priority === 'high') score += 2;
     if (intent.priority === 'medium') score += 1;
+    if (brand.distance !== null) {
+      score += Math.round((1 - brand.distance) * 3);
+      reasons.push('严格色彩模式品牌色距合规');
+    }
     if (profile.purposes.indexOf(intent.purpose) < 0 && tagMatches === 0 &&
         contentTypeMatches === 0 && audienceMatches === 0) {
       return reject('没有足够的语义匹配证据', 'SEMANTIC_MISMATCH');
@@ -747,6 +829,7 @@
     inferCssSemanticMetadata: inferCssSemanticMetadata,
     inferVisualMetadata: inferVisualMetadata,
     inferCssVisualMetadata: inferCssVisualMetadata,
+    brandColorDistance: brandColorDistance,
     evaluate: evaluate,
     select: select,
     toLocalReference: toLocalReference,

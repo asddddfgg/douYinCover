@@ -122,15 +122,57 @@ function candidate(id, overrides) {
   assert.equal(selected.decision, 'use');
   assert.equal(selected.candidate.id, 'image:7', 'purpose and semantic tags should win over inventory order');
   
-  const strictColorCandidate = candidate('image:71', {
+  const balancedOnlyCandidate = candidate('image:71', {
     brandSafe: false,
     semanticProfile: profile({ compatibility: { brandModes: ['balanced'] } })
   });
-  const strictColorResult = semantic.evaluate(strictColorCandidate, valid.intent, {
+  const strictBrandModeResult = semantic.evaluate(balancedOnlyCandidate, valid.intent, {
     role: 'body', text: '重要内容', fontSize: 24, brandMode: 'strict'
   });
-  assert.equal(strictColorResult.eligible, true,
-    'strict color mode must not filter custom backdrop candidates or apply brandSafe gating');
+  assert.equal(strictBrandModeResult.eligible, false,
+    'strict color mode must reject assets whose semantic profile does not declare strict support');
+  assert.equal(strictBrandModeResult.code, 'BRAND_MODE_UNSUPPORTED');
+  assert.equal(semantic.evaluate(balancedOnlyCandidate, valid.intent, {
+    role: 'body', text: '重要内容', fontSize: 24, brandMode: 'balanced'
+  }).eligible, true, 'balanced mode must still allow balanced-only assets');
+
+  // Brand compliance gate: strict color mode selects brand-harmonious backdrops by
+  // hue/saturation/lightness distance instead of rewriting the user's pixels or CSS.
+  const brandPalette = ['#263B32', '#F5F1E8'];
+  assert.ok(
+    semantic.brandColorDistance({ hue: 210, saturation: 0.9, lightness: 0.5 }, brandPalette) >
+    semantic.brandColorDistance({ hue: 152, saturation: 0.21, lightness: 0.19 }, brandPalette),
+    'brand distance must rank off-brand vivid colors farther than brand-matched colors'
+  );
+  const colorfulCssText = 'background:linear-gradient(90deg,#1E90FF,#7B2CBF);border:2px solid #1E90FF';
+  const colorfulLegacyCss = {
+    id: 'css:bcs-colorful-0001', name: '教育重点卡片', kind: 'css', revision: 1,
+    css: colorfulCssText
+  };
+  colorfulLegacyCss.inferredVisual = semantic.inferCssVisualMetadata(colorfulLegacyCss);
+  const strictColorful = semantic.evaluate(colorfulLegacyCss, valid.intent, {
+    role: 'body', text: '重要内容', fontSize: 24, brandMode: 'strict', brandPalette
+  });
+  assert.equal(strictColorful.eligible, false,
+    'strict color mode must reject colorful backdrops that deviate from the brand palette');
+  assert.equal(strictColorful.code, 'BRAND_COLOR_DISTANCE_EXCEEDED');
+  assert.equal(semantic.evaluate(colorfulLegacyCss, valid.intent, {
+    role: 'body', text: '重要内容', fontSize: 24, brandMode: 'balanced', brandPalette
+  }).eligible, true, 'balanced mode must still allow colorful backdrops');
+  const brandAlignedCssText = 'background:#263B32;border:2px solid #F5F1E8';
+  const brandAlignedCss = candidate('css:bcs-brand-0001', {
+    name: '品牌重点卡片', kind: 'css', revision: 1, css: brandAlignedCssText,
+    semanticProfile: profile({ purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'] }),
+    inferredVisual: semantic.inferCssVisualMetadata({ css: brandAlignedCssText })
+  });
+  const strictBrandAligned = semantic.evaluate(brandAlignedCss, valid.intent, {
+    role: 'body', text: '重要内容', fontSize: 24, brandMode: 'strict', brandPalette
+  });
+  assert.equal(strictBrandAligned.eligible, true,
+    'brand-harmonious backdrop must remain eligible under strict color mode');
+  assert.ok(strictBrandAligned.reasons.some(reason => reason.includes('品牌色距合规')));
+  assert.equal(brandAlignedCss.css, brandAlignedCssText,
+    'brand compliance must select or reject assets, never rewrite user CSS');
 
   const none = semantic.select({
     use: 'none', purpose: 'emphasize_conclusion', semanticTags: ['education'],
