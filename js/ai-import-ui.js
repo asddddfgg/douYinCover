@@ -408,8 +408,14 @@ const AiImportUI = (function () {
                     const backdropApplyErrors = (typeof prepareSpecBackdropRefs === 'function')
                         ? await prepareSpecBackdropRefs(item.spec, normalized)
                         : ['统一自定义底衬准备接口尚未就绪'];
-                    if (backdropApplyErrors.length) {
-                        rejectedCandidates.push({ label, errors: backdropApplyErrors });
+                    const requiredBackdropErrors = backdropApplyErrors.filter(message =>
+                        typeof message === 'string' && message.indexOf('REQUIRED_BACKDROP_UNAVAILABLE') >= 0
+                    );
+                    const blockingBackdropErrors = backdropApplyErrors.filter(message =>
+                        typeof message !== 'string' || message.indexOf('REQUIRED_BACKDROP_UNAVAILABLE') < 0
+                    );
+                    if (blockingBackdropErrors.length) {
+                        rejectedCandidates.push({ label, errors: blockingBackdropErrors });
                         continue;
                     }
                     normalized.forEach(p => { p._planLabel = label; });
@@ -420,7 +426,10 @@ const AiImportUI = (function () {
                         }
                     } catch (e) {}
                     plansByLabel[label] = normalized;
-                    planMeta.push({ label, pageCount: normalized.length, quality: item.quality });
+                    planMeta.push({
+                        label, pageCount: normalized.length, quality: item.quality,
+                        backdropWarnings: requiredBackdropErrors
+                    });
                 }
                 const validLabels = Object.keys(plansByLabel);
                 const totalPages = validLabels.reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
@@ -450,10 +459,23 @@ const AiImportUI = (function () {
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 try { refreshHistorySelect(); } catch (e) {}
                 const availableLabels = planMeta.map(x => x.label).join('/');
-                const rejectedSummary = rejectedCandidates.length ? '；已拒绝 ' + rejectedCandidates.map(x => x.label).join('/') + '（校验/底衬引用无效）' : '';
-                showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
-                if (typeof showBgToast === 'function') showBgToast('AI 方案已应用到画布，可切换 ' + availableLabels);
-                return { ok: true, applied: true, count: specs.length, validCandidates: planMeta.length, rejectedCandidates: rejectedCandidates };
+                const rejectedSummary = rejectedCandidates.length ? '；已拒绝 ' + rejectedCandidates.map(x => x.label).join('/') + '（结构/资源错误）' : '';
+                const candidateWarnings = planMeta.filter(x => x.backdropWarnings && x.backdropWarnings.length)
+                    .map(x => ({ label: x.label, errors: x.backdropWarnings }));
+                const defaultWarnings = planMeta[0].backdropWarnings || [];
+                if (defaultWarnings.length) {
+                    showResult('⚠️ 已将 ' + planMeta[0].label + ' 方案呈现在画布，可切换 ' + availableLabels +
+                        '；但必需底衬未匹配：' + defaultWarnings.join('；') + rejectedSummary, 'warn');
+                    if (typeof showBgToast === 'function') showBgToast('三套方案已呈现在画布；当前方案有必需底衬未匹配');
+                } else {
+                    showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
+                    if (typeof showBgToast === 'function') showBgToast('AI 方案已应用到画布，可切换 ' + availableLabels);
+                }
+                return {
+                    ok: true, applied: true, count: specs.length, validCandidates: planMeta.length,
+                    rejectedCandidates: rejectedCandidates, backdropComplete: candidateWarnings.length === 0,
+                    candidateWarnings: candidateWarnings
+                };
             }
         }
 
@@ -625,7 +647,13 @@ const AiImportUI = (function () {
                 paintBar();
                 reposition();
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
-                showResult('✅ 已应用 ' + m.label + ' 方案（' + m.pageCount + ' 页）', 'ok');
+                const backdropWarnings = m.backdropWarnings || [];
+                if (backdropWarnings.length) {
+                    showResult('⚠️ 已切换 ' + m.label + ' 方案（' + m.pageCount + ' 页），但必需底衬未匹配：' +
+                        backdropWarnings.join('；'), 'warn');
+                } else {
+                    showResult('✅ 已应用 ' + m.label + ' 方案（' + m.pageCount + ' 页）', 'ok');
+                }
                 const first = document.querySelector('.canvas-page-wrapper');
                 if (first && first.scrollIntoView) first.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
@@ -1556,6 +1584,21 @@ const AiImportUI = (function () {
             return { ok: false, reason, count: specs.length, errors };
         }
         const label = source === 'api' ? 'API 已返回' : 'AI 回复已粘贴';
+        if (previewResult.backdropComplete === false) {
+            const warningText = (previewResult.candidateWarnings || [])
+                .map(item => item.label + '：' + (item.errors || []).join('；')).join(' | ');
+            showReplyNotice(
+                label + ' · A/B/C 备选方案已呈现在画布，可切换；但必需底衬未匹配：' + warningText,
+                'warn',
+                { undo: changed }
+            );
+            if (typeof showBgToast === 'function') showBgToast('A/B/C 已呈现在画布；必需底衬未匹配，方案尚不完整');
+            return {
+                ok: true, applied: true, count: specs.length,
+                validCandidates: previewResult.validCandidates || 1,
+                backdropComplete: false, candidateWarnings: previewResult.candidateWarnings || []
+            };
+        }
         showReplyNotice(
             label + ' · JSON ' + (changed ? '已替换' : '已载入') + ' · ' +
             specs.length + ' 套候选已处理，默认方案已应用到画布',
