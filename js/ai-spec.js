@@ -1219,8 +1219,10 @@ async function prepareSpecBackdropRefs(spec, pages) {
             };
             const resolved = await BackdropSemantic.resolve(intent, context, candidateSnapshot);
             if (!resolved || !resolved.ok) {
-                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' +
-                    ((resolved && resolved.errors) || ['本地解析失败']).join('；'));
+                const resolutionDetail = resolved && Array.isArray(resolved.errors) && resolved.errors.length
+                    ? resolved.errors.join('；')
+                    : [resolved && resolved.code, resolved && resolved.reason].filter(Boolean).join('：') || '本地解析失败';
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' + resolutionDetail);
                 continue;
             }
             if (resolved.decision === 'use' && resolved.reference) {
