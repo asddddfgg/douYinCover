@@ -385,7 +385,9 @@
         blockedRoles: [], allowedEffectFamilies: [], blockedEffectFamilies: [],
         renderers: ['editor', 'chromium'], brandModes: ['balanced', 'strict']
       },
-      geometry: { minWidth: 1, maxWidth: 360, minHeight: 1, maxHeight: 640, maxAreaRatio: 1, allowsRotation: true },
+      // 旧素材没有可验证的固有图层尺寸；不能把 360×640 的编辑画布尺寸
+      // 伪装成素材自身的宽高限制。几何兼容仅按真实目标面积比例判断。
+      geometry: { minWidth: null, maxWidth: null, minHeight: null, maxHeight: null, maxAreaRatio: 1, allowsRotation: true },
       renderCost: candidate.kind === 'css' ? 2 : 1
     };
   }
