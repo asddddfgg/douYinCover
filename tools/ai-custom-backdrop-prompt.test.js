@@ -259,18 +259,25 @@ function extractTopLevelFunction(source, name) {
   const previewStart = importUiSource.indexOf('async function doPreview()');
   const previewEnd = importUiSource.indexOf('function injectPlanSwitcher', previewStart);
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
-  assert.match(multiPreview, /runValidate\(item\.spec\)/);
-  assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/);
+  assert.doesNotMatch(multiPreview, /const validation = runValidate\(item\.spec\)[\s\S]*?continue;/,
+    'multi-plan preview must not let the added validation gate discard every previously renderable alternative');
+  assert.match(multiPreview, /await prepareSpecBackdropRefs\(item\.spec, normalized\)/,
+    'each alternative must still attempt local semantic backdrop resolution');
+  assert.match(multiPreview, /let backdropWarnings = \[\]/);
+  assert.match(multiPreview, /backdropWarnings: backdropWarnings/,
+    'backdrop preparation failures must remain visible on their own A/B/C candidate');
+  assert.doesNotMatch(multiPreview, /blockingBackdropErrors|if \(backdropApplyErrors\.length\)[\s\S]*?continue;/,
+    'backdrop matching failures must not discard the whole cover alternative');
   assert.match(multiPreview, /reason: 'NO_VALID_CANDIDATES'/,
-    'all rejected alternatives must return a failure instead of looking like a successful preview');
+    'genuinely empty or structurally unusable alternatives must still report failure');
   assert.match(multiPreview, /const switched = injectPlanSwitcher\(planMeta, plansByLabel\)/,
     'multi-plan preview must verify that the default plan actually entered the canvas');
-  assert.match(multiPreview, /REQUIRED_BACKDROP_UNAVAILABLE/,
-    'a required backdrop miss must be distinguished from structural or resource errors');
-  assert.match(multiPreview, /backdropWarnings: requiredBackdropErrors/,
-    'required backdrop misses must remain visible on their A/B/C candidate instead of removing it');
+  assert.match(multiPreview, /backdropComplete: candidateWarnings\.length === 0/,
+    'the preview result must distinguish a rendered plan from complete backdrop matching');
   assert.match(importUiSource, /previewResult\.backdropComplete === false/,
-    'the pasted-reply flow must report incomplete required backdrops while keeping the canvas preview');
+    'the pasted-reply flow must report incomplete backdrop matching while keeping the canvas preview');
+  assert.match(importUiSource, /部分底衬意图未能匹配或应用/,
+    'the pasted-reply warning must distinguish backdrop incompleteness from failure to render A/B/C');
   assert.match(importUiSource, /previewResult = await doPreview\(\)/);
   assert.match(importUiSource, /previewResult\.ok !== true \|\| previewResult\.applied !== true/,
     'AI reply success must depend on actual canvas application, not only JSON parsing');
