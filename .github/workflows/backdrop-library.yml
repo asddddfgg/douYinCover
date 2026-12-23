@@ -89,7 +89,7 @@ jobs:
           git archive "$PACKAGE_SHA" | tar -x -C /tmp/douyincover-package
           rm -rf /tmp/douyincover-package/backup /tmp/douyincover-package/.github
           find /tmp/douyincover-package -maxdepth 1 -type f -name '*.md' ! -name '项目统一开发总纲.md' -delete
-          cat > /tmp/douyincover-package/LOCAL_TEST_STEPS.txt <<'EOF'
+          cat > /tmp/douyincover-package/LOCAL_TEST_STEPS.txt <<EOF
           DouYinCover 本地验收包
           1. 解压整个 ZIP，不要只复制其中部分文件。
           2. 双击“打开设计器.vbs”启动本地设计器。
