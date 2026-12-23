@@ -234,6 +234,34 @@ function extractTopLevelFunction(source, name) {
   const forgedPages = [{ layers: [{ type: 'text', content: '伪造引用' }] }];
   const forgedErrors = await backdropContext.prepareSpecBackdropRefs(forgedSpec, forgedPages);
   assert.equal(forgedErrors.length, 1, 'direct model asset references must be rejected');
+  assert.equal(forgedPages[0].layers[0].backdrop, undefined,
+    'restored multi-plan rendering must strip forged local resource references before canvas use');
+
+  const partialSemanticContext = {
+    window: {
+      BackdropLibrary: fakeLibrary,
+      BackdropSemantic: {
+        async resolve(intent) {
+          if (intent.purpose === 'invalid-purpose') {
+            return { ok: false, decision: 'none', errors: ['意图契约无效'], reason: '意图契约无效' };
+          }
+          return { ok: true, decision: 'use', id: 'image:7', reference: { type: 'custom', customId: 7 } };
+        }
+      }
+    },
+    BackdropLibrary: fakeLibrary, BackdropSemantic: null, Promise, Array, Number, String, Error, Object
+  };
+  partialSemanticContext.BackdropSemantic = partialSemanticContext.window.BackdropSemantic;
+  vm.runInNewContext(backdropHarness, partialSemanticContext);
+  const partialSpec = { pages: [{ layers: [
+    { type: 'text', content: '无效意图层', backdropIntent: { use: 'optional', purpose: 'invalid-purpose' } },
+    { type: 'text', content: '有效意图层', backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
+  ] }] };
+  const partialPages = [{ layers: [{ type: 'text', content: '无效意图层' }, { type: 'text', content: '有效意图层' }] }];
+  const partialErrors = await partialSemanticContext.prepareSpecBackdropRefs(partialSpec, partialPages);
+  assert.equal(partialErrors.length, 1, 'one invalid layer intent must remain visible as a warning');
+  assert.deepEqual(JSON.parse(JSON.stringify(partialPages[0].layers[1].backdrop)), { type: 'custom', customId: 7 },
+    'one invalid intent must not prevent valid custom backdrops on other layers from being applied');
 
   const missingSemanticContext = {
     window: { BackdropLibrary: fakeLibrary }, BackdropLibrary: fakeLibrary,
@@ -252,6 +280,9 @@ function extractTopLevelFunction(source, name) {
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
+  assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
+  assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
+    'direct AI asset references must be stripped before a restored candidate is rendered');
   assert.match(specSource, /use: 'optional', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
     'missing backdropIntent must remain optional and must not infer purpose from headline/body role');
   assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
