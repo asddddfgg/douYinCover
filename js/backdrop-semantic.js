@@ -344,7 +344,7 @@
     var rules = [
       { pattern: /教育|教学|学校|教师|老师|儿童|育人|\beducation\b|\bschool\b|\bteacher\b/i, tags: ['education'], purposes: ['support_theme'] },
       { pattern: /重点|关键|核心|概念|关键词|\bkey[-_ ]?point\b|\bhighlight\b|\bfocus\b/i, tags: ['key-point'], purposes: ['highlight_concept'] },
-      { pattern: /环境|自然|森林|生态|\benvironment\b|\bnature\b|\bforest\b/i, tags: ['environment'], purposes: ['support_theme'] },
+      { pattern: /环境|森林|生态|\benvironment\b|\bforest\b/i, tags: ['environment'], purposes: ['support_theme'] },
       { pattern: /引用|引语|名言|摘录|\bquote\b|\bquotation\b/i, tags: ['quotation'], purposes: ['frame_quote'] },
       { pattern: /警示|警告|风险|注意|\bwarning\b|\balert\b|\brisk\b/i, tags: ['warning', 'risk'], purposes: ['call_out_warning'] },
       { pattern: /数据|统计|指标|图表|\bdata\b|\bstatistics?\b|\bchart\b/i, tags: ['data', 'statistics'], purposes: ['present_data'] },
