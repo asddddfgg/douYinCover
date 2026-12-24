@@ -548,7 +548,7 @@ test('permanently deleting a sticker clears current and saved project layer refe
   const cleanupStart = stickersSource.indexOf('async function cleanupUnused(opts)');
   const cleanupEnd = stickersSource.indexOf('return {', cleanupStart);
   const cleanupUnused = stickersSource.slice(cleanupStart, cleanupEnd);
-  assert.ok(cleanupUnused.includes('savedProjects = await w.ProjectDB.getAll()'));
+  assert.ok(cleanupUnused.includes('savedProjects = await window.ProjectDB.getAll()'));
   assert.ok(cleanupUnused.includes('collectLiveAssetIds(savedProjects)'),
     'orphan cleanup must protect assets referenced by closed historical projects');
   assert.ok(stickersSource.includes('snapshot && snapshot.pages'),
