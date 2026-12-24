@@ -377,17 +377,21 @@ const AssetRegistry = (function () {
     if (!id) return null;
     if (memoryCache.has(id)) return memoryCache.get(id);
     await openDB();
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let tx;
       try {
-        const tx = db.transaction(STORE, 'readonly');
+        tx = db.transaction(STORE, 'readonly');
         const req = tx.objectStore(STORE).get(id);
         req.onsuccess = () => {
           const a = req.result || null;
           if (a) memoryCache.set(id, a);
           resolve(a);
         };
-        req.onerror = () => resolve(null);
-      } catch (e) { resolve(null); }
+        req.onerror = () => reject(req.error || new Error('AssetRegistry 资产读取失败：' + id));
+        tx.onabort = () => reject(tx.error || new Error('AssetRegistry 资产读取事务已取消：' + id));
+      } catch (error) {
+        reject(error);
+      }
     });
   }
 
