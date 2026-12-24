@@ -271,6 +271,17 @@ async function renderBundle(bundle, scale) {
       return AssetRegistry.isReady();
     }, null, { timeout: 60000 });
     await installResources(page, bundle);
+    // installResources 写入隔离 Chromium 的 IndexedDB；应用启动时已建立的内存缓存
+    // 不会自动感知这些记录。必须刷新同一个 AssetRegistry 缓存，再开始按 assetId 水合图层。
+    const registryReady = await page.evaluate(async () => {
+      if (!window.AssetRegistry || typeof AssetRegistry.refresh !== 'function') {
+        throw new Error('原生渲染端 AssetRegistry 缺少可靠刷新接口');
+      }
+      await AssetRegistry.refresh();
+      if (!AssetRegistry.isReady()) throw new Error('原生渲染端 AssetRegistry 刷新后未就绪');
+      return true;
+    });
+    if (registryReady !== true) throw new Error('原生渲染端资产注册表未就绪');
     const result = await page.evaluate(async (data) => {
       const clone = value => JSON.parse(JSON.stringify(value));
       state.background = clone(data.background || {});
