@@ -45,8 +45,46 @@
   }
 
   async function getAsset(id) {
-    if (!id || !w.AssetRegistry || typeof w.AssetRegistry.get !== 'function') return null;
-    try { return await w.AssetRegistry.get(id); } catch (e) { return null; }
+    if (!id) return null;
+    if (!w.AssetRegistry || typeof w.AssetRegistry.get !== 'function') {
+      throw new Error('AssetRegistry 不可用，无法读取资源：' + id);
+    }
+    try {
+      return await w.AssetRegistry.get(id);
+    } catch (error) {
+      throw new Error('读取 AssetRegistry 资源失败：' + id + '；' +
+        (error && error.message ? error.message : String(error)));
+    }
+  }
+
+  async function recoverLayerContentAsset(id, layer) {
+    const content = layer && typeof layer.content === 'string' ? layer.content.trim() : '';
+    if (!content || !w.fetch || !w.Uint8Array || typeof w.btoa !== 'function') return null;
+    const isBlobUrl = /^blob:/i.test(content);
+    // Only same-origin relative paths and live Blob URLs are portable candidates.
+    // Remote URLs and arbitrary schemes are deliberately excluded from offline export.
+    if (!isBlobUrl && (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(content) ||
+        content.split(/[?#]/)[0].split('/').includes('..'))) return null;
+    const response = await w.fetch(content, { credentials: 'same-origin' });
+    if (!response || !response.ok) {
+      throw new Error('图层资源地址读取失败：' + content.slice(0, 160));
+    }
+    const blob = await response.blob();
+    if (!blob || !/^image\//i.test(blob.type || '') || !blob.size || blob.size > 20 * 1024 * 1024) {
+      throw new Error('图层资源不是有效图片或超过 20MB 限制：' + content.slice(0, 120));
+    }
+    const bytes = new w.Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    const data = 'data:' + blob.type + ';base64,' + w.btoa(binary);
+    return {
+      id,
+      type: layer.stickerType === 'svg' || blob.type === 'image/svg+xml' ? 'svg' : 'image',
+      name: layer.name || layer.title || '',
+      data
+    };
   }
 
   async function buildNativeExportBundle(options) {
@@ -66,6 +104,7 @@
     const usedFamilies = new Set();
     const usedAssetIds = new Set();
     const inlineAssetFallbacks = new Map();
+    const inlineAssetSources = new Map();
     const usedEffectIds = new Set();
     const usedCustomBackdropStyleIds = new Set();
 
@@ -78,6 +117,7 @@
           // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可独立传输的 content。
           // 只接受内嵌 data URL、裸 SVG 或 emoji；blob/远程/相对路径不能保证在隔离导出环境中可用。
           const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
+          if (inline && !inlineAssetSources.has(layer.assetId)) inlineAssetSources.set(layer.assetId, layer);
           if (inline && !inlineAssetFallbacks.has(layer.assetId) &&
               (/^data:image\//i.test(inline) || /^<svg[\s>]/i.test(inline) ||
                (layer.stickerType === 'emoji' && inline.length <= 16 && !/^(blob:|https?:|\/|\.\.?\/)/i.test(inline)))) {
@@ -144,9 +184,18 @@
     for (const id of usedAssetIds) {
       if (String(id).startsWith('backdrop:') || String(id).startsWith('bgImage:')) continue;
       const asset = await getAsset(id);
-      const resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
+      let resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
+      if (!resolved && inlineAssetSources.has(id)) {
+        try {
+          resolved = await recoverLayerContentAsset(id, inlineAssetSources.get(id));
+        } catch (error) {
+          missing.push({ kind: 'asset', assetId: id, reason: '图层内嵌资源恢复失败：' +
+            (error && error.message ? error.message : String(error)) });
+          continue;
+        }
+      }
       if (!resolved || !resolved.data) {
-        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源' });
+        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源或可读取的本地图片地址' });
         continue;
       }
       assets.push({
