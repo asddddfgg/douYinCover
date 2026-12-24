@@ -333,7 +333,7 @@ test('native bundle propagates AssetRegistry read failures instead of misreporti
   const result = await context.window.buildNativeExportBundle({});
   assert.equal(result.missing.length, 1);
   assert.equal(result.missing[0].assetId, 'asset:db-error');
-  assert.match(result.missing[0].reason, /IndexedDB 读取失败：读取 AssetRegistry 资源失败：asset:db-error；IndexedDB transaction aborted/);
+  assert.match(result.missing[0].reason, /AssetRegistry 读取失败：读取 AssetRegistry 资源失败：asset:db-error；IndexedDB transaction aborted/);
 });
 
 test('native bundle still blocks an asset whose registry row and portable inline content are both missing', async () => {
