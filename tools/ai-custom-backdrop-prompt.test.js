@@ -566,6 +566,24 @@ function extractTopLevelFunction(source, name) {
     'missing backdropIntent must fall back to none and must not infer purpose from headline/body role');
   assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
     'role labels must not be used to infer backdrop intent purpose');
+  // Two-channel decoupling: backdrop restraint must not leak into global richness.
+  assert.match(md, /通道边界（重要）.*只作用于底衬这一个维度/,
+    'contract must declare the channel boundary so backdrop restraint stays local');
+  assert.match(md, /### 封面页丰富度专章（最大标题禁底衬，但封面整体必须丰富）/,
+    'cover richness chapter must decouple cover impact from backdrop restraint');
+  assert.doesNotMatch(md, /不要为了"显得丰富"给每页都加装饰/);
+  assert.doesNotMatch(specSource, /不要为了"显得丰富"给每页都加装饰/,
+    'the global-restraint leakage sentence must be removed from buildDeepSeekPrompt');
+  assert.match(specSource, /通道边界（重要）.*仅约束底衬这一个维度/,
+    'buildDeepSeekPrompt must declare that backdrop restraint does not reduce richness');
+  assert.match(specSource, /优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算/,
+    'page count must be driven by the 566px budget rather than subjective splitting');
+  assert.match(specSource, /最大标题之外，副标题\/标签层.*高冲击特效.*副标题色块标签.*行内装饰/,
+    'cover must build richness outside the top headline');
+  assert.match(specSource, /const richnessScore = Math\.min\(10, coverRichness \+ layoutRichness\)/,
+    'quality score must quantify cover/layout richness independently of backdrops');
+  assert.doesNotMatch(specSource, /if \(hasBackdrop > 0\) layoutRichness/,
+    'richness score must not depend on backdrops');
   const previewStart = importUiSource.indexOf('async function doPreview()');
   const previewEnd = importUiSource.indexOf('function injectPlanSwitcher', previewStart);
   const multiPreview = importUiSource.slice(previewStart, previewEnd);
@@ -692,6 +710,41 @@ function extractTopLevelFunction(source, name) {
     'missing canvas container must be reported as an application failure');
   assert.equal(JSON.stringify(switcherState.pages), pagesBeforeMissingCanvas,
     'missing canvas container must not mutate the project pages');
+
+  // Visual richness scoring: decoupled from backdrops, rewards cover hierarchy.
+  const scoreStart = specSource.indexOf('function scoreSpecQuality(spec)');
+  assert.notEqual(scoreStart, -1, 'scoreSpecQuality must exist');
+  const scoreEnd = specSource.indexOf('window.scoreSpecQuality = scoreSpecQuality;', scoreStart);
+  assert.notEqual(scoreEnd, -1, 'scoreSpecQuality must be exposed');
+  const scoreFn = specSource.slice(scoreStart, scoreEnd);
+  const scoreSandbox = { window: {}, console: { log() {}, warn() {} }, Set, Math, Array, String, Number, JSON };
+  vm.runInNewContext(scoreFn + '\nwindow.scoreSpecQuality = scoreSpecQuality;', scoreSandbox);
+  const richSpec = {
+    pages: [{
+      layers: [
+        { type: 'text', content: '主标题', fontSize: '48px', effectClass: 'effect-neon', bgColor: 'transparent' },
+        { type: 'text', content: '副<span style="color:#fff">标题</span>', fontSize: '28px', bgColor: '#263B32', bgRadius: 6, bgPadding: 4 },
+        { type: 'text', content: '标签', fontSize: '18px', bgColor: '#F5F1E8' }
+      ]
+    }]
+  };
+  const plainSpec = {
+    pages: [{
+      layers: [
+        { type: 'text', content: '主标题', fontSize: '28px', bgColor: 'transparent' },
+        { type: 'text', content: '说明', fontSize: '28px', bgColor: 'transparent' }
+      ]
+    }]
+  };
+  const qRich = scoreSandbox.window.scoreSpecQuality(richSpec);
+  const qPlain = scoreSandbox.window.scoreSpecQuality(plainSpec);
+  assert.ok(qRich.richness && qRich.richness.score > qPlain.richness.score,
+    'rich cover must score higher on visual richness than a plain one');
+  assert.equal(qRich.richness.cover.fontSizes, 3, 'cover richness must count distinct font sizes');
+  assert.equal(qRich.richness.cover.bgTags, 2, 'cover richness must count bgColor tags, not backdrops');
+  assert.equal(qRich.total + qPlain.total > 0, true);
+  const richnessBlock = scoreFn.slice(scoreFn.indexOf('const coverLayers'), scoreFn.indexOf('return { total, dim, richness };'));
+  assert.doesNotMatch(richnessBlock, /hasBackdrop/, 'richness scoring must not depend on backdrops');
 
   process.stdout.write('AI semantic-backdrop prompt and local resolution tests passed\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });

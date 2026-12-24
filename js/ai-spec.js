@@ -852,7 +852,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         styleReminder,
         '## 任务',
         '请根据上面的契约和分块数据，输出一份完整的 douyin-cover-spec JSON：',
-        '1. 每个 chunk 必须覆盖到（内容过长时按 layout.pagesNeeded 拆页）',
+        '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
@@ -862,14 +862,14 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '7. 严格只输出 JSON，不要任何解释',
         '8. 【硬约束·违反视为失败】' + brandConstraintText(),
         '',
-        '## ⚠️ 视觉纪律（比"多上特效"更重要）',
+        '## 视觉纪律（底衬克制只作用于底衬，不削减丰富度）',
         '',
-        '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效。',
-        '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
-        '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
+        '- **通道边界（重要）**：底衬的克制（每页最多 1 层、封面最大标题禁底衬与背景色）仅约束底衬这一个维度，绝不要求减少字号层级、特效、行内装饰、色块标签或留白。封面冲击力靠字号对比、高冲击特效与留白建立，不得因底衬克制而把封面做得素、做得少。',
+        '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效，但每页仍须满足强制丰富度规则（≥3 种字号、≥1 处行内装饰、≥1 个色块标签、≥1 个特效）。',
+        '- 封面页（第 1 页）：最大标题之外，副标题/标签层应大胆用字号层级 + 高冲击特效 + 副标题色块标签 + 行内装饰建立丰富度；只有封面最大标题本身禁底衬、禁 bgColor。',
+        '- 长文按语义分页，每页只承载一个信息中心；优先控制在 3-4 页，不要为了塞进一页把字号缩到不可读，也不要为凑页数把内容拆碎。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
-        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none 且 bgColor 必须为 transparent，每页最多 1 层 use 不为 none。',
-        '- 装饰互斥：底衬与特效可并存，但同一文字层若带高冲击特效，本地会拒绝高装饰/高饱和底衬（仅拒绝选型，不改写素材）；请在高冲击特效层让底衬留 none，或改用低档特效搭配素雅底衬。',
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材并完成全部合规与预算裁决，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -3372,6 +3372,8 @@ function scoreSpecQuality(spec) {
     const colors = new Set();
     let overflowRisk = 0;
     let hasBackdrop = 0;
+    let bgTagCount = 0;
+    let inlineDecorCount = 0;
     let hasTitleCandidate = Array.isArray(spec.titleCandidates) && spec.titleCandidates.length >= 3;
 
     pages.forEach(p => {
@@ -3386,6 +3388,8 @@ function scoreSpecQuality(spec) {
             if (l.fontSize) fontSizes.add(String(l.fontSize));
             if (l.color) colors.add(String(l.color).toUpperCase());
             if (l.backdrop && l.backdrop.type && l.backdrop.type !== 'none') hasBackdrop++;
+            if (l.bgColor && l.bgColor !== 'transparent' && l.bgColor !== 'rgba(0, 0, 0, 0)') bgTagCount++;
+            if (/<span[\s>]/i.test(String(l.content || ''))) inlineDecorCount++;
 
             // 溢出风险：粗估字数 × 字号 × 行数 → 与宽高比较
             const fs = parseFloat(l.fontSize) || 28;
@@ -3463,19 +3467,44 @@ function scoreSpecQuality(spec) {
     dim.layout.score = Math.min(15, sLayout);
     dim.layout.note = heroPages + ' 个短标题页';
 
-    // ---- 密度 10 ----
+    // ---- 视觉密度 / 封面丰富度（复用 density 维度，满分 10，总分仍 100）----
+    // 与底衬解耦：只衡量字号层级、特效、色块标签、行内装饰这些不依赖底衬的丰富度手段。
+    const coverLayers = ((pages[0] && pages[0].layers) || []).filter(l => l && l.type === 'text');
+    const coverFontSizes = new Set(coverLayers.map(l => String(l.fontSize || ''))).size;
+    const coverEffects = coverLayers.filter(l => l.effectClass).length;
+    const coverBgTags = coverLayers.filter(l => l.bgColor && l.bgColor !== 'transparent' && l.bgColor !== 'rgba(0, 0, 0, 0)').length;
+    let coverRichness = 0;
+    if (coverFontSizes >= 3) coverRichness += 2;
+    if (coverEffects >= 1) coverRichness += 2;
+    if (coverBgTags >= 1) coverRichness += 1;
+    const avgBgTags = bgTagCount / pageCount;
+    const avgInlineDecor = inlineDecorCount / pageCount;
+    let layoutRichness = 0;
+    if (avgBgTags >= 1) layoutRichness += 2;
+    if (avgInlineDecor >= 1) layoutRichness += 2;
+    if (fontSizes.size >= 3) layoutRichness += 2;
+    const richnessScore = Math.min(10, coverRichness + layoutRichness);
+    const richness = {
+        score: richnessScore,
+        max: 10,
+        cover: { fontSizes: coverFontSizes, effects: coverEffects, bgTags: coverBgTags, score: coverRichness },
+        layout: { avgBgTags, avgInlineDecor, score: layoutRichness },
+        note: '封面 ' + coverRichness + '/5 · 版面 ' + layoutRichness + '/5'
+    };
+
     let sDensity = 10;
     if (overflowRisk > 0) sDensity -= Math.min(8, overflowRisk * 3);
     if (pageCount > 15) sDensity -= 3;
+    sDensity -= Math.round((10 - richnessScore) / 2);
     dim.density.score = Math.max(0, sDensity);
-    dim.density.note = overflowRisk > 0 ? (overflowRisk + ' 个图层可能溢出') : '无明显溢出';
+    dim.density.note = (overflowRisk > 0 ? (overflowRisk + ' 个图层可能溢出') : '无明显溢出') + ' · 丰富度 ' + richnessScore + '/10';
 
     const total = Math.round(
         dim.structure.score + dim.typography.score + dim.color.score +
         dim.effect.score + dim.layout.score + dim.density.score
     );
 
-    return { total, dim };
+    return { total, dim, richness };
 }
 window.scoreSpecQuality = scoreSpecQuality;
 
@@ -3487,11 +3516,14 @@ function pickBestSpec(candidates) {
     if (typeof scoreSpecQuality !== 'function') return candidates[0];
     let best = null;
     let bestScore = -1;
+    let bestRichness = -1;
     candidates.forEach(c => {
         if (!c || !Array.isArray(c.pages) || !c.pages.length) return;
         const s = scoreSpecQuality(c);
-        if (s.total > bestScore) {
+        const r = s.richness ? s.richness.score : 0;
+        if (s.total > bestScore || (s.total === bestScore && r > bestRichness)) {
             bestScore = s.total;
+            bestRichness = r;
             best = c;
         }
     });
