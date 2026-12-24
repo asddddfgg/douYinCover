@@ -502,11 +502,23 @@ test('permanently deleting a sticker clears current and saved project layer refe
   assert.ok(cleanup.includes('projectDB.getAll()'));
   assert.ok(cleanup.includes('projectDB.put(project)'));
   assert.ok(cleanup.includes('currentState.pages'));
+  assert.ok(cleanup.includes('currentState.history.stack'));
   assert.ok(cleanup.includes('currentState.saveState()'));
   assert.ok(cleanup.includes('window.ProjectManager.save(true)'));
-  assert.ok(deletion.indexOf('removeStickerAssetReferences(assetId)') <
-    deletion.indexOf('AssetRegistry.remove(assetId)'),
-    'all project references must be removed before the IndexedDB asset is physically deleted');
+  const registryStart = stickersSource.indexOf('  async function remove(id) {');
+  const registryEnd = stickersSource.indexOf('  // 底衬永久删除专用', registryStart);
+  const registryRemove = stickersSource.slice(registryStart, registryEnd);
+  assert.ok(registryRemove.includes('w.__removeAssetReferences(id)'));
+  assert.ok(registryRemove.indexOf('w.__removeAssetReferences(id)') <
+    registryRemove.indexOf('store.delete(id)'),
+    'every AssetRegistry.remove call must clean project references before physical deletion');
+  const cleanupStart = stickersSource.indexOf('async function cleanupUnused(opts)');
+  const cleanupEnd = stickersSource.indexOf('return {', cleanupStart);
+  const cleanupUnused = stickersSource.slice(cleanupStart, cleanupEnd);
+  assert.ok(cleanupUnused.includes('savedProjects = await w.ProjectDB.getAll()'));
+  assert.ok(cleanupUnused.includes('collectLiveAssetIds(savedProjects)'),
+    'orphan cleanup must protect assets referenced by closed historical projects');
+  assert.ok(deletion.includes('AssetRegistry.remove(assetId)'));
 });
 
 test('native export omits sticker layers whose asset records were permanently deleted', async () => {
