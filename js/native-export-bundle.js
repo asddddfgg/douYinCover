@@ -244,9 +244,9 @@
         registryReadError = error;
       }
       const sourceLayer = assetLayerRefs.get(id);
-      // AssetRegistry 明确返回不存在（不是读取异常）且图层是贴纸，说明素材已被永久删除。
-      // 删除语义优先于旧项目 content 兜底：从本次导出快照剔除失效贴纸层，不再按旧 assetId 请求资源。
-      if (!asset && !registryReadError && sourceLayer && sourceLayer.type === 'sticker' &&
+      // AssetRegistry 明确返回不存在（不是读取异常）且图层没有内嵌内容，说明其 assetId 已失效。
+      // 删除语义优先于空内容旧引用：从本次导出快照剔除失效图层，不再按旧 assetId 请求资源。
+      if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
           !(typeof sourceLayer.content === 'string' && sourceLayer.content.trim())) {
         // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
         if (typeof w.__removeAssetReferences === 'function') {
@@ -262,7 +262,7 @@
         }
         for (const page of pages) {
           page.layers = (page.layers || []).filter(layer =>
-            !(layer && layer.type === 'sticker' && String(layer.assetId) === String(id)));
+            !(layer && String(layer.assetId) === String(id)));
         }
         warnings.push({
           kind: 'deletedAssetReference',
