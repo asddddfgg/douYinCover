@@ -135,7 +135,8 @@ test('permanent backdrop deletion clears live and undo/redo references before ph
     },
     ProjectDB: {
       async getAll() { return structuredClone(savedProjects); },
-      async put(project) {
+      async withWriteLock(task) { return task(); },
+      async putUnlocked(project) {
         const index = savedProjects.findIndex(item => item.id === project.id);
         savedProjects[index] = structuredClone(project);
       }
