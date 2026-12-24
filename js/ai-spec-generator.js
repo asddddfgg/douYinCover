@@ -276,8 +276,8 @@ async function generateAiSpecMarkdown() {
     lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
     lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；可包含 education / knowledge / tutorial / checklist / story / opinion / data / case-study / news 等内容标签，以及 general / beginner / professional / parent / educator / business-owner / consumer / student / creator 等受众标签。visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
     lines.push('- 根据表意功能决定是否使用：正文中的核心论断、数据、案例、引用、警示、转折和关键词都可以使用；不得按标题/正文类别硬编码。');
-    lines.push('- 不设置每页或每套方案最低底衬数量；同时必须克制：每页最多 2 个文字层使用底衬，不得为了丰富度机械添加，也不得让多数内容都套底衬。');
-    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题）绝对不得使用底衬，其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
+    lines.push('- 不设置每页或每套方案最低底衬数量；同时必须克制：每页最多 1 个文字层使用底衬，不得为了丰富度机械添加，也不得让多数内容都套底衬。');
+    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）绝对不得使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
     lines.push('- 判定顺序：先识别该图层承载的观点/事实/问题/解释/引导作用，再判断底衬是否真正带来独立视觉层级；不要先按标题/正文/字号/是否加粗分类。');
     lines.push('- 只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准时用 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。optional 不代表一定应用，最终由本地素材匹配、品牌合规与页级必要性预算决定；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
     lines.push('- 装饰软纪律：底衬与特效允许并存，但本地互斥闸会拒绝「高冲击特效」与「高装饰/高饱和底衬」叠加，避免视觉过载（仅拒绝选型，不改写素材）；高冲击特效层请让底衬留 none，或改用低档特效搭配素雅底衬。AI 只表达语义意图，绝不指定或改写底衬颜色，实际素材与合规由本地品牌系统决定。');
@@ -388,7 +388,7 @@ async function generateAiSpecMarkdown() {
     lines.push('- 封面主标题必须带特效，不允许纯变色');
     lines.push('- 副标题可带描边或加底衬');
     lines.push('- 正文优先不用特效（effectClass: null），保证可读性');
-    lines.push('- 特效 id / 贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层）且严格色彩模式下只要求与文字对比度达标、与品牌无明显色相冲突；effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
+    lines.push('- 特效 id / 贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬与背景色，每页最多 1 层）且严格色彩模式下只要求与文字对比度达标、与品牌无明显色相冲突；effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
     lines.push('- 品牌约束作用于所有可见颜色（图层、行内 span、特效参数、特效渲染结果），不只 layer.color');
     lines.push('');
     lines.push('## 6g-2. 强制丰富度规则（硬性，违反视为失败，不是建议）');
@@ -427,8 +427,8 @@ async function generateAiSpecMarkdown() {
     lines.push('- 不得整页没有任何行内装饰');
     lines.push('');
     lines.push('### 强制 E：块级背景标签（bgColor）');
-    lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签');
-    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明');
+    lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签；封面最大标题除外，不得给封面最大标题设置 bgColor');
+    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明（封面最大标题固定 transparent）');
     lines.push('- 不得整页没有任何色块标签');
     lines.push('');
     lines.push('### 强制 F：贴纸 / 图形元素');
@@ -635,7 +635,7 @@ async function generateAiSpecMarkdown() {
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
-    lines.push('- □ 特效 id（effectClass）、贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬，每页最多 2 层），严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突；effectParams 的颜色与行内 span 颜色必须来自品牌色板');
+    lines.push('- □ 特效 id（effectClass）、贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬与背景色，每页最多 1 层），严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突；effectParams 的颜色与行内 span 颜色必须来自品牌色板');
     lines.push('');
     lines.push('**锁所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
     lines.push('');

@@ -67,7 +67,7 @@ function extractTopLevelFunction(source, name) {
   assert.match(md, /正文中的核心论断、数据、案例、引用、警示、转折和关键词/);
   assert.match(md, /拿不准时用 none/);
   assert.match(md, /封面最上面大标题.*绝对不得使用底衬/);
-  assert.match(md, /每页最多 2 个文字层使用底衬/);
+  assert.match(md, /每页最多 1 个文字层使用底衬/);
   assert.match(md, /装饰软纪律：底衬与特效允许并存/);
   assert.match(md, /绝不指定或改写底衬颜色/);
   assert.match(md, /present_data 仅用于真实数据/);
@@ -375,17 +375,22 @@ function extractTopLevelFunction(source, name) {
   coverHeadlineContext.BackdropSemantic = coverHeadlineContext.window.BackdropSemantic;
   vm.runInNewContext(backdropHarness, coverHeadlineContext);
   const coverSpec = { pages: [{ layers: [
-    { type: 'text', content: '封面主标题', fontSize: '56px', bold: true, y: 40,
+    { type: 'text', content: '封面主标题', fontSize: '56px', bold: true, y: 40, bgColor: '#C27C5A',
       backdropIntent: { use: 'required', purpose: 'emphasize_conclusion' } },
     { type: 'text', content: '封面副标题', fontSize: '20px', y: 140,
       backdropIntent: { use: 'optional', purpose: 'highlight_concept' } }
   ] }] };
-  const coverPages = [{ layers: [{ type: 'text', content: '封面主标题' }, { type: 'text', content: '封面副标题' }] }];
+  const coverPages = [{ layers: [
+    { type: 'text', content: '封面主标题', bgColor: '#C27C5A' },
+    { type: 'text', content: '封面副标题' }
+  ] }];
   const coverErrors = await coverHeadlineContext.prepareSpecBackdropRefs(coverSpec, coverPages);
   assert.deepEqual(JSON.parse(JSON.stringify(coverErrors)), [],
     'cover top headline restriction is an intentional policy, not an unmatched backdrop error');
   assert.equal(coverPages[0].layers[0].backdrop, undefined,
     'cover topmost big headline must never receive a backdrop, even on required intent');
+  assert.equal(coverPages[0].layers[0].bgColor, 'transparent',
+    'cover topmost big headline must never keep a background color (block label)');
   assert.deepEqual(JSON.parse(JSON.stringify(coverPages[0].layers[1].backdrop)), { type: 'custom', customId: 7 });
   assert.ok(coverHeadlineContext.window.__lastBackdropNecessityGate.some(
     item => item.code === 'COVER_TOP_HEADLINE_BACKDROP_FORBIDDEN' && item.layerIndex === 0));
@@ -430,9 +435,9 @@ function extractTopLevelFunction(source, name) {
   await budgetContext.prepareSpecBackdropRefs(budgetSpec, budgetPages);
   assert.deepEqual(JSON.parse(JSON.stringify(budgetPages[0].layers[0].backdrop)), { type: 'custom', customId: 71 });
   assert.equal(budgetPages[0].layers[1].backdrop, undefined, 'same asset reused on the same page must be suppressed');
-  assert.deepEqual(JSON.parse(JSON.stringify(budgetPages[0].layers[2].backdrop)), { type: 'custom', customId: 72 },
-    'freed budget slot must go to the next distinct ranked optional candidate');
-  assert.ok(budgetContext.window.__lastBackdropNecessityGate.some(item => item.code === 'NECESSITY_DUPLICATE_ASSET_DROPPED'));
+  assert.equal(budgetPages[0].layers[2].backdrop, undefined,
+    'halved per-page budget (1) leaves no slot for the next distinct ranked optional candidate');
+  assert.ok(budgetContext.window.__lastBackdropNecessityGate.some(item => item.code === 'NECESSITY_BUDGET_DROPPED'));
   let distinctId = 80;
   const distinctBudgetContext = {
     window: {
@@ -457,8 +462,8 @@ function extractTopLevelFunction(source, name) {
   ] }] };
   const manyOptionalPages = [{ layers: ['一', '二', '三', '四'].map(content => ({ type: 'text', content })) }];
   await distinctBudgetContext.prepareSpecBackdropRefs(manyOptionalSpec, manyOptionalPages);
-  assert.equal(manyOptionalPages[0].layers.filter(layer => layer.backdrop).length, 2,
-    'per-page optional budget must cap backdrop saturation at 2');
+  assert.equal(manyOptionalPages[0].layers.filter(layer => layer.backdrop).length, 1,
+    'halved per-page optional budget must cap backdrop saturation at 1');
   assert.ok(distinctBudgetContext.window.__lastBackdropNecessityGate.some(item => item.code === 'NECESSITY_BUDGET_DROPPED'));
   const requiredPlusOptionalSpec = { pages: [{ layers: [
     { type: 'text', content: '必需', backdropIntent: { use: 'required', purpose: 'call_out_warning', priority: 'high' } },
@@ -469,8 +474,8 @@ function extractTopLevelFunction(source, name) {
   await budgetContext.prepareSpecBackdropRefs(requiredPlusOptionalSpec, requiredPlusOptionalPages);
   assert.deepEqual(JSON.parse(JSON.stringify(requiredPlusOptionalPages[0].layers[0].backdrop)), { type: 'custom', customId: 71 },
     'required must keep top priority within the per-page budget');
-  assert.equal(requiredPlusOptionalPages[0].layers.filter(layer => layer.backdrop).length, 2,
-    'per-page backdrop total (including required) must be capped at 2');
+  assert.equal(requiredPlusOptionalPages[0].layers.filter(layer => layer.backdrop).length, 1,
+    'halved per-page backdrop total (including required) must be capped at 1');
 
   // Required is prioritized but no longer exempt from the per-page total budget;
   // a dropped required emits an explicit diagnostic instead of being silently swallowed.
@@ -495,8 +500,8 @@ function extractTopLevelFunction(source, name) {
   })) }] };
   const threeRequiredPages = [{ layers: ['一', '二', '三'].map(content => ({ type: 'text', content })) }];
   await requiredBudgetContext.prepareSpecBackdropRefs(threeRequiredSpec, threeRequiredPages);
-  assert.equal(threeRequiredPages[0].layers.filter(layer => layer.backdrop).length, 2,
-    'required intents must share the same per-page total budget of 2');
+  assert.equal(threeRequiredPages[0].layers.filter(layer => layer.backdrop).length, 1,
+    'required intents must share the same halved per-page total budget of 1');
   assert.ok(requiredBudgetContext.window.__lastBackdropIntentWarnings.some(
     item => item.code === 'REQUIRED_BACKDROP_BUDGET_DROPPED'),
     'a required intent dropped by the budget must emit an explicit warning');
@@ -543,7 +548,7 @@ function extractTopLevelFunction(source, name) {
   assert.match(compactSection, /backdropIntent/);
   assert.match(compactSection, /拿不准选 none/);
   assert.match(compactSection, /封面最上面大标题.*禁止使用底衬/);
-  assert.match(compactSection, /每页最多 2 个文字层使用底衬/);
+  assert.match(compactSection, /每页最多 1 个文字层使用底衬/);
   assert.match(compactSection, /装饰软纪律：底衬与特效允许并存/);
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);

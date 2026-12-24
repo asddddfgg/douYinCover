@@ -856,7 +856,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
-        '5. 每个文字层先按表意功能和页面层级判断 backdropIntent，不按标题/正文、字号或加粗状态一刀切。核心论断、关键事实、数据、案例、引用、警示、转折和关键词可成为目标；必须克制，每页最多 2 个文字层使用底衬，不得让多数内容都套底衬。封面最上面大标题（第 1 页最上方的大字号标题）绝对不得使用底衬，其 backdropIntent.use 必须为 none。只有明确需要强调时才标 optional；拿不准选 none，普通解释、背景铺陈、页码、来源、重复导航、纯辅助标记一律 none。已有行内高亮、色块或特效不自动禁止底衬。严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板；AI 不得指定或改写底衬颜色。AI 不得指定本地素材 ID、版本、路径、URL 或 CSS；不设最低数量。',
+        '5. 每个文字层先按表意功能和页面层级判断 backdropIntent，不按标题/正文、字号或加粗状态一刀切。核心论断、关键事实、数据、案例、引用、警示、转折和关键词可成为目标；必须克制，每页最多 1 个文字层使用底衬，不得让多数内容都套底衬。封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）绝对不得使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none。只有明确需要强调时才标 optional；拿不准选 none，普通解释、背景铺陈、页码、来源、重复导航、纯辅助标记一律 none。已有行内高亮、色块或特效不自动禁止底衬。严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板；AI 不得指定或改写底衬颜色。AI 不得指定本地素材 ID、版本、路径、URL 或 CSS；不设最低数量。',
         '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
         '7. 严格只输出 JSON，不要任何解释',
@@ -868,7 +868,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
         '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
-        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none，每页最多 2 层 use 不为 none。',
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。use:none 是明确排除也是拿不准时的默认选择；只有明确需要建立独立视觉层级时才选 optional；封面最上面大标题必须为 none 且 bgColor 必须为 transparent，每页最多 1 层 use 不为 none。',
         '- 装饰互斥：底衬与特效可并存，但同一文字层若带高冲击特效，本地会拒绝高装饰/高饱和底衬（仅拒绝选型，不改写素材）；请在高冲击特效层让底衬留 none，或改用低档特效搭配素雅底衬。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
@@ -1173,8 +1173,9 @@ async function prepareSpecBackdropRefs(spec, pages) {
     };
     // 表达手段预算（方案 A）：每页底衬总量（含 required 与 optional）不超过
     // PAGE_BACKDROP_BUDGET，required 享有最高优先级但仍受总量上限约束，避免泛滥。
+    // 在「封面最大标题禁用底衬与背景色」基础上进一步减半为 1。
     // 落选项降级为 none；落选的 required 会明确告警，不静默吞掉。
-    const PAGE_BACKDROP_BUDGET = 2;
+    const PAGE_BACKDROP_BUDGET = 1;
     const PURPOSE_SCORE = {
         emphasize_conclusion: 5, call_out_warning: 5, present_data: 4, frame_quote: 4,
         highlight_concept: 3, separate_section: 2, organize_steps: 2, support_theme: 1, other: 0
@@ -1241,11 +1242,14 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 continue;
             }
             if (pageIndex === 0 && layerIndex === coverTopHeadlineIndex) {
+                // 封面最大标题：既不得使用底衬，也不得有背景色（色块标签）。
+                // 仅本地强制剥离，不改写用户素材；靠字号、特效与留白建立冲击力。
                 delete targetLayer.backdrop;
+                targetLayer.bgColor = 'transparent';
                 window.__lastBackdropNecessityGate.push({
                     pageIndex: pageIndex, layerIndex: layerIndex,
                     code: 'COVER_TOP_HEADLINE_BACKDROP_FORBIDDEN',
-                    reason: '封面最上面大标题不得使用底衬'
+                    reason: '封面最大标题不得使用底衬或背景色'
                 });
                 continue;
             }
@@ -3306,8 +3310,8 @@ async function buildCompactSystemPrompt() {
     lines.push('- semanticTags 可包含主题、内容类型（knowledge/tutorial/checklist/story/opinion/data/case-study/news）和受众（general/beginner/professional/parent/educator/business-owner/consumer/student/creator）标签。');
     lines.push('- required 只是较强意图，本地仍可因语义不匹配、可读性、品牌合规、特效、几何或渲染兼容问题选择 none；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
     lines.push('- 正文中的核心论断、数据、案例、引用、警示、转折和关键词都可成为目标；不按标题/正文硬编码。');
-    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题）禁止使用底衬，其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
-    lines.push('- 不设最低调用数量，并须克制：每页最多 2 个文字层使用底衬，不得让多数内容都套底衬。每个文字层先评估底衬是否带来独立视觉层级；只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准选 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。');
+    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）禁止使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
+    lines.push('- 不设最低调用数量，并须克制：每页最多 1 个文字层使用底衬，不得让多数内容都套底衬。每个文字层先评估底衬是否带来独立视觉层级；只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准选 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。');
     lines.push('- 不得因图层属于正文、文字较长、已有行内高亮/色块/特效而自动设 none；这些因素只参与最终视觉取舍。');
     lines.push('- present_data 仅用于真实数据或数值比较；单独的年份/天数/时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于顺序步骤，问题集合不是步骤。');
     lines.push('- priority 按内容重要性判断；decorationDensity 按底衬自身视觉密度判断。required 仅用于少数确实依赖底衬才能表达清楚的情况，每页至多 1 层。每个文字层最多一个主底衬。');
