@@ -414,6 +414,15 @@ const AssetRegistry = (function () {
   async function remove(id) {
     if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
     await openDB();
+    const existing = await get(id);
+    if (existing && existing.type === 'backdrop') {
+      throw new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。');
+    }
+    if (typeof w.__removeAssetReferences !== 'function') {
+      throw new Error('项目引用清理接口不可用，已停止删除资产以避免留下失效引用。');
+    }
+    // 所有通用资产删除入口统一先清理当前项目、历史项目和撤销快照，再物理删除 IndexedDB 记录。
+    await w.__removeAssetReferences(id);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
@@ -534,10 +543,18 @@ const AssetRegistry = (function () {
   // P2-5：自动清理孤儿资产
   // ============================================================
   // 扫当前所有页的图层 + 背景 + 品牌包，收集"现在还在用"的 assetId 集合
-  function collectLiveAssetIds() {
+  function collectLiveAssetIds(savedProjects) {
     const live = new Set();
     try {
-      const st = window.state;
+      // 历史项目同样是有效引用；孤儿清理不能只扫描当前打开的画布。
+      (savedProjects || []).forEach(project => {
+        (((project && project.data && project.data.pages) || [])).forEach(page => {
+          (page.layers || []).forEach(layer => {
+            if (layer && layer.assetId) live.add(layer.assetId);
+          });
+        });
+      });
+      const st = window.state || ((typeof state !== 'undefined') ? state : null);
       if (!st) return live;
       // 1) 所有页的图层
       (st.pages || []).forEach(page => {
@@ -592,7 +609,17 @@ const AssetRegistry = (function () {
 
     await openDB();
     const all = Array.from(memoryCache.values());
-    const live = collectLiveAssetIds();
+    let savedProjects = [];
+    try {
+      if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function') {
+        throw new Error('项目数据库不可用');
+      }
+      savedProjects = await w.ProjectDB.getAll();
+    } catch (error) {
+      throw new Error('无法核实历史项目的资产引用，已停止孤儿资产清理：' +
+        (error && error.message ? error.message : String(error)));
+    }
+    const live = collectLiveAssetIds(savedProjects);
     const toRemove = [];
     let keptBuiltin = 0;
     let keptBackdrop = 0;
@@ -1227,9 +1254,11 @@ async function removeStickerAssetReferences(assetId) {
     return { currentReferencesCleared, historicalReferencesCleared };
 }
 
+// AssetRegistry.remove 在模块上方定义；将统一引用清理器挂到 window 供其调用。
+window.__removeAssetReferences = removeStickerAssetReferences;
+
 async function deleteUploadedSticker(assetId) {
-    // 引用清理必须先成功，之后才允许物理删除资产记录。
-    await removeStickerAssetReferences(assetId);
+    // AssetRegistry.remove 是统一删除入口：负责先清理所有项目引用再物理删除。
     await AssetRegistry.remove(assetId);
     let recent = getRecentStickerIds().filter(x => x !== assetId);
     try { localStorage.setItem(STICKER_RECENT_KEY, JSON.stringify(recent)); } catch (e) {}
