@@ -132,7 +132,7 @@ test('删除贴纸前复核当前画布、撤销快照和全部持久化项目�
         saveState() { this.saveStateCalls = (this.saveStateCalls || 0) + 1; }
       };
       window.renderAll = () => { window.renderCalls = (window.renderCalls || 0) + 1; };
-      (new Function(cleanupSource + '; return removeStickerAssetReferences;'))()(target);
+      await (new Function(cleanupSource + '; return removeStickerAssetReferences;'))()(target);
       const clean = (pages) => (pages || []).flatMap(p => p.layers || [])
         .filter(layer => layer && layer.assetId === target).length;
       return {
