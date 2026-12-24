@@ -249,16 +249,24 @@
       if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
           !(typeof sourceLayer.content === 'string' && sourceLayer.content.trim())) {
         // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
-        if (typeof w.__removeAssetReferences === 'function') {
-          try {
-            await w.__removeAssetReferences(id);
-          } catch (error) {
-            warnings.push({
-              kind: 'deletedAssetReferenceCleanupFailed',
-              assetId: id,
-              reason: error && error.message ? error.message : String(error)
-            });
-          }
+        if (typeof w.__removeAssetReferences !== 'function') {
+          missing.push({
+            kind: 'assetReferenceCleanup',
+            assetId: id,
+            reason: '项目引用清理接口不可用；为避免历史项目继续引用已删除素材，已阻止导出'
+          });
+          continue;
+        }
+        try {
+          await w.__removeAssetReferences(id);
+        } catch (error) {
+          missing.push({
+            kind: 'assetReferenceCleanup',
+            assetId: id,
+            reason: '已删除素材的项目引用清理失败；为避免留下可重复触发的失效引用，已阻止导出：' +
+              (error && error.message ? error.message : String(error))
+          });
+          continue;
         }
         for (const page of pages) {
           page.layers = (page.layers || []).filter(layer =>
@@ -267,7 +275,7 @@
         warnings.push({
           kind: 'deletedAssetReference',
           assetId: id,
-          reason: '资产已永久删除，已从导出快照中移除失效图层引用'
+          reason: '持久化项目引用已清理，已从导出快照中移除失效图层引用'
         });
         continue;
       }
