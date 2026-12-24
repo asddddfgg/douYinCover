@@ -22,6 +22,8 @@ test('通用资产删除和孤儿清理始终保留自定义底衬资产', async
     await page.goto('http://127.0.0.1:4173/test.html');
     await page.evaluate(() => {
       window.state = null;
+      // The cleanup path must be able to inspect persisted projects before pruning orphan assets.
+      window.ProjectDB = { getAll: async () => [] };
       window.BrandManager = { data: { fonts: [], logos: [] } };
       window.assertBackdropRestoreUnlocked = () => {};
     });
