@@ -318,8 +318,8 @@ test('native bundle restores a missing registry row from a same-origin local ima
   assert.equal(result.assets[0].recoveredFromLayerContent, true);
 });
 
-test('native bundle recovers a sibling image from the file:// editor when Fetch is blocked', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'native-file-asset-recovery-'));
+test('native export fails closed for a sibling file:// image that cannot be embedded safely', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'native-file-asset-boundary-'));
   const browser = await chromium.launch({ headless: true });
   try {
     const htmlPath = path.join(dir, 'index.html');
@@ -342,11 +342,11 @@ test('native bundle recovers a sibling image from the file:// editor when Fetch 
       window.ProjectManager = { getCurrentId: () => 'file-origin-test', getName: () => 'file-origin-test' };
     });
     const result = await page.evaluate(async () => window.buildNativeExportBundle({}));
-    assert.equal(result.missing.length, 0);
-    assert.equal(result.assets.length, 1);
-    assert.equal(result.assets[0].id, 'asset:file-origin-sun');
-    assert.match(result.assets[0].data, /^data:image\/png;base64,/);
-    assert.equal(result.assets[0].recoveredFromLayerContent, true);
+    assert.equal(result.assets.length, 0, 'a file-origin image must not be claimed as portable when browser security prevents reading its pixels');
+    assert.equal(result.missing.length, 1);
+    assert.equal(result.missing[0].assetId, 'asset:file-origin-sun');
+    assert.match(result.missing[0].reason, /图层本地图片读取失败|图层资源地址读取失败/,
+      'the export diagnostic must explain why the sibling file could not be embedded');
   } finally {
     await browser.close();
     await rm(dir, { recursive: true, force: true });
