@@ -644,12 +644,11 @@
         // 与手动保存、自动保存、关闭页面保存共用同一 FIFO 写入锁。
         // 锁内先重新确认素材仍存在，再清理全部项目引用并执行物理删除。
         if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function' ||
-            typeof w.ProjectDB.putUnlocked !== 'function' ||
             typeof w.ProjectDB.withWriteLock !== 'function') {
             return { ok: false, code: 'PROJECT_WRITE_LOCK_UNAVAILABLE',
                 reason: '项目写入协调机制不可用，已停止永久删除以保护项目数据。' };
         }
-        return w.ProjectDB.withWriteLock(async function () {
+        return w.ProjectDB.withWriteLock(async function (writer) {
         item = await getBackdropById(canonicalId, { includeHidden: true });
         if (!item) return { ok: false, code: 'BACKDROP_NOT_FOUND', reason: '底衬已不存在，未执行重复删除。' };
         name = item.name || name;
@@ -686,7 +685,7 @@
                     });
                 }
                 if (projectChanged) {
-                    await w.ProjectDB.putUnlocked(project);
+                    await writer.put(project);
                     historicalProjectsCleaned++;
                 }
             }
