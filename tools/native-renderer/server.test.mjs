@@ -192,6 +192,12 @@ test('AssetRegistry cache refresh rejects read failures instead of reporting a f
   assert.match(block, /req\.onerror = \(\) => reject\(/);
   assert.match(block, /tx\.onabort = \(\) => reject\(/);
   assert.match(block, /catch \(error\) \{\s*reject\(error\);/);
+  const getStart = stickersSource.indexOf('  async function get(id) {');
+  const getEnd = stickersSource.indexOf('\n  async function list(', getStart);
+  const getBlock = stickersSource.slice(getStart, getEnd);
+  assert.ok(getStart >= 0 && getEnd > getStart);
+  assert.match(getBlock, /req\.onerror = \(\) => reject\(/);
+  assert.match(getBlock, /tx\.onabort = \(\) => reject\(/);
 });
 
 test('renderer fails closed when font or effect libraries fail startup initialization', () => {
@@ -273,7 +279,7 @@ test('native bundle preserves embedded SVG payloads when registry rows are missi
   runInNewContext(bundle, context);
   const result = await context.window.buildNativeExportBundle({});
   assert.equal(result.missing.length, 0);
-  assert.deepEqual(result.assets.map(x => x.id).sort(), ['asset:leaf-sprig', 'asset:sun-ray']);
+  assert.equal(result.assets.map(x => x.id).sort().join(','), 'asset:leaf-sprig,asset:sun-ray');
   assert.ok(result.assets.every(x => x.recoveredFromLayerContent === true));
   const byId = new Map(result.assets.map(x => [x.id, x.data]));
   assert.equal(byId.get('asset:sun-ray'), sunData);
