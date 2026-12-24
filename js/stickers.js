@@ -549,7 +549,7 @@ const AssetRegistry = (function () {
       // 历史项目同样是有效引用；孤儿清理不能只扫描当前打开的画布。
       (savedProjects || []).forEach(project => {
         (((project && project.data && project.data.pages) || [])).forEach(page => {
-          (page.layers || []).forEach(layer => {
+          ((page && page.layers) || []).forEach(layer => {
             if (layer && layer.assetId) live.add(layer.assetId);
           });
         });
