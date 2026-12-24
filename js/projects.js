@@ -173,9 +173,10 @@ const ProjectManager = (function () {
 
     async function save(silent = false) {
         if (!state) return;
-        const thumb = await captureThumbnail();
         return ProjectDB.withWriteLock(async () => {
             if (!state) return;
+            // 缩略图与项目数据必须在同一写锁内采集，避免删除后保存旧视觉缩略图。
+            const thumb = await captureThumbnail();
             const now = Date.now();
             if (!currentProjectId) currentProjectId = 'proj-' + now;
             const existing = await ProjectDB.get(currentProjectId);
