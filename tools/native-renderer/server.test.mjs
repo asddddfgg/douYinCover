@@ -423,6 +423,29 @@ test('native bundle removes legacy asset identity strings instead of treating th
   assert.equal(result.warnings.filter(item => item.kind === 'deletedAssetReference').length, 2);
 });
 
+test('native bundle prefers a real shared payload over another layer legacy asset identity', async () => {
+  const cleanedReferences = [];
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'legacy', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'svg', content: 'asset:sun-ray' },
+      { id: 'portable', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'image', content: 'data:image/png;base64,AA==' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => null },
+      __removeAssetReferences: async id => { cleanedReferences.push(id); },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.assets.length, 1, 'a valid payload from any referencing layer must be retained');
+  assert.equal(result.assets[0].data, 'data:image/png;base64,AA==');
+  assert.deepEqual(cleanedReferences, [], 'do not clean an asset while another layer still carries its payload');
+});
+
 test('native bundle blocks export when deleted asset references cannot be durably cleaned', async () => {
   for (const cleanup of [null, async () => { throw new Error('ProjectDB write failed'); }]) {
     const context = {
