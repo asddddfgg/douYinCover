@@ -1243,9 +1243,11 @@ async function removeStickerAssetReferences(assetId) {
             });
         }
         if (currentReferencesCleared > 0) {
-            currentState.selectedLayerId = null;
-            currentState.selectedLayerIds = [];
-            currentState.editingLayerId = null;
+            const layerStillExists = id => !!id && currentState.pages.some(page =>
+                (page && page.layers || []).some(layer => layer && layer.id === id));
+            if (!layerStillExists(currentState.selectedLayerId)) currentState.selectedLayerId = null;
+            currentState.selectedLayerIds = (currentState.selectedLayerIds || []).filter(layerStillExists);
+            if (!layerStillExists(currentState.editingLayerId)) currentState.editingLayerId = null;
             if (typeof currentState.saveState === 'function') currentState.saveState();
             if (typeof window.renderAll === 'function') window.renderAll();
             else if (typeof window.renderCanvas === 'function') window.renderCanvas();
