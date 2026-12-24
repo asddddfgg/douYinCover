@@ -293,8 +293,14 @@ const AssetRegistry = (function () {
       };
       req.onsuccess = async (e) => {
         db = e.target.result;
-        try { await loadAllIntoCache(); } catch (err) {}
-        resolve();
+        try {
+          await loadAllIntoCache();
+          resolve();
+        } catch (err) {
+          try { db.close(); } catch (_) {}
+          db = null;
+          reject(err);
+        }
       };
       req.onerror = (e) => reject(e.error);
     });
@@ -302,15 +308,21 @@ const AssetRegistry = (function () {
   }
 
   function loadAllIntoCache() {
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).getAll();
-      req.onsuccess = () => {
-        memoryCache.clear();
-        (req.result || []).forEach(item => memoryCache.set(item.id, item));
-        resolve();
-      };
-      req.onerror = () => resolve();
+    return new Promise((resolve, reject) => {
+      let tx;
+      try {
+        tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => {
+          memoryCache.clear();
+          (req.result || []).forEach(item => memoryCache.set(item.id, item));
+          resolve();
+        };
+        req.onerror = () => reject(req.error || new Error('AssetRegistry 资产缓存读取失败'));
+        tx.onabort = () => reject(tx.error || new Error('AssetRegistry 资产缓存读取事务已取消'));
+      } catch (error) {
+        reject(error);
+      }
     });
   }
 
