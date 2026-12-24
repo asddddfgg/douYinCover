@@ -1304,6 +1304,12 @@ button, input, select, textarea {
     z-index: 5;
 }
 .backdrop-card:hover .bd-del { display: flex; }
+/* 删除后补位归位卡：无需移动鼠标即可继续删除，直到鼠标移开或焦点转移 */
+.backdrop-card.bd-delete-focus {
+    border-color: #ff2442;
+    box-shadow: 0 0 0 2px rgba(255,36,66,0.4);
+}
+.backdrop-card.bd-delete-focus .bd-del { display: flex; }
 .backdrop-filter-bar {
     display: flex; gap: 4px; margin-bottom: 8px;
 }

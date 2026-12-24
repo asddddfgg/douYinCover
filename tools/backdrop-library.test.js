@@ -420,6 +420,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(librarySource, /w\.AssetRegistry\.purgeBackdropAsset\(assetId\)/, 'permanent delete must purge linked backdrop asset');
   // The unified panel renders all three kinds and uses the permanent delete entry with canonical IDs.
   assert.match(panelSource, /BackdropLibrary\.purgeBackdrop\(item\.id\)/);
+  assert.match(panelSource, /function focusBackdropAfterDelete\(grid, deletedIndex\)/, 'delete must refocus the replacement card (scheme B)');
+  assert.match(panelSource, /renderBackdropGrid\(deletedIndex\)/, 'delete must pass the deleted card index into grid rebuild');
   assert.doesNotMatch(panelSource, /BackdropDB\.markBackdropDeleted\(/);
   assert.match(panelSource, /__UNIFIED_BACKDROP_GRID__/, 'unified panel must suppress the workshop duplicate CSS grid');
   assert.match(panelSource, /backdrop-filter-chip/, 'unified panel must expose type filter chips');
@@ -585,3 +587,64 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   }
   console.log('PASS permanent purge orchestration: image/mask/css physical delete, ref cleanup, restore guard, cancel');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// 真实行为测试：删除后焦点归位（方案 B 补位优先）。
+// 补位成功时焦点交给补到原位置的新卡片；删末尾原位置无卡时回退到首张底衬卡并滚回顶部。
+(() => {
+  const panel = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
+  const start = panel.indexOf('function focusBackdropAfterDelete(grid, deletedIndex) {');
+  const end = panel.indexOf('async function renderCustomBackdropGrid', start);
+  assert.ok(start >= 0 && end > start, 'focusBackdropAfterDelete must remain directly testable');
+  const nl = String.fromCharCode(10);
+  const ctx = {};
+  vm.runInNewContext(panel.slice(start, end) + nl + 'this.__focus = focusBackdropAfterDelete;', ctx);
+
+  const makeCard = (name) => {
+    const classes = new Set();
+    return {
+      name, focused: false, scrolled: false, listeners: {},
+      classList: {
+        add(c) { classes.add(c); },
+        remove(c) { classes.delete(c); },
+        contains(c) { return classes.has(c); }
+      },
+      setAttribute() {},
+      focus() { this.focused = true; },
+      scrollIntoView() { this.scrolled = true; },
+      addEventListener(type, fn) { this.listeners[type] = fn; }
+    };
+  };
+  const makeGrid = (cards) => ({
+    cards, scrollTop: 120,
+    querySelectorAll() { return this.cards; }
+  });
+
+  // 1) 删除中间卡片：补位到原位置的新卡片接管焦点，不强制滚回顶部。
+  {
+    const add = makeCard('add'), a = makeCard('A'), c = makeCard('C');
+    const grid = makeGrid([add, a, c]); // 删除 index 2 的 B 后重建的网格
+    ctx.__focus(grid, 2);
+    assert.equal(c.focused, true, 'replacement card at the deleted index must take focus');
+    assert.equal(c.classList.contains('bd-delete-focus'), true, 'replacement card deletion button must be visible');
+    assert.equal(a.focused, false);
+    assert.equal(grid.scrollTop, 120, 'replacement in place must not force scroll to top');
+  }
+  // 2) 删除末尾卡片：原位置无卡补位，回退到首张底衬卡并滚回顶部。
+  {
+    const add = makeCard('add'), a = makeCard('A'), b = makeCard('B');
+    const grid = makeGrid([add, a, b]); // 删除 index 3 的 C 后重建的网格
+    ctx.__focus(grid, 3);
+    assert.equal(grid.scrollTop, 0, 'no replacement must scroll the grid back to the top');
+    assert.equal(a.focused, true, 'fallback must focus the first backdrop card');
+    assert.equal(a.classList.contains('bd-delete-focus'), true);
+    assert.equal(b.focused, false);
+  }
+  // 3) 非删除刷新入口（不传索引）不得触发归位。
+  {
+    const grid = makeGrid([makeCard('add'), makeCard('A')]);
+    ctx.__focus(grid, undefined);
+    assert.equal(grid.scrollTop, 120);
+    assert.equal(grid.cards[1].focused, false);
+  }
+  console.log('PASS post-delete focus restoration: replacement-first with fallback to top');
+})();

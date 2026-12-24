@@ -152,12 +152,41 @@ function setupBackdropPanel() {
     refreshCustomBackdropCache().then(() => renderBackdropGrid());
 }
 
-function renderBackdropGrid() {
+function renderBackdropGrid(focusAfterDeleteIndex) {
     const grid = document.getElementById('backdrop-grid');
     if (!grid) return;
     currentBackdropCategory = 'custom';
     grid.innerHTML = '';
-    renderCustomBackdropGrid(grid);
+    renderCustomBackdropGrid(grid, focusAfterDeleteIndex);
+}
+
+// 删除后焦点归位（方案 B：补位优先）：
+// 网格重建完成后，把键盘/可操作焦点交给补到原位置的新卡片；
+// 若删的是末尾卡片、原位置已无卡片可补位，则回退到首张底衬卡（或添加卡）并把网格滚回顶部。
+// 仅由删除入口传入非负整数索引，其它刷新入口不传参、不触发归位。
+function focusBackdropAfterDelete(grid, deletedIndex) {
+    if (!Number.isInteger(deletedIndex) || deletedIndex < 0) return;
+    const cards = Array.from(grid.querySelectorAll('.backdrop-card'));
+    if (!cards.length) return;
+    // cards[0] 是「+ 添加底衬」卡，删除索引同样取自含添加卡的完整网格，坐标系一致。
+    const replacement = cards[deletedIndex];
+    const fallbackToTop = !replacement;
+    const target = replacement || cards[1] || cards[0];
+    if (!target) return;
+    if (fallbackToTop) grid.scrollTop = 0;
+    if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ block: 'nearest' });
+    }
+    // 显式展示目标卡的删除按钮并高亮，使鼠标不移动时也能直接继续删除，
+    // 不会因 DOM 全量重建后 :hover 未刷新而「卡在删除位置删不了」。
+    target.classList.add('bd-delete-focus');
+    if (target.tabIndex == null || target.tabIndex < 0) {
+        target.setAttribute('tabindex', '-1');
+    }
+    try { target.focus({ preventScroll: true }); } catch (e) { try { target.focus(); } catch (e2) {} }
+    const clear = () => target.classList.remove('bd-delete-focus');
+    target.addEventListener('mouseleave', clear, { once: true });
+    target.addEventListener('blur', clear, { once: true });
 }
 
 
@@ -165,7 +194,7 @@ function _backdropKindLabel(kind) {
     return kind === 'mask' ? '蒙版' : (kind === 'css' ? 'CSS' : '图片');
 }
 
-async function renderCustomBackdropGrid(grid) {
+async function renderCustomBackdropGrid(grid, focusAfterDeleteIndex) {
     const addCard = document.createElement('div');
     addCard.className = 'backdrop-card';
     addCard.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:70px;border-style:dashed;';
@@ -253,13 +282,15 @@ async function renderCustomBackdropGrid(grid) {
                     return;
                 }
                 try {
+                    // 记录被删卡片在完整网格（含首张添加卡）中的索引，供重建后补位归位。
+                    const deletedIndex = Array.from(grid.querySelectorAll('.backdrop-card')).indexOf(card);
                     const result = await BackdropLibrary.purgeBackdrop(item.id);
                     if (!result || !result.ok) {
                         if (result && result.reason) alert(result.reason);
                         return;
                     }
                     delete backdropCache[rawId];
-                    renderBackdropGrid();
+                    renderBackdropGrid(deletedIndex);
                     if (typeof renderCanvas === 'function') renderCanvas();
                 } catch (err) {
                     alert('永久删除失败：' + (err && err.message ? err.message : err));
@@ -293,6 +324,8 @@ async function renderCustomBackdropGrid(grid) {
 
             grid.appendChild(card);
         }
+        // 卡片全部重建完成后再归位焦点（方案 B），避免在空网格阶段定位失败。
+        focusBackdropAfterDelete(grid, focusAfterDeleteIndex);
     } catch (e) {
         console.error('读取自定义底衬目录失败:', e);
     }
