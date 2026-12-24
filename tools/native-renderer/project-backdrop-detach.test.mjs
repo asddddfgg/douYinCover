@@ -191,3 +191,50 @@ test('不同浏览器标签页的项目保存与底衬删除共享 Web Lock', as
     await browser.close();
   }
 });
+
+
+test('关闭页面保存 saveSync 同样等待永久删除锁后再采集状态', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.route('http://127.0.0.1:4173/**', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+    await page.goto('http://127.0.0.1:4173/test.html');
+    await page.addScriptTag({ content: projectSource });
+    const result = await page.evaluate(async () => {
+      window.state = {
+        background: {}, pages: [{ id: 'page-1', layers: [
+          { id: 'layer-1', type: 'text', content: '关闭前文字', backdrop: { type: 'custom', customId: 7 } }
+        ] }], currentPageId: 'page-1', guides: [], snapEnabled: true
+      };
+      let release;
+      let entered;
+      const lockEntered = new Promise(resolve => { entered = resolve; });
+      const gate = new Promise(resolve => { release = resolve; });
+      const purge = ProjectDB.withWriteLock(async () => {
+        entered();
+        await gate;
+        delete window.state.pages[0].layers[0].backdrop;
+      });
+      await lockEntered;
+      const closeSave = ProjectManager.saveSync();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      release();
+      await Promise.all([purge, closeSave]);
+      const projects = await ProjectDB.getAll();
+      return {
+        count: projects.length,
+        hasBackdrop: projects.some(project => (project.data.pages || [])
+          .some(page => (page.layers || []).some(layer => layer.backdrop &&
+            layer.backdrop.type === 'custom' && String(layer.backdrop.customId) === '7')))
+      };
+    });
+    assert.equal(result.count, 1);
+    assert.equal(result.hasBackdrop, false, 'beforeunload save must serialize after the destructive lock');
+  } finally {
+    await browser.close();
+  }
+});
