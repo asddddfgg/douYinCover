@@ -251,9 +251,12 @@
       // 旧版项目可能把资源标识本身重复写入 content（例如 asset:sun-ray）。
       // 这不是图片/SVG/Emoji 载荷，也不是可读取的文件路径；当注册表已明确确认该资源不存在时，
       // 必须按失效引用清理，不能把标识字符串当作资源内容继续交给渲染器。
-      const contentIsAssetIdentity = !!(sourceLayer && sourceLayer.assetId &&
-        sourceContent && (sourceContent === String(sourceLayer.assetId) ||
-          /^asset:[a-z0-9][a-z0-9._-]*$/i.test(sourceContent)));
+      const sourceAssetId = sourceLayer && sourceLayer.assetId != null
+        ? String(sourceLayer.assetId) : '';
+      const legacyAssetAlias = sourceAssetId
+        ? 'asset:' + sourceAssetId.replace(/^asset:/i, '') : '';
+      const contentIsAssetIdentity = !!(sourceContent && sourceAssetId &&
+        (sourceContent === sourceAssetId || sourceContent === legacyAssetAlias));
       if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
           (!sourceContent || contentIsAssetIdentity)) {
         // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
