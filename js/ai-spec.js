@@ -2150,7 +2150,10 @@ function autoFitToSafeArea(spec, options) {
         });
     });
 
-    // ✅ 文字层之间保持最小可视间距：重叠自动推开，装不下整体上移/压缩
+    // ✅ 分布前先把每层 height 同步成实测高度，保证余量计算用真实渲染高度
+    syncSpecTextHeights(spec);
+
+    // ✅ 文字层最小可视间距 + 安全区内垂直分布：重叠推开、装不下上移/压缩、装得下均衡铺开
     let spacing = null;
     if (window.LayoutSpacing && typeof window.LayoutSpacing.resolveSpec === 'function') {
         try {
@@ -2159,7 +2162,15 @@ function autoFitToSafeArea(spec, options) {
                 minGap: options.minGap != null ? options.minGap : 6,
                 safeTop: SAFE_TOP,
                 safeBottom: SAFE_BOTTOM,
-                measure: function (layer) { return _estimateTextRenderHeight(layer); }
+                measure: function (layer) { return _estimateTextRenderHeight(layer); },
+                distribute: options.distribute !== false,
+                outerShare: options.outerShare != null ? options.outerShare : 0.5,
+                maxGap: options.maxGap != null ? options.maxGap : 96,
+                topBias: options.topBias != null ? options.topBias : 0.5,
+                isAnchorLayer: function (layer) {
+                    return !!(window.PageNumbers && typeof window.PageNumbers.isPageNumberLayer === 'function'
+                        && window.PageNumbers.isPageNumberLayer(layer));
+                }
             });
             if (spacing.fixed > 0) {
                 fixed += spacing.fixed;
