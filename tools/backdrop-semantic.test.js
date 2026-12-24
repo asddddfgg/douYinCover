@@ -718,3 +718,61 @@ function candidate(id, overrides) {
   assert.equal(declarations['css:bcs-blue-0001'], deepBlueCss, 'user CSS text must never be rewritten');
   process.stdout.write('Registered CSS relaxed brand compliance tests passed\\n');
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// MMR 多样性重排：相关度接近时轮换、断层领先仍复用、平局不钉死字典序、旧契约兼容。
+(() => {
+  const validIntent = semantic.normalizeIntent({
+    use: 'optional', purpose: 'emphasize_conclusion',
+    semanticTags: ['education', 'key-point'],
+    visualTone: ['professional', 'warm'],
+    decorationDensity: 'low', priority: 'medium'
+  }).intent;
+  const ctx = { role: 'body', text: '核心论断', fontSize: 26, renderer: 'editor' };
+
+  // 1) 相关度接近（画像雷同、同分）时，已用款降权，轮换到未用款。
+  const a = candidate('image:1');
+  const b = candidate('image:2');
+  const c = candidate('image:3');
+  const first = semantic.select(validIntent, [a, b, c], Object.assign({}, ctx, { selectionKey: 'p0:l0' }));
+  assert.ok(Array.isArray(first.signature) && first.signature.length, 'selection must expose a semantic signature for cross-page use');
+  const sigA = first.signature;
+  const rotated = semantic.select(validIntent, [a, b, c], Object.assign({}, ctx, {
+    usedBackdropIds: [first.candidate.id],
+    usedBackdropSignatures: [sigA],
+    selectionKey: 'p1:l0'
+  }));
+  assert.equal(rotated.decision, 'use');
+  assert.notEqual(rotated.candidate.id, first.candidate.id,
+    'near-equal relevance must rotate away from an already-used backdrop');
+
+  // 2) 断层领先时，即使已用仍可复用，不牺牲语义匹配。
+  const strong = candidate('image:10');
+  const weak = candidate('image:11', {
+    semanticProfile: profile({
+      purposes: ['support_theme'], semanticTags: ['education'],
+      visualTone: ['minimal'], decorationDensity: 'high'
+    })
+  });
+  const strongFirst = semantic.select(validIntent, [strong, weak], Object.assign({}, ctx, { selectionKey: 'k0' }));
+  assert.equal(strongFirst.candidate.id, 'image:10', 'strong candidate must win on relevance alone');
+  const stillStrong = semantic.select(validIntent, [strong, weak], Object.assign({}, ctx, {
+    usedBackdropIds: ['image:10'],
+    usedBackdropSignatures: [strongFirst.signature],
+    selectionKey: 'k1'
+  }));
+  assert.equal(stillStrong.candidate.id, 'image:10',
+    'a clearly superior candidate must still be reused despite a soft diversity penalty');
+
+  // 3) 同分平局时，不同 selectionKey 得到不同选择，不钉死字典序第一。
+  const winners = new Set();
+  for (let i = 0; i < 16; i++) {
+    const pick = semantic.select(validIntent, [a, b, c], Object.assign({}, ctx, { selectionKey: 'plan:' + i }));
+    winners.add(pick.candidate.id);
+  }
+  assert.ok(winners.size >= 2, 'tied candidates must rotate across contexts instead of always choosing the first');
+
+  // 4) 无多样性上下文时保持原有「相关度→字典序」契约。
+  const legacy = semantic.select(validIntent, [c, b, a], ctx);
+  assert.equal(legacy.candidate.id, 'image:1', 'legacy deterministic tie-break must stay intact');
+  console.log('PASS MMR diversity re-ranking: rotate on tie, reuse on clear lead, no pinned first');
+})();

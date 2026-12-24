@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const generatorSource = fs.readFileSync(__dirname + '/../js/ai-spec-generator.js', 'utf8');
 const specSource = fs.readFileSync(__dirname + '/../js/ai-spec.js', 'utf8');
+const backdropSemanticSource = fs.readFileSync(__dirname + '/../js/backdrop-semantic.js', 'utf8');
 const importUiSource = fs.readFileSync(__dirname + '/../js/ai-import-ui.js', 'utf8');
 
 function makeWindow(backdrops) {
@@ -553,6 +554,11 @@ function extractTopLevelFunction(source, name) {
   assert.doesNotMatch(compactSection, /getAllBackdropsMaster|真实数字 sourceId|bcs-\[a-z0-9/);
   assert.match(specSource, /AI 不得直接输出底衬资源引用/);
   assert.match(specSource, /BackdropSemantic\.resolve\(intent, context, candidateSnapshot\)/);
+  assert.match(specSource, /usedBackdropIds: usedBackdropIds\.slice\(\)/, 'MMR diversity must pass cross-page used IDs into the resolver');
+  assert.match(specSource, /usedBackdropSignatures: usedBackdropSignatures\.slice\(\)/, 'MMR diversity must pass semantic signatures into the resolver');
+  assert.match(specSource, /selectionKey: planRotationSeed/, 'MMR diversity must pass a deterministic rotation seed per layer');
+  assert.match(backdropSemanticSource, /var USED_BACKDROP_PENALTY = 10/, 'MMR soft penalty must keep relevance primary');
+  assert.match(backdropSemanticSource, /function rotationScore\(seed, id\)/, 'MMR must break ties by deterministic rotation, not pinned name order');
   assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
   assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
     'direct AI asset references must be stripped before a restored candidate is rendered');

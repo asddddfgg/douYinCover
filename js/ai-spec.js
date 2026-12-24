@@ -1209,6 +1209,15 @@ async function prepareSpecBackdropRefs(spec, pages) {
             if (bm.isStrictColors && bm.isStrictColors()) brandMode = 'strict';
         }
     } catch (e) {}
+    // 多样性重排（MMR）跨页共享状态：整份方案内已应用的底衬 ID 与语义画像摘要，
+    // 供后续页/层做「相关度接近时轮换、断层领先仍复用」的软权衡；
+    // 只影响选型排序，不改语义合规门禁、页级预算或用户素材。
+    const usedBackdropIds = [];
+    const usedBackdropSignatures = [];
+    // 方案级确定性轮转种子：同分候选在不同方案/页/层自然轮换，避免永远钉死字典序第一。
+    const planRotationSeed = String(
+        (spec && (spec.contentType || spec.title || spec.analysis && spec.analysis.contentType)) || ''
+    ) + ':' + (Array.isArray(spec && spec.pages) ? spec.pages.length : 0);
     const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
     for (let pageIndex = 0; pageIndex < sourcePages.length; pageIndex++) {
         const sourcePage = sourcePages[pageIndex];
@@ -1322,7 +1331,11 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 height: Number(sourceLayer.height) || 0,
                 rotation: Number(sourceLayer.rotation) || 0,
                 canvasWidth: 360,
-                canvasHeight: 640
+                canvasHeight: 640,
+                // MMR 多样性上下文：整份方案已用底衬 + 本层确定性轮转种子。
+                usedBackdropIds: usedBackdropIds.slice(),
+                usedBackdropSignatures: usedBackdropSignatures.slice(),
+                selectionKey: planRotationSeed + ':' + pageIndex + ':' + layerIndex
             };
             const resolved = await BackdropSemantic.resolve(intent, context, candidateSnapshot);
             if (!resolved || !resolved.ok) {
@@ -1387,6 +1400,12 @@ async function prepareSpecBackdropRefs(spec, pages) {
                 return;
             }
             entry.targetLayer.backdrop = entry.resolved.reference;
+            // 记录实际应用（而非落选）的底衬，供后续页/层做 MMR 多样性软权衡。
+            const appliedId = entry.resolved.id || refKey;
+            if (usedBackdropIds.indexOf(appliedId) < 0) usedBackdropIds.push(appliedId);
+            if (Array.isArray(entry.resolved.signature) && entry.resolved.signature.length) {
+                usedBackdropSignatures.push(entry.resolved.signature);
+            }
             if (entry.resolved.profileSource === 'inferred') {
                 window.__lastBackdropIntentWarnings.push({
                     pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,

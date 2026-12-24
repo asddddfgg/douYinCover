@@ -21,6 +21,10 @@
   var TAG_WEIGHT = 8;
   var TONE_WEIGHT = 5;
   var DENSITY = { low: 1, medium: 2, high: 3 };
+  // 多样性重排（MMR）软权重：相关度始终为主，已用/雷同只做有限惩罚，
+  // 保证「相关度接近时自动轮换；某款断层领先时仍可复用」，绝不牺牲语义匹配或放宽门禁。
+  var USED_BACKDROP_PENALTY = 10;
+  var DIVERSITY_SIMILARITY_WEIGHT = 8;
 
   function isObject(value) {
     return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -772,17 +776,83 @@
     return { eligible: true, score: score, reasons: reasons, profile: profile };
   }
 
+  // 从候选（或其已用摘要）提取语义画像特征，用于计算「风格雷同度」。
+  // 只用可观察的语义画像字段，不读取像素、不按 ID/文件名/路径做选择。
+  function profileSignature(entry) {
+    var candidate = entry && (entry.candidate || entry);
+    var profile = normalizeProfile(candidate && candidate.semanticProfile) || {};
+    var parts = [];
+    (profile.purposes || []).forEach(function (x) { parts.push('p:' + x); });
+    (profile.semanticTags || []).forEach(function (x) { parts.push('t:' + x); });
+    (profile.visualTone || []).forEach(function (x) { parts.push('v:' + x); });
+    parts.push('d:' + (profile.decorationDensity || 'low'));
+    parts.push('k:' + (candidate && candidate.kind || 'image'));
+    var seen = Object.create(null);
+    var out = [];
+    parts.forEach(function (item) {
+      if (!seen[item] && out.length < 64) { seen[item] = 1; out.push(item); }
+    });
+    return out;
+  }
+  function jaccard(a, b) {
+    if (!a.length || !b.length) return 0;
+    var shared = 0;
+    a.forEach(function (item) { if (b.indexOf(item) >= 0) shared++; });
+    var union = a.length + b.length - shared;
+    return union > 0 ? shared / union : 0;
+  }
+  // 确定性轮转哈希：相同 seed 与 id 恒定，不同上下文（页/层/意图）得到不同排序，
+  // 让同分候选自然轮换，而不是永远钉死字典序第一。
+  function rotationScore(seed, id) {
+    var text = String(seed || '') + '|' + String(id || '');
+    var hash = 2166136261;
+    for (var i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return hash >>> 0;
+  }
   function select(intentInput, candidates, context) {
     var normalized = normalizeIntent(intentInput);
     if (!normalized.ok) return { ok: false, decision: 'none', errors: normalized.errors, reason: '意图契约无效' };
     var intent = normalized.intent;
     if (intent.use === 'none') return { ok: true, decision: 'none', reason: 'AI 明确判断无需底衬', candidates: [] };
+    context = context || {};
     var entries = (Array.isArray(candidates) ? candidates : []).map(function (candidate) {
       var result = evaluate(candidate, intent, context);
       return { candidate: candidate, result: result };
     });
     var evaluated = entries.filter(function (entry) { return entry.result.eligible; });
+    // 多样性重排（MMR）：整份方案已应用的底衬摘要来自 context.usedBackdropSignatures；
+    // 同分确定性轮转种子来自 context.selectionKey（页/层/意图）。
+    // 任一缺省时退化为原有「相关度→字典序」，保证旧契约兼容。
+    var used = Array.isArray(context.usedBackdropSignatures) ? context.usedBackdropSignatures : [];
+    var selectionKey = context.selectionKey;
+    var hasDiversity = used.length > 0 || typeof selectionKey === 'string' && selectionKey.length > 0;
+    var signatures = hasDiversity ? evaluated.map(profileSignature) : [];
+    var maxSimilarityToUsed = hasDiversity ? evaluated.map(function (entry, idx) {
+      var best = 0;
+      for (var u = 0; u < used.length; u++) {
+        var sim = jaccard(signatures[idx], used[u]);
+        if (sim > best) best = sim;
+      }
+      return best;
+    }) : [];
+    var usedIds = hasDiversity ? (Array.isArray(context.usedBackdropIds) ? context.usedBackdropIds : []) : [];
+    evaluated.forEach(function (entry, idx) {
+      var id = String(entry.candidate && entry.candidate.id || '');
+      var penalty = 0;
+      if (usedIds.indexOf(id) >= 0) penalty += USED_BACKDROP_PENALTY;
+      if (maxSimilarityToUsed[idx] > 0) penalty += maxSimilarityToUsed[idx] * DIVERSITY_SIMILARITY_WEIGHT;
+      entry.mmrScore = entry.result.score - penalty;
+      entry.rotation = rotationScore(selectionKey, id);
+      if (hasDiversity) entry.signature = signatures[idx];
+    });
     evaluated.sort(function (a, b) {
+      if (hasDiversity) {
+        if (b.mmrScore !== a.mmrScore) return b.mmrScore - a.mmrScore;
+        return a.rotation - b.rotation;
+      }
       if (b.result.score !== a.result.score) return b.result.score - a.result.score;
       var an = String(a.candidate && a.candidate.name || '');
       var bn = String(b.candidate && b.candidate.name || '');
@@ -819,6 +889,7 @@
       reasons: best.result.reasons,
       profileSource: best.result.profileSource || 'confirmed',
       confidence: best.result.confidence === undefined ? 1 : best.result.confidence,
+      signature: best.signature || null,
       alternatives: evaluated.slice(1, 4).map(function (entry) {
         return { id: entry.candidate.id, score: entry.result.score };
       })
@@ -933,7 +1004,8 @@
         ok: true, decision: 'use', id: id, reference: reference,
         candidateName: current.name, reason: selected.reasons.join('；'),
         profileSource: selected.profileSource || 'confirmed',
-        confidence: selected.confidence === undefined ? 1 : selected.confidence
+        confidence: selected.confidence === undefined ? 1 : selected.confidence,
+        signature: selected.signature || null
       };
     } catch (error) {
       return { ok: normalizedIntent.intent.use !== 'required', decision: 'none', unmatched: true, code: 'ASSET_READ_FAILED', reason: '最终读取底衬失败，已安全降级为不使用' };
