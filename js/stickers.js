@@ -1053,7 +1053,13 @@ function buildStickerDragDrop() {
 
 // ---------- 添加到画布（核心：存 assetId） ----------
 async function addStickerToCanvas(assetId, xOverride, yOverride) {
-    const asset = await AssetRegistry.get(assetId);
+    let asset;
+    try {
+        asset = await AssetRegistry.get(assetId);
+    } catch (error) {
+        alert('读取贴纸素材失败：' + (error && error.message ? error.message : error));
+        return;
+    }
     if (!asset) {
         alert('素材不存在，请刷新后重试');
         return;
@@ -1198,7 +1204,13 @@ async function applyStickerColor(color) {
         alert('请先在画布中选中一个【矢量贴纸】！');
         return;
     }
-    const asset = layer.assetId ? await AssetRegistry.get(layer.assetId) : null;
+    let asset = null;
+    try {
+        asset = layer.assetId ? await AssetRegistry.get(layer.assetId) : null;
+    } catch (error) {
+        alert('读取矢量贴纸失败：' + (error && error.message ? error.message : error));
+        return;
+    }
     const isSvg = (asset && asset.type === 'svg') || layer.stickerType === 'svg';
     if (!isSvg) {
         alert('只有"矢量"分类的 SVG 贴纸支持改色。位图/emoji 贴纸不能改色。');
