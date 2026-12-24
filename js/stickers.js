@@ -1201,10 +1201,16 @@ async function removeStickerAssetReferences(assetId) {
     }
 
     // 再同步当前内存画布，并通过项目管理器保存当前项目。
-    const currentState = window.state;
+    const currentState = (typeof state !== 'undefined') ? state : window.state;
     let currentReferencesCleared = 0;
     if (currentState && Array.isArray(currentState.pages)) {
         currentReferencesCleared = stripFromPages(currentState.pages);
+        // 撤销/重做快照也属于本地项目状态；同步剔除，防止用户撤销时复活已永久删除的素材引用。
+        if (currentState.history && Array.isArray(currentState.history.stack)) {
+            currentState.history.stack.forEach(snapshot => {
+                if (snapshot && Array.isArray(snapshot.pages)) stripFromPages(snapshot.pages);
+            });
+        }
         if (currentReferencesCleared > 0) {
             currentState.selectedLayerId = null;
             currentState.selectedLayerIds = [];
