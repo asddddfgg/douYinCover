@@ -2185,7 +2185,7 @@ function autoFitToSafeArea(spec, options) {
                         minGap: options.bodyMinGap != null ? options.bodyMinGap : 6,
                         distribute: options.bodyDistribute !== false && options.distribute !== false,
                         outerShare: options.bodyOuterShare != null ? options.bodyOuterShare : 0.72,
-                        maxGap: options.bodyMaxGap != null ? options.bodyMaxGap : 32,
+                        maxGap: options.bodyMaxGap != null ? options.bodyMaxGap : 26,
                         topBias: options.bodyTopBias != null ? options.bodyTopBias : 0.38
                     };
                 }
