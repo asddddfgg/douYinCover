@@ -164,6 +164,16 @@ test('renderer waits for built-in sticker asset seeding before resolving assetId
   assert.ok(source.includes('贴纸资产模块初始化失败'));
 });
 
+test('built-in sticker seeding repairs missing IndexedDB rows even when the legacy seed flag is set', () => {
+  const start = stickersSource.indexOf('async function seedBuiltinStickers()');
+  const end = stickersSource.indexOf('\n}\n\n// ---------- 面板拖动', start);
+  const block = stickersSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.doesNotMatch(block, /STICKER_BUILTIN_SEED_KEY\) === 'done'\) return/);
+  assert.ok(block.includes('await AssetRegistry.registerBatch(list)'));
+  assert.ok(block.includes("localStorage.setItem(STICKER_BUILTIN_SEED_KEY, 'done')"));
+});
+
 test('renderer refreshes the AssetRegistry memory cache after installing the portable bundle', () => {
   const install = source.indexOf('await installResources(page, bundle)');
   const refresh = source.indexOf('await AssetRegistry.refresh()', install);
