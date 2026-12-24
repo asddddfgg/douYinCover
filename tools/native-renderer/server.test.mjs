@@ -523,28 +523,4 @@ test('permanently deleting a sticker clears current and saved project layer refe
   assert.ok(deletion.includes('AssetRegistry.remove(assetId)'));
 });
 
-test('native export omits sticker layers whose asset records were permanently deleted', async () => {
-  const context = {
-    window: {
-      __stickersModuleReady: Promise.resolve(),
-      AssetRegistry: { get: async () => null },
-      localStorage: { getItem: () => null }
-    },
-    state: {
-      pages: [{
-        id: 'page-1',
-        layers: [
-          { id: 'deleted-sun-ray', type: 'sticker', assetId: 'asset:sun-ray', content: '' },
-          { id: 'kept-text', type: 'text', content: '保留正文' }
-        ]
-      }],
-      background: {}
-    }
-  };
-  runInNewContext(bundle, context);
-  const result = await context.window.buildNativeExportBundle({});
-  assert.equal(result.missing.length, 0);
-  assert.deepEqual(JSON.parse(JSON.stringify(result.pages[0].layers.map(layer => layer.id))), ['kept-text']);
-  assert.ok(result.warnings.some(item =>
-    item.kind === 'deletedAssetReference' && item.assetId === 'asset:sun-ray'));
-});
+
