@@ -103,7 +103,7 @@ test('项目保存必须等待底衬删除锁，并在锁释放后重新序列�
       let enteredPurge;
       const purgeEntered = new Promise(resolve => { enteredPurge = resolve; });
       const purgeGate = new Promise(resolve => { releasePurge = resolve; });
-      const purge = ProjectDB.withWriteLock(async () => {
+      const purge = ProjectDB.withWriteLock(async writer => {
         enteredPurge();
         await purgeGate;
         delete window.state.pages[0].layers[0].backdrop;
@@ -115,7 +115,7 @@ test('项目保存必须等待底衬删除锁，并在锁释放后重新序列�
                   String(layer.backdrop.customId) === '7') delete layer.backdrop;
             }
           }
-          await ProjectDB.putUnlocked(project);
+          await writer.put(project);
         }
       });
       await purgeEntered;
