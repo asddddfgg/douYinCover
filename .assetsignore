@@ -1,0 +1,11 @@
+.git/
+.github/
+.wrangler/
+backup/
+tools/
+*.md
+*.py
+*.vbs
+.gitignore
+wrangler.jsonc
+.assetsignore
