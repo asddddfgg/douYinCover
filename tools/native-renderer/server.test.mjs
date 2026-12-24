@@ -496,6 +496,7 @@ test('PNG response validation accepts valid PNG Base64 with trailing padding', (
 
 
 test('permanently deleting a sticker clears current and saved project layer references before deleting its asset', () => {
+  assert.doesNotThrow(() => new Function(stickersSource), 'stickers.js must remain syntactically valid');
   const start = stickersSource.indexOf('async function removeStickerAssetReferences(assetId)');
   const end = stickersSource.indexOf('async function deleteUploadedSticker(assetId)', start);
   const cleanup = stickersSource.slice(start, end);
