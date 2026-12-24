@@ -318,6 +318,41 @@ test('native bundle restores a missing registry row from a same-origin local ima
   assert.equal(result.assets[0].recoveredFromLayerContent, true);
 });
 
+test('native bundle recovers a sibling image from the file:// editor when Fetch is blocked', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'native-file-asset-recovery-'));
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const htmlPath = path.join(dir, 'index.html');
+    const imagePath = path.join(dir, 'legacy-sun.png');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', 'base64');
+    await writeFile(htmlPath, '<!doctype html><html><body></body></html>');
+    await writeFile(imagePath, png);
+    const page = await browser.newPage();
+    await page.goto(pathToFileURL(htmlPath).href);
+    await page.addScriptTag({ content: bundle });
+    await page.evaluate(() => {
+      window.state = {
+        background: {},
+        pages: [{ id: 'file-origin-page', layers: [{
+          id: 'legacy-sun', type: 'sticker', assetId: 'asset:file-origin-sun',
+          stickerType: 'image', content: 'legacy-sun.png'
+        }] }]
+      };
+      window.AssetRegistry = { get: async () => null };
+      window.ProjectManager = { getCurrentId: () => 'file-origin-test', getName: () => 'file-origin-test' };
+    });
+    const result = await page.evaluate(async () => window.buildNativeExportBundle({}));
+    assert.equal(result.missing.length, 0);
+    assert.equal(result.assets.length, 1);
+    assert.equal(result.assets[0].id, 'asset:file-origin-sun');
+    assert.match(result.assets[0].data, /^data:image\/png;base64,/);
+    assert.equal(result.assets[0].recoveredFromLayerContent, true);
+  } finally {
+    await browser.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('native bundle propagates AssetRegistry read failures instead of misreporting missing assets', async () => {
   const context = {
     state: { pages: [{ id: 'p1', layers: [
