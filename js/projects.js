@@ -62,6 +62,10 @@ const ProjectDB = (function () {
     return { put, getAll, get, remove };
 })();
 
+// Shared project database API: cross-module operations such as permanent backdrop
+// deletion must enumerate and update every saved project, not only the live state.
+window.ProjectDB = ProjectDB;
+
 const ProjectManager = (function () {
     const AUTOSAVE_KEY = 'douyin_autosave_project_id';
     let currentProjectId = null;
