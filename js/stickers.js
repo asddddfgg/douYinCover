@@ -1220,8 +1220,11 @@ async function removeStickerAssetReferences(assetId) {
 
     // 先清理持久化项目。任一项目读写失败都停止物理删除，避免留下指向不存在素材的引用。
     const projects = await projectDB.getAll();
+    if (!Array.isArray(projects)) {
+        throw new Error('项目数据库返回了无效项目列表，无法验证资产引用；已停止删除贴纸。');
+    }
     let historicalReferencesCleared = 0;
-    for (const original of projects || []) {
+    for (const original of projects) {
         if (!original || !original.data || !Array.isArray(original.data.pages)) continue;
         const project = JSON.parse(JSON.stringify(original));
         const removed = stripFromPages(project.data.pages);
@@ -1256,6 +1259,45 @@ async function removeStickerAssetReferences(assetId) {
                 await window.ProjectManager.save(true);
             }
         }
+    }
+
+    // 写入成功不等于清理闭环成功：重新读取全部持久化项目，验证没有任何图层仍引用待删除资产。
+    // 这也能捕获 ProjectManager.save / 并发自动保存把旧快照重新写回的情况。
+    const persistedAfterCleanup = await projectDB.getAll();
+    if (!Array.isArray(persistedAfterCleanup)) {
+        throw new Error('项目引用清理后的复核失败：项目数据库返回了无效列表；已停止删除贴纸。');
+    }
+    const remainingPersisted = [];
+    for (const project of persistedAfterCleanup) {
+        const pages = project && project.data && Array.isArray(project.data.pages)
+            ? project.data.pages : [];
+        for (const page of pages) {
+            for (const layer of (page && Array.isArray(page.layers) ? page.layers : [])) {
+                if (layer && String(layer.assetId || '') === key) {
+                    remainingPersisted.push({ projectId: project.id || '(unknown)', layerId: layer.id || '(unknown)' });
+                }
+            }
+        }
+    }
+    const remainingCurrent = [];
+    const verifyPages = (pages, scope) => (pages || []).forEach(page =>
+        (page && Array.isArray(page.layers) ? page.layers : []).forEach(layer => {
+            if (layer && String(layer.assetId || '') === key) {
+                remainingCurrent.push({ scope, layerId: layer.id || '(unknown)' });
+            }
+        })
+    );
+    if (currentState && Array.isArray(currentState.pages)) {
+        verifyPages(currentState.pages, 'current');
+        if (currentState.history && Array.isArray(currentState.history.stack)) {
+            currentState.history.stack.forEach((snapshot, index) =>
+                verifyPages(snapshot && snapshot.pages, 'history:' + index));
+        }
+    }
+    if (remainingPersisted.length || remainingCurrent.length) {
+        const detail = remainingPersisted.length + ' 个持久化引用，' +
+            remainingCurrent.length + ' 个当前/撤销快照引用';
+        throw new Error('贴纸引用清理复核失败：仍存在' + detail + '；已停止物理删除。');
     }
     return { currentReferencesCleared, historicalReferencesCleared };
 }
