@@ -28,13 +28,14 @@ const ProjectDB = (function () {
     let writeTail = Promise.resolve();
     function withWriteLock(task) {
         if (typeof task !== 'function') return Promise.reject(new TypeError('项目写入任务必须是函数'));
+        const writer = { put: putUnlocked, remove: removeUnlocked };
         const execute = () => {
             const locks = window.navigator && window.navigator.locks;
             // Web Locks 将同一源下的多个标签页纳入同一互斥区；不支持时仍保留单标签页 FIFO 锁。
             if (locks && typeof locks.request === 'function') {
-                return locks.request('douyin-cover-project-db-write', { mode: 'exclusive' }, task);
+                return locks.request('douyin-cover-project-db-write', { mode: 'exclusive' }, () => task(writer));
             }
-            return task();
+            return task(writer);
         };
         const run = writeTail.then(execute, execute);
         writeTail = run.then(() => undefined, () => undefined);
@@ -52,7 +53,7 @@ const ProjectDB = (function () {
         });
     }
     function put(project) {
-        return withWriteLock(() => putUnlocked(project));
+        return withWriteLock(writer => writer.put(project));
     }
     async function getAll() {
         const db = await open();
@@ -83,9 +84,9 @@ const ProjectDB = (function () {
         });
     }
     function remove(id) {
-        return withWriteLock(() => removeUnlocked(id));
+        return withWriteLock(writer => writer.remove(id));
     }
-    return { put, putUnlocked, getAll, get, remove, withWriteLock };
+    return { put, getAll, get, remove, withWriteLock };
 })();
 
 // Shared project database API: cross-module operations such as permanent backdrop
@@ -156,7 +157,7 @@ const ProjectManager = (function () {
     function saveSync() {
         if (!state) return Promise.resolve();
         // 等待正在执行的底衬删除；拿到锁后再序列化，绝不把锁前旧快照排队写回。
-        return ProjectDB.withWriteLock(async () => {
+        return ProjectDB.withWriteLock(async (writer) => {
             if (!state) return;
             const now = Date.now();
             if (!currentProjectId) currentProjectId = 'proj-' + now;
@@ -170,7 +171,7 @@ const ProjectManager = (function () {
                 createdAt: existing?.createdAt || now,
                 data: serializeState()
             };
-            await ProjectDB.putUnlocked(record);
+            await writer.put(record);
             localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
             isDirty = false;
         });
@@ -298,7 +299,7 @@ const ProjectManager = (function () {
                 createdAt: Date.now(),
                 updatedAt: Date.now()
             };
-            await ProjectDB.putUnlocked(copy);
+            await writer.put(copy);
             return true;
         });
         if (!created) return;
@@ -314,7 +315,7 @@ const ProjectManager = (function () {
             if (!name) return null;
             proj.name = name.trim();
             proj.updatedAt = Date.now();
-            await ProjectDB.putUnlocked(proj);
+            await writer.put(proj);
             return proj.name;
         });
         if (!renamed) return;
