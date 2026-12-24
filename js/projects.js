@@ -182,7 +182,7 @@ const ProjectManager = (function () {
 
     async function save(silent = false) {
         if (!state) return;
-        return ProjectDB.withWriteLock(async () => {
+        return ProjectDB.withWriteLock(async (writer) => {
             if (!state) return;
             // 缩略图与项目数据必须在同一写锁内采集，避免删除后保存旧视觉缩略图。
             const thumb = await captureThumbnail();
@@ -198,7 +198,7 @@ const ProjectManager = (function () {
                 // 必须在取得写锁后读取最新状态，不能复用等待期间形成的旧项目快照。
                 data: serializeState()
             };
-            await ProjectDB.putUnlocked(record);
+            await writer.put(record);
             isDirty = false;
             localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
             updateProjectTitleUI();
@@ -258,7 +258,7 @@ const ProjectManager = (function () {
             if (ok) await save(true);
         }
         // 读取和载入必须与永久删除互斥；锁等待期间不复用旧的 preview 快照。
-        return ProjectDB.withWriteLock(async () => {
+        return ProjectDB.withWriteLock(async (writer) => {
             const proj = await ProjectDB.get(id);
             if (!proj) return;
             suspendAutosave = true;
@@ -289,7 +289,7 @@ const ProjectManager = (function () {
     }
 
     async function duplicateProject(id) {
-        const created = await ProjectDB.withWriteLock(async () => {
+        const created = await ProjectDB.withWriteLock(async (writer) => {
             const proj = await ProjectDB.get(id);
             if (!proj) return false;
             const copy = {
@@ -308,7 +308,7 @@ const ProjectManager = (function () {
     }
 
     async function renameProject(id) {
-        const renamed = await ProjectDB.withWriteLock(async () => {
+        const renamed = await ProjectDB.withWriteLock(async (writer) => {
             const proj = await ProjectDB.get(id);
             if (!proj) return null;
             const name = prompt('输入新名称：', proj.name);
