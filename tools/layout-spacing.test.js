@@ -124,7 +124,7 @@ function assertBalanced(page, tolerance) {
     pageOptions: function (_page, index) {
       return index === 0
         ? { distribute: false, gap: 20, minGap: 8 }
-        : { distribute: true, gap: 20, minGap: 6, outerShare: 0.72, maxGap: 32, topBias: 0.38 };
+        : { distribute: true, gap: 20, minGap: 6, outerShare: 0.72, maxGap: 26, topBias: 0.38 };
     }
   });
   assert.equal(Number(cover.layers[0].y), 92, 'cover composition must not be evenly redistributed');
@@ -135,7 +135,7 @@ function assertBalanced(page, tolerance) {
   for (let i = 1; i < bodyYs.length; i++) {
     const gap = bodyYs[i] - (bodyYs[i - 1] + 40);
     assert.ok(gap >= 20 - 0.5, 'body gap must retain readability minimum');
-    assert.ok(gap <= 32 + 0.5, 'body gap must not become loose');
+    assert.ok(gap <= 26 + 0.5, 'body gap must stay compact');
   }
   assert.equal(Number(body.layers[3].y), 527, 'body page number remains anchored');
 }
