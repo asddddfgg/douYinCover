@@ -18,6 +18,7 @@ const openLauncher = await readFile(new URL('./open-designer.ps1', import.meta.u
 const openLauncherVbs = await readFile(new URL('../../打开设计器.vbs', import.meta.url), 'utf8');
 const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
 const app = await readFile(new URL('../../js/app.js', import.meta.url), 'utf8');
+const stickersSource = await readFile(new URL('../../js/stickers.js', import.meta.url), 'utf8');
 const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
@@ -161,6 +162,26 @@ test('renderer waits for built-in sticker asset seeding before resolving assetId
   assert.ok(app.includes('window.__stickersModuleReady = Promise.resolve(initStickersModule())'));
   assert.ok(source.includes('await window.__stickersModuleReady'));
   assert.ok(source.includes('贴纸资产模块初始化失败'));
+});
+
+test('renderer refreshes the AssetRegistry memory cache after installing the portable bundle', () => {
+  const install = source.indexOf('await installResources(page, bundle)');
+  const refresh = source.indexOf('await AssetRegistry.refresh()', install);
+  const hydrate = source.indexOf('const asset = await AssetRegistry.get(layer.assetId)', refresh);
+  assert.ok(install >= 0 && refresh > install && hydrate > refresh,
+    'portable IndexedDB records must be reloaded into the exact registry used by layer hydration');
+  assert.ok(source.includes("typeof AssetRegistry.refresh !== 'function'"));
+  assert.ok(source.includes('原生渲染端 AssetRegistry 刷新后未就绪'));
+});
+
+test('AssetRegistry cache refresh rejects read failures instead of reporting a false ready state', () => {
+  const start = stickersSource.indexOf('function loadAllIntoCache()');
+  const end = stickersSource.indexOf('\n  async function register(', start);
+  const block = stickersSource.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.match(block, /req\.onerror = \(\) => reject\(/);
+  assert.match(block, /tx\.onabort = \(\) => reject\(/);
+  assert.match(block, /reject\(err\)/);
 });
 
 test('renderer fails closed when font or effect libraries fail startup initialization', () => {
