@@ -165,13 +165,6 @@ function _backdropKindLabel(kind) {
     return kind === 'mask' ? '蒙版' : (kind === 'css' ? 'CSS' : '图片');
 }
 
-function _backdropStatusLabel(item) {
-    const profile = item.semanticProfile;
-    if (item.semanticProfileInvalid) return '语义异常';
-    if (!profile) return '未登记语义';
-    return profile.status === 'active' ? '已启用' : '草稿';
-}
-
 async function renderCustomBackdropGrid(grid) {
     const addCard = document.createElement('div');
     addCard.className = 'backdrop-card';
@@ -239,13 +232,10 @@ async function renderCustomBackdropGrid(grid) {
                 preview.style.backgroundPosition = 'center';
             }
 
-            // 类型标识 + 状态标识
+            // 类型标识（不显示草稿/已启用状态标识）
             const badge = document.createElement('span');
             badge.className = 'bd-kind-badge';
             badge.textContent = _backdropKindLabel(item.kind);
-            const statusBadge = document.createElement('span');
-            statusBadge.className = 'bd-status-badge';
-            statusBadge.textContent = _backdropStatusLabel(item);
 
             const name = document.createElement('div');
             name.className = 'bd-name';
@@ -275,7 +265,7 @@ async function renderCustomBackdropGrid(grid) {
                     alert('永久删除失败：' + (err && err.message ? err.message : err));
                 }
             });
-            card.append(preview, badge, statusBadge, name, del);
+            card.append(preview, badge, name, del);
 
             card.addEventListener('click', async () => {
                 const layer = state.getSelectedLayer();
@@ -315,14 +305,14 @@ console.log('[BackdropPanel] 第1批已接管：setupBackdropPanel / renderBackd
 // ============================================================
 
 // 上传后自动登记语义（二·补）：
-// 统一登记为 draft 草稿档案，并预填可从名称安全推断的字段；
-// 不假装已可调用、不强造 required 资格，用户补齐语义并改为 active 后才参与 AI 匹配。
+// 上传即 active，但自动推断的占位档案 semanticReady=false，预填可从名称安全推断的字段；
+// 不假装已可调用、不强造 required 资格，用户补齐语义档案后自动转为就绪并参与 AI 匹配。
 async function autoRegisterUploadSemantic(rawId, name, kind) {
     if (!window.BackdropSemantic || typeof BackdropSemantic.inferNameSemanticMetadata !== 'function') return false;
     const inferred = BackdropSemantic.inferNameSemanticMetadata({ name: name });
     const hasEvidence = !!(inferred && inferred.semanticTags && inferred.semanticTags.length);
     const profile = {
-        status: 'draft',
+        semanticReady: false,
         profileVersion: 1,
         purposes: (inferred && inferred.purposes && inferred.purposes.length) ? inferred.purposes : ['support_theme'],
         semanticTags: (inferred && inferred.semanticTags) || [],
@@ -389,9 +379,9 @@ async function _registerUploadedAsset(name, dataUrl, isMask, tags) {
     }
     const hasEvidence = await autoRegisterUploadSemantic(legacyId, name, isMask ? 'mask' : 'image');
     const kindLabel = isMask ? '蒙版' : '图片';
-    alert(`底衬${kindLabel} "${name}" 添加成功！已自动登记草稿语义` +
+    alert(`底衬${kindLabel} "${name}" 添加成功！已自动登记基础语义` +
         (hasEvidence ? '（已预填名称推断的标签与用途）' : '') +
-        '；如需被 AI 调用，请补充语义档案并将 status 改为 active。');
+        '；如需被 AI 智能调用，请补充语义档案。');
     return legacyId;
 }
 

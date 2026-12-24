@@ -98,7 +98,9 @@
     if (!isObject(input)) return false;
     var arrays = ['purposes', 'semanticTags', 'contentTypes', 'audiences', 'visualTone'];
     if (!arrays.every(function (key) { return Array.isArray(input[key]); })) return false;
-    if (input.status !== 'active' && input.status !== 'draft') return false;
+    // 对外不再要求 status；仅兼容历史档案中仍存在的 active/draft 值。
+    if (input.status !== undefined && input.status !== 'active' && input.status !== 'draft') return false;
+    if (input.semanticReady !== undefined && typeof input.semanticReady !== 'boolean') return false;
     if (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1) return false;
     if (LEVELS.indexOf(input.decorationDensity) < 0) return false;
 
@@ -141,7 +143,12 @@
     var readability = isObject(input.readability) ? input.readability : {};
     var compatibility = isObject(input.compatibility) ? input.compatibility : {};
     var geometry = isObject(input.geometry) ? input.geometry : {};
-    var status = input.status === 'active' ? 'active' : (input.status === 'draft' ? 'draft' : 'unclassified');
+    // 上传即 active：不再需要用户声明 status；默认就绪，只有显式 semanticReady=false
+    // 或历史 draft 档案才作为「语义未补齐」占位档案，暂不参与 AI 匹配。
+    var semanticReady = typeof input.semanticReady === 'boolean'
+      ? input.semanticReady
+      : (input.status === 'draft' ? false : true);
+    var status = semanticReady ? 'active' : 'draft';
     var minFontSize = optionalRange(readability.minFontSize, 8, 120);
     var maxTextLength = optionalRange(readability.maxTextLength, 1, 500);
     var minContrast = optionalRange(readability.minContrast, 1, 21);
@@ -155,10 +162,10 @@
     if ((minWidth !== null && maxWidth !== null && minWidth > maxWidth) ||
         (minHeight !== null && maxHeight !== null && minHeight > maxHeight)) return null;
     if (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1) return null;
-    if (status === 'unclassified') return null;
     if (!purposes.length && !semanticTags.length && !contentTypes.length && !visualTone.length) return null;
     return {
       status: status,
+      semanticReady: semanticReady,
       profileVersion: input.profileVersion,
       purposes: purposes,
       semanticTags: semanticTags,
@@ -390,12 +397,13 @@
   }
   function inferLegacyProfile(candidate) {
     if (!candidate || !['image', 'mask', 'css'].includes(candidate.kind)) return null;
-    if (candidate.semanticProfile && candidate.semanticProfile.status === 'draft') return null;
+    if (candidate.semanticProfile &&
+        (candidate.semanticProfile.semanticReady === false || candidate.semanticProfile.status === 'draft')) return null;
     // 仅从素材名称及 CSS 作者显式命名的选择器提取语义；视觉属性不反推主题。
     // 没有明确语义证据的旧素材仍只能作为低可信 optional 候选，不能满足 required。
     var nameSemantics = candidate.inferredNameSemantics || inferNameSemanticMetadata(candidate);
     return {
-      status: 'active', profileVersion: 1,
+      status: 'active', semanticReady: true, profileVersion: 1,
       purposes: nameSemantics.purposes, semanticTags: nameSemantics.semanticTags, contentTypes: [], audiences: [],
       visualTone: enumList(candidate.inferredVisual && candidate.inferredVisual.visualTone, TONES, TONES.length),
       decorationDensity: candidate.inferredVisual && LEVELS.indexOf(candidate.inferredVisual.decorationDensity) >= 0
@@ -599,7 +607,7 @@
     }
     if (!profile) {
       if (storedProfile && normalizeStoredProfile(storedProfile)) {
-        return reject('语义档案处于草稿状态，尚未启用，不得参与 AI 匹配', 'PROFILE_DRAFT');
+        return reject('语义档案尚未补齐，暂不参与 AI 匹配', 'PROFILE_DRAFT');
       }
       return reject('素材缺少有效语义档案，且无法安全推断', 'PROFILE_UNAVAILABLE');
     }

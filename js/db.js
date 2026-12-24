@@ -176,7 +176,7 @@ const BackdropDB = (function () {
             throw new Error('底衬语义规范尚未就绪');
         }
         const normalized = BackdropSemantic.normalizeStoredProfile(profile);
-        if (!normalized) throw new Error('底衬语义档案无效：status 必须为 draft 或 active');
+        if (!normalized) throw new Error('底衬语义档案无效：缺少有效语义或兼容字段');
         return withBackdropWriteLock(async () => {
             const db = await openDB();
             return new Promise((resolve, reject) => {
@@ -433,7 +433,7 @@ const CustomBackdropStyleDB = (function () {
             throw new Error('底衬语义规范尚未就绪');
         }
         const normalized = BackdropSemantic.normalizeStoredProfile(profile);
-        if (!normalized) throw new Error('底衬语义档案无效：status 必须为 draft 或 active');
+        if (!normalized) throw new Error('底衬语义档案无效：缺少有效语义或兼容字段');
         return withBackdropWriteLock(async () => {
             const db = await openDB();
             return new Promise((resolve, reject) => {

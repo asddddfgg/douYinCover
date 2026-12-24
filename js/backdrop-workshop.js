@@ -136,7 +136,7 @@
                 throw new Error('底衬语义规范尚未就绪，无法导入 semanticProfile');
             }
             semanticProfile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
-            if (!semanticProfile) throw new Error('semanticProfile 无效：必须提供 draft/active 状态及有效语义/兼容字段');
+            if (!semanticProfile) throw new Error('semanticProfile 无效：必须提供有效语义与兼容字段');
         }
         const now = Date.now();
         return {
@@ -472,14 +472,12 @@
             const semanticButton = document.createElement('button');
             semanticButton.type = 'button';
             semanticButton.className = 'bd-semantic';
-            semanticButton.textContent = item.semanticProfile
-                ? (item.semanticProfile.status === 'active' ? '编辑语义' : '完善语义')
-                : '添加语义';
-            semanticButton.title = '编辑本地语义档案；审核通过后将 status 改为 active';
+            semanticButton.textContent = item.semanticProfile ? '编辑语义' : '添加语义';
+            semanticButton.title = '编辑本地语义档案；保存后即启用并参与 AI 匹配';
             semanticButton.addEventListener('click', async e => {
                 e.stopPropagation();
                 const template = {
-                    status: 'draft', profileVersion: 1,
+                    profileVersion: 1,
                     purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
                     visualTone: ['minimal'], decorationDensity: 'low',
                     readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
@@ -488,14 +486,15 @@
                     renderCost: 1
                 };
                 const initial = item.semanticProfile || template;
-                const raw = window.prompt('编辑底衬语义档案 JSON。先保持 status=draft；完成视觉预览与兼容检查后，再将 status 改为 active。', JSON.stringify(initial, null, 2));
+                const raw = window.prompt('编辑底衬语义档案 JSON；保存后即启用并参与 AI 匹配。', JSON.stringify(initial, null, 2));
                 if (raw == null) return;
                 try {
                     const profile = JSON.parse(raw);
+                    profile.semanticReady = true;
                     await updateSemanticProfile(item.id, profile);
-                    const compliance = profile.status === 'active' ? brandComplianceHint(item) : null;
+                    const compliance = brandComplianceHint(item);
                     statusText(
-                        (profile.status === 'active' ? '语义档案已启用，可参与 AI 本地匹配。' : '语义草稿已保存，尚未参与 AI 匹配。') +
+                        '语义档案已保存并启用，可参与 AI 本地匹配。' +
                         (compliance ? (compliance.ok ? ' ' + compliance.text : ' ' + compliance.text) : ''),
                         !!(compliance && !compliance.ok));
                     renderCards();
@@ -516,7 +515,7 @@
             css: 'background:linear-gradient(180deg,#e8d0a5,#d8b98a);box-shadow:0 3px 8px rgba(0,0,0,.16);clip-path:polygon(0 5%,5% 0,12% 4%,20% 1%,30% 5%,40% 0,52% 4%,64% 1%,75% 5%,88% 0,100% 4%,98% 95%,90% 100%,78% 96%,65% 100%,52% 96%,40% 100%,28% 96%,15% 100%,0 95%)',
             before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)',
             semanticProfile: {
-                status: 'draft', profileVersion: 1,
+                profileVersion: 1,
                 purposes: ['frame_quote', 'support_theme', 'highlight_concept'],
                 semanticTags: ['paper', 'handmade', 'editorial', 'education'],
                 contentTypes: ['knowledge', 'story', 'opinion'],
@@ -536,7 +535,7 @@
             '【输出】每款输出一个完整合法 JSON 对象；可连续输出多个对象，也可用一个 backdrops 数组批量包装；禁止解释文字、注释、尾随逗号和额外字段。',
             '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略","semanticProfile":{...}}',
             '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串；semanticProfile 必填，用于本地语义注册表，禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
-            '【semanticProfile】status 固定 draft，profileVersion=1；用户完成视觉预览后再显式启用；purposes/semanticTags/contentTypes/audiences/visualTone 描述适用语义；decorationDensity=low/medium/high；readability 包含 minFontSize/maxTextLength/allowsMultiLine/minContrast/backgroundModes；compatibility 包含 roles/blockedRoles/allowedEffectFamilies/blockedEffectFamilies/renderers/brandModes；geometry 包含 minWidth/maxWidth/minHeight/maxHeight/maxAreaRatio/allowsRotation；renderCost 为 0 到 100 的数字。只描述素材本身真实支持的场景，不要夸大。',
+            '【semanticProfile】不写 status，profileVersion=1；导入后即启用并参与 AI 匹配；purposes/semanticTags/contentTypes/audiences/visualTone 描述适用语义；decorationDensity=low/medium/high；readability 包含 minFontSize/maxTextLength/allowsMultiLine/minContrast/backgroundModes；compatibility 包含 roles/blockedRoles/allowedEffectFamilies/blockedEffectFamilies/renderers/brandModes；geometry 包含 minWidth/maxWidth/minHeight/maxHeight/maxAreaRatio/allowsRotation；renderCost 为 0 到 100 的数字。只描述素材本身真实支持的场景，不要夸大。',
             '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
             '【before/after 允许属性】content、background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、inset、top、right、bottom、left、width、height、border、border-color、border-width、border-style、border-radius、box-shadow、clip-path、opacity、transform、transform-origin。',
             '【允许值】颜色 HEX/RGB/RGBA/HSL；linear-gradient、radial-gradient、repeating-linear-gradient、repeating-radial-gradient；box-shadow；border-radius；clip-path polygon/circle/ellipse/inset；filter blur/brightness/contrast/saturate/grayscale/sepia/hue-rotate/drop-shadow；transform rotate/scale/translate/skew；mix-blend-mode 标准关键字。',
@@ -558,7 +557,7 @@
             '<div class="backdrop-workshop-actions"><button type="button" data-copy>一键复制样例模板</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-fields>字段说明</button><button type="button" data-image-semantic>补充语义</button></div>' +
             '<div class="backdrop-workshop-fields" data-fields-panel hidden>' +
             '<p>批量导入 <code>douyin-custom-backdrop</code> JSON：顶层只允许 format/version、name、css、before/after、semanticProfile；批量用 <code>{"format":"douyin-custom-backdrop","version":1,"backdrops":[...]}</code>。</p>' +
-            '<p><code>status</code> 可写 <code>active</code>（导入即启用并参与 AI 匹配）或 <code>draft</code>（草稿不参与）。标签类字段只能用小写英文 slug；purposes / visualTone 用规定枚举；compatibility 的 roles / renderers / brandModes 至少各 1 项。点击“一键复制样例模板”可直接复制一份完整样例。</p>' +
+            '<p>无需填写 <code>status</code>，导入即启用并参与 AI 匹配。标签类字段只能用小写英文 slug；purposes / visualTone 用规定枚举；compatibility 的 roles / renderers / brandModes 至少各 1 项。点击“一键复制样例模板”可直接复制一份完整样例。</p>' +
             '</div>' +
             '<div class="backdrop-workshop-image-semantic" data-image-semantic-panel hidden></div>' +
             '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款、backdrops 批量 JSON，或连续多个独立 JSON 对象…"></textarea>' +
@@ -589,7 +588,7 @@
                 const catalogue = await w.BackdropLibrary.getAllBackdropsMaster();
                 const coverage = await w.BackdropLibrary.getSemanticCoverage(catalogue);
                 const coverageLine = document.createElement('p');
-                coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；已确认启用 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；草稿 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
+                coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；语义已就绪 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；基础语义待补齐 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
                 imageSemanticPanel.appendChild(coverageLine);
                 if (typeof w.BackdropLibrary.getCatalogueDiagnostics === 'function') {
                     const diagnostics = await w.BackdropLibrary.getCatalogueDiagnostics(catalogue);
@@ -621,24 +620,25 @@
                     const label = document.createElement('span');
                     const profile = item.semanticProfile;
                     const kindLabel = item.kind === 'css' ? 'CSS' : (item.kind === 'mask' ? '形状/蒙版' : '图片');
-                    label.textContent = kindLabel + ' · ' + item.name + ' · ' + (profile ? (profile.status === 'active' ? '已启用' : '草稿') : '未登记');
+                    label.textContent = kindLabel + ' · ' + item.name + ' · ' + (profile ? (profile.semanticReady === false ? '基础语义待补齐' : '语义已就绪') : '未登记语义');
                     const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = profile ? '编辑语义' : '添加语义';
                     edit.addEventListener('click', async () => {
                         const template = {
-                            status: 'draft', profileVersion: 1, purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
+                            profileVersion: 1, purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
                             visualTone: ['minimal'], decorationDensity: 'low',
                             readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid'] },
                             compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
                             geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false }, renderCost: 1
                         };
-                        const raw = w.prompt('编辑该素材的语义档案 JSON。先保持 status=draft；完成视觉预览与兼容检查后，再将 status 改为 active。', JSON.stringify(profile || template, null, 2));
+                        const raw = w.prompt('编辑该素材的语义档案 JSON；保存后即启用并参与 AI 匹配。', JSON.stringify(profile || template, null, 2));
                         if (raw == null) return;
                         try {
                             const parsed = JSON.parse(raw);
+                            parsed.semanticReady = true;
                             await w.BackdropLibrary.setSemanticProfile(item.id, parsed);
-                            label.textContent = kindLabel + ' · ' + item.name + ' · ' + (parsed.status === 'active' ? '已启用' : '草稿');
+                            label.textContent = kindLabel + ' · ' + item.name + ' · 语义已就绪';
                             edit.textContent = '编辑语义';
-                            statusText(parsed.status === 'active' ? '自定义底衬语义档案已启用，可参与 AI 本地匹配。' : '自定义底衬语义草稿已保存，尚未参与 AI 匹配。');
+                            statusText('自定义底衬语义档案已保存并启用，可参与 AI 本地匹配。');
                         } catch (error) { statusText('语义档案保存失败：' + (error && error.message ? error.message : error), true); }
                     });
                     row.append(label, edit); imageSemanticPanel.appendChild(row);
@@ -699,17 +699,8 @@
                 const check = document.createElement('input');
                 check.type = 'checkbox'; check.checked = true; check.dataset.batchIndex = String(index);
                 const title = document.createElement('span');
-                const profileStatus = item.semanticProfile && item.semanticProfile.status;
-                const statusLabel = profileStatus === 'active' ? '已启用'
-                    : (profileStatus === 'draft' ? '草稿' : '未登记语义');
-                title.textContent = '✓ ' + item.name + ' · ' + statusLabel;
+                title.textContent = '✓ ' + item.name;
                 title.style.flex = '1';
-                if (profileStatus === 'active') {
-                    const statusBadge = document.createElement('span');
-                    statusBadge.className = 'backdrop-workshop-compliance';
-                    statusBadge.textContent = ' · 导入后立即参与 AI 匹配';
-                    title.appendChild(statusBadge);
-                }
                 const compliance = brandComplianceHint(item);
                 if (compliance) {
                     const badge = document.createElement('span');
@@ -801,15 +792,6 @@
                 .map(input => ({ index: Number(input.dataset.batchIndex), item: pendingItems[Number(input.dataset.batchIndex)] }))
                 .filter(entry => entry.item);
             if (!selected.length) { statusText('请至少勾选一款合格底衬。', true); return; }
-            // 口径①：允许 active，但导入前给一次确认，列出将立即启用并参与 AI 匹配的底衬。
-            const activeItems = selected.filter(entry => entry.item.semanticProfile && entry.item.semanticProfile.status === 'active');
-            if (activeItems.length && !w.confirm(
-                '以下 ' + activeItems.length + ' 款底衬的语义档案为 active，导入后将立即启用并参与 AI 匹配：\n' +
-                activeItems.map(entry => '· ' + entry.item.name).join('\n') +
-                '\n\n确认导入吗？（草稿款仍不参与 AI 匹配）')) {
-                statusText('已取消导入。', true);
-                return;
-            }
             saveBtn.disabled = true;
             const savedIds = new Set();
             const failed = [];

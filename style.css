@@ -1314,13 +1314,11 @@ button, input, select, textarea {
 .backdrop-filter-chip.active {
     background: #ff2442; color: #fff; border-color: #ff2442;
 }
-.backdrop-card .bd-kind-badge,
-.backdrop-card .bd-status-badge {
-    position: absolute; left: 3px; font-size: 9px; line-height: 1; padding: 2px 4px;
+.backdrop-card .bd-kind-badge {
+    position: absolute; left: 3px; top: 3px; font-size: 9px; line-height: 1; padding: 2px 4px;
     border-radius: 3px; pointer-events: none; z-index: 4;
+    background: rgba(13,17,23,0.85); color: #58a6ff;
 }
-.backdrop-card .bd-kind-badge { top: 3px; background: rgba(13,17,23,0.85); color: #58a6ff; }
-.backdrop-card .bd-status-badge { bottom: 20px; background: rgba(13,17,23,0.85); color: #3fb950; }
 
 .backdrop-actions-row {
     display: flex;

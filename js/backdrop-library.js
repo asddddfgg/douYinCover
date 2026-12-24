@@ -171,8 +171,8 @@
                 : null;
             if (item.semanticProfileInvalid || (item.semanticProfile && !profile)) coverage.invalid++;
             else if (!item.semanticProfile) coverage.unclassified++;
-            else if (profile && profile.status === 'active') coverage.active++;
-            else if (profile && profile.status === 'draft') coverage.draft++;
+            else if (profile && profile.semanticReady !== false) coverage.active++;
+            else if (profile && profile.semanticReady === false) coverage.draft++;
             else coverage.invalid++;
         });
         return coverage;

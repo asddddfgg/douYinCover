@@ -310,11 +310,24 @@ function candidate(id, overrides) {
   assert.equal(tooLong.eligible, false);
   assert.equal(tooLong.code, 'TEXT_TOO_LONG');
 
+  const statusFreeProfile = profile();
+  delete statusFreeProfile.status;
+  assert.equal(semantic.normalizeStoredProfile(statusFreeProfile).semanticReady, true,
+    'a complete profile without status must be ready by default (upload-is-active)');
+  const matchCtx = { role: 'body', text: '核心论断与论据', fontSize: 28 };
+  assert.equal(semantic.select(valid.intent, [candidate('image:11', { semanticProfile: statusFreeProfile })], matchCtx).decision, 'use',
+    'status-free complete profiles must participate in AI matching');
+
   const draftCandidate = candidate('image:12', {
     semanticProfile: profile({ status: 'draft' })
   });
-  assert.equal(semantic.select(valid.intent, [draftCandidate], {}).decision, 'none',
+  assert.equal(semantic.select(valid.intent, [draftCandidate], matchCtx).decision, 'none',
     'draft semantic profiles must never enter the AI candidate set');
+  const placeholderCandidate = candidate('image:13', {
+    semanticProfile: profile({ semanticReady: false })
+  });
+  assert.equal(semantic.select(valid.intent, [placeholderCandidate], matchCtx).decision, 'none',
+    'auto-registered placeholder profiles (semanticReady=false) must not enter the AI candidate set');
 
   const noVisualEvidence = semantic.select(valid.intent, [{ id: 'image:9', name: 'no profile', kind: 'image' }], { role: 'body', text: '普通正文' });
   assert.equal(noVisualEvidence.decision, 'none', 'unclassified assets without inspectable visual evidence must not be selected');
@@ -510,8 +523,8 @@ function candidate(id, overrides) {
     semanticProfile: profile({ status: 'draft' })
   }), valid.intent, { role: 'body', roleCandidates: ['headline'], text: '草稿档案不应参与', fontSize: 28 });
   assert.equal(draftProfile.eligible, false, 'draft profile must not be treated as effective');
-  assert.equal(draftProfile.code, 'PROFILE_DRAFT', 'draft rejection must be distinguished from an unregistered legacy asset');
-  assert.match(draftProfile.reasons[0], /草稿/);
+  assert.equal(draftProfile.code, 'PROFILE_DRAFT', 'unready profile rejection must be distinguished from an unregistered legacy asset');
+  assert.match(draftProfile.reasons[0], /补齐/);
   const blockedBodyOnly = candidate('image:17-blocked-body', {
     semanticProfile: profile({ compatibility: { roles: ['quote'], blockedRoles: ['body'] } })
   });

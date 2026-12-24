@@ -15,7 +15,7 @@ images.push({ id: 11, name: '测试图片', dataUrl: 'data:image/png;base64,NEW_
 images.push({ id: 12, name: '测试图片', dataUrl: 'data:image/svg+xml;base64,NEW_MASK', version: 1, createdAt: 21, isMask: true });
 images.push({ id: 13, name: '无效档案图片', dataUrl: 'data:image/png;base64,INVALID_PROFILE', isMask: false, version: 1, createdAt: 22, semanticProfile: { status: 'corrupt', profileVersion: 1, sourceId: 'private-invalid-source', dataUrl: 'data:image/png;base64,PRIVATE_INVALID_PROFILE' } });
 const semanticProfileFixture = {
-  status: 'active', profileVersion: 1,
+  profileVersion: 1,
   purposes: ['emphasize_conclusion'], semanticTags: ['education', 'key-point'],
   contentTypes: ['knowledge'], audiences: ['general'],
   visualTone: ['professional', 'warm'], decorationDensity: 'low',
@@ -32,11 +32,16 @@ const styles = [
   { id: 'css-2', name: '已归档', css: 'background:blue', backupArchived: true },
   { id: 'bcs-deleted01', name: '已删除 CSS', css: 'background:green', deletedAt: 123 }
 ];
-styles[1].semanticProfile = Object.assign({}, semanticProfileFixture, { status: 'draft' });
+styles[1].semanticProfile = Object.assign({}, semanticProfileFixture, { semanticReady: false });
 const window = {
   BackdropSemantic: {
-    normalizeStoredProfile(profile) { return profile && ['active', 'draft'].includes(profile.status) ? profile : null; },
-    normalizeProfile(profile) { return profile && profile.status === 'active' ? profile : null; }
+    normalizeStoredProfile(profile) {
+      if (!profile) return null;
+      if (profile.status !== undefined && !['active', 'draft'].includes(profile.status)) return null;
+      const ready = typeof profile.semanticReady === 'boolean' ? profile.semanticReady : (profile.status !== 'draft');
+      return Object.assign({}, profile, { semanticReady: ready, status: ready ? 'active' : 'draft' });
+    },
+    normalizeProfile(profile) { return profile && profile.semanticReady !== false ? profile : null; }
   },
   BackdropDB: {
     async getAllBackdrops() { return images.slice(); },
@@ -397,7 +402,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(workshopForSemantic, /semanticProfile/);
   assert.match(workshopForSemantic, /BackdropSemantic\.normalizeStoredProfile/);
   assert.match(workshopForSemantic, /semanticProfile/);
-  assert.match(workshopForSemantic, /status: 'draft'/);
+  assert.doesNotMatch(workshopForSemantic, /status: 'draft'/, 'workshop must not hardcode status draft');
+  assert.match(workshopForSemantic, /semanticReady\s*=\s*true/, 'saved semantics must be ready immediately');
   assert.match(workshopForSemantic, /updateSemanticProfile/);
   const panelSource = fs.readFileSync(__dirname + '/../js/backdrop-panel.js', 'utf8');
   const workshopSource = fs.readFileSync(__dirname + '/../js/backdrop-workshop.js', 'utf8');
@@ -443,7 +449,8 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
   assert.match(workshopSource, /BackdropLibrary\.purgeBackdrop\('css:' \+ id\)/, 'CSS workshop delete must use the permanent delete orchestration');
   assert.match(workshopSource, /function purgeLocal\(id\)/, 'workshop must sync memory records after a permanent delete');
   assert.match(workshopSource, /一键复制样例模板/, 'workshop must offer a one-click copyable sample template');
-  assert.match(workshopSource, /activeItems\.length/, 'workshop must confirm once when importing active profiles');
+  assert.doesNotMatch(workshopSource, /activeItems\.length/, 'no status concept means no active-import confirmation');
+  assert.doesNotMatch(workshopSource, /status 固定 draft/, 'AI prompt must not hardcode status draft');
   assert.doesNotMatch(workshopSource, /CustomBackdropStyleDB\.markDeleted\(id\)/);
   assert.doesNotMatch(workshopSource, /ProjectDB\.detachBackdropStyle\(id\)/);
   assert.match(workshopSource, /has: id => records\.some\(x => x\.id === id\)/);
