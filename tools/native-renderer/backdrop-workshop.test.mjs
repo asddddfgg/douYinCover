@@ -211,11 +211,21 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
       window.CustomBackdropStyleDB = {
         getAll: async () => window.__storedBackdrops.slice(),
         put: async item => { window.__storedBackdrops.push({ ...item }); },
-        markDeleted: async id => {
-          const item = window.__storedBackdrops.find(x => x.id === id);
-          if (!item) return false;
-          item.deletedAt = Date.now();
-          return true;
+        purge: async id => {
+          const before = window.__storedBackdrops.length;
+          window.__storedBackdrops = window.__storedBackdrops.filter(item => item.id !== id);
+          return before !== window.__storedBackdrops.length;
+        }
+      };
+      // The workshop delegates destructive operations to the unified catalogue.
+      // This isolated fixture models the production purge contract: physical removal,
+      // followed by an in-memory catalogue refresh (not soft-delete/recycle-bin).
+      window.BackdropLibrary = {
+        purgeBackdrop: async canonicalId => {
+          const sourceId = String(canonicalId).replace(/^css:/, '');
+          const purged = await window.CustomBackdropStyleDB.purge(sourceId);
+          if (purged && window.CustomBackdropWorkshop) window.CustomBackdropWorkshop.purgeLocal(sourceId);
+          return { ok: !!purged };
         }
       };
       window.currentBackdropCategory = 'custom';
@@ -258,13 +268,14 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
     assert.ok(rulesBeforeDelete.includes(versions[1].id), 'both versions must remain renderable by historical projects');
 
     await page.locator('.custom-css-backdrop-card .bd-del').click();
-    await page.waitForFunction(() => window.__storedBackdrops[1].deletedAt > 0);
+    await page.waitForFunction(() => window.__storedBackdrops.length === 1);
     assert.equal(await page.locator('.custom-css-backdrop-card').count(), 1);
     assert.equal(await page.locator('.custom-css-backdrop-card').getAttribute('data-custom-style-id'), versions[0].id,
-      'after deleting latest revision, previous available revision returns to the new-material catalogue');
+      'after permanently deleting latest revision, previous available revision returns to the new-material catalogue');
     const rulesAfterDelete = await page.locator('#custom-backdrop-style-rules').textContent();
     assert.ok(rulesAfterDelete.includes(versions[0].id));
-    assert.ok(rulesAfterDelete.includes(versions[1].id), 'soft-deleted CSS must remain available to historical projects');
+    assert.equal(rulesAfterDelete.includes(versions[1].id), false,
+      'permanently purged CSS must be removed from active rendering rules');
   } finally {
     await browser.close();
   }
