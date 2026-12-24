@@ -183,7 +183,13 @@
     const assets = [];
     for (const id of usedAssetIds) {
       if (String(id).startsWith('backdrop:') || String(id).startsWith('bgImage:')) continue;
-      const asset = await getAsset(id);
+      let asset = null;
+      let registryReadError = null;
+      try {
+        asset = await getAsset(id);
+      } catch (error) {
+        registryReadError = error;
+      }
       let resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
       if (!resolved && inlineAssetSources.has(id)) {
         try {
@@ -195,7 +201,10 @@
         }
       }
       if (!resolved || !resolved.data) {
-        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源或可读取的本地图片地址' });
+        const registryReason = registryReadError
+          ? '；AssetRegistry 读取失败：' + (registryReadError.message || String(registryReadError))
+          : '';
+        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源或可读取的本地图片地址' + registryReason });
         continue;
       }
       assets.push({
