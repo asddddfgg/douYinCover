@@ -144,7 +144,8 @@ function assertBalanced(page, tolerance) {
 {
   const page = { layers: [
     text(100, 54, { content: '主标题', x: 24, width: 150 }),
-    text(100, 42, { content: '侧边说明', x: 190, width: 145 }),
+    text(100, 42, { content: '错位说明', x: 190, width: 145 }),
+    text(100, 36, { content: '第三信息组', x: 70, width: 220 }),
     pageNum(527)
   ] };
   const r = LayoutSpacing.resolveSpec({ pages: [page] }, {
@@ -155,9 +156,11 @@ function assertBalanced(page, tolerance) {
     measure: function (l) { return Number(l.height) || 0; }
   });
   assert.equal(r.ok, true, 'offset text blocks must resolve into one vertical flow');
-  const first = page.layers[0], second = page.layers[1];
+  const first = page.layers[0], second = page.layers[1], third = page.layers[2];
   assert.ok(Number(second.y) >= Number(first.y) + Number(first.height) + 20 - 0.5,
     'horizontally offset text blocks must stack vertically, never sit side by side');
+  assert.ok(Number(third.y) >= Number(second.y) + Number(second.height) + 20 - 0.5,
+    'alternating horizontal offsets must preserve one continuous vertical reading order');
 }
 
 // 6) 默认 distribute:false 保持旧行为（不改变 y）
