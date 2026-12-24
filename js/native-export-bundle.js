@@ -156,6 +156,7 @@
     const usedAssetIds = new Set();
     const inlineAssetFallbacks = new Map();
     const inlineAssetSources = new Map();
+    const assetLayerRefs = new Map();
     const usedEffectIds = new Set();
     const usedCustomBackdropStyleIds = new Set();
 
@@ -165,6 +166,7 @@
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
         if (layer.assetId) {
           usedAssetIds.add(layer.assetId);
+          if (!assetLayerRefs.has(layer.assetId)) assetLayerRefs.set(layer.assetId, layer);
           // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可恢复的 content。
           // data URL / 裸 SVG / emoji 直接打包；blob URL 与同源相对路径在隔离渲染前读取并内嵌。
           const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
@@ -240,6 +242,21 @@
         asset = await getAsset(id);
       } catch (error) {
         registryReadError = error;
+      }
+      const sourceLayer = assetLayerRefs.get(id);
+      // AssetRegistry 明确返回不存在（不是读取异常）且图层是贴纸，说明素材已被永久删除。
+      // 删除语义优先于旧项目 content 兜底：从本次导出快照剔除失效贴纸层，不再按旧 assetId 请求资源。
+      if (!asset && !registryReadError && sourceLayer && sourceLayer.type === 'sticker') {
+        for (const page of pages) {
+          page.layers = (page.layers || []).filter(layer =>
+            !(layer && layer.type === 'sticker' && String(layer.assetId) === String(id)));
+        }
+        warnings.push({
+          kind: 'deletedAssetReference',
+          assetId: id,
+          reason: '贴纸素材已永久删除，已从导出快照中移除失效图层引用'
+        });
+        continue;
       }
       let resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
       if (!resolved && inlineAssetSources.has(id)) {
