@@ -242,36 +242,41 @@ const ProjectManager = (function () {
     }
 
     async function openProject(id) {
-        const proj = await ProjectDB.get(id);
-        if (!proj) return;
+        const preview = await ProjectDB.get(id);
+        if (!preview) return;
         if (isDirty) {
             const ok = confirm('当前项目有未保存修改，是否先保存？');
             if (ok) await save(true);
         }
-        suspendAutosave = true;
-                state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
-        state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
-        state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
-        state.snapEnabled = proj.data.snapEnabled !== false;
-        state.selectedLayerIds = [];
-        state.selectedLayerId = null;
-        state.editingLayerId = null;
-        state.history.stack = [];
-        state.history.pointer = -1;
-        state.history.record();
+        // 读取和载入必须与永久删除互斥；锁等待期间不复用旧的 preview 快照。
+        return ProjectDB.withWriteLock(async () => {
+            const proj = await ProjectDB.get(id);
+            if (!proj) return;
+            suspendAutosave = true;
+            state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
+            state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+            state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
+            state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
+            state.snapEnabled = proj.data.snapEnabled !== false;
+            state.selectedLayerIds = [];
+            state.selectedLayerId = null;
+            state.editingLayerId = null;
+            state.history.stack = [];
+            state.history.pointer = -1;
+            state.history.record();
 
-        currentProjectId = proj.id;
-        currentProjectName = proj.name;
-        isDirty = false;
-        localStorage.setItem(AUTOSAVE_KEY, proj.id);
+            currentProjectId = proj.id;
+            currentProjectName = proj.name;
+            isDirty = false;
+            localStorage.setItem(AUTOSAVE_KEY, proj.id);
 
-        if (typeof renderAll === 'function') renderAll();
-        if (window.Guides) Guides.renderGuides();
-        closeProjectPanel();
-        updateProjectTitleUI();
-        showProjectToast(`已打开「${proj.name}」`);
-        setTimeout(() => { suspendAutosave = false; }, 500);
+            if (typeof renderAll === 'function') renderAll();
+            if (window.Guides) Guides.renderGuides();
+            closeProjectPanel();
+            updateProjectTitleUI();
+            showProjectToast(`已打开「${proj.name}」`);
+            setTimeout(() => { suspendAutosave = false; }, 500);
+        });
     }
 
     async function duplicateProject(id) {
@@ -452,9 +457,10 @@ const ProjectManager = (function () {
 
                 const lastId = localStorage.getItem(AUTOSAVE_KEY);
         if (lastId) {
-            ProjectDB.get(lastId).then(proj => {
+            ProjectDB.withWriteLock(async () => {
+                const proj = await ProjectDB.get(lastId);
                 if (!proj) return;
-                // ✅ 关键修复：读取项目后必须真正把数据载入 state（不只是记 id/名字）
+                // 启动恢复也参与写入协调，避免与正在执行的永久删除交叉载入旧项目快照。
                 currentProjectId = proj.id;
                 currentProjectName = proj.name;
                 localStorage.setItem(AUTOSAVE_KEY, proj.id);
