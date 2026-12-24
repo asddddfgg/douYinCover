@@ -2170,6 +2170,24 @@ function autoFitToSafeArea(spec, options) {
                 isAnchorLayer: function (layer) {
                     return !!(window.PageNumbers && typeof window.PageNumbers.isPageNumberLayer === 'function'
                         && window.PageNumbers.isPageNumberLayer(layer));
+                },
+                // 封面与内容页使用不同排版模式：封面保留有意设计的构图；内容页紧凑分组。
+                pageOptions: function (page, pageIndex) {
+                    if (pageIndex === 0) {
+                        return {
+                            gap: options.coverGap != null ? options.coverGap : 20,
+                            minGap: options.coverMinGap != null ? options.coverMinGap : 8,
+                            distribute: false
+                        };
+                    }
+                    return {
+                        gap: options.bodyGap != null ? options.bodyGap : 20,
+                        minGap: options.bodyMinGap != null ? options.bodyMinGap : 6,
+                        distribute: options.bodyDistribute !== false && options.distribute !== false,
+                        outerShare: options.bodyOuterShare != null ? options.bodyOuterShare : 0.72,
+                        maxGap: options.bodyMaxGap != null ? options.bodyMaxGap : 32,
+                        topBias: options.bodyTopBias != null ? options.bodyTopBias : 0.38
+                    };
                 }
             });
             if (spacing.fixed > 0) {
