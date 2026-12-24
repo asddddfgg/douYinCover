@@ -48,7 +48,7 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     // 1) Real file selection through the actual upload input.
     await page.locator('#backdrop-file-input').setInputFiles(imageFile);
     await page.waitForFunction(() => document.querySelectorAll('#backdrop-grid .backdrop-card[data-custom-id]').length >= 1, null, { timeout: 10000 });
-    assert.ok(alerts.some(m => /上传成功/.test(m)), 'upload must confirm success to the user');
+    assert.ok(alerts.some(m => /添加成功/.test(m)), 'upload must confirm success to the user');
 
     // 2) Select a real text layer (as the editor does).
     const layerId = await page.evaluate(() => {
@@ -271,25 +271,29 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
         delete layer.backdrop;
         return layer;
       });
-      const testPage = Object.assign({}, basePage, { id: 'semantic-e2e-page', layers: targetLayers });
+      // PAGE_BACKDROP_BUDGET is one per page: exercise each material type on
+      // its own page rather than constructing an invalid three-backdrop page.
+      const testPages = targetLayers.map((layer, index) =>
+        Object.assign({}, basePage, { id: 'semantic-e2e-page-' + kinds[index], layers: [layer] }));
       const spec = {
         format: 'douyin-cover-spec', version: 1, contentType: 'knowledge', audience: 'general',
-        pages: [{
-          bg: testPage.bg || { mode: 'solid' },
-          layers: targetLayers.map((layer, index) => ({
+        pages: targetLayers.map((layer, index) => ({
+          bg: testPages[index].bg || { mode: 'solid' },
+          layers: [{
             type: 'text', role: 'headline', content: layer.content, fontSize: layer.fontSize,
             width: layer.width, height: layer.height, backdropIntent: intents[index]
-          }))
-        }]
+          }]
+        }))
       };
-      const errors = await prepareSpecBackdropRefs(spec, [testPage]);
+      const errors = await prepareSpecBackdropRefs(spec, testPages);
       if (errors.length) throw new Error('AI 意图到本地引用应用失败：' + errors.join('；'));
-      state.pages.push(testPage);
-      const previousPageId = basePage.id;
-      state.currentPageId = previousPageId;
+      state.pages.push(...testPages);
+      state.currentPageId = basePage.id;
       if (typeof renderCanvas === 'function') renderCanvas();
-      state.currentPageId = testPage.id;
-      if (typeof renderCanvas === 'function') renderCanvas();
+      for (const testPage of testPages) {
+        state.currentPageId = testPage.id;
+        if (typeof renderCanvas === 'function') renderCanvas();
+      }
       if (!targetLayers.every(layer => layer.backdrop)) throw new Error('切换页面后底衬引用丢失');
 
       const draftCatalogue = catalogue.filter(item => item.semanticProfile && item.semanticProfile.status === 'draft');
@@ -351,9 +355,10 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     }
     const reopened = await page.evaluate(async ({ projectId }) => {
       const project = await ProjectDB.get(projectId);
-      const savedPage = project.data.pages.find(item => item.id === 'semantic-e2e-page');
-      if (!savedPage) throw new Error('保存后重新打开未找到 AI 底衬测试页面');
-      const layers = savedPage.layers;
+      const savedPages = ['image', 'mask', 'css'].map(kind =>
+        project.data.pages.find(item => item.id === 'semantic-e2e-page-' + kind)).filter(Boolean);
+      if (savedPages.length !== 3) throw new Error('保存后重新打开未找到全部三类 AI 底衬测试页面');
+      const layers = savedPages.flatMap(savedPage => savedPage.layers || []);
       const lookups = await Promise.all(layers.map(async layer => {
         const bd = layer.backdrop;
         const id = bd.type === 'custom-css' ? 'css:' + bd.customStyleId : 'image:' + bd.customId;
