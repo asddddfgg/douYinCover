@@ -641,27 +641,51 @@
         if (typeof confirmFn === 'function' && !confirmFn(message)) {
             return { ok: false, code: 'CANCELLED', reason: '已取消删除' };
         }
+        // 永久删除前必须能够枚举并写回全部项目；数据库不可用时 fail closed。
+        if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function' ||
+            typeof w.ProjectDB.put !== 'function') {
+            return { ok: false, code: 'PROJECT_DB_UNAVAILABLE',
+                reason: '项目数据库不可完整读写，已停止永久删除以保护当前项目和历史项目。' };
+        }
         var currentRefsCleared = 0;
         var cur = w.state;
-        if (cur && Array.isArray(cur.pages) && clearBackdropRefsInPages(cur.pages, kind, sourceId)) {
-            currentRefsCleared = 1;
-            if (typeof cur.saveState === 'function') cur.saveState();
+        if (cur && Array.isArray(cur.pages)) {
+            var currentChanged = clearBackdropRefsInPages(cur.pages, kind, sourceId);
+            // undo/redo 共用 history.stack；历史快照也属于可恢复项目状态，必须同步清理。
+            if (cur.history && Array.isArray(cur.history.stack)) {
+                cur.history.stack.forEach(function (snapshot) {
+                    if (snapshot && Array.isArray(snapshot.pages) &&
+                        clearBackdropRefsInPages(snapshot.pages, kind, sourceId)) currentChanged = true;
+                });
+            }
+            if (currentChanged) {
+                currentRefsCleared = 1;
+                if (typeof cur.saveState === 'function') cur.saveState();
+            }
         }
         var historicalProjectsCleaned = 0;
         try {
-            if (w.ProjectDB && typeof w.ProjectDB.getAll === 'function') {
-                var projects = await w.ProjectDB.getAll();
-                for (var i = 0; i < (projects || []).length; i++) {
-                    var project = projects[i];
-                    if (!project || !project.data || !Array.isArray(project.data.pages)) continue;
-                    if (clearBackdropRefsInPages(project.data.pages, kind, sourceId)) {
-                        historicalProjectsCleaned++;
-                        if (typeof w.ProjectDB.put === 'function') await w.ProjectDB.put(project);
-                    }
+            var projects = await w.ProjectDB.getAll();
+            if (!Array.isArray(projects)) throw new Error('项目数据库返回了无效项目列表');
+            for (var i = 0; i < projects.length; i++) {
+                var project = projects[i];
+                if (!project || !project.data || !Array.isArray(project.data.pages)) continue;
+                var projectChanged = clearBackdropRefsInPages(project.data.pages, kind, sourceId);
+                // 某些持久化项目版本会携带历史栈；一并清理，避免重新载入后 undo 恢复已删除底衬。
+                var projectHistory = project.data.history;
+                if (projectHistory && Array.isArray(projectHistory.stack)) {
+                    projectHistory.stack.forEach(function (snapshot) {
+                        if (snapshot && Array.isArray(snapshot.pages) &&
+                            clearBackdropRefsInPages(snapshot.pages, kind, sourceId)) projectChanged = true;
+                    });
+                }
+                if (projectChanged) {
+                    await w.ProjectDB.put(project);
+                    historicalProjectsCleaned++;
                 }
             }
         } catch (e) {
-            return { ok: false, code: 'PROJECT_REF_CLEAN_FAILED', reason: '清理历史项目引用失败，已停止删除以保护数据：' + (e && e.message ? e.message : String(e)) };
+            return { ok: false, code: 'PROJECT_REF_CLEAN_FAILED', reason: '清理历史项目引用失败，已停止物理删除以保护数据：' + (e && e.message ? e.message : String(e)) };
         }
         if (kind === 'image') {
             if (!w.BackdropDB || typeof w.BackdropDB.purgeBackdrop !== 'function') fail('图片底衬物理删除接口尚未就绪');
