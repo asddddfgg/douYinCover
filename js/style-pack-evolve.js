@@ -188,6 +188,7 @@
     return out;
   }
   function saveSettings(patch) {
+    if (typeof w.assertStylePackRestoreUnlocked === 'function') w.assertStylePackRestoreUnlocked();
     var next = Object.assign(getSettings(), patch || {});
     next.enabled = next.enabled !== false;
     next.minImpressions = Math.round(clamp(next.minImpressions, 1, 999, AUTO_ARCHIVE.minImpressions));
@@ -200,6 +201,7 @@
     return next;
   }
   function resetSettings() {
+    if (typeof w.assertStylePackRestoreUnlocked === 'function') w.assertStylePackRestoreUnlocked();
     try { if (w.localStorage) w.localStorage.removeItem(SETTINGS_KEY); } catch (e) { }
     return defaults();
   }

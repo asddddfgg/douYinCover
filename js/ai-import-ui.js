@@ -369,7 +369,7 @@ const AiImportUI = (function () {
             }
         }
         const spec = parseSpec();
-        if (!spec) return;
+        if (!spec) return { ok: false, applied: false, reason: 'NO_VALID_SPEC', errors: ['没有可应用的方案'] };
         const r = runValidate(spec);
         renderValidateResult(r);
     }
@@ -384,7 +384,9 @@ const AiImportUI = (function () {
             if (list.length >= 2) {
                 const planMeta = [];
                 const plansByLabel = {};
-                list.forEach((item, gi) => {
+                const rejectedCandidates = [];
+                for (let gi = 0; gi < list.length; gi++) {
+                    const item = list[gi];
                     const label = String.fromCharCode(65 + gi);
                     let normalized = [];
                     try {
@@ -394,18 +396,40 @@ const AiImportUI = (function () {
                         syncHeights(item.spec);
                         normalized = (item.spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
                     } catch (e) { normalized = []; }
+                    if (!normalized.length) {
+                        rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
+                        continue;
+                    }
+                    // A/B/C 是完整封面方案；底衬语义匹配属于方案内的可选视觉能力，
+                    // 不得因单个图层未匹配/目录暂不可用而丢弃整套页面。
+                    let backdropWarnings = [];
+                    try {
+                        backdropWarnings = (typeof prepareSpecBackdropRefs === 'function')
+                            ? await prepareSpecBackdropRefs(item.spec, normalized)
+                            : ['统一自定义底衬准备接口尚未就绪'];
+                    } catch (error) {
+                        backdropWarnings = ['底衬准备失败：' + (error && error.message || String(error))];
+                    }
                     normalized.forEach(p => { p._planLabel = label; });
-                    // ✅ 页码：单页不加；多页每页加 "01 / 07"
+                    // 页码：单页不加；多页每页加 "01 / 07"
                     try {
                         if (window.PageNumbers && PageNumbers.ensurePageNumbers) {
                             PageNumbers.ensurePageNumbers(normalized);
                         }
                     } catch (e) {}
                     plansByLabel[label] = normalized;
-                    planMeta.push({ label, pageCount: normalized.length, quality: item.quality });
-                });
-                const totalPages = Object.keys(plansByLabel).reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
-                if (totalPages === 0) { showResult('❌ 三套方案页为空，无法应用', 'error'); return; }
+                    planMeta.push({
+                        label, pageCount: normalized.length, quality: item.quality,
+                        backdropWarnings: backdropWarnings
+                    });
+                }
+                const validLabels = Object.keys(plansByLabel);
+                const totalPages = validLabels.reduce(function(s, k){ return s + plansByLabel[k].length; }, 0);
+                if (totalPages === 0) {
+                    const reasons = rejectedCandidates.map(x => x.label + ': ' + x.errors.join('；')).join(' | ');
+                    showResult('❌ 所有 AI 候选方案均未通过校验或底衬验证：' + reasons, 'error');
+                    return { ok: false, applied: false, reason: 'NO_VALID_CANDIDATES', errors: rejectedCandidates };
+                }
                 try {
                     window.__aiSpecBackup = {
                         appliedAt: Date.now(),
@@ -416,13 +440,34 @@ const AiImportUI = (function () {
                 } catch (e) {}
                 _lastSpecInputSnapshot = raw;
                 window.__aiChosen = true;
-                injectPlanSwitcher(planMeta, plansByLabel);
+                const switched = injectPlanSwitcher(planMeta, plansByLabel);
+                if (switched !== true) {
+                    removePlanSwitcher();
+                    const message = '候选方案已解析，但画布容器或渲染器未就绪；没有修改画布';
+                    showResult('❌ ' + message, 'error');
+                    return { ok: false, applied: false, reason: 'CANVAS_NOT_READY', errors: [message], validCandidates: planMeta.length };
+                }
                 window.__aiApplied = true;
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
                 try { refreshHistorySelect(); } catch (e) {}
-                showResult('✅ 已应用 A 方案（默认）。顶部切换 A/B/C，画布整页替换为对应方案。', 'ok');
-                if (typeof showBgToast === 'function') showBgToast('AI 三方案已就绪，可切换 A/B/C');
-                return;
+                const availableLabels = planMeta.map(x => x.label).join('/');
+                const rejectedSummary = rejectedCandidates.length ? '；已拒绝 ' + rejectedCandidates.map(x => x.label).join('/') + '（结构/资源错误）' : '';
+                const candidateWarnings = planMeta.filter(x => x.backdropWarnings && x.backdropWarnings.length)
+                    .map(x => ({ label: x.label, errors: x.backdropWarnings }));
+                const defaultWarnings = planMeta[0].backdropWarnings || [];
+                if (defaultWarnings.length) {
+                    showResult('⚠️ 已将 ' + planMeta[0].label + ' 方案呈现在画布，可切换 ' + availableLabels +
+                        '；部分底衬未能匹配或应用：' + defaultWarnings.join('；') + rejectedSummary, 'warn');
+                    if (typeof showBgToast === 'function') showBgToast('三套方案已呈现在画布；部分底衬未能匹配或应用');
+                } else {
+                    showResult('✅ 已应用 ' + planMeta[0].label + ' 方案（默认），可切换 ' + availableLabels + rejectedSummary, rejectedCandidates.length ? 'warn' : 'ok');
+                    if (typeof showBgToast === 'function') showBgToast('AI 方案已应用到画布，可切换 ' + availableLabels);
+                }
+                return {
+                    ok: true, applied: true, count: specs.length, validCandidates: planMeta.length,
+                    rejectedCandidates: rejectedCandidates, backdropComplete: candidateWarnings.length === 0,
+                    candidateWarnings: candidateWarnings
+                };
             }
         }
 
@@ -443,11 +488,14 @@ const AiImportUI = (function () {
         const autoDecorate2 = !(decCb2 && !decCb2.checked);
         let r;
         try { r = await applyCoverSpec(spec, { dryRun: false, append: append2, autoDecorate: autoDecorate2 }); }
-        catch (e) { showResult('❌ 应用失败：' + e.message, 'error'); return; }
+        catch (e) {
+            showResult('❌ 应用失败：' + e.message, 'error');
+            return { ok: false, applied: false, reason: 'APPLY_THROWN', errors: [e && e.message || String(e)] };
+        }
         if (!r || r.ok === false || !r.applied) {
             const errs = (r && r.errors) ? r.errors.join('；') : '未知错误';
             showResult('❌ 方案不合规，无法应用：' + errs, 'error');
-            return;
+            return { ok: false, applied: false, reason: 'APPLY_REJECTED', errors: (r && r.errors) || [errs] };
         }
         removePlanSwitcher();
         window.__aiApplied = true;
@@ -455,13 +503,14 @@ const AiImportUI = (function () {
         try { refreshHistorySelect(); } catch (e) {}
         showResult('✅ 已应用到画布（共 ' + (r.pages ? r.pages.length : 0) + ' 页）', 'ok');
         if (typeof showBgToast === 'function') showBgToast('AI 方案已应用 ✓');
+        return { ok: true, applied: true, count: 1, pages: r.pages ? r.pages.length : 0 };
     }
 
     // ✅ 悬浮胶囊条：fixed 挂 body 上，按 canvas-container 位置定位，避免被 renderCanvas 的 innerHTML 清空
     function injectPlanSwitcher(planMeta, plansByLabel) {
         removePlanSwitcher();
         const container = document.querySelector('.canvas-container');
-        if (!container) return;
+        if (!container || !window.state || !Array.isArray(state.pages) || typeof renderAll !== 'function') return false;
 
         const bar = document.createElement('div');
         bar.id = 'ai-plan-switcher';
@@ -536,12 +585,14 @@ const AiImportUI = (function () {
             });
         }
 
-        // ✅ 全局方案缓存：记录每个方案被用户修改后的真实页面数据
-        window.__aiPlansCache = window.__aiPlansCache || {};
+        // ✅ 每次呈现新方案都以本轮 A/B/C 的真实底衬引用重建缓存，
+        // 绝不继承上一轮同标签方案可能残留的用户修改或底衬引用。
+        window.__aiPlansCache = {};
+        window.__currentActivePlanLabel = null;
 
         function applyPlan(label) {
             const pages = plansByLabel[label] || [];
-            if (!pages.length) return false;
+            if (!pages.length || !window.state || typeof renderAll !== 'function') return false;
 
             // ✅ 1. 如果画布现在有已应用的内容，先把用户的最新修改存入上一个方案的缓存
             if (window.__currentActivePlanLabel && window.__currentActivePlanLabel !== label && window.state && window.state.pages) {
@@ -590,7 +641,13 @@ const AiImportUI = (function () {
                 paintBar();
                 reposition();
                 if (typeof window.__aiRefreshStepper === 'function') window.__aiRefreshStepper();
-                showResult('✅ 已应用 ' + m.label + ' 方案（' + m.pageCount + ' 页）', 'ok');
+                const backdropWarnings = m.backdropWarnings || [];
+                if (backdropWarnings.length) {
+                    showResult('⚠️ 已切换 ' + m.label + ' 方案（' + m.pageCount + ' 页），但部分底衬未能匹配或应用：' +
+                        backdropWarnings.join('；'), 'warn');
+                } else {
+                    showResult('✅ 已应用 ' + m.label + ' 方案（' + m.pageCount + ' 页）', 'ok');
+                }
                 const first = document.querySelector('.canvas-page-wrapper');
                 if (first && first.scrollIntoView) first.scrollIntoView({ behavior: 'smooth', block: 'start' });
             });
@@ -609,9 +666,14 @@ const AiImportUI = (function () {
         container.addEventListener('scroll', reposition, { passive: true });
 
         paintBar();
-        applyPlan(activeLabel);
+        const initialApplied = applyPlan(activeLabel);
+        if (!initialApplied) {
+            removePlanSwitcher();
+            return false;
+        }
         paintBar();
         reposition();
+        return true;
     }
 
     function removePlanSwitcher() {
@@ -1164,7 +1226,7 @@ const AiImportUI = (function () {
 
     async function copyContract() {
         if (typeof generateAiSpecMarkdown !== 'function') return;
-        const md = generateAiSpecMarkdown();
+        const md = await generateAiSpecMarkdown();
         if (window.Utils && Utils.clipboard && Utils.clipboard.copy) await Utils.clipboard.copy(md);
         else if (navigator.clipboard) await navigator.clipboard.writeText(md).catch(() => {});
         if (typeof showBgToast === 'function') showBgToast('AI 契约已复制');
@@ -1383,7 +1445,7 @@ const AiImportUI = (function () {
             showResult('❌ buildDeepSeekPrompt 未就绪', 'error');
             return;
         }
-        const p = buildDeepSeekPrompt(raw, undefined, {});
+        const p = await buildDeepSeekPrompt(raw, undefined, {});
         const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system +
             '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
         let copiedManually = false;
@@ -1425,10 +1487,12 @@ const AiImportUI = (function () {
         el.style.color = kind === 'error' ? '#f85149' : (kind === 'warn' ? '#f1e05a' : '#7ee787');
         el.style.borderColor = kind === 'error' ? 'rgba(248,81,73,0.45)' : (kind === 'warn' ? 'rgba(241,224,90,0.4)' : 'rgba(126,231,135,0.35)');
         el.innerHTML = '';
-        const textEl = document.createElement('span');
-        textEl.textContent = text;
-        el.appendChild(textEl);
         if (options.undo && window.__aiReplyPrevious) {
+            // 用户要求撤销替换旁不再显示说明文案，只保留操作按钮。
+            el.style.background = 'transparent';
+            el.style.borderColor = 'transparent';
+            el.style.padding = '0';
+            el.style.margin = '0';
             const undo = document.createElement('button');
             undo.type = 'button';
             undo.className = 'btn';
@@ -1436,6 +1500,13 @@ const AiImportUI = (function () {
             undo.style.cssText = 'margin-left:8px;padding:0 7px;font-size:10px;height:20px;';
             undo.addEventListener('click', undoAiReplyReplacement);
             el.appendChild(undo);
+        } else {
+            const textEl = document.createElement('span');
+            textEl.textContent = text;
+            el.appendChild(textEl);
+            el.style.background = '#0d1117';
+            el.style.padding = '7px 9px';
+            el.style.margin = '8px 0 10px';
         }
     }
 
@@ -1498,23 +1569,49 @@ const AiImportUI = (function () {
         if (typeof showBgToast === 'function') {
             showBgToast('JSON 已' + (changed ? '替换' : '载入') + '，正在生成备选方案…');
         }
+        let previewResult;
         try {
-            await doPreview();
+            previewResult = await doPreview();
         } catch (e) {
-            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但方案预览/应用失败。', 'error', { undo: changed });
-            return { ok: false, reason: 'PREVIEW_FAILED', count: specs.length };
+            const reason = e && e.message ? e.message : String(e);
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但方案预览/应用失败：' + reason, 'error', { undo: changed });
+            return { ok: false, reason: 'PREVIEW_FAILED', count: specs.length, errors: [reason] };
+        }
+        if (!previewResult || previewResult.ok !== true || previewResult.applied !== true) {
+            const errors = previewResult && Array.isArray(previewResult.errors) ? previewResult.errors : [];
+            const details = errors.map(item => typeof item === 'string' ? item : (item.label + ': ' + (item.errors || []).join('；'))).filter(Boolean).join(' | ');
+            const reason = previewResult && previewResult.reason || 'NOT_APPLIED';
+            const message = details || '候选方案未能实际应用到画布';
+            showReplyNotice('JSON 已' + (changed ? '替换' : '载入') + '，但画布未发生应用：' + message, 'error', { undo: changed });
+            if (typeof showBgToast === 'function') showBgToast('方案未应用到画布，请检查失败原因');
+            return { ok: false, reason, count: specs.length, errors };
         }
         const label = source === 'api' ? 'API 已返回' : 'AI 回复已粘贴';
+        if (previewResult.backdropComplete === false) {
+            const warningText = (previewResult.candidateWarnings || [])
+                .map(item => item.label + '：' + (item.errors || []).join('；')).join(' | ');
+            showReplyNotice(
+                label + ' · A/B/C 备选方案已呈现在画布，可切换；但部分底衬意图未能匹配或应用：' + warningText,
+                'warn',
+                { undo: changed }
+            );
+            if (typeof showBgToast === 'function') showBgToast('A/B/C 已呈现在画布；部分底衬尚未完成匹配或应用');
+            return {
+                ok: true, applied: true, count: specs.length,
+                validCandidates: previewResult.validCandidates || 1,
+                backdropComplete: false, candidateWarnings: previewResult.candidateWarnings || []
+            };
+        }
         showReplyNotice(
             label + ' · JSON ' + (changed ? '已替换' : '已载入') + ' · ' +
-            specs.length + ' 套备选方案已生成',
+            specs.length + ' 套候选已处理，默认方案已应用到画布',
             'ok',
             { undo: changed }
         );
         if (typeof showBgToast === 'function') {
-            showBgToast(label + '：' + specs.length + ' 套备选方案已生成');
+            showBgToast(label + '：默认方案已应用到画布');
         }
-        return { ok: true, count: specs.length };
+        return { ok: true, applied: true, count: specs.length, validCandidates: previewResult.validCandidates || 1 };
     }
 
     async function generateViaApi() {
@@ -1541,7 +1638,7 @@ const AiImportUI = (function () {
         if (btn) btn.disabled = true;
         setApiStatus('正在调用 DeepSeek API…（最长等待 300 秒）', '');
         showResult('⏳ 正在调用 DeepSeek API…', 'warn');
-        const p = buildDeepSeekPrompt(raw, undefined, {});
+        const p = await buildDeepSeekPrompt(raw, undefined, {});
         let result;
         try {
             result = await AiSources.callApi({
@@ -1739,7 +1836,7 @@ const AiImportUI = (function () {
         const line = (label, ok, extra) => out.push({ label, ok, extra: extra || '' });
 
         try {
-            const md = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+            const md = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             line('契约 ## 1b 多方案段', md.includes('## 1b. 多方案输出'));
             line('契约「方案 A（主推）」', md.includes('方案 A（主推）'));
             line('契约「方案 C（换视觉语言）」', md.includes('方案 C（换视觉语言）'));
@@ -1747,7 +1844,7 @@ const AiImportUI = (function () {
 
         try {
             const chunkRaw = (document.getElementById('ai-chunk-input') || {}).value || '测试原文';
-            const p = (typeof buildDeepSeekPrompt === 'function') ? buildDeepSeekPrompt(chunkRaw, undefined, {}) : null;
+            const p = (typeof buildDeepSeekPrompt === 'function') ? await buildDeepSeekPrompt(chunkRaw, undefined, {}) : null;
             const user = p ? p.user : '';
             line('提示词 user 末尾「最终强制命令」', user.includes('最终强制命令'));
             line('提示词 user 明确「3 份独立」', user.includes('3 份独立'));

@@ -4,10 +4,34 @@ on:
   push:
     branches:
       - feat/chromium-unified-renderer
+      - fix/backdrop-ai-json-contract-clean
+      - fix/bd-risk-177-r4-sha256
+      - fix/bd-risk-177-r1-r5-final
+      - fix/bd-risk-177-r6-journal-quota-preflight
+      - fix/bd-risk-177-r7-atomic-compare-write
+      - fix/bd-risk-177-f2-rollback-required-fingerprint
+      - fix/bd-risk-178-style-pack-journal-fallback
+      - fix/bd-risk-179-user-facing-restore-errors
+      - feat/local-backup-center
+      - feat/custom-backdrops-only
   pull_request:
     branches:
       - main
       - feat/chromium-unified-renderer
+      - fix/backdrop-ai-json-contract-clean
+      - fix/bd-risk-177-r4-sha256
+      - fix/bd-risk-177-r1-r5-final
+      - fix/bd-risk-177-r6-journal-quota-preflight
+      - fix/bd-risk-177-r7-atomic-compare-write
+      - fix/bd-risk-177-f2-rollback-required-fingerprint
+      - fix/bd-risk-178-style-pack-journal-fallback
+      - feat/custom-backdrops-only
+
+# Keep only the newest validation for this branch; every run still tests both
+# Linux and Windows jobs, while superseded queued runs cannot starve the latest.
+concurrency:
+  group: native-renderer-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
 
 jobs:
   renderer:
@@ -23,13 +47,45 @@ jobs:
       - name: Install renderer dependencies
         working-directory: tools/native-renderer
         run: npm install --no-audit --no-fund
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('tools/native-renderer/package.json') }}
+          save-always: true
+      - name: Install Chromium system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        working-directory: tools/native-renderer
+        run: npm exec -- playwright install-deps chromium
       - name: Install Chromium for end-to-end tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: tools/native-renderer
         run: npm exec -- playwright install --with-deps chromium
       - name: Check JavaScript syntax
         run: |
           node --check tools/native-renderer/server.mjs
+          node --check js/backdrop-phase0-audit.js
+          node --check js/local-backup-center.js
+          node --check js/local-backup-center-effects-restore.js
+          node --check js/local-backup-center-ui.js
+          node --check js/local-backup-center-backdrops-restore.js
+          node --check js/local-backup-center-style-packs-restore.js
+          node --check js/style-pack-policy.js
+          node --check js/style-pack-evolve.js
+          node --check js/style-pack-store.js
+          node --check js/style-pack-image-data.js
+          node --check js/style-pack-dependency-closure.js
+          node --check js/style-pack-local-dependency-resolver.js
+          node --check js/backdrop-phase0-cursor-reader.js
+          node --check js/backdrop-phase0-record-codec.js
+          node --check js/backdrop-phase0-chunk-builder.js
+          node --check js/backdrop-phase0-archive-frames.js
+          node --check js/backdrop-phase0-archive-exporter.js
+          node --check js/backdrop-phase0-archive-restore.js
+          node --check js/backdrop-phase0-quarantine.js
           node --check js/backdrop-workshop.js
+          node --check js/backdrop-portable-json.js
           node --check js/db.js
           node --check js/backdrop-panel.js
           node --check js/app.js
@@ -66,7 +122,14 @@ jobs:
       - name: Install renderer dependencies
         working-directory: tools/native-renderer
         run: npm install --no-audit --no-fund
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/AppData/Local/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('tools/native-renderer/package.json') }}
       - name: Install Chromium for Windows end-to-end tests
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         working-directory: tools/native-renderer
         run: npx playwright install chromium
       - name: Run renderer tests on Windows

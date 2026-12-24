@@ -1,0 +1,1793 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+
+const MODULE_SCRIPTS = [
+  'backdrop-phase0-record-codec.js',
+  'backdrop-phase0-chunk-builder.js',
+  'backdrop-phase0-archive-frames.js',
+  'backdrop-phase0-cursor-reader.js',
+  'backdrop-phase0-archive-restore.js',
+  'backdrop-phase0-quarantine.js',
+  'style-pack-store.js',
+  'style-pack-evolve.js',
+  'style-pack-policy.js',
+  'style-pack-image-data.js',
+  'style-pack-streaming-hash.js',
+  'style-pack-dependency-closure.js',
+  'style-pack-local-dependency-resolver.js',
+  'style-pack-dependency-restore.js',
+  'local-backup-center.js',
+  'local-backup-center-delete.js',
+  'local-backup-center-effects-restore.js',
+  'local-backup-center-backdrops-restore.js',
+  'local-backup-center-style-packs-restore.js'
+];
+
+const HARNESS = String.raw`
+(() => {
+  const enc = new TextEncoder();
+  const dec = new TextDecoder();
+  const openDb = (name, storeName, opts = {}) => new Promise((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(storeName)) {
+        const store = db.createObjectStore(storeName, { keyPath: opts.keyPath || 'id', autoIncrement: !!opts.autoIncrement });
+        if (opts.index) store.createIndex(opts.index, opts.index, { unique: false });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const putRows = async (name, storeName, rows, opts = {}, clearFirst = false) => {
+    const db = await openDb(name, storeName, opts);
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        const store = tx.objectStore(storeName);
+        if (clearFirst) store.clear();
+        for (const row of rows) store.put(row);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('transaction aborted'));
+      });
+    } finally { db.close(); }
+  };
+  const readAll = async (name, storeName) => {
+    const db = await openDb(name, storeName);
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const request = tx.objectStore(storeName).getAll();
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  };
+  const readKey = async (name, storeName, key) => {
+    const db = await openDb(name, storeName);
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readonly');
+        const request = tx.objectStore(storeName).get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally { db.close(); }
+  };
+  const listDbs = async () => (await indexedDB.databases()).map(item => item.name);
+  class FakeWritable {
+    constructor(dir, name) { this.dir = dir; this.name = name; this.chunks = []; this.closed = false; }
+    async write(chunk) {
+      if (this.closed) throw new Error('writable already closed');
+      if (typeof chunk === 'string') this.chunks.push(enc.encode(chunk));
+      else if (chunk instanceof Uint8Array) this.chunks.push(chunk.slice());
+      else if (chunk instanceof ArrayBuffer) this.chunks.push(new Uint8Array(chunk.slice(0)));
+      else if (ArrayBuffer.isView(chunk)) this.chunks.push(new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength)));
+      else throw new Error('unsupported writable chunk');
+    }
+    async close() {
+      this.closed = true;
+      const total = this.chunks.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(total);
+      let at = 0;
+      for (const part of this.chunks) { bytes.set(part, at); at += part.byteLength; }
+      this.dir._files.set(this.name, bytes);
+      this.dir._closedWrites.push(this.name);
+    }
+    async abort() { this.closed = true; this.chunks = []; }
+  }
+  class FakeFileHandle {
+    constructor(dir, name) { this.kind = 'file'; this.dir = dir; this.name = name; }
+    async getFile() {
+      const bytes = this.dir._files.get(this.name);
+      if (bytes === undefined) throw new DOMException('file not found', 'NotFoundError');
+      return new File([bytes], this.name, { type: 'application/octet-stream' });
+    }
+    async createWritable() { return new FakeWritable(this.dir, this.name); }
+  }
+  class FakeDirectoryHandle {
+    constructor(name, files) {
+      this.kind = 'directory';
+      this.name = name;
+      this._files = new Map(Object.entries(files || {}).map(([key, value]) => [key, value instanceof Uint8Array ? value.slice() : enc.encode(value)]));
+      this._closedWrites = [];
+      this._permission = 'granted';
+      this._removeCalls = [];
+      this._entriesCalls = 0;
+      this._failEntriesOnce = false;
+    }
+    async requestPermission() { return this._permission; }
+    async *entries() {
+      this._entriesCalls++;
+      if (this._failEntriesOnce) {
+        this._failEntriesOnce = false;
+        throw new Error('synthetic history scan failure');
+      }
+      for (const name of Array.from(this._files.keys()).sort()) yield [name, new FakeFileHandle(this, name)];
+    }
+    async getFileHandle(name, options = {}) {
+      if (!this._files.has(name)) {
+        if (!options.create) throw new DOMException('file not found', 'NotFoundError');
+        this._files.set(name, new Uint8Array(0));
+      }
+      return new FakeFileHandle(this, name);
+    }
+    async removeEntry(name) {
+      this._removeCalls.push(name);
+      if (!this._files.delete(name)) throw new DOMException('file not found', 'NotFoundError');
+    }
+  }
+  const makeArchive = async (description, packs, categories, evolve, policy, isProtection = false) => {
+    await putRows('douyin_style_packs_db', 'packs', packs, { keyPath: 'id', index: 'createdAt' }, true);
+    localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify(categories));
+    localStorage.setItem('douyin_style_pack_evolve_settings_v1', JSON.stringify(evolve));
+    localStorage.setItem('douyin_style_pack_policy_baseline_v1', JSON.stringify(policy));
+    const parts = [];
+    const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+    const written = await LocalBackupCenterCore.exportStylePacksTo(sink, { storage: localStorage, description, isProtection });
+    const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+    const fileName = '20261217-100000-style-packs-' + (isProtection ? 'protection' : 'target') + '.dycbak';
+    const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    return { bytes, fileName, written, verified };
+  };
+  const archiveMeta = (archive, isProtection = false) => ({
+    version: 1,
+    category: 'style_packs',
+    backupId: archive.written.backupId,
+    createdAt: archive.written.createdAt,
+    description: archive.written.description,
+    fileName: archive.fileName,
+    byteLength: archive.bytes.byteLength,
+    recordCount: archive.verified.recordCount,
+    chunkCount: archive.verified.chunkCount,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    isProtection
+  });
+  const seedDirWithArchive = (dir, archive, meta) => {
+    dir._files.set(archive.fileName, archive.bytes.slice());
+    dir._files.set(archive.fileName + '.meta.json', enc.encode(JSON.stringify(meta)));
+  };
+  const snapshotDirToIdb = async dir => {
+    const rows = Array.from(dir._files.entries()).map(([name, bytes]) => ({ name, bytes: bytes.slice() }));
+    await putRows('__lb_test_fs__', 'files', rows, { keyPath: 'name' }, true);
+  };
+  const restoreDirFromIdb = async (name) => {
+    const rows = await readAll('__lb_test_fs__', 'files');
+    const files = {};
+    for (const row of rows) files[row.name] = row.bytes;
+    return new FakeDirectoryHandle(name, files);
+  };
+  const readDirMeta = dir => {
+    const names = Array.from(dir._files.keys()).sort();
+    const metas = names.filter(name => name.endsWith('.meta.json')).map(name => JSON.parse(dec.decode(dir._files.get(name))));
+    return { names, metas };
+  };
+  const makeCategoryArchive = async (category, description, isProtection = false) => {
+    const parts = [];
+    const sink = { async write(bytes) { parts.push(bytes.slice()); }, async close() {}, async abort() {} };
+    const exporter = category === 'effects'
+      ? LocalBackupCenterCore.exportEffectsTo
+      : LocalBackupCenterCore.exportBackdropsTo;
+    const written = await exporter(sink, { storage: localStorage, description, isProtection });
+    const size = parts.reduce((sum, part) => sum + part.byteLength, 0);
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const part of parts) { bytes.set(part, at); at += part.byteLength; }
+    const fileName = '20261217-100000-' + (category === 'effects' ? 'effects' : 'backdrops') + '-' +
+      (isProtection ? 'protection' : 'target') + '.dycbak';
+    const file = new File([bytes], fileName, { type: 'application/octet-stream' });
+    const verified = await BackdropPhase0ArchiveRestore.verify(file);
+    return { bytes, fileName, written, verified };
+  };
+  const categoryMeta = (category, archive, isProtection = false) => ({
+    version: 1,
+    category,
+    backupId: archive.written.backupId,
+    createdAt: archive.written.createdAt,
+    description: archive.written.description,
+    fileName: archive.fileName,
+    byteLength: archive.bytes.byteLength,
+    recordCount: archive.verified.recordCount,
+    chunkCount: archive.verified.chunkCount,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+    isProtection
+  });
+  const seedAssets = async rows => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('douyin_assets_db', 1);
+      request.onupgradeneeded = () => {
+        const d = request.result;
+        if (!d.objectStoreNames.contains('assets')) {
+          const s = d.createObjectStore('assets', { keyPath: 'id' });
+          s.createIndex('type', 'type', { unique: false });
+          s.createIndex('tags', 'tags', { unique: false, multiEntry: true });
+          s.createIndex('source', 'source', { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('assets', 'readwrite');
+        for (const row of rows) tx.objectStore('assets').put(row);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally { db.close(); }
+  };
+  window.__lb = {
+    enc, dec, openDb, putRows, readAll, readKey, listDbs, FakeDirectoryHandle,
+    makeArchive, archiveMeta, seedDirWithArchive, snapshotDirToIdb, restoreDirFromIdb, readDirMeta,
+    makeCategoryArchive, categoryMeta, seedAssets
+  };
+})();
+`;
+
+async function withRestorePage(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-restore-e2e-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center restore e2e</title>');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(8000);
+    await page.goto(pathToFileURL(html).href);
+    await loadModules(page);
+    await page.addScriptTag({ content: HARNESS });
+    await run(page, root);
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function loadModules(page, { includeUi = false } = {}) {
+  for (const file of MODULE_SCRIPTS) {
+    await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/' + file) });
+  }
+  if (includeUi) await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+}
+
+const TARGET_PACKS = [
+  { id: 'pack-1', version: 1, name: '目标版本风格包', categoryId: 'cat-old', style: { color: '#123456' }, effects: [], backdrop: null, background: null, createdAt: 100, updatedAt: 100 },
+  { id: 'pack-3', version: 1, name: '目标新增风格包', categoryId: 'cat-old', style: { color: '#654321' }, effects: [], backdrop: null, background: null, createdAt: 101, updatedAt: 101 }
+];
+const TARGET_CATEGORIES = [{ id: 'uncategorized', name: '未分类', builtin: true }, { id: 'cat-old', name: '备份分类', builtin: false }];
+const TARGET_EVOLVE = { enabled: true, minImpressions: 20, minTryons: 8 };
+const TARGET_POLICY = { samples: 20, applyRate: 0.5, undoRate: 0.2, skipRate: 0.3, updatedAt: 100 };
+const CURRENT_PACKS = [
+  { id: 'pack-1', version: 1, name: '当前修改风格包', categoryId: 'cat-current', style: { color: '#ff0000' }, effects: [], backdrop: null, background: null, createdAt: 100, updatedAt: 200 },
+  { id: 'pack-2', version: 1, name: '当前独有风格包', categoryId: 'cat-current', style: { color: '#00ff00' }, effects: [], backdrop: null, background: null, createdAt: 201, updatedAt: 201 }
+];
+const CURRENT_CATEGORIES = [{ id: 'uncategorized', name: '未分类', builtin: true }, { id: 'cat-current', name: '当前分类', builtin: false }];
+const CURRENT_EVOLVE = { enabled: false, minImpressions: 99 };
+const CURRENT_POLICY = { samples: 99, applyRate: 0.1 };
+
+async function seedSyntheticState(page) {
+  await page.evaluate(async ({ targetPacks, targetCategories, targetEvolve, targetPolicy, currentPacks, currentCategories, currentEvolve, currentPolicy }) => {
+    const H = window.__lb;
+    const target = await H.makeArchive('目标样式包版本', targetPacks, targetCategories, targetEvolve, targetPolicy, false);
+    const meta = H.archiveMeta(target, false);
+    await H.putRows('douyin_style_packs_db', 'packs', currentPacks, { keyPath: 'id', index: 'createdAt' }, true);
+    localStorage.setItem('douyin_style_pack_categories_v1', JSON.stringify(currentCategories));
+    localStorage.setItem('douyin_style_pack_evolve_settings_v1', JSON.stringify(currentEvolve));
+    localStorage.setItem('douyin_style_pack_policy_baseline_v1', JSON.stringify(currentPolicy));
+    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
+    await H.putRows('douyin_effects_db', 'effects', [{ id: 'effect-sentinel', name: 'EFFECT_UNTOUCHED' }]);
+    await H.putRows('douyin_backdrops_db', 'backdrops', [{ id: 9, name: 'BACKDROP_UNTOUCHED' }]);
+    await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [{ packId: 'pack-1' }] }]);
+    window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
+    H.seedDirWithArchive(window.__dir, target, meta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  }, {
+    targetPacks: TARGET_PACKS, targetCategories: TARGET_CATEGORIES, targetEvolve: TARGET_EVOLVE, targetPolicy: TARGET_POLICY,
+    currentPacks: CURRENT_PACKS, currentCategories: CURRENT_CATEGORIES, currentEvolve: CURRENT_EVOLVE, currentPolicy: CURRENT_POLICY
+  });
+}
+
+async function waitForRestoreStatus(page, pattern) {
+  try {
+    await page.waitForFunction(text => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && new RegExp(text).test(node.textContent);
+    }, pattern, { timeout: 20000 });
+  } catch (error) {
+    const status = await page.evaluate(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent || '(no status)');
+    throw new Error('restore status wait failed for ' + pattern + '; actual status: ' + status);
+  }
+}
+
+async function collectState(page) {
+  return await page.evaluate(async () => {
+    const H = window.__lb;
+    const dir = window.__dir;
+    const packs = await H.readAll('douyin_style_packs_db', 'packs');
+    const { names, metas } = H.readDirMeta(dir);
+    let protectionVerify = null;
+    const protectionMeta = metas.find(item => item.isProtection);
+    if (protectionMeta) {
+      const handle = await dir.getFileHandle(protectionMeta.fileName);
+      const file = await handle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        formatVersion: verified.header?.formatVersion,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protectionMeta.backupId,
+        recordCount: verified.recordCount
+      };
+    }
+    const project = await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel');
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      confirmMessages: window.__confirmMessages,
+      packs: packs.map(row => ({ id: row.id, name: row.name, color: row.style?.color, categoryId: row.categoryId })).sort((a, b) => a.id.localeCompare(b.id)),
+      categories: JSON.parse(localStorage.getItem('douyin_style_pack_categories_v1')),
+      evolve: JSON.parse(localStorage.getItem('douyin_style_pack_evolve_settings_v1')),
+      policy: JSON.parse(localStorage.getItem('douyin_style_pack_policy_baseline_v1')),
+      unrelated: localStorage.getItem('douyin_autosave_project_id'),
+      journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+      effectSentinel: (await H.readKey('douyin_effects_db', 'effects', 'effect-sentinel'))?.name,
+      backdropSentinel: (await H.readKey('douyin_backdrops_db', 'backdrops', 9))?.name,
+      projectSentinel: project?.title,
+      projectLayers: project?.layers,
+      fileNames: names,
+      metas,
+      protectionVerify,
+      removeCalls: dir._removeCalls.slice()
+    };
+  });
+}
+
+test('empty orphan archive is reported accurately and does not block a later real backdrop backup', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    await page.evaluate(() => {
+      window.__dir._files.set('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak', new Uint8Array(0));
+    });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.getByText('目标底衬版本').waitFor();
+    const initialStatus = await panel.getByRole('status').innerText();
+    assert.match(initialStatus, /有1个未完成或空归档文件无法验证/);
+    assert.doesNotMatch(initialStatus, /索引文件无法读取/);
+    const before = await page.evaluate(() => ({
+      orphanSize: window.__dir._files.get('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+      deleteCount: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
+    }));
+    assert.equal(before.orphanSize, 0);
+    assert.equal(before.deleteCount, 1, '只有有效目标备份进入历史');
+    await panel.locator('textarea').fill('QA05后续正常底衬备份');
+    await panel.getByRole('button', { name: '立即备份底衬' }).click();
+    await waitForRestoreStatus(page, '底衬备份成功');
+    await page.waitForFunction(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const button = Array.from(panelNode.querySelectorAll('button')).find(item => item.textContent === '刷新历史记录');
+      return button && !button.disabled;
+    });
+    const afterBackup = await page.evaluate(() => {
+      const meta = window.__lb.readDirMeta(window.__dir);
+      const backdropMetas = meta.metas.filter(item => item.category === 'backdrops');
+      return {
+        backdropMetaCount: backdropMetas.length,
+        backdropArchiveSize: backdropMetas.find(item => item.description === 'QA05后续正常底衬备份')
+          ? window.__dir._files.get(backdropMetas.find(item => item.description === 'QA05后续正常底衬备份').fileName)?.byteLength : 0,
+        orphanStillExists: window.__dir._files.has('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak'),
+        orphanSize: window.__dir._files.get('20261217-090000-backdrops-11111111-1111-4111-8111-111111111111.dycbak')?.byteLength,
+        removeCalls: window.__dir._removeCalls.slice()
+      };
+    });
+    assert.equal(afterBackup.backdropMetaCount, 2, '原有历史与新备份均须保留');
+    assert.ok(afterBackup.backdropArchiveSize > 0, '后续正常备份归档必须写入非空内容');
+    assert.equal(afterBackup.orphanStillExists, true, '空归档不得被自动删除');
+    assert.equal(afterBackup.orphanSize, 0);
+    assert.equal(afterBackup.removeCalls.some(name => name.includes('11111111-1111-4111-8111-111111111111')), false);
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await page.waitForFunction(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent.includes('历史记录已刷新'));
+    const refreshedStatus = await panel.getByRole('status').innerText();
+    assert.match(refreshedStatus, /有1个未完成或空归档文件无法验证/);
+    assert.doesNotMatch(refreshedStatus, /索引文件无法读取/);
+    assert.equal(await panel.getByRole('button', { name: '删除备份' }).count(), 2, '两份有效底衬历史均应出现在列表中');
+  });
+});
+
+const BACKDROP_ASSET_TARGET = 'backdrop-1700000000000-111111';
+const BACKDROP_ASSET_CURRENT = 'backdrop-1700000000001-222222';
+const BACKDROP_ASSET_SENTINEL = 'backdrop-1700000000005-666666';
+const STICKER_ASSET_SENTINEL = 'sticker-1700000000002-333333';
+const SENTINEL_ASSET_IDS = [BACKDROP_ASSET_SENTINEL, STICKER_ASSET_SENTINEL];
+
+async function openPanelForCategory(page, descriptionText) {
+  await page.getByRole('button', { name: '本地备份中心' }).click();
+  const panel = page.getByRole('dialog', { name: '本地备份中心' });
+  await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+  await panel.getByText(descriptionText).waitFor();
+  return panel;
+}
+
+async function seedBackdropsSyntheticState(page, { includeAlternateVersion = false } = {}) {
+  await page.evaluate(async ({ assetTarget, assetCurrent, assetSentinel, stickerSentinel, includeAlternateVersion }) => {
+    const H = window.__lb;
+    const targetBackdrops = [{ id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', isMask: false, createdAt: 111 }];
+    const targetStyles = [{ id: 'style-target', name: '目标CSS材质', css: '.target{}', createdAt: 111 }];
+    const currentBackdrops = [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', isMask: false, createdAt: 222 }];
+    const currentStyles = [{ id: 'style-current', name: '当前CSS材质', css: '.current{}', createdAt: 222 }];
+    await H.putRows('douyin_backdrops_db', 'backdrops', targetBackdrops, { keyPath: 'id', autoIncrement: true }, true);
+    await H.putRows('douyin_custom_backdrop_styles_db', 'styles', targetStyles, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
+    const target = await H.makeCategoryArchive('backdrops', '目标底衬版本', false);
+    const meta = H.categoryMeta('backdrops', target, false);
+    let alternate = null;
+    let alternateMeta = null;
+    if (includeAlternateVersion) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      await H.putRows('douyin_backdrops_db', 'backdrops', [
+        { id: 1, name: '另一个历史图片底衬', dataUrl: 'data:image/png;base64,ALTERNATE', isMask: false, createdAt: 166 }
+      ], { keyPath: 'id', autoIncrement: true }, true);
+      await H.putRows('douyin_custom_backdrop_styles_db', 'styles', [
+        { id: 'style-alternate', name: '另一个历史CSS材质', css: '.alternate{}', createdAt: 166 }
+      ], { keyPath: 'id' }, true);
+      localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetTarget }));
+      alternate = await H.makeCategoryArchive('backdrops', '另一个历史底衬版本', false);
+      alternate.fileName = '20261217-100001-backdrops-22222222-2222-4222-8222-222222222222.dycbak';
+      alternateMeta = H.categoryMeta('backdrops', alternate, false);
+    }
+    await H.putRows('douyin_backdrops_db', 'backdrops', currentBackdrops, { keyPath: 'id', autoIncrement: true }, true);
+    await H.putRows('douyin_custom_backdrop_styles_db', 'styles', currentStyles, { keyPath: 'id' }, true);
+    localStorage.setItem('douyin_backdrop_asset_map', JSON.stringify({ '1': assetCurrent }));
+    localStorage.setItem('douyin_autosave_project_id', 'UNRELATED_SETTING_SENTINEL');
+    await H.seedAssets([
+      { id: assetSentinel, type: 'backdrop', name: 'OTHER_BACKDROP_SENTINEL', data: 'data:image/png;base64,OTHER', tags: ['backdrop', 'uploaded'], source: 'user', colorable: false, createdAt: 4 },
+      { id: stickerSentinel, type: 'sticker', name: 'STICKER_SENTINEL', data: 'data:image/png;base64,STICKER', tags: ['sticker'], source: 'user', colorable: false, createdAt: 1 }
+    ]);
+    await H.putRows('douyin_effects_db', 'effects', [{ id: 'effect-sentinel', name: 'EFFECT_UNTOUCHED' }]);
+    await H.putRows('douyin_cover_projects_db', 'projects', [{ id: 'project-sentinel', title: 'PROJECT_UNTOUCHED', layers: [] }]);
+    window.__dir = new H.FakeDirectoryHandle('Synthetic backup folder', {});
+    H.seedDirWithArchive(window.__dir, target, meta);
+    if (alternate && alternateMeta) H.seedDirWithArchive(window.__dir, alternate, alternateMeta);
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.confirm = message => { window.__confirmMessages.push(message); return true; };
+  }, {
+    assetTarget: BACKDROP_ASSET_TARGET, assetCurrent: BACKDROP_ASSET_CURRENT,
+    assetSentinel: BACKDROP_ASSET_SENTINEL, stickerSentinel: STICKER_ASSET_SENTINEL,
+    includeAlternateVersion
+  });
+}
+
+async function collectBackdropsState(page) {
+  return await page.evaluate(async () => {
+    const H = window.__lb;
+    const backdrops = await H.readAll('douyin_backdrops_db', 'backdrops');
+    const styles = await H.readAll('douyin_custom_backdrop_styles_db', 'styles');
+    const assets = await H.readAll('douyin_assets_db', 'assets');
+    const { names, metas } = H.readDirMeta(window.__dir);
+    const protectionMeta = metas.find(item => item.isProtection);
+    let protectionVerify = null;
+    if (protectionMeta) {
+      const handle = await window.__dir.getFileHandle(protectionMeta.fileName);
+      const file = await handle.getFile();
+      const verified = await BackdropPhase0ArchiveRestore.verify(file);
+      protectionVerify = {
+        valid: verified.valid,
+        headerIntegrity: verified.headerIntegrity,
+        formatVersion: verified.header?.formatVersion,
+        category: verified.header?.categoryBackup?.category,
+        isProtection: verified.header?.categoryBackup?.isProtection,
+        backupIdMatches: verified.header?.categoryBackup?.backupId === protectionMeta.backupId
+      };
+    }
+    const journalRaw = localStorage.getItem('douyin_local_backup_center_pending_restore_v1');
+    return {
+      status: document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]').textContent,
+      panelText: document.querySelector('[role="dialog"][aria-label="本地备份中心"]').innerText,
+      confirmMessages: window.__confirmMessages,
+      backdrops: backdrops.map(row => ({ id: row.id, name: row.name, dataUrl: row.dataUrl, archived: row.backupArchived === true })).sort((a, b) => a.id - b.id),
+      styles: styles.map(row => ({ id: row.id, name: row.name, archived: row.backupArchived === true })).sort((a, b) => a.id.localeCompare(b.id)),
+      assets: assets.map(row => ({ id: row.id, type: row.type, name: row.name, data: row.data })).sort((a, b) => a.id.localeCompare(b.id)),
+      map: JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || 'null'),
+      unrelated: localStorage.getItem('douyin_autosave_project_id'),
+      journal: journalRaw ? JSON.parse(journalRaw) : null,
+      stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__')),
+      effectSentinel: (await H.readKey('douyin_effects_db', 'effects', 'effect-sentinel'))?.name,
+      projectSentinel: (await H.readKey('douyin_cover_projects_db', 'projects', 'project-sentinel'))?.title,
+      fileNames: names,
+      metas,
+      protectionVerify,
+      removeCalls: window.__dir._removeCalls.slice()
+    };
+  });
+}
+
+async function installBackdropMapFailureHook(page) {
+  await page.evaluate(() => {
+    window.__failBackdropMap = false;
+    window.__failBackdropMapOnce = false;
+    const originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'douyin_backdrop_asset_map') {
+        if (window.__failBackdropMap) throw new Error('synthetic backdrop map failure');
+        if (window.__failBackdropMapOnce) {
+          window.__failBackdropMapOnce = false;
+          throw new Error('synthetic backdrop map failure');
+        }
+      }
+      return originalSetItem.call(this, key, value);
+    };
+  });
+}
+
+test('backdrop history UI restores the selected dated version and verifies its protection point', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page, { includeAlternateVersion: true });
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本');
+    const historyRows = panel.locator('div[data-category="backdrops"]');
+    assert.equal(await historyRows.count(), 2, 'two distinct historical versions must be visible together');
+    assert.match(await historyRows.nth(0).innerText(), /另一个历史底衬版本/, 'the newer decoy version must sort first');
+    assert.match(await historyRows.nth(1).innerText(), /目标底衬版本/, 'the selected older version must remain independently selectable');
+    const targetRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '目标底衬版本' });
+    assert.equal(await targetRow.count(), 1, 'the selected historical version must be listed exactly once');
+    await targetRow.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复成功');
+    const state = await collectBackdropsState(page);
+    assert.match(state.status, /底衬恢复成功/);
+    assert.match(state.status, /恢复版本：.+目标底衬版本/);
+    assert.deepEqual(state.backdrops, [{ id: 1, name: '目标图片底衬', dataUrl: 'data:image/png;base64,TARGET', archived: false }]);
+    assert.deepEqual(state.styles.filter(row => !row.archived).map(row => row.id), ['style-target']);
+    assert.deepEqual(state.map, { '1': BACKDROP_ASSET_TARGET });
+    assert.equal(state.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(state.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(state.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(state.journal, null, 'terminal journal must be removed after cleanup');
+    assert.deepEqual(state.stageDbs, [], 'all isolated restore databases must be cleaned');
+    assert.equal(state.metas.filter(item => item.isProtection).length, 1, 'one real protection point must be retained');
+    assert.deepEqual(state.protectionVerify, {
+      valid: true, headerIntegrity: 'sha256', formatVersion: 3,
+      category: 'backdrops', isProtection: true, backupIdMatches: true
+    });
+    const protectionRow = panel.locator('div[data-category="backdrops"]').filter({ hasText: '恢复前保护点 · 底衬' });
+    assert.equal(await protectionRow.count(), 1, 'the protection point must appear in refreshed history');
+    assert.equal(await protectionRow.getByRole('button', { name: '撤销恢复' }).count(), 1);
+
+    // B9: exercise the actual undo action, not just the presence of its button.
+    // Restoring the generated protection point must return the live backdrop
+    // rows and asset mapping to the exact pre-restore state.
+    await protectionRow.getByRole('button', { name: '撤销恢复' }).click();
+    await page.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) &&
+        node.textContent.includes('底衬恢复成功') &&
+        node.textContent.includes('恢复前保护点 · 底衬');
+    });
+    const undone = await collectBackdropsState(page);
+    assert.match(undone.status, /底衬恢复成功/);
+    assert.deepEqual(undone.backdrops.filter(row => !row.archived), [
+      { id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }
+    ]);
+    assert.deepEqual(undone.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(undone.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.ok(undone.assets.some(row => row.id === BACKDROP_ASSET_CURRENT && row.type === 'backdrop'));
+    assert.ok(undone.assets.some(row => row.id === BACKDROP_ASSET_SENTINEL && row.data === 'data:image/png;base64,OTHER'));
+    assert.ok(undone.assets.some(row => row.id === STICKER_ASSET_SENTINEL && row.data === 'data:image/png;base64,STICKER'));
+    assert.equal(undone.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(undone.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(undone.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(undone.journal, null, 'undo must also finalize and clear its journal');
+    assert.deepEqual(undone.stageDbs, [], 'undo must clean all isolated restore databases');
+    assert.equal(undone.metas.filter(item => item.isProtection).length, 2,
+      'the original restore protection point and the undo protection point must both remain available');
+    assert.equal(undone.protectionVerify.valid, true);
+    assert.equal(undone.protectionVerify.headerIntegrity, 'sha256');
+  });
+});
+
+test('backdrop restore failure auto-rolls back, compensates created assets and auto-refreshes history', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => { window.__failBackdropMapOnce = true; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，已自动回滚到恢复前状态。保护备份仍保留/);
+    assert.match(failed.status, /原因：synthetic backdrop map failure/);
+    assert.equal(/底衬恢复成功/.test(failed.status), false);
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(failed.status), false, '恢复失败不得显示撤销指引或保护点标识指引');
+    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
+    assert.deepEqual(failed.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(failed.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(failed.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(failed.assets.find(row => row.id === STICKER_ASSET_SENTINEL).data, 'data:image/png;base64,STICKER');
+    assert.equal(failed.assets.find(row => row.id === BACKDROP_ASSET_SENTINEL).data, 'data:image/png;base64,OTHER');
+    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(failed.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(failed.journal, null);
+    assert.deepEqual(failed.stageDbs, []);
+    assert.equal(failed.confirmMessages.length, 1);
+    assert.equal(failed.confirmMessages[0].includes('确定恢复这份底衬备份吗'), true);
+
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1);
+    assert.equal(protections[0].category, 'backdrops');
+    assert.equal(protections[0].description, '恢复前保护点 · 底衬');
+    assert.equal(protections[0].verified, true);
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.equal(failed.protectionVerify.headerIntegrity, 'sha256');
+    assert.equal(failed.protectionVerify.formatVersion, 3);
+    assert.equal(failed.protectionVerify.category, 'backdrops');
+    assert.equal(failed.protectionVerify.isProtection, true);
+    assert.equal(failed.protectionVerify.backupIdMatches, true);
+
+    // QA-02: no manual refresh click; the protection point must already be listed as undoable.
+    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+  });
+});
+
+test('backdrop rollback-required keeps journal and quarantine, auto-refreshes history and allows protection-point recovery', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => { window.__failBackdropMap = true; });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
+    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.equal(/历史列表自动刷新失败/.test(failed.status), false);
+    assert.ok(failed.journal, 'rollback-required journal must be kept');
+    assert.equal(failed.journal.phase, 'rollback-required');
+    assert.equal(failed.journal.category, 'backdrops');
+    assert.equal(failed.journal.assetRepair.creates.length, 1);
+    assert.equal(failed.journal.assetRepair.creates[0].assetId, BACKDROP_ASSET_TARGET);
+    assert.ok(failed.stageDbs.length >= 2, 'quarantine stage databases must be kept');
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS, 'created asset must be compensated even when rollback fails');
+    assert.equal(failed.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(failed.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(failed.projectSentinel, 'PROJECT_UNTOUCHED');
+
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1);
+    assert.equal(failed.journal.protectionBackupId, protections[0].backupId);
+    assert.equal(failed.journal.protectionFileName, protections[0].fileName);
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.equal(failed.protectionVerify.category, 'backdrops');
+    assert.equal(failed.protectionVerify.isProtection, true);
+    assert.equal(failed.protectionVerify.backupIdMatches, true);
+
+    // QA-02: history must be refreshed automatically; only the protection point is actionable.
+    await panel.locator('div[data-file-name="' + protections[0].fileName + '"]').waitFor();
+    assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true, true]);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
+
+    await page.evaluate(() => { window.__failBackdropMap = false; });
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    await waitForRestoreStatus(page, '上次中断的底衬恢复已安全回到保护版本');
+    const recovered = await collectBackdropsState(page);
+
+    assert.match(recovered.status, /上次中断的底衬恢复已安全回到保护版本/);
+    assert.match(recovered.status, /恢复版本：.+恢复前保护点 · 底衬/);
+    assert.equal(/\.dycbak|原保护备份：|保护点文件名/.test(recovered.status), false, '中断恢复成功提示不得展示保护点文件名');
+    assert.equal(/撤销恢复|如需撤销|“文件：/.test(recovered.status), false, '中断恢复不得显示普通恢复成功或撤销指引');
+    assert.equal(recovered.confirmMessages.length, 2);
+    assert.equal(recovered.confirmMessages[1].includes('检测到上次底衬恢复中断'), true);
+    assert.match(recovered.confirmMessages[1], /恢复版本：.+恢复前保护点 · 底衬/);
+    assert.match(recovered.confirmMessages[1], /上次恢复新增的依赖资源可能继续保留，不会自动删除/);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageDbs, []);
+    assert.deepEqual(recovered.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(recovered.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(recovered.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(recovered.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(recovered.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(recovered.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(recovered.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(recovered.metas.filter(item => item.isProtection).length, 1);
+    assert.equal(recovered.protectionVerify.valid, true);
+
+    assert.equal(/检测到上次底衬恢复未正常结束/.test(recovered.panelText), false, 'pending banner must disappear after recovery');
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), false);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+  });
+});
+
+test('history refresh failure after restore failure preserves original error, journal and quarantine, then manual refresh recovers', { timeout: 120000 }, async () => {
+  await withRestorePage(async page => {
+    await seedBackdropsSyntheticState(page);
+    await loadModules(page, { includeUi: true });
+    const panel = await openPanelForCategory(page, '目标底衬版本');
+    await installBackdropMapFailureHook(page);
+    await page.evaluate(() => {
+      window.__failBackdropMap = true;
+      window.__dir._failEntriesOnce = true;
+    });
+    await panel.getByRole('button', { name: '恢复', exact: true }).click();
+    await waitForRestoreStatus(page, '底衬恢复未完成');
+    const failed = await collectBackdropsState(page);
+
+    assert.match(failed.status, /底衬恢复未完成：底衬恢复失败，自动回滚也未完成。请保留本次保护备份和隔离暂存库，不要继续编辑/);
+    assert.match(failed.status, /恢复错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /回滚错误：synthetic backdrop map failure/);
+    assert.match(failed.status, /历史列表自动刷新失败：synthetic history scan failure。请稍后点击“刷新历史记录”查看是否已生成恢复保护点。/);
+    assert.ok(failed.journal && failed.journal.phase === 'rollback-required', 'journal must survive refresh failure');
+    assert.ok(failed.stageDbs.length >= 2, 'quarantine must survive refresh failure');
+    const protections = failed.metas.filter(item => item.isProtection);
+    assert.equal(protections.length, 1, 'protection backup on disk must survive refresh failure');
+    assert.equal(failed.protectionVerify.valid, true);
+    assert.deepEqual(failed.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(failed.removeCalls.length, 0);
+
+    // History list is stale because the automatic refresh failed; the pending banner is already shown.
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).count(), 0);
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 0);
+    assert.match(failed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), true);
+    assert.equal(await panel.getByRole('button', { name: '恢复', exact: true }).isDisabled(), true);
+    assert.deepEqual(await panel.getByRole('button', { name: '删除备份' }).evaluateAll(nodes => nodes.map(node => node.disabled)), [true]);
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await panel.getByRole('button', { name: '恢复保护点' }).waitFor();
+    const refreshed = await collectBackdropsState(page);
+    assert.match(refreshed.status, /历史记录已刷新/);
+    assert.equal(await panel.getByRole('button', { name: '恢复保护点' }).isDisabled(), false);
+    assert.match(refreshed.panelText, /检测到上次底衬恢复未正常结束/);
+    assert.ok(refreshed.journal && refreshed.journal.phase === 'rollback-required');
+    assert.ok(refreshed.stageDbs.length >= 2);
+    assert.equal(refreshed.metas.filter(item => item.isProtection).length, 1);
+
+    await page.evaluate(() => { window.__failBackdropMap = false; });
+    await panel.getByRole('button', { name: '恢复保护点' }).click();
+    await waitForRestoreStatus(page, '上次中断的底衬恢复已安全回到保护版本');
+    const recovered = await collectBackdropsState(page);
+    assert.match(recovered.status, /上次中断的底衬恢复已安全回到保护版本/);
+    assert.equal(recovered.journal, null);
+    assert.deepEqual(recovered.stageDbs, []);
+    assert.deepEqual(recovered.backdrops, [{ id: 1, name: '当前图片底衬', dataUrl: 'data:image/png;base64,CURRENT', archived: false }]);
+    assert.deepEqual(recovered.styles.filter(row => !row.archived).map(row => row.id), ['style-current']);
+    assert.deepEqual(recovered.map, { '1': BACKDROP_ASSET_CURRENT });
+    assert.deepEqual(recovered.assets.map(row => row.id), SENTINEL_ASSET_IDS);
+    assert.equal(recovered.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(recovered.effectSentinel, 'EFFECT_UNTOUCHED');
+    assert.equal(recovered.projectSentinel, 'PROJECT_UNTOUCHED');
+    assert.equal(await panel.getByRole('button', { name: '撤销恢复' }).count(), 1);
+    assert.equal(await panel.getByRole('button', { name: '立即备份底衬' }).isDisabled(), false);
+  });
+});
+
+const QA06_PROXY_DIRECTORY_SCRIPT = String.raw`
+(() => {
+  const bytesToBase64 = bytes => {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  };
+  const base64ToBytes = b64 => {
+    const binary = atob(b64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  };
+  class ProxyWritable {
+    constructor(dir, name) { this.dir = dir; this.name = name; this.parts = []; this.closed = false; }
+    async write(chunk) {
+      if (this.closed) throw new Error('writable already closed');
+      let bytes;
+      if (typeof chunk === 'string') bytes = new TextEncoder().encode(chunk);
+      else if (chunk instanceof Uint8Array) bytes = chunk.slice();
+      else if (chunk instanceof ArrayBuffer) bytes = new Uint8Array(chunk.slice(0));
+      else if (ArrayBuffer.isView(chunk)) bytes = new Uint8Array(chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength));
+      else throw new Error('unsupported writable chunk');
+      this.parts.push(bytes);
+    }
+    async close() {
+      this.closed = true;
+      const total = this.parts.reduce((sum, part) => sum + part.byteLength, 0);
+      const bytes = new Uint8Array(total);
+      let at = 0;
+      for (const part of this.parts) { bytes.set(part, at); at += part.byteLength; }
+      await window.__diskWrite(this.name, bytesToBase64(bytes));
+    }
+    async abort() { this.closed = true; this.parts = []; }
+  }
+  class ProxyFileHandle {
+    constructor(dir, name) { this.kind = 'file'; this.dir = dir; this.name = name; }
+    async getFile() {
+      const b64 = await window.__diskRead(this.name);
+      if (b64 === null) throw new DOMException('file not found: ' + this.name, 'NotFoundError');
+      return new File([base64ToBytes(b64)], this.name, { type: 'application/octet-stream' });
+    }
+    async createWritable() { return new ProxyWritable(this.dir, this.name); }
+  }
+  class ProxyDirectoryHandle {
+    constructor() { this.kind = 'directory'; this.name = 'Shared QA06 backup folder'; }
+    async requestPermission() { return 'granted'; }
+    async *entries() {
+      const names = await window.__diskEntries();
+      for (const name of names) yield [name, new ProxyFileHandle(this, name)];
+    }
+    async getFileHandle(name, options = {}) {
+      if (!(await window.__diskHas(name)) && !options.create) {
+        throw new DOMException('file not found: ' + name, 'NotFoundError');
+      }
+      return new ProxyFileHandle(this, name);
+    }
+    async removeEntry(name) {
+      const result = await window.__diskRemove(name);
+      if (!result || result.ok !== true) {
+        throw new DOMException((result && result.message) || ('remove failed: ' + name), (result && result.code) || 'Error');
+      }
+    }
+  }
+  window.__qa06BytesToBase64 = bytesToBase64;
+  window.__qa06InstallProxyDirectory = () => {
+    window.__dir = new ProxyDirectoryHandle();
+    window.showDirectoryPicker = async () => window.__dir;
+    window.__confirmMessages = [];
+    window.__confirmDecision = true;
+    window.confirm = message => { window.__confirmMessages.push(message); return window.__confirmDecision; };
+  };
+})();
+`;
+
+function createSharedNodeDisk(initialFiles) {
+  const files = new Map(Object.entries(initialFiles).map(([name, base64]) => [name, Buffer.from(base64, 'base64')]));
+  const removed = [];
+  const hooks = { beforeEntries: null, beforeRead: null, beforeWrite: null, beforeRemove: null };
+  const disk = {
+    files,
+    removed,
+    hooks,
+    names: () => Array.from(files.keys()).sort(),
+    snapshot: () => Object.fromEntries(Array.from(files.entries()).map(([name, buf]) => [name, buf.toString('base64')])),
+    text: name => files.has(name) ? files.get(name).toString('utf8') : null,
+    bind: async page => {
+      await page.exposeFunction('__diskEntries', async () => {
+        if (hooks.beforeEntries) await hooks.beforeEntries(disk);
+        return Array.from(files.keys()).sort();
+      });
+      await page.exposeFunction('__diskHas', async name => files.has(name));
+      await page.exposeFunction('__diskRead', async name => {
+        if (hooks.beforeRead) await hooks.beforeRead(name, disk);
+        if (!files.has(name)) return null;
+        return files.get(name).toString('base64');
+      });
+      await page.exposeFunction('__diskWrite', async (name, base64) => {
+        if (hooks.beforeWrite) await hooks.beforeWrite(name, disk);
+        files.set(name, Buffer.from(base64, 'base64'));
+        return true;
+      });
+      await page.exposeFunction('__diskRemove', async name => {
+        if (hooks.beforeRemove) await hooks.beforeRemove(name, disk);
+        if (!files.has(name)) return { ok: false, code: 'NotFoundError', message: 'file not found: ' + name };
+        files.delete(name);
+        removed.push(name);
+        return { ok: true };
+      });
+    }
+  };
+  return disk;
+}
+
+async function qa06NormalizeOriginalToStandardName(page) {
+  await page.evaluate(() => {
+    const H = window.__lb;
+    const dir = window.__dir;
+    const meta = H.readDirMeta(dir).metas[0];
+    const standardName = '20261217-100000-style-packs-11111111-1111-4111-8111-111111111111.dycbak';
+    if (meta.fileName === standardName) return;
+    const bytes = dir._files.get(meta.fileName).slice();
+    const updated = { ...meta, fileName: standardName };
+    dir._files.delete(meta.fileName);
+    dir._files.delete(meta.fileName + '.meta.json');
+    dir._files.set(standardName, bytes);
+    dir._files.set(standardName + '.meta.json', H.enc.encode(JSON.stringify(updated)));
+  });
+}
+
+async function withTwoTabs(run) {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'local-backup-center-qa06-two-tabs-'));
+  const html = path.join(root, 'fixture.html');
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext();
+  const pageA = await context.newPage();
+  const pageB = await context.newPage();
+  try {
+    await writeFile(html, '<!doctype html><meta charset="utf-8"><title>backup center qa06 two tabs</title>');
+    for (const page of [pageA, pageB]) {
+      page.setDefaultTimeout(12000);
+      await page.goto(pathToFileURL(html).href);
+      await loadModules(page);
+      await page.addScriptTag({ content: HARNESS });
+    }
+    await seedSyntheticState(pageA);
+    await qa06NormalizeOriginalToStandardName(pageA);
+    const seeded = await pageA.evaluate(() => {
+      const bytesToBase64 = bytes => {
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+        }
+        return btoa(binary);
+      };
+      const files = {};
+      for (const [name, bytes] of window.__dir._files.entries()) files[name] = bytesToBase64(bytes);
+      return { files, meta: window.__lb.readDirMeta(window.__dir).metas[0] };
+    });
+    const disk = createSharedNodeDisk(seeded.files);
+    for (const page of [pageA, pageB]) {
+      await disk.bind(page);
+      await page.addScriptTag({ content: QA06_PROXY_DIRECTORY_SCRIPT });
+      await page.evaluate(() => window.__qa06InstallProxyDirectory());
+      await page.addScriptTag({ path: path.resolve(process.cwd(), '../../js/local-backup-center-ui.js') });
+    }
+    await run({ pageA, pageB, disk, seededMeta: seeded.meta, root });
+  } finally {
+    await browser.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function qa06RowByFileName(panel, fileName) {
+  return panel.locator('div[data-file-name="' + fileName + '"]');
+}
+
+async function qa06WaitStatusText(page, pattern) {
+  try {
+    await page.waitForFunction(text => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && new RegExp(text).test(node.textContent);
+    }, pattern, { timeout: 20000 });
+  } catch (error) {
+    const status = await page.evaluate(() => document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]')?.textContent || '(no status)');
+    throw new Error('QA06 status wait failed for ' + pattern + '; actual status: ' + status);
+  }
+}
+
+async function qa06ReadPanelState(page) {
+  return await page.evaluate(() => {
+    const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+    return {
+      status: panelNode.querySelector('[role="status"]').textContent,
+      deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+      fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
+      confirmMessages: window.__confirmMessages.slice()
+    };
+  });
+}
+
+test('QA-06 auto-recovered orphan shows filename and provenance and deletes only the orphan copy', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const dir = window.__dir;
+      const meta = window.__lb.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const q = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: window.__lb.dec.decode(dir._files.get(originalName + '.meta.json')),
+        orphanName: 'copy-style-packs-orphan-qa06.dycbak',
+        keepName: 'qa06-keep-me.txt'
+      };
+      dir._files.set(q.orphanName, dir._files.get(originalName).slice());
+      dir._files.set(q.keepName, new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = q;
+      window.__confirmMessages = [];
+      window.__confirmDecision = false;
+      window.confirm = message => { window.__confirmMessages.push(message); return window.__confirmDecision; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.locator('div[data-file-name="copy-style-packs-orphan-qa06.dycbak"]').waitFor();
+
+    const q = await page.evaluate(() => window.__qa06);
+    const orphanRow = qa06RowByFileName(panel, q.orphanName);
+    const originalRow = qa06RowByFileName(panel, q.originalName);
+    const afterRefresh = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanSidecar: JSON.parse(H.dec.decode(dir._files.get(q.orphanName + '.meta.json'))),
+        originalSidecarText: H.dec.decode(dir._files.get(q.originalSidecarName)),
+        orphanSidecarCount: H.readDirMeta(dir).metas.filter(item => item.fileName === q.orphanName).length,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        panelText: panelNode.innerText
+      };
+    });
+    assert.match(afterRefresh.status, /已自动找回1份缺少索引的完整备份。/);
+    assert.equal(afterRefresh.orphanSidecar.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(afterRefresh.orphanSidecar.recoveredAt)));
+    assert.equal(afterRefresh.orphanSidecar.fileName, q.orphanName);
+    assert.equal(afterRefresh.orphanSidecar.verified, true);
+    assert.equal(afterRefresh.orphanSidecarCount, 1);
+    assert.equal(afterRefresh.originalSidecarText, q.originalSidecar);
+    assert.equal(afterRefresh.deleteButtons, 2);
+    assert.equal((afterRefresh.panelText.match(/目标样式包版本/g) || []).length >= 2, true);
+
+    const orphanTitle = await orphanRow.locator('strong').innerText();
+    const originalTitle = await originalRow.locator('strong').innerText();
+    // UI-03: the main history row only shows time / category / description / actions; provenance lives in details.
+    assert.doesNotMatch(orphanTitle, /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(originalTitle, /自动找回|旧版来源未记录/);
+    assert.equal(await orphanRow.locator('details').evaluate(node => node.open), false, '技术详情默认收起');
+    assert.equal(await originalRow.locator('details').evaluate(node => node.open), false, '技术详情默认收起');
+    await orphanRow.locator('summary').click();
+    await originalRow.locator('summary').click();
+    assert.match(await orphanRow.locator('details').innerText(), /来源：自动找回（缺少索引的完整备份）/);
+    assert.match(await orphanRow.locator('details').innerText(), /找回时间：/);
+    assert.match(await originalRow.locator('details').innerText(), /来源：未记录/);
+    assert.doesNotMatch(await originalRow.locator('details').innerText(), /自动找回|疑似/);
+    assert.equal(await orphanRow.getByText('文件：' + q.orphanName, { exact: true }).count(), 1);
+    assert.equal(await originalRow.getByText('文件：' + q.originalName, { exact: true }).count(), 1);
+
+    // Cancel: nothing changes on disk and the confirmation shows the selected file name.
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await page.waitForTimeout(200);
+    const cancelled = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const orphanMeta = JSON.parse(H.dec.decode(dir._files.get(q.orphanName + '.meta.json')));
+      return {
+        confirmMessage: window.__confirmMessages[window.__confirmMessages.length - 1],
+        orphanTimeText: new Date(orphanMeta.createdAt).toLocaleString(),
+        orphanDescription: orphanMeta.description,
+        orphanFileName: orphanMeta.fileName,
+        removeCalls: dir._removeCalls.slice(),
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL'
+      };
+    });
+    assert.equal(cancelled.confirmMessage,
+      '永久删除这份本机样式包备份？\n' +
+      '备份时间：' + cancelled.orphanTimeText + '\n' +
+      '备份类别：样式包\n' +
+      '备份说明：' + cancelled.orphanDescription + '\n' +
+      '文件：' + cancelled.orphanFileName + '\n' +
+      '删除后无法恢复这份备份。不会删除当前项目数据，也不会影响其他备份。');
+    assert.equal(cancelled.orphanFileName, 'copy-style-packs-orphan-qa06.dycbak');
+    assert.equal(cancelled.confirmMessage.includes('\\n'), false);
+    assert.deepEqual(cancelled.removeCalls, []);
+    assert.equal(cancelled.orphanExists, true);
+    assert.equal(cancelled.orphanSidecarExists, true);
+    assert.equal(cancelled.originalSame, true);
+    assert.equal(cancelled.originalSidecarSame, true);
+    assert.equal(cancelled.keepSame, true);
+
+    // Confirm: only the selected orphan archive and its own sidecar are removed.
+    await page.evaluate(() => { window.__confirmDecision = true; });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const deleted = await page.evaluate(async () => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const packs = await H.readAll('douyin_style_packs_db', 'packs');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        removeCalls: dir._removeCalls.slice(),
+        fileNames: Array.from(dir._files.keys()).sort(),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        orphanFileLineCount: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent === '文件：' + q.orphanName).length,
+        packs: packs.map(row => ({ id: row.id, name: row.name, color: row.style?.color })).sort((a, b) => a.id.localeCompare(b.id)),
+        unrelated: localStorage.getItem('douyin_autosave_project_id'),
+        journal: localStorage.getItem('douyin_local_backup_center_pending_restore_v1'),
+        stageDbs: (await indexedDB.databases()).map(item => item.name).filter(name => name.startsWith('__phase0_restore__'))
+      };
+    });
+    assert.match(deleted.status, /所选备份及其历史索引已删除/);
+    assert.deepEqual(deleted.removeCalls, [q.orphanName + '.meta.json', q.orphanName]);
+    assert.equal(deleted.fileNames.includes(q.orphanName), false);
+    assert.equal(deleted.fileNames.includes(q.orphanName + '.meta.json'), false);
+    assert.equal(deleted.fileNames.includes(q.originalName), true);
+    assert.equal(deleted.fileNames.includes(q.originalName + '.meta.json'), true);
+    assert.equal(deleted.originalSame, true);
+    assert.equal(deleted.originalSidecarSame, true);
+    assert.equal(deleted.keepSame, true);
+    assert.equal(deleted.deleteButtons, 1);
+    assert.equal(deleted.orphanFileLineCount, 0);
+    assert.deepEqual(deleted.packs, CURRENT_PACKS.map(row => ({ id: row.id, name: row.name, color: row.style.color })).sort((a, b) => a.id.localeCompare(b.id)));
+    assert.equal(deleted.unrelated, 'UNRELATED_SETTING_SENTINEL');
+    assert.equal(deleted.journal, null);
+    assert.deepEqual(deleted.stageDbs, []);
+
+    // Refresh: no duplicate rows and no stale warnings.
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const refreshed = await page.evaluate(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.match(refreshed.status, /历史记录已刷新/);
+    assert.doesNotMatch(refreshed.status, /已自动找回/);
+    assert.doesNotMatch(refreshed.status, /无法验证/);
+    assert.doesNotMatch(refreshed.status, /索引文件无法读取/);
+    assert.equal(refreshed.deleteButtons, 1);
+    assert.deepEqual(refreshed.fileLines, [q.originalName]);
+
+    // Normal backup deletion regression: delete the original standard-named backup as well.
+    await originalRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const normalDeleted = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        fileNames: Array.from(dir._files.keys()).sort(),
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        panelText: panelNode.innerText
+      };
+    });
+    assert.deepEqual(normalDeleted.fileNames, [q.keepName]);
+    assert.equal(normalDeleted.keepSame, true);
+    assert.equal(normalDeleted.deleteButtons, 0);
+    assert.match(normalDeleted.panelText, /这个文件夹中还没有备份记录/);
+  });
+});
+
+test('QA-06 legacy no-origin records show a suspected label, allow verified compatibility deletion, and reject unverified non-standard records', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const meta = H.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const legacyName = 'legacy-style-packs-copy-qa06.dycbak';
+      const unverifiedName = 'unverified-style-packs-copy-qa06.dycbak';
+      const legacyMeta = {
+        ...meta,
+        fileName: legacyName,
+        description: '旧版找回记录',
+        verified: true,
+        verifiedAt: '2026-12-17T10:00:00.000Z',
+        isProtection: false
+      };
+      const unverifiedMeta = {
+        ...meta,
+        fileName: unverifiedName,
+        description: '未验证的非标准命名记录',
+        verified: false,
+        isProtection: false
+      };
+      dir._files.set(legacyName, dir._files.get(originalName).slice());
+      dir._files.set(legacyName + '.meta.json', H.enc.encode(JSON.stringify(legacyMeta)));
+      dir._files.set(unverifiedName, dir._files.get(originalName).slice());
+      dir._files.set(unverifiedName + '.meta.json', H.enc.encode(JSON.stringify(unverifiedMeta)));
+      dir._files.set('qa06-keep-me.txt', new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: H.dec.decode(dir._files.get(originalName + '.meta.json')),
+        legacyName,
+        unverifiedName,
+        keepName: 'qa06-keep-me.txt'
+      };
+      window.__confirmMessages = [];
+      window.confirm = message => { window.__confirmMessages.push(message); return true; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await panel.locator('div[data-file-name="legacy-style-packs-copy-qa06.dycbak"]').waitFor();
+    const q = await page.evaluate(() => window.__qa06);
+
+    const initial = await page.evaluate(() => {
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length
+      };
+    });
+    assert.doesNotMatch(initial.status, /已自动找回/);
+    assert.equal(initial.deleteButtons, 3);
+    const legacyRow = qa06RowByFileName(panel, q.legacyName);
+    const unverifiedRow = qa06RowByFileName(panel, q.unverifiedName);
+    const originalRow = qa06RowByFileName(panel, q.originalName);
+    // UI-03: main row titles never claim a provenance; the details area keeps the QA-06 source marker.
+    assert.doesNotMatch(await legacyRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(await unverifiedRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    assert.doesNotMatch(await originalRow.locator('strong').innerText(), /自动找回|旧版来源未记录/);
+    await legacyRow.locator('summary').click();
+    await unverifiedRow.locator('summary').click();
+    await originalRow.locator('summary').click();
+    assert.match(await legacyRow.locator('details').innerText(), /来源：旧版来源未记录（疑似自动找回）/);
+    assert.doesNotMatch(await unverifiedRow.locator('details').innerText(), /自动找回|疑似/);
+    assert.match(await unverifiedRow.locator('details').innerText(), /来源：未记录/);
+    assert.doesNotMatch(await originalRow.locator('details').innerText(), /自动找回|疑似/);
+    assert.match(await originalRow.locator('details').innerText(), /来源：未记录/);
+
+    // Legacy verified record deletes through the compatibility branch.
+    await qa06RowByFileName(panel, q.legacyName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const afterLegacyDelete = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      return {
+        removeCalls: dir._removeCalls.slice(),
+        legacyExists: dir._files.has(q.legacyName),
+        legacySidecarExists: dir._files.has(q.legacyName + '.meta.json'),
+        unverifiedExists: dir._files.has(q.unverifiedName),
+        unverifiedSidecarExists: dir._files.has(q.unverifiedName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(document.querySelectorAll('[role="dialog"][aria-label="本地备份中心"] button')).filter(button => button.textContent === '删除备份').length
+      };
+    });
+    assert.deepEqual(afterLegacyDelete.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
+    assert.equal(afterLegacyDelete.legacyExists, false);
+    assert.equal(afterLegacyDelete.legacySidecarExists, false);
+    assert.equal(afterLegacyDelete.unverifiedExists, true);
+    assert.equal(afterLegacyDelete.unverifiedSidecarExists, true);
+    assert.equal(afterLegacyDelete.originalSame, true);
+    assert.equal(afterLegacyDelete.originalSidecarSame, true);
+    assert.equal(afterLegacyDelete.keepSame, true);
+    assert.equal(afterLegacyDelete.deleteButtons, 2);
+
+    // Unverified non-standard record is rejected before any deletion, and automatic refresh stays consistent.
+    await qa06RowByFileName(panel, q.unverifiedName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：备份文件名与类别不匹配，拒绝删除。');
+    const afterRejected = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        removeCalls: dir._removeCalls.slice(),
+        unverifiedExists: dir._files.has(q.unverifiedName),
+        unverifiedSidecarExists: dir._files.has(q.unverifiedName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(afterRejected.status,
+      '删除备份未完成：备份文件名与类别不匹配，拒绝删除。\n' +
+      '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    assert.deepEqual(afterRejected.removeCalls, [q.legacyName + '.meta.json', q.legacyName]);
+    assert.equal(afterRejected.unverifiedExists, true);
+    assert.equal(afterRejected.unverifiedSidecarExists, true);
+    assert.equal(afterRejected.originalSame, true);
+    assert.equal(afterRejected.keepSame, true);
+    assert.equal(afterRejected.deleteButtons, 2);
+    assert.deepEqual(afterRejected.fileLines.slice().sort(), [q.originalName, q.unverifiedName].sort());
+
+    await panel.getByRole('button', { name: '刷新历史记录' }).click();
+    await qa06WaitStatusText(page, '历史记录已刷新');
+    const refreshed = await qa06ReadPanelState(page);
+    assert.equal(refreshed.deleteButtons, 2);
+    assert.deepEqual(refreshed.fileLines.slice().sort(), [q.originalName, q.unverifiedName].sort());
+    assert.doesNotMatch(refreshed.status, /已自动找回|无法验证|索引文件无法读取/);
+  });
+});
+
+test('QA-06 concurrent refresh of the same orphan recovers one record, rejects stale identity and deletes only the orphan', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'copy-style-packs-orphan-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    let writeArrivals = 0;
+    let releaseWrites;
+    const writesBarrier = new Promise(resolve => { releaseWrites = resolve; });
+    disk.hooks.beforeWrite = async name => {
+      if (name === orphanName + '.meta.json') {
+        writeArrivals++;
+        if (writeArrivals === 2) releaseWrites();
+        await writesBarrier;
+      }
+    };
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await Promise.all([
+      panelA.getByRole('button', { name: '选择备份文件夹' }).click(),
+      panelB.getByRole('button', { name: '选择备份文件夹' }).click()
+    ]);
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await qa06WaitStatusText(pageB, '已自动找回1份缺少索引的完整备份');
+
+    const stateA = await qa06ReadPanelState(pageA);
+    const stateB = await qa06ReadPanelState(pageB);
+    for (const state of [stateA, stateB]) {
+      assert.equal(state.deleteButtons, 2);
+      assert.equal(state.fileLines.filter(name => name === orphanName).length, 1);
+      assert.equal(state.fileLines.filter(name => name === originalName).length, 1);
+    }
+    const sidecar = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecar.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(sidecar.recoveredAt)));
+    assert.equal(sidecar.fileName, orphanName);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await pageA.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+    });
+    const afterA = await qa06ReadPanelState(pageA);
+    if (afterA.status.startsWith('所选备份及其历史索引已删除')) {
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+      assert.equal(disk.files.has(orphanName), false);
+      await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+      await pageB.waitForFunction(() => {
+        const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      });
+      const afterB = await qa06ReadPanelState(pageB);
+      assert.match(afterB.status, /^删除备份未完成：/);
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    } else {
+      assert.match(afterA.status, /^删除备份未完成：备份索引与当前选中记录不一致/);
+      assert.deepEqual(disk.removed.slice(), []);
+      assert.equal(disk.files.has(orphanName), true);
+      await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+      await qa06WaitStatusText(pageB, '所选备份及其历史索引已删除');
+      assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    }
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+      assert.doesNotMatch(state.status, /已自动找回|无法验证|索引文件无法读取/);
+    }
+  });
+});
+
+test('QA-06 refreshing while another tab is still writing the sidecar keeps one record and fails closed on stale identity', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'pending-style-packs-orphan-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    let releaseFirstWrite;
+    const firstWriteGate = new Promise(resolve => { releaseFirstWrite = resolve; });
+    let firstWriteReached;
+    const reached = new Promise(resolve => { firstWriteReached = resolve; });
+    let gated = false;
+    disk.hooks.beforeWrite = async name => {
+      if (name === orphanName + '.meta.json' && !gated) {
+        gated = true;
+        firstWriteReached();
+        await firstWriteGate;
+      }
+    };
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+
+    const chooseA = panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await reached;
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '已自动找回1份缺少索引的完整备份');
+    const sidecarFromB = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecarFromB.origin, 'auto-recovered');
+
+    releaseFirstWrite();
+    await chooseA;
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    const sidecarFromA = JSON.parse(disk.text(orphanName + '.meta.json'));
+    assert.equal(sidecarFromA.origin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(sidecarFromA.recoveredAt)));
+
+    for (const page of [pageA, pageB]) {
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 2);
+      assert.equal(state.fileLines.filter(name => name === orphanName).length, 1);
+      assert.equal(state.fileLines.filter(name => name === originalName).length, 1);
+    }
+
+    // Tab A wrote last, so its snapshot matches disk; tab B's snapshot must fail closed if stale.
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(pageA, '所选备份及其历史索引已删除');
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    await qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await pageB.waitForFunction(() => {
+      const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+      return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+    });
+    const afterB = await qa06ReadPanelState(pageB);
+    assert.match(afterB.status, /^删除备份未完成：/);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+    }
+  });
+});
+
+test('QA-06 deleting while another tab refreshes leaves the original untouched and resolves to a consistent history', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'delete-vs-refresh-style-packs-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '历史记录已刷新');
+
+    let releaseRead;
+    const readGate = new Promise(resolve => { releaseRead = resolve; });
+    let readReached;
+    const reached = new Promise(resolve => { readReached = resolve; });
+    let paused = false;
+    disk.hooks.beforeRead = async name => {
+      if (name === orphanName && !paused) {
+        paused = true;
+        readReached();
+        await readGate;
+      }
+    };
+
+    await panelB.getByRole('button', { name: '刷新历史记录' }).click();
+    await reached;
+    await qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(pageA, '所选备份及其历史索引已删除');
+    assert.equal(disk.files.has(orphanName), false);
+    assert.equal(disk.files.has(orphanName + '.meta.json'), false);
+    releaseRead();
+    await qa06RowByFileName(panelB, orphanName).locator('details').getByText(/备份文件缺失或为空/).waitFor({ state: 'attached' });
+    const stateB = await qa06ReadPanelState(pageB);
+    assert.equal(stateB.fileLines.filter(name => name === orphanName).length, 1);
+    assert.equal(stateB.fileLines.filter(name => name === originalName).length, 1);
+    assert.equal(stateB.deleteButtons, 2);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    await panelB.getByRole('button', { name: '刷新历史记录' }).click();
+    await panelB.getByText('文件：' + orphanName, { exact: true }).waitFor({ state: 'detached' });
+    const finalB = await qa06ReadPanelState(pageB);
+    assert.equal(finalB.deleteButtons, 1);
+    assert.deepEqual(finalB.fileLines, [originalName]);
+  });
+});
+
+test('QA-06 simultaneous deletion of the same orphan by two tabs removes it once and fails the second tab closed', { timeout: 120000 }, async () => {
+  await withTwoTabs(async ({ pageA, pageB, disk, seededMeta }) => {
+    const orphanName = 'double-delete-style-packs-qa06.dycbak';
+    const originalName = seededMeta.fileName;
+    const keepName = 'qa06-keep-me.txt';
+    disk.files.set(orphanName, Buffer.from(disk.files.get(originalName)));
+    disk.files.set(keepName, Buffer.from('QA06_KEEP_SENTINEL'));
+    const originalArchiveB64 = disk.files.get(originalName).toString('base64');
+    const originalSidecarText = disk.text(originalName + '.meta.json');
+
+    await pageA.getByRole('button', { name: '本地备份中心' }).click();
+    await pageB.getByRole('button', { name: '本地备份中心' }).click();
+    const panelA = pageA.getByRole('dialog', { name: '本地备份中心' });
+    const panelB = pageB.getByRole('dialog', { name: '本地备份中心' });
+    await panelA.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageA, '已自动找回1份缺少索引的完整备份');
+    await panelB.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(pageB, '历史记录已刷新');
+
+    let arrivals = 0;
+    let releaseBarrier;
+    const barrier = new Promise(resolve => { releaseBarrier = resolve; });
+    disk.hooks.beforeRemove = async name => {
+      if (name === orphanName + '.meta.json') {
+        arrivals++;
+        if (arrivals === 2) releaseBarrier();
+        await barrier;
+      }
+    };
+
+    await Promise.all([
+      qa06RowByFileName(panelA, orphanName).getByRole('button', { name: '删除备份' }).click(),
+      qa06RowByFileName(panelB, orphanName).getByRole('button', { name: '删除备份' }).click()
+    ]);
+    for (const page of [pageA, pageB]) {
+      await page.waitForFunction(() => {
+        const node = document.querySelector('[role="dialog"][aria-label="本地备份中心"] [role="status"]');
+        return Boolean(node) && (node.textContent.startsWith('所选备份及其历史索引已删除') || node.textContent.startsWith('删除备份未完成：'));
+      });
+    }
+    const stateA = await qa06ReadPanelState(pageA);
+    const stateB = await qa06ReadPanelState(pageB);
+    const successes = [stateA, stateB].filter(state => state.status.startsWith('所选备份及其历史索引已删除')).length;
+    assert.equal(successes, 1, '两个标签页同时删除同一条记录只能有一个成功');
+    const failureState = [stateA, stateB].find(state => !state.status.startsWith('所选备份及其历史索引已删除'));
+    assert.match(failureState.status, /^删除备份未完成：/);
+    assert.deepEqual(disk.removed.slice(), [orphanName + '.meta.json', orphanName]);
+    assert.equal(disk.files.has(orphanName), false);
+    assert.equal(disk.files.has(orphanName + '.meta.json'), false);
+    assert.equal(disk.files.get(originalName).toString('base64'), originalArchiveB64);
+    assert.equal(disk.text(originalName + '.meta.json'), originalSidecarText);
+    assert.equal(disk.text(keepName), 'QA06_KEEP_SENTINEL');
+
+    for (const page of [pageA, pageB]) {
+      await page.getByRole('dialog', { name: '本地备份中心' }).getByRole('button', { name: '刷新历史记录' }).click();
+      await qa06WaitStatusText(page, '历史记录已刷新');
+      const state = await qa06ReadPanelState(page);
+      assert.equal(state.deleteButtons, 1);
+      assert.deepEqual(state.fileLines, [originalName]);
+    }
+  });
+});
+
+test('QA-06 delete failures leave a consistent history after automatic refresh and allow a later delete', { timeout: 90000 }, async () => {
+  await withRestorePage(async page => {
+    await seedSyntheticState(page);
+    await qa06NormalizeOriginalToStandardName(page);
+    await page.evaluate(() => {
+      const dir = window.__dir;
+      const meta = window.__lb.readDirMeta(dir).metas[0];
+      const originalName = meta.fileName;
+      const q = {
+        originalName,
+        originalSidecarName: originalName + '.meta.json',
+        originalArchive: Array.from(dir._files.get(originalName)),
+        originalSidecar: window.__lb.dec.decode(dir._files.get(originalName + '.meta.json')),
+        orphanName: 'retry-style-packs-orphan-qa06.dycbak',
+        keepName: 'qa06-keep-me.txt'
+      };
+      dir._files.set(q.orphanName, dir._files.get(originalName).slice());
+      dir._files.set(q.keepName, new TextEncoder().encode('QA06_KEEP_SENTINEL'));
+      window.__qa06 = q;
+      window.__qa06FailRemoveName = null;
+      window.__qa06FailRemoveMessage = '';
+      const proto = Object.getPrototypeOf(dir);
+      if (!proto.__qa06RemoveHookInstalled) {
+        proto.__qa06RemoveHookInstalled = true;
+        const originalRemove = proto.removeEntry;
+        proto.removeEntry = async function (name) {
+          if (window.__qa06FailRemoveName === name) {
+            const message = window.__qa06FailRemoveMessage;
+            window.__qa06FailRemoveName = null;
+            this._removeCalls.push(name);
+            throw new Error(message);
+          }
+          return originalRemove.call(this, name);
+        };
+      }
+      window.__confirmMessages = [];
+      window.confirm = message => { window.__confirmMessages.push(message); return true; };
+    });
+    await loadModules(page, { includeUi: true });
+    await page.getByRole('button', { name: '本地备份中心' }).click();
+    const panel = page.getByRole('dialog', { name: '本地备份中心' });
+    await panel.getByRole('button', { name: '选择备份文件夹' }).click();
+    await qa06WaitStatusText(page, '已自动找回1份缺少索引的完整备份');
+    const q = await page.evaluate(() => window.__qa06);
+    const orphanRow = qa06RowByFileName(panel, q.orphanName);
+
+    // 1. Sidecar removal fails: nothing is removed and the history keeps one orphan record.
+    await page.evaluate(() => {
+      window.__qa06FailRemoveName = window.__qa06.orphanName + '.meta.json';
+      window.__qa06FailRemoveMessage = 'synthetic sidecar delete failure';
+    });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：synthetic sidecar delete failure');
+    const sidecarFailure = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(sidecarFailure.status,
+      '删除备份未完成：synthetic sidecar delete failure\n' +
+      '如果归档文件仍存在，刷新历史记录后会重新核验并找回，不会把未删除文件误报为已删除。');
+    assert.ok(sidecarFailure.status.includes('\n'));
+    assert.ok(!sidecarFailure.status.includes('\\n'));
+    assert.equal(sidecarFailure.orphanExists, true);
+    assert.equal(sidecarFailure.orphanSidecarExists, true);
+    assert.equal(sidecarFailure.originalSame, true);
+    assert.equal(sidecarFailure.originalSidecarSame, true);
+    assert.equal(sidecarFailure.keepSame, true);
+    assert.equal(sidecarFailure.deleteButtons, 2);
+    assert.deepEqual(sidecarFailure.fileLines.slice().sort(), [q.originalName, q.orphanName].sort());
+
+    // 2. Archive removal fails after the sidecar was removed: automatic refresh re-recovers the orphan.
+    await page.evaluate(() => {
+      window.__qa06FailRemoveName = window.__qa06.orphanName;
+      window.__qa06FailRemoveMessage = 'synthetic archive delete failure';
+    });
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '删除备份未完成：synthetic archive delete failure');
+    const archiveFailure = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      const metas = H.readDirMeta(dir).metas;
+      const orphanMeta = metas.find(item => item.fileName === q.orphanName);
+      return {
+        status: panelNode.querySelector('[role="status"]').textContent,
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        orphanMetaOrigin: orphanMeta?.origin,
+        orphanMetaRecoveredAt: orphanMeta?.recoveredAt,
+        orphanMetaCount: metas.filter(item => item.fileName === q.orphanName).length,
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3)),
+        removeCalls: dir._removeCalls.slice()
+      };
+    });
+    assert.match(archiveFailure.status, /^删除备份未完成：synthetic archive delete failure\n/);
+    assert.ok(!archiveFailure.status.includes('\\n'));
+    assert.equal(archiveFailure.orphanExists, true, '归档删除失败后归档仍在');
+    assert.equal(archiveFailure.orphanSidecarExists, true, '自动刷新应重新找回并重建索引');
+    assert.equal(archiveFailure.orphanMetaOrigin, 'auto-recovered');
+    assert.ok(Number.isFinite(Date.parse(archiveFailure.orphanMetaRecoveredAt)));
+    assert.equal(archiveFailure.orphanMetaCount, 1);
+    assert.equal(archiveFailure.originalSame, true);
+    assert.equal(archiveFailure.originalSidecarSame, true);
+    assert.equal(archiveFailure.keepSame, true);
+    assert.equal(archiveFailure.deleteButtons, 2);
+    assert.equal(archiveFailure.fileLines.filter(name => name === q.orphanName).length, 1);
+    assert.equal(archiveFailure.fileLines.filter(name => name === q.originalName).length, 1);
+    assert.deepEqual(archiveFailure.removeCalls, [q.orphanName + '.meta.json', q.orphanName + '.meta.json', q.orphanName]);
+
+    // 3. A later delete succeeds and leaves only the original backup and unrelated sentinel.
+    await orphanRow.getByRole('button', { name: '删除备份' }).click();
+    await qa06WaitStatusText(page, '所选备份及其历史索引已删除');
+    const final = await page.evaluate(() => {
+      const H = window.__lb;
+      const dir = window.__dir;
+      const q = window.__qa06;
+      const panelNode = document.querySelector('[role="dialog"][aria-label="本地备份中心"]');
+      return {
+        orphanExists: dir._files.has(q.orphanName),
+        orphanSidecarExists: dir._files.has(q.orphanName + '.meta.json'),
+        originalSame: JSON.stringify(Array.from(dir._files.get(q.originalName))) === JSON.stringify(q.originalArchive),
+        originalSidecarSame: H.dec.decode(dir._files.get(q.originalSidecarName)) === q.originalSidecar,
+        keepSame: H.dec.decode(dir._files.get(q.keepName)) === 'QA06_KEEP_SENTINEL',
+        deleteButtons: Array.from(panelNode.querySelectorAll('button')).filter(button => button.textContent === '删除备份').length,
+        fileLines: Array.from(panelNode.querySelectorAll('div')).filter(div => div.textContent.startsWith('文件：')).map(div => div.textContent.slice(3))
+      };
+    });
+    assert.equal(final.orphanExists, false);
+    assert.equal(final.orphanSidecarExists, false);
+    assert.equal(final.originalSame, true);
+    assert.equal(final.originalSidecarSame, true);
+    assert.equal(final.keepSame, true);
+    assert.equal(final.deleteButtons, 1);
+    assert.deepEqual(final.fileLines, [q.originalName]);
+  });
+});

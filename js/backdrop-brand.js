@@ -1,13 +1,12 @@
 /* ============================================================
    backdrop-brand.js — 底衬颜色的品牌语义解析
    问题：
-     backdrop:{type:'sticky'} 没有 color 时，renderer 用了写死的
-     #fff740 / #fff8dc 等非品牌色。
+     自定义蒙版缺少颜色时，需要从品牌色板选择可读颜色。
    规则：
      ✅ 底衬颜色属于品牌约束，不再使用硬编码默认色
      ✅ 缺省/非品牌 → 从 surface / background / accent / text 中
         选与文字对比度最合适的精确品牌色
-     ✅ mark / custom mask 的颜色也一起解析
+     ✅ custom mask 的颜色也一起解析
    ============================================================ */
 (function (w) {
   'use strict';
@@ -80,14 +79,11 @@
     return { colors: colors, roles: roles };
   }
 
-  var DARK_TYPES = { chalkboard: 1, blackboard: 1 };
   function defaultColor(type, layer, explicitColors) {
     var data = info(explicitColors);
     if (!data.colors.length) return null;
     var roles = data.roles;
-    var prefs = DARK_TYPES[type]
-      ? [roles.text, roles.primary, roles.accent, roles.surface, roles.background]
-      : [roles.surface, roles.background, roles.accent, roles.primary, roles.text];
+    var prefs = [roles.surface, roles.background, roles.accent, roles.primary, roles.text];
     var text = (layer && layer.color && isValidHex(layer.color)) ? String(layer.color).toUpperCase() : null;
     var candidates = prefs.filter(isValidHex).filter(function (c, i, arr) { return arr.indexOf(c) === i; });
     if (text) {
@@ -120,15 +116,6 @@
       if (fallback) {
         out.changes.push({ key: 'color', from: next.color || '缺省', to: fallback });
         next.color = fallback;
-      }
-    }
-    if (next.type === 'mark') {
-      if (!isExactBrand(next.markColor, data.colors)) {
-        var markColor = data.roles.accent || defaultColor('mark', layer, explicitColors);
-        if (markColor) {
-          out.changes.push({ key: 'markColor', from: next.markColor || '缺省', to: markColor });
-          next.markColor = markColor;
-        }
       }
     }
     out.backdrop = next;

@@ -28,6 +28,22 @@
     function h(v) { return Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'); }
     return ('#' + h(r) + h(g) + h(b)).toUpperCase();
   }
+  function hslToRgb(h, s, l) {
+    h = ((Number(h) % 360) + 360) % 360;
+    s = Math.max(0, Math.min(1, Number(s)));
+    l = Math.max(0, Math.min(1, Number(l)));
+    var c = (1 - Math.abs(2 * l - 1)) * s;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2;
+    var r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return { r: (r + m) * 255, g: (g + m) * 255, b: (b + m) * 255 };
+  }
   function parseColor(v) {
     var s = String(v == null ? '' : v).trim();
     var m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*(?:,\s*([\d.]+)\s*)?\)$/i);
@@ -36,9 +52,16 @@
       if (!(a > 0.01)) return null;
       return { hex: rgbToHex(Number(m[1]), Number(m[2]), Number(m[3])), alpha: a, raw: s };
     }
-    var rgb = hexToRgb(s);
-    if (!rgb) return null;
-    return { hex: rgbToHex(rgb.r, rgb.g, rgb.b), alpha: 1, raw: s };
+    var hs = s.match(/^hsla?\(\s*([\d.]+)(?:deg)?\s*,\s*([\d.]+)%\s*,\s*([\d.]+)%\s*(?:,\s*([\d.]+)\s*)?\)$/i);
+    if (hs) {
+      var ha = hs[4] === undefined ? 1 : Number(hs[4]);
+      if (!(ha > 0.01)) return null;
+      var rgb = hslToRgb(hs[1], Number(hs[2]) / 100, Number(hs[3]) / 100);
+      return { hex: rgbToHex(rgb.r, rgb.g, rgb.b), alpha: ha, raw: s };
+    }
+    var rgbHex = hexToRgb(s);
+    if (!rgbHex) return null;
+    return { hex: rgbToHex(rgbHex.r, rgbHex.g, rgbHex.b), alpha: 1, raw: s };
   }
   function distance(a, b) {
     var A = hexToRgb(a), B = hexToRgb(b);
@@ -96,7 +119,7 @@
   function extractColors(css) {
     var out = [], seen = {};
     var s = String(css == null ? '' : css);
-    var re = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g;
+    var re = /#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi;
     var m;
     while ((m = re.exec(s))) {
       var p = parseColor(m[0]);

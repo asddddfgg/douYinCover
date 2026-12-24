@@ -215,11 +215,6 @@ function validateSpec(spec) {
             ? getAllEffectsMaster().map(e => e.id)
             : []
     );
-    const validBackdrops = new Set(
-        (typeof BACKDROP_PRESETS !== 'undefined' && Array.isArray(BACKDROP_PRESETS))
-            ? BACKDROP_PRESETS.map(p => p.type)
-            : []
-    );
     let brandColors = new Set();
     let brandFonts = new Set();
     let brandBgPresetIds = new Set();
@@ -274,7 +269,16 @@ function validateSpec(spec) {
                 errors.push(lw + '：不是对象');
                 return;
             }
+            if (Object.prototype.hasOwnProperty.call(layer, 'backdrop') ||
+                ['customId', 'customStyleId', 'assetId', 'assetVersionId', 'versionId', 'sourceId', 'resourceId',
+                 'backdropId', 'backdropVersionId', 'backdropName', 'backdropFileName',
+                 'url', 'resourceUrl', 'assetUrl', 'path', 'filePath', 'assetPath', 'fileName',
+                 'filename', 'css', 'dataUrl', 'imageData', 'maskData', 'resourceData', 'payload'].some(key =>
+                    Object.prototype.hasOwnProperty.call(layer, key))) {
+                errors.push(lw + '：AI 不得直接输出底衬资源引用，必须使用 backdropIntent');
+            }
             if (layer.type && layer.type !== 'text') {
+                if (layer.backdropIntent !== undefined) errors.push(lw + '：backdropIntent 只能用于文字图层');
                 warnings.push(lw + '：类型 "' + layer.type + '" 当前契约仅支持 text，已跳过');
                 page.layers[li] = null;
                 return;
@@ -381,15 +385,17 @@ function validateSpec(spec) {
                 }
             }
 
-            // 2f. 底衬
-            if (layer.backdrop && typeof layer.backdrop === 'object') {
-                const bd = layer.backdrop;
-                if (bd.type && bd.type !== 'none' && bd.type !== 'custom' && !validBackdrops.has(bd.type)) {
-                    errors.push(lw + '：底衬 "' + bd.type + '" 不存在');
-                }
-                if (bd.color && !HEX_RE.test(String(bd.color))) {
-                    warnings.push(lw + '：backdrop.color 不是合法 HEX，已删除');
-                    delete bd.color;
+            // 2f. AI 只能表达底衬语义意图；本地资源引用只能由语义注册表解析生成。
+            if (layer.backdropIntent !== undefined) {
+                if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeIntent !== 'function') {
+                    errors.push(lw + '：底衬语义解析器尚未就绪');
+                } else {
+                    const intentResult = BackdropSemantic.normalizeIntent(layer.backdropIntent);
+                    if (!intentResult.ok) {
+                        intentResult.errors.forEach(message => errors.push(lw + '：' + message));
+                    } else {
+                        layer.backdropIntent = intentResult.intent;
+                    }
                 }
             }
 
@@ -816,20 +822,20 @@ window.buildChunkPayload = buildChunkPayload;
 /* ============================================================
    3b. 一键提示词拼装（system = 契约，user = 分块）
    ============================================================ */
-function buildDeepSeekPrompt(rawText, separators, options) {
+async function buildDeepSeekPrompt(rawText, separators, options) {
     options = options || {};
     const compact = !!options.compact;
     const ultraCompact = !!options.ultraCompact;
     if (ultraCompact && typeof buildMinimalPrompt === 'function') {
         return {
             system: '',
-            user: buildMinimalPrompt(rawText),
+            user: await buildMinimalPrompt(rawText),
             payload: buildChunkPayload(rawText, separators)
         };
     }
     const contract = compact
-        ? ((typeof buildCompactSystemPrompt === 'function') ? buildCompactSystemPrompt() : '# 简洁契约缺失')
-        : ((typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '# 契约缺失，请先生成');
+        ? ((typeof buildCompactSystemPrompt === 'function') ? await buildCompactSystemPrompt() : '# 简洁契约缺失')
+        : ((typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '# 契约缺失，请先生成');
     const payload = buildChunkPayload(rawText, separators);
 
     const systemPart = contract;
@@ -846,21 +852,24 @@ function buildDeepSeekPrompt(rawText, separators, options) {
         styleReminder,
         '## 任务',
         '请根据上面的契约和分块数据，输出一份完整的 douyin-cover-spec JSON：',
-        '1. 每个 chunk 必须覆盖到（内容过长时按 layout.pagesNeeded 拆页）',
+        '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
-        '4. 背景必须使用契约里列出的品牌 presetId，不要自定义 color1/color2',
-        '5. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
+        '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
+        '5. 每个文字层先按表意功能和页面层级判断 backdropIntent，不按标题/正文、字号或加粗状态一刀切。核心论断、关键事实、数据、案例、引用、警示、转折和关键词可成为目标；必须克制，每页最多 1 个文字层使用底衬，不得让多数内容都套底衬。封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）绝对不得使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none。只有明确需要强调时才标 optional；拿不准选 none，普通解释、背景铺陈、页码、来源、重复导航、纯辅助标记一律 none。已有行内高亮、色块或特效不自动禁止底衬。严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板；AI 不得指定或改写底衬颜色。AI 不得指定本地素材 ID、版本、路径、URL 或 CSS；不设最低数量。',
+        '6. 视觉风格可从以下预设里选一套最贴近的，保持一致：',
         (window.AI_STYLE_PRESETS || []).map(s => '   - ' + s.name + '（' + s.id + '）：关键词 [' + s.keywords.join(', ') + ']，推荐背景 ' + s.bgPresetId).join('\n'),
-        '6. 严格只输出 JSON，不要任何解释',
-        '7. 【硬约束·违反视为失败】' + brandConstraintText(),
+        '7. 严格只输出 JSON，不要任何解释',
+        '8. 【硬约束·违反视为失败】' + brandConstraintText(),
         '',
-        '## ⚠️ 视觉纪律（比"多上特效"更重要）',
+        '## 视觉纪律（底衬克制只作用于底衬，不削减丰富度）',
         '',
-        '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效。',
-        '- 不要为了"显得丰富"给每页都加装饰：没有明确设计目的就不加。',
-        '- 长文按语义分页，每页只承载一个信息中心；不要为了塞进一页把字号缩到不可读。',
+        '- **通道边界（重要）**：底衬的克制（每页最多 1 层、封面最大标题禁底衬与背景色）仅约束底衬这一个维度，绝不要求减少字号层级、特效、行内装饰、色块标签或留白。封面冲击力靠字号对比、高冲击特效与留白建立，不得因底衬克制而把封面做得素、做得少。',
+        '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效，但每页仍须满足强制丰富度规则（≥3 种字号、≥1 处行内装饰、≥1 个色块标签、≥1 个特效）。',
+        '- 封面页（第 1 页）：最大标题之外，副标题/标签层应大胆用字号层级 + 高冲击特效 + 副标题色块标签 + 行内装饰建立丰富度；只有封面最大标题本身禁底衬、禁 bgColor。',
+        '- 长文按语义分页，每页只承载一个信息中心；优先控制在 3-4 页，不要为了塞进一页把字号缩到不可读，也不要为凑页数把内容拆碎。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
+        '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材并完成全部合规与预算裁决，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。',
         '- 特效 id 必须真实存在；拿不准就留 null，宁可干净也不要堆砌。',
         '',
         '## ⚠️ 最终强制命令（违反视为失败）',
@@ -1017,7 +1026,7 @@ function buildTextLayer(opts) {
         heightMode: 'auto',
         rotation: 0, flipH: false, flipV: false,
         locked: false, groupId: null,
-        backdrop: null
+        backdropIntent: { use: 'none', purpose: 'other', semanticTags: [], visualTone: [], decorationDensity: 'low', priority: 'low' }
     };
 }
 window.buildTextLayer = buildTextLayer;
@@ -1068,6 +1077,362 @@ function normalizeSpecPage(page, idx) {
 }
 window.normalizeSpecPage = normalizeSpecPage;
 window.normalizeSpecLayer = normalizeSpecLayer;
+
+async function validateCustomBackdropRefs(spec) {
+    const refs = [];
+    if (!spec || !Array.isArray(spec.pages)) return [];
+    spec.pages.forEach((page, pageIndex) => (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
+        if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
+        const bd = layer.backdrop;
+        if (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) {
+            refs.push({ id: 'image:' + bd.customId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
+        } else if (bd.type === 'custom-css' && typeof bd.customStyleId === 'string') {
+            refs.push({ id: 'css:' + bd.customStyleId, label: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层' });
+        }
+    }));
+    if (!refs.length) return [];
+    if (!window.BackdropLibrary || typeof BackdropLibrary.getBackdropById !== 'function') {
+        return ['统一自定义底衬目录尚未就绪，无法验证底衬引用'];
+    }
+    const results = await Promise.all(refs.map(async ref => {
+        try { return await BackdropLibrary.getBackdropById(ref.id) ? null : ref.label + ' 引用了不存在或已删除的底衬 ' + ref.id; }
+        catch (error) { return ref.label + ' 底衬读取失败：' + (error && error.message || String(error)); }
+    }));
+    return results.filter(Boolean);
+}
+
+async function applySpecBackdropRefsThroughLibrary(pages) {
+    const refs = [];
+    (pages || []).forEach((page, pageIndex) => {
+        (Array.isArray(page && page.layers) ? page.layers : []).forEach((layer, layerIndex) => {
+            if (!layer || layer.type !== 'text' || !layer.backdrop || typeof layer.backdrop !== 'object') return;
+            const bd = layer.backdrop;
+            if (bd.type === 'none' || (bd.type === 'custom' && Number.isSafeInteger(bd.customId)) ||
+                (bd.type === 'custom-css' && typeof bd.customStyleId === 'string')) refs.push({ pageIndex, layerIndex, layer, bd });
+        });
+    });
+    if (!refs.length) return [];
+    if (!window.BackdropLibrary || typeof BackdropLibrary.applyBackdropToLayer !== 'function') {
+        return ['统一自定义底衬接口尚未就绪，无法应用 AI 底衬'];
+    }
+    const errors = [];
+    for (let i = 0; i < refs.length; i++) {
+        const ref = refs[i];
+        let unifiedId = null;
+        if (ref.bd.type === 'none') unifiedId = 'none';
+        else if (ref.bd.type === 'custom') unifiedId = 'image:' + ref.bd.customId;
+        else if (ref.bd.type === 'custom-css') unifiedId = 'css:' + ref.bd.customStyleId;
+        try {
+            const applied = await BackdropLibrary.applyBackdropToLayer(ref.layer, unifiedId);
+            if (applied !== true) errors.push('第 ' + (ref.pageIndex + 1) + ' 页第 ' + (ref.layerIndex + 1) + ' 层底衬应用被更新选择覆盖');
+        } catch (error) {
+            errors.push('第 ' + (ref.pageIndex + 1) + ' 页第 ' + (ref.layerIndex + 1) + ' 层底衬应用失败：' + (error && error.message || String(error)));
+        }
+    }
+    return errors;
+}
+
+async function prepareSpecBackdropRefs(spec, pages) {
+    const backdropBackgroundTone = pageBg => {
+        const hexRegex = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i;
+        const pick = obj => [obj && obj.color1, obj && obj.color2, obj && obj.color].filter(
+            value => typeof value === 'string' && hexRegex.test(value));
+        let colors = pick(pageBg);
+        if (!colors.length && pageBg && pageBg.presetId) {
+            const presets = typeof getAllBgPresets === 'function' ? getAllBgPresets() : (Array.isArray(window.BG_PRESETS) ? window.BG_PRESETS : []);
+            const preset = presets.find(item => item && item.id === pageBg.presetId);
+            colors = pick(preset);
+        }
+        if (!colors.length) return '';
+        let luminance = 0;
+        colors.forEach(hex => {
+            let raw = hex.slice(1);
+            if (raw.length === 3) raw = raw.split('').map(ch => ch + ch).join('');
+            const r = parseInt(raw.slice(0, 2), 16) / 255;
+            const g = parseInt(raw.slice(2, 4), 16) / 255;
+            const b = parseInt(raw.slice(4, 6), 16) / 255;
+            luminance += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        });
+        return luminance / colors.length >= 0.5 ? 'light' : 'dark';
+    };
+    // 封面最上面大标题不得使用底衬：仅依据可观察版式事实（封面页、大字号/加粗、
+    // 纵向最靠上）定位唯一目标层，不推断语义、不改变其他图层的 backdropIntent。
+    const findCoverTopHeadlineIndex = (sourceLayers) => {
+        let chosen = -1;
+        let chosenY = Infinity;
+        for (let i = 0; i < sourceLayers.length; i++) {
+            const layer = sourceLayers[i];
+            if (!layer || layer.type !== 'text') continue;
+            const fs = parseFloat(layer.fontSize) || 0;
+            const isBigTitle = fs >= 36 || (layer.bold && fs >= 30);
+            if (!isBigTitle) continue;
+            const y = Number.isFinite(Number(layer.y)) ? Number(layer.y) : 0;
+            if (y < chosenY) { chosenY = y; chosen = i; }
+        }
+        return chosen;
+    };
+    // 表达手段预算（方案 A）：每页底衬总量（含 required 与 optional）不超过
+    // PAGE_BACKDROP_BUDGET，required 享有最高优先级但仍受总量上限约束，避免泛滥。
+    // 在「封面最大标题禁用底衬与背景色」基础上进一步减半为 1。
+    // 落选项降级为 none；落选的 required 会明确告警，不静默吞掉。
+    const PAGE_BACKDROP_BUDGET = 1;
+    const PURPOSE_SCORE = {
+        emphasize_conclusion: 5, call_out_warning: 5, present_data: 4, frame_quote: 4,
+        highlight_concept: 3, separate_section: 2, organize_steps: 2, support_theme: 1, other: 0
+    };
+    const PRIORITY_SCORE = { high: 3, medium: 2, low: 1 };
+    const rankEntry = entry =>
+        (entry.intent.use === 'required' ? 1000 : 0) +
+        (PRIORITY_SCORE[entry.intent.priority] || 1) * 10 +
+        (PURPOSE_SCORE[entry.intent.purpose] || 0) +
+        Math.min(6, Number(entry.resolved.score) || 0) / 10 -
+        entry.layerIndex * 0.01;
+    window.__lastBackdropIntentWarnings = [];
+    window.__lastBackdropNecessityGate = [];
+    if (!window.BackdropSemantic || typeof BackdropSemantic.resolve !== 'function') {
+        return ['本地底衬语义解析器尚未就绪，未应用任何底衬'];
+    }
+    const errors = [];
+    const requiredBackdropErrors = [];
+    let candidateSnapshot;
+    let candidateSnapshotReady = false;
+    let brandMode = 'balanced';
+    let brandPalette = [];
+    try {
+        const bm = window.BrandManager;
+        if (bm) {
+            const active = (bm.getActiveColors && bm.getActiveColors()) || [];
+            const all = (bm.getAllColors && bm.getAllColors()) || [];
+            brandPalette = (active.length ? active : all)
+                .map(c => String(c || '').toUpperCase())
+                .filter(c => /^#[0-9A-F]{6}$/.test(c));
+            if (bm.isStrictColors && bm.isStrictColors()) brandMode = 'strict';
+        }
+    } catch (e) {}
+    // 多样性重排（MMR）跨页共享状态：整份方案内已应用的底衬 ID 与语义画像摘要，
+    // 供后续页/层做「相关度接近时轮换、断层领先仍复用」的软权衡；
+    // 只影响选型排序，不改语义合规门禁、页级预算或用户素材。
+    const usedBackdropIds = [];
+    const usedBackdropSignatures = [];
+    // 方案级确定性轮转种子：同分候选在不同方案/页/层自然轮换，避免永远钉死字典序第一。
+    const planRotationSeed = String(
+        (spec && (spec.contentType || spec.title || spec.analysis && spec.analysis.contentType)) || ''
+    ) + ':' + (Array.isArray(spec && spec.pages) ? spec.pages.length : 0);
+    const sourcePages = Array.isArray(spec && spec.pages) ? spec.pages : [];
+    for (let pageIndex = 0; pageIndex < sourcePages.length; pageIndex++) {
+        const sourcePage = sourcePages[pageIndex];
+        const targetPage = (pages || [])[pageIndex];
+        const sourceLayers = Array.isArray(sourcePage && sourcePage.layers) ? sourcePage.layers : [];
+        const targetLayers = Array.isArray(targetPage && targetPage.layers) ? targetPage.layers : [];
+        const coverTopHeadlineIndex = pageIndex === 0 ? findCoverTopHeadlineIndex(sourceLayers) : -1;
+        const resolvedEntries = [];
+        for (let layerIndex = 0; layerIndex < sourceLayers.length; layerIndex++) {
+            const sourceLayer = sourceLayers[layerIndex];
+            if (!sourceLayer || sourceLayer.type !== 'text') continue;
+            const targetLayer = targetLayers[layerIndex];
+            if (!targetLayer || targetLayer.type !== 'text') {
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层无法建立本地底衬映射');
+                continue;
+            }
+            const forbiddenResourceKeys = [
+                'backdrop', 'customId', 'customStyleId', 'assetId', 'assetVersionId', 'versionId',
+                'sourceId', 'resourceId', 'backdropId', 'backdropVersionId', 'backdropName', 'backdropFileName',
+                'url', 'resourceUrl', 'assetUrl', 'path', 'filePath', 'assetPath', 'fileName', 'filename',
+                'css', 'dataUrl', 'imageData', 'maskData', 'resourceData', 'payload'
+            ];
+            const hasDirectResourceReference = forbiddenResourceKeys.some(key =>
+                Object.prototype.hasOwnProperty.call(sourceLayer, key)
+            );
+            if (hasDirectResourceReference) {
+                // 多方案恢复后不再用整份 validateSpec 拒绝候选；必须在目标层显式剥离
+                // AI 直接资源字段，确保模型无法绕过本地语义选择。
+                forbiddenResourceKeys.forEach(key => { delete targetLayer[key]; });
+                errors.push('第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层包含 AI 直接资源引用，已剥离并拒绝该引用');
+                continue;
+            }
+            if (pageIndex === 0 && layerIndex === coverTopHeadlineIndex) {
+                // 封面最大标题：既不得使用底衬，也不得有背景色（色块标签）。
+                // 仅本地强制剥离，不改写用户素材；靠字号、特效与留白建立冲击力。
+                delete targetLayer.backdrop;
+                targetLayer.bgColor = 'transparent';
+                window.__lastBackdropNecessityGate.push({
+                    pageIndex: pageIndex, layerIndex: layerIndex,
+                    code: 'COVER_TOP_HEADLINE_BACKDROP_FORBIDDEN',
+                    reason: '封面最大标题不得使用底衬或背景色'
+                });
+                continue;
+            }
+            const semanticRole = sourceLayer.role || sourceLayer._aiRole || sourceLayer._role || 'body';
+            // role 只用于本地兼容性校验，不得替 AI 推断用途或决定是否需要底衬。
+            // 缺少 backdropIntent 时保守降级为 none，不按标题/正文、字重或字号猜测语义。
+            const intent = sourceLayer.backdropIntent || {
+                use: 'none', purpose: 'other', semanticTags: [], visualTone: [],
+                decorationDensity: 'low', priority: 'low'
+            };
+            if (intent.use !== 'none' && !candidateSnapshotReady) {
+                try {
+                    if (!window.BackdropLibrary || typeof BackdropLibrary.getAllBackdropsMaster !== 'function') {
+                        errors.push('统一自定义底衬目录尚未就绪');
+                        continue;
+                    }
+                    candidateSnapshot = await BackdropLibrary.getAllBackdropsMaster();
+                    candidateSnapshotReady = true;
+                } catch (error) {
+                    errors.push('读取本地底衬语义注册表失败，未应用任何底衬');
+                    continue;
+                }
+            }
+            const effectFamilies = [];
+            let effectIntensity = '';
+            try {
+                if (sourceLayer.effectClass && typeof getAllEffectsMaster === 'function' && typeof inferSemantics === 'function') {
+                    const effect = getAllEffectsMaster().find(item => item && item.id === sourceLayer.effectClass);
+                    const semantics = effect ? inferSemantics(effect) : null;
+                    if (semantics && semantics.family) effectFamilies.push(String(semantics.family));
+                    if (semantics && semantics.intensity) effectIntensity = String(semantics.intensity);
+                }
+            } catch (e) {}
+            const fontSize = parseFloat(sourceLayer.fontSize) || 0;
+            // AI 方案未指定页面背景时，实际渲染沿用当前画布背景；以此真实背景推导
+            // 背景模式与明度，不得用空的 pageBg 误判底衬不兼容。
+            const declaredBg = sourcePage && sourcePage.bg || {};
+            const hasDeclaredBg = !!(declaredBg.presetId || declaredBg.mode || declaredBg.type ||
+                declaredBg.color || declaredBg.color1 || declaredBg.customImageId);
+            const pageBg = hasDeclaredBg ? declaredBg : ((window.state && window.state.background) || {});
+            let backgroundMode = pageBg.mode || pageBg.type || '';
+            if (!backgroundMode && pageBg.customImageId) backgroundMode = 'image';
+            if (!backgroundMode && pageBg.presetId) {
+                const presets = typeof getAllBgPresets === 'function' ? getAllBgPresets() : (Array.isArray(window.BG_PRESETS) ? window.BG_PRESETS : []);
+                const preset = presets.find(item => item && item.id === pageBg.presetId);
+                backgroundMode = preset && preset.type ? preset.type : 'solid';
+            }
+            if (!backgroundMode && pageBg.color1 && pageBg.color2) backgroundMode = 'gradient';
+            if (!backgroundMode) backgroundMode = 'solid';
+            const context = {
+                role: semanticRole,
+                roleCandidates: ({
+                    frame_quote: ['quote'], present_data: ['data'], call_out_warning: ['warning'],
+                    highlight_concept: ['keyword'], emphasize_conclusion: ['headline'],
+                    separate_section: ['headline'], organize_steps: ['step', 'body']
+                }[intent.purpose] || []),
+                text: String(sourceLayer.content || '').replace(/<[^>]*>/g, ''),
+                fontSize: fontSize,
+                effectFamilies: effectFamilies,
+                effectIntensity: effectIntensity,
+                renderer: 'editor',
+                contentType: spec && (spec.contentType || (spec.analysis && spec.analysis.contentType)) || '',
+                audience: spec && (spec.audience || (spec.analysis && spec.analysis.audience)) || '',
+                backgroundMode: String(backgroundMode).toLowerCase(),
+                backgroundTone: backdropBackgroundTone(pageBg),
+                brandMode: brandMode,
+                brandPalette: brandPalette.slice(),
+                textColor: typeof sourceLayer.color === 'string' ? sourceLayer.color : '',
+                width: Number(sourceLayer.width) || 0,
+                height: Number(sourceLayer.height) || 0,
+                rotation: Number(sourceLayer.rotation) || 0,
+                canvasWidth: 360,
+                canvasHeight: 640,
+                // MMR 多样性上下文：整份方案已用底衬 + 本层确定性轮转种子。
+                usedBackdropIds: usedBackdropIds.slice(),
+                usedBackdropSignatures: usedBackdropSignatures.slice(),
+                selectionKey: planRotationSeed + ':' + pageIndex + ':' + layerIndex
+            };
+            const resolved = await BackdropSemantic.resolve(intent, context, candidateSnapshot);
+            if (!resolved || !resolved.ok) {
+                const resolutionDetail = resolved && Array.isArray(resolved.errors) && resolved.errors.length
+                    ? resolved.errors.join('；')
+                    : [resolved && resolved.code, resolved && resolved.reason].filter(Boolean).join('：') || '本地解析失败';
+                const message = '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层底衬语义解析失败：' + resolutionDetail;
+                if (intent.use === 'required' && resolved && resolved.code === 'REQUIRED_BACKDROP_UNAVAILABLE') {
+                    requiredBackdropErrors.push('[REQUIRED_BACKDROP_UNAVAILABLE] ' + message);
+                } else {
+                    errors.push(message);
+                }
+                continue;
+            }
+            if (!resolved || resolved.decision !== 'use' || !resolved.reference) {
+                delete targetLayer.backdrop;
+                if (intent.use === 'required') {
+                    requiredBackdropErrors.push('[REQUIRED_BACKDROP_UNAVAILABLE] 第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层要求底衬，但没有可用的匹配素材：' + (resolved.reason || '无匹配素材'));
+                } else if (intent.use === 'optional' && resolved.unmatched) {
+                    window.__lastBackdropIntentWarnings.push({
+                        pageIndex: pageIndex, layerIndex: layerIndex,
+                        code: resolved.code || 'OPTIONAL_BACKDROP_UNMATCHED',
+                        message: '第 ' + (pageIndex + 1) + ' 页第 ' + (layerIndex + 1) + ' 层未找到合适底衬：' + (resolved.reason || '无匹配素材')
+                    });
+                }
+                continue;
+            }
+            resolvedEntries.push({ pageIndex: pageIndex, layerIndex: layerIndex, targetLayer: targetLayer, intent: intent, resolved: resolved });
+        }
+        // 页级表达手段预算：required 与 optional 统一竞争同一份每页总量上限，
+        // required 靠 rankEntry 的 +1000 权重享有最高优先级，但不再豁免总量；
+        // 同页重复素材抑制；落选降级 none，落选的 required 明确告警而非静默吞掉。
+        let slots = Math.max(0, PAGE_BACKDROP_BUDGET);
+        const usedIds = [];
+        resolvedEntries.sort((a, b) => rankEntry(b) - rankEntry(a));
+        resolvedEntries.forEach(entry => {
+            const refKey = entry.resolved.id ||
+                (entry.resolved.reference && (entry.resolved.reference.customStyleId || entry.resolved.reference.customId)) ||
+                ('ref-layer-' + entry.layerIndex);
+            const drop = (code, reason) => {
+                delete entry.targetLayer.backdrop;
+                window.__lastBackdropNecessityGate.push({
+                    pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
+                    code: code, reason: reason, refId: refKey
+                });
+                if (entry.intent.use === 'required') {
+                    window.__lastBackdropIntentWarnings.push({
+                        pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
+                        code: 'REQUIRED_BACKDROP_BUDGET_DROPPED',
+                        message: '第 ' + (entry.pageIndex + 1) + ' 页第 ' + (entry.layerIndex + 1) +
+                            ' 层要求底衬，但每页底衬总量上限为 ' + PAGE_BACKDROP_BUDGET +
+                            '（' + reason + '），按必要性预算落选；仅拒绝选型，不改写用户素材'
+                    });
+                }
+            };
+            if (slots <= 0) {
+                drop('NECESSITY_BUDGET_DROPPED', '每页底衬总量预算已满，降级为不使用底衬');
+                return;
+            }
+            if (usedIds.indexOf(refKey) >= 0) {
+                drop('NECESSITY_DUPLICATE_ASSET_DROPPED', '同页重复使用同一底衬素材，降级为不使用底衬');
+                return;
+            }
+            entry.targetLayer.backdrop = entry.resolved.reference;
+            // 记录实际应用（而非落选）的底衬，供后续页/层做 MMR 多样性软权衡。
+            const appliedId = entry.resolved.id || refKey;
+            if (usedBackdropIds.indexOf(appliedId) < 0) usedBackdropIds.push(appliedId);
+            if (Array.isArray(entry.resolved.signature) && entry.resolved.signature.length) {
+                usedBackdropSignatures.push(entry.resolved.signature);
+            }
+            if (entry.resolved.profileSource === 'inferred') {
+                window.__lastBackdropIntentWarnings.push({
+                    pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
+                    code: 'LEGACY_LOW_CONFIDENCE',
+                    message: '已使用旧底衬素材；该素材缺少已确认语义档案，匹配可信度较低'
+                });
+            }
+            usedIds.push(refKey);
+            slots--;
+            window.__lastBackdropNecessityGate.push({
+                pageIndex: entry.pageIndex, layerIndex: entry.layerIndex,
+                code: entry.intent.use === 'required' ? 'NECESSITY_REQUIRED_APPLIED' : 'NECESSITY_OPTIONAL_APPLIED',
+                refId: refKey
+            });
+        });
+    }
+    // 单个图层的语义/资源错误只影响该图层，不得阻断同方案其他图层的有效底衬。
+    // 先复核并应用所有已成功解析的本地引用，再把所有未完成项返回给 A/B/C 预览显示。
+    // 在任何提前返回之前捕获本方案的语义警告，避免引用复核失败时丢失 optional/低可信原因。
+    const intentWarningMessages = (window.__lastBackdropIntentWarnings || [])
+        .map(item => item && item.message).filter(Boolean);
+    const referenceErrors = await validateCustomBackdropRefs({ pages: pages || [] });
+    if (referenceErrors.length) return errors.concat(referenceErrors, intentWarningMessages);
+    const applyErrors = await applySpecBackdropRefsThroughLibrary(pages);
+    return errors.concat(requiredBackdropErrors, applyErrors || [], intentWarningMessages);
+}
+window.prepareSpecBackdropRefs = prepareSpecBackdropRefs;
 
 async function applyCoverSpec(spec, options) {
     // ===== DEBUG START（不干扰点击，只记录）=====
@@ -1150,6 +1515,13 @@ async function applyCoverSpec(spec, options) {
     }
 
     const newPages = (spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
+    const backdropApplyErrors = await prepareSpecBackdropRefs(spec, newPages);
+    (window.__lastBackdropIntentWarnings || []).forEach(item => {
+        if (item && item.message) warnings.push(item.message);
+    });
+    if (backdropApplyErrors.length) {
+        return { ok: false, errors: (errors || []).concat(backdropApplyErrors), warnings, applied: false, pages: null };
+    }
 
     // ✅ 页码规则：单页不加；多页每页加 "01 / 07"
     try {
@@ -1778,7 +2150,10 @@ function autoFitToSafeArea(spec, options) {
         });
     });
 
-    // ✅ 文字层之间保持最小可视间距：重叠自动推开，装不下整体上移/压缩
+    // ✅ 分布前先把每层 height 同步成实测高度，保证余量计算用真实渲染高度
+    syncSpecTextHeights(spec);
+
+    // ✅ 文字层最小可视间距 + 安全区内垂直分布：重叠推开、装不下上移/压缩、装得下均衡铺开
     let spacing = null;
     if (window.LayoutSpacing && typeof window.LayoutSpacing.resolveSpec === 'function') {
         try {
@@ -1787,7 +2162,15 @@ function autoFitToSafeArea(spec, options) {
                 minGap: options.minGap != null ? options.minGap : 6,
                 safeTop: SAFE_TOP,
                 safeBottom: SAFE_BOTTOM,
-                measure: function (layer) { return _estimateTextRenderHeight(layer); }
+                measure: function (layer) { return _estimateTextRenderHeight(layer); },
+                distribute: options.distribute !== false,
+                outerShare: options.outerShare != null ? options.outerShare : 0.5,
+                maxGap: options.maxGap != null ? options.maxGap : 96,
+                topBias: options.topBias != null ? options.topBias : 0.5,
+                isAnchorLayer: function (layer) {
+                    return !!(window.PageNumbers && typeof window.PageNumbers.isPageNumberLayer === 'function'
+                        && window.PageNumbers.isPageNumberLayer(layer));
+                }
             });
             if (spacing.fixed > 0) {
                 fixed += spacing.fixed;
@@ -2289,7 +2672,7 @@ function exportSpecAsFewShot(spec) {
     const pick = ['type', 'content', 'fontSize', 'fontFamily', 'color', 'bgColor',
         'bold', 'italic', 'underline', 'strike', 'align', 'vertical',
         'letterSpacing', 'lineHeight', 'opacity', 'effectClass', 'effectParams',
-        'heightMode', 'backdrop'];
+        'heightMode', 'backdropIntent'];
     return {
         format: 'douyin-cover-fewshot',
         version: 1,
@@ -2777,7 +3160,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ffffff',
         subColor: '#ffeb3b',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'highlight', color: '#ffffff', opacity: 0.55, padding: 10, rotate: -1 }
+        backlineBackdrop: null
     },
     {
         id: 'knowledge-blue',
@@ -2789,7 +3172,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ffffff',
         subColor: '#00e5ff',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'paper', color: '#fff8dc', opacity: 0.92, padding: 14, rotate: -1 }
+        backlineBackdrop: null
     },
     {
         id: 'fresh-cream',
@@ -2801,7 +3184,7 @@ const AI_STYLE_PRESETS = [
         titleColor: '#ff6b9d',
         subColor: '#5a4a42',
         titleFont: 'sans-serif',
-        backlineBackdrop: { type: 'washi', color: '#fdf2f8', opacity: 0.95, padding: 16, rotate: -2 }
+        backlineBackdrop: null
     },
     {
         id: 'cyber-neon',
@@ -2925,14 +3308,14 @@ window.renderSpecThumbnail = renderSpecThumbnail;
 /* ============================================================
    25. AI 简洁提示词（system 短版）：输出稳定、token 少
    ============================================================ */
-function buildCompactSystemPrompt() {
+async function buildCompactSystemPrompt() {
     const lines = [];
     lines.push('你是抖音封面设计助手。只输出 JSON，不输出任何解释、代码块包裹除外。');
     lines.push('');
     lines.push('输出结构：');
     lines.push('{ format: "douyin-cover-spec", version: 1, titleCandidates: ["a","b","c"], pages: [{ title, bg: { presetId }, layers: [layer...] }] }');
     lines.push('');
-    lines.push('layer 字段：type("text") content fontSize fontFamily color bgColor bold italic underline strike align vertical letterSpacing lineHeight opacity effectClass effectParams x y width height heightMode("auto") rotation flipH flipV locked groupId backdrop');
+    lines.push('layer 字段：type("text") content fontSize fontFamily color bgColor bold italic underline strike align vertical letterSpacing lineHeight opacity effectClass effectParams x y width height heightMode("auto") rotation flipH flipV locked groupId backdropIntent');
     lines.push('');
     lines.push('画布：360×640，字号 12~120px，x/y 在画布范围内');
     lines.push('');
@@ -2949,6 +3332,20 @@ function buildCompactSystemPrompt() {
     lines.push('可选背景 presetId：');
     const bg = (window.BG_PRESETS || []).slice(0, 30);
     bg.forEach(p => lines.push('- ' + p.id + ' (' + p.name + ')'));
+    lines.push('');
+    lines.push('');
+    lines.push('底衬语义意图（不提供本地素材清单）：');
+    lines.push('- 每个文字层输出 backdropIntent：use=none/optional/required；purpose、semanticTags、visualTone、decorationDensity、priority 必须符合注册词表。');
+    lines.push('- AI 只描述表意目的，不得输出 backdrop、customId、customStyleId、assetId、versionId、路径、URL、CSS 或资源载荷。');
+    lines.push('- semanticTags 可包含主题、内容类型（knowledge/tutorial/checklist/story/opinion/data/case-study/news）和受众（general/beginner/professional/parent/educator/business-owner/consumer/student/creator）标签。');
+    lines.push('- required 只是较强意图，本地仍可因语义不匹配、可读性、品牌合规、特效、几何或渲染兼容问题选择 none；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
+    lines.push('- 正文中的核心论断、数据、案例、引用、警示、转折和关键词都可成为目标；不按标题/正文硬编码。');
+    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）禁止使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
+    lines.push('- 不设最低调用数量，并须克制：每页最多 1 个文字层使用底衬，不得让多数内容都套底衬。每个文字层先评估底衬是否带来独立视觉层级；只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准选 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。');
+    lines.push('- 不得因图层属于正文、文字较长、已有行内高亮/色块/特效而自动设 none；这些因素只参与最终视觉取舍。');
+    lines.push('- present_data 仅用于真实数据或数值比较；单独的年份/天数/时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于顺序步骤，问题集合不是步骤。');
+    lines.push('- priority 按内容重要性判断；decorationDensity 按底衬自身视觉密度判断。required 仅用于少数确实依赖底衬才能表达清楚的情况，每页至多 1 层。每个文字层最多一个主底衬。');
+    lines.push('- 装饰软纪律：底衬与特效允许并存，但本地互斥闸会拒绝「高冲击特效」与「高装饰/高饱和底衬」叠加，避免视觉过载（仅拒绝选型，不改写素材）；高冲击特效层请让底衬留 none，或改用低档特效搭配素雅底衬。');
     lines.push('');
     lines.push('风格关键词对应：');
     (window.AI_STYLE_PRESETS || []).forEach(s => {
@@ -2986,6 +3383,8 @@ function scoreSpecQuality(spec) {
     const colors = new Set();
     let overflowRisk = 0;
     let hasBackdrop = 0;
+    let bgTagCount = 0;
+    let inlineDecorCount = 0;
     let hasTitleCandidate = Array.isArray(spec.titleCandidates) && spec.titleCandidates.length >= 3;
 
     pages.forEach(p => {
@@ -3000,6 +3399,8 @@ function scoreSpecQuality(spec) {
             if (l.fontSize) fontSizes.add(String(l.fontSize));
             if (l.color) colors.add(String(l.color).toUpperCase());
             if (l.backdrop && l.backdrop.type && l.backdrop.type !== 'none') hasBackdrop++;
+            if (l.bgColor && l.bgColor !== 'transparent' && l.bgColor !== 'rgba(0, 0, 0, 0)') bgTagCount++;
+            if (/<span[\s>]/i.test(String(l.content || ''))) inlineDecorCount++;
 
             // 溢出风险：粗估字数 × 字号 × 行数 → 与宽高比较
             const fs = parseFloat(l.fontSize) || 28;
@@ -3077,19 +3478,44 @@ function scoreSpecQuality(spec) {
     dim.layout.score = Math.min(15, sLayout);
     dim.layout.note = heroPages + ' 个短标题页';
 
-    // ---- 密度 10 ----
+    // ---- 视觉密度 / 封面丰富度（复用 density 维度，满分 10，总分仍 100）----
+    // 与底衬解耦：只衡量字号层级、特效、色块标签、行内装饰这些不依赖底衬的丰富度手段。
+    const coverLayers = ((pages[0] && pages[0].layers) || []).filter(l => l && l.type === 'text');
+    const coverFontSizes = new Set(coverLayers.map(l => String(l.fontSize || ''))).size;
+    const coverEffects = coverLayers.filter(l => l.effectClass).length;
+    const coverBgTags = coverLayers.filter(l => l.bgColor && l.bgColor !== 'transparent' && l.bgColor !== 'rgba(0, 0, 0, 0)').length;
+    let coverRichness = 0;
+    if (coverFontSizes >= 3) coverRichness += 2;
+    if (coverEffects >= 1) coverRichness += 2;
+    if (coverBgTags >= 1) coverRichness += 1;
+    const avgBgTags = bgTagCount / pageCount;
+    const avgInlineDecor = inlineDecorCount / pageCount;
+    let layoutRichness = 0;
+    if (avgBgTags >= 1) layoutRichness += 2;
+    if (avgInlineDecor >= 1) layoutRichness += 2;
+    if (fontSizes.size >= 3) layoutRichness += 2;
+    const richnessScore = Math.min(10, coverRichness + layoutRichness);
+    const richness = {
+        score: richnessScore,
+        max: 10,
+        cover: { fontSizes: coverFontSizes, effects: coverEffects, bgTags: coverBgTags, score: coverRichness },
+        layout: { avgBgTags, avgInlineDecor, score: layoutRichness },
+        note: '封面 ' + coverRichness + '/5 · 版面 ' + layoutRichness + '/5'
+    };
+
     let sDensity = 10;
     if (overflowRisk > 0) sDensity -= Math.min(8, overflowRisk * 3);
     if (pageCount > 15) sDensity -= 3;
+    sDensity -= Math.round((10 - richnessScore) / 2);
     dim.density.score = Math.max(0, sDensity);
-    dim.density.note = overflowRisk > 0 ? (overflowRisk + ' 个图层可能溢出') : '无明显溢出';
+    dim.density.note = (overflowRisk > 0 ? (overflowRisk + ' 个图层可能溢出') : '无明显溢出') + ' · 丰富度 ' + richnessScore + '/10';
 
     const total = Math.round(
         dim.structure.score + dim.typography.score + dim.color.score +
         dim.effect.score + dim.layout.score + dim.density.score
     );
 
-    return { total, dim };
+    return { total, dim, richness };
 }
 window.scoreSpecQuality = scoreSpecQuality;
 
@@ -3101,11 +3527,14 @@ function pickBestSpec(candidates) {
     if (typeof scoreSpecQuality !== 'function') return candidates[0];
     let best = null;
     let bestScore = -1;
+    let bestRichness = -1;
     candidates.forEach(c => {
         if (!c || !Array.isArray(c.pages) || !c.pages.length) return;
         const s = scoreSpecQuality(c);
-        if (s.total > bestScore) {
+        const r = s.richness ? s.richness.score : 0;
+        if (s.total > bestScore || (s.total === bestScore && r > bestRichness)) {
             bestScore = s.total;
+            bestRichness = r;
             best = c;
         }
     });
@@ -4247,7 +4676,7 @@ window.buildFixFeedbackText = buildFixFeedbackText;
 /* ============================================================
    50. 迭代闭环：把修稿反馈 + 上一版 JSON 拼成“下一轮完整提示词”
    ============================================================ */
-function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
+async function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
     options = options || {};
     if (!rawPreviousOutput) return systemPrompt || '';
 
@@ -4265,7 +4694,7 @@ function buildIterationPrompt(rawPreviousOutput, systemPrompt, options) {
     if (!spec) return systemPrompt || '';
 
     const system = systemPrompt || ((typeof buildCompactSystemPrompt === 'function')
-        ? buildCompactSystemPrompt()
+        ? await buildCompactSystemPrompt()
         : '# 契约缺失');
 
     const fb = (typeof buildFixFeedbackText === 'function')
@@ -4402,7 +4831,7 @@ function getSnapshots() {
 }
 window.getSnapshots = getSnapshots;
 
-function restoreSnapshot(snapId) {
+async function restoreSnapshot(snapId) {
     if (!window.state) return { ok: false, reason: 'state 未就绪' };
     const list = getSnapshots();
     const snap = list.find(x => x.id === snapId);
@@ -5083,8 +5512,8 @@ const AI_PROMPT_PRESETS = [
         id: 'chunk-beautify',
         name: '整块美化',
         description: '按契约把原文分成多页并输出完整 spec',
-        build: (raw) => {
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+        build: async (raw) => {
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n请按上面契约对下面内容做分块美化，输出一份完整的 douyin-cover-spec JSON：\n\n' + raw;
         }
     },
@@ -5092,9 +5521,9 @@ const AI_PROMPT_PRESETS = [
         id: 'redesign',
         name: '整本重设计',
         description: '给现有画布重新配风格（不改变内容）',
-        build: (raw) => {
+        build: async (raw) => {
             const spec = (typeof exportCanvasAsSpec === 'function') ? exportCanvasAsSpec() : null;
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n下面是当前画布的 spec。请保持所有文字内容不变，只重设计背景 / 特效 / 配色 / 版式，让整体更具抖音爆款风格。' +
                 '\n输出与输入结构完全一致的 JSON。\n\n当前画布：\n```json\n' + JSON.stringify(spec, null, 2) + '\n```';
         }
@@ -5103,8 +5532,8 @@ const AI_PROMPT_PRESETS = [
         id: 'cold-start',
         name: '冷启动模板',
         description: '不知道写什么时，让 AI 帮你产 3 套候选',
-        build: (raw) => {
-            const sys = (typeof generateAiSpecMarkdown === 'function') ? generateAiSpecMarkdown() : '';
+        build: async (raw) => {
+            const sys = (typeof generateAiSpecMarkdown === 'function') ? await generateAiSpecMarkdown() : '';
             return sys + '\n\n请对下面内容产出 3 套完全不同风格的 douyin-cover-spec 候选方案，每套用 {} 包起来，中间不加任何解释：\n\n' + raw;
         }
     }
@@ -5893,9 +6322,9 @@ window.extractAllJsonSnippets = extractAllJsonSnippets;
    84. 极简提示词：不塞整套契约，给 AI 一段紧凑说明 + few-shot
    适用于 DeepSeek 长对话/上下文紧张场景
    ============================================================ */
-function buildMinimalPrompt(rawText) {
+async function buildMinimalPrompt(rawText) {
     if (!rawText) return '';
-    const compact = (typeof buildCompactSystemPrompt === 'function') ? buildCompactSystemPrompt() : '';
+    const compact = (typeof buildCompactSystemPrompt === 'function') ? await buildCompactSystemPrompt() : '';
     const trimmed = String(rawText).length > 4000 ? (String(rawText).slice(0, 4000) + '\n…') : rawText;
     return [
         compact,
@@ -6068,7 +6497,7 @@ function checkAiSpecDependencies() {
         ['getAllEffectsMaster', typeof getAllEffectsMaster === 'function'],
         ['renderEffectCss', typeof renderEffectCss === 'function'],
         ['BG_PRESETS', Array.isArray(window.BG_PRESETS)],
-        ['BACKDROP_PRESETS', typeof BACKDROP_PRESETS !== 'undefined'],
+        ['BackdropLibrary', !!(window.BackdropLibrary && typeof BackdropLibrary.getAllBackdropsMaster === 'function')],
         ['backgroundToCss', typeof backgroundToCss === 'function']
     ];
     // 可选依赖：缺了走 ai-spec.js 内置兜底，不算故障
@@ -7632,10 +8061,10 @@ window.buildSpecChecklist = buildSpecChecklist;
 /* ============================================================
    120. 契约导出为可下载的 Markdown
    ============================================================ */
-function downloadSpecContractMarkdown() {
+async function downloadSpecContractMarkdown() {
     if (typeof generateAiSpecMarkdown !== 'function') return { ok: false, reason: '契约生成器未就绪' };
     try {
-        const md = generateAiSpecMarkdown();
+        const md = await generateAiSpecMarkdown();
         const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -8903,7 +9332,7 @@ window.recommendPromptMode = recommendPromptMode;
 /* ============================================================
    155. 批量生成提示词：同一份原文 × 多种提示词模式
    ============================================================ */
-function buildAllPromptModes(rawText) {
+async function buildAllPromptModes(rawText) {
     if (!rawText) return { ok: false, reason: '无原文', items: [] };
     if (typeof buildDeepSeekPrompt !== 'function') return { ok: false, reason: 'buildDeepSeekPrompt 不可用', items: [] };
     const items = [];
@@ -8912,9 +9341,9 @@ function buildAllPromptModes(rawText) {
         { key: 'compact', label: '简洁契约', opts: { compact: true, ultraCompact: false } },
         { key: 'ultraCompact', label: '极简模式', opts: { compact: false, ultraCompact: true } }
     ];
-    modes.forEach(m => {
+    for (const m of modes) {
         try {
-            const p = buildDeepSeekPrompt(rawText, undefined, m.opts);
+            const p = await buildDeepSeekPrompt(rawText, undefined, m.opts);
             const full = '【系统提示 · 请牢记以下契约】\n\n' + p.system + '\n\n【用户输入 · 请按契约输出 JSON】\n\n' + p.user;
             const q = (typeof scorePromptQuality === 'function') ? scorePromptQuality(full) : { score: 0, dims: {} };
             items.push({
@@ -8926,7 +9355,7 @@ function buildAllPromptModes(rawText) {
                 dims: q.dims
             });
         } catch (e) {}
-    });
+    }
     return { ok: true, items };
 }
 window.buildAllPromptModes = buildAllPromptModes;

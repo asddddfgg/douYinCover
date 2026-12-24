@@ -1,0 +1,77 @@
+name: Package local backup center project ZIP
+
+on:
+  push:
+    branches:
+      - "fix/backdrop-ai-json-contract-clean"
+      - "feat/local-backup-center"
+    paths:
+      - "js/backdrop-phase0-audit.js"
+      - "js/local-backup-center.js"
+      - "tools/native-renderer/local-backup-effects.test.mjs"
+      - "tools/native-renderer/local-backup-effects-restore.test.mjs"
+      - "js/local-backup-center-effects-restore.js"
+      - "js/local-backup-center-ui.js"
+      - "js/backdrop-workshop.js"
+      - "js/db.js"
+      - "js/local-backup-center-backdrops-restore.js"
+      - "js/local-backup-center-style-packs-restore.js"
+      - "tools/native-renderer/local-backup-style-packs-restore.test.mjs"
+      - "js/style-pack-policy.js"
+      - "js/style-pack-evolve.js"
+      - "js/style-pack-store.js"
+      - "js/style-pack-dependency-closure.js"
+      - "tools/native-renderer/style-pack-dependency-closure.test.mjs"
+      - "tools/native-renderer/local-backup-style-packs.test.mjs"
+      - "tools/native-renderer/local-backup-backdrops-restore.test.mjs"
+      - "tools/native-renderer/local-backup-center-ui.test.mjs"
+      - "tools/native-renderer/local-backup-center-opfs.test.mjs"
+      - "tools/native-renderer/local-backup-backdrops.test.mjs"
+      - "本地备份中心开发总纲.md"
+      - "js/backdrop-phase0-cursor-reader.js"
+      - "js/backdrop-phase0-record-codec.js"
+      - "js/backdrop-phase0-chunk-builder.js"
+      - "js/backdrop-phase0-archive-frames.js"
+      - "js/backdrop-phase0-archive-exporter.js"
+      - "js/backdrop-phase0-archive-restore.js"
+      - "js/backdrop-phase0-quarantine.js"
+      - "index.html"
+      - ".github/workflows/native-renderer.yml"
+      - "tools/native-renderer/backdrop-bounded-reader.test.mjs"
+      - "tools/native-renderer/backdrop-record-codec.test.mjs"
+      - "tools/native-renderer/backdrop-chunk-builder.test.mjs"
+      - "tools/native-renderer/backdrop-archive-frames.test.mjs"
+      - "tools/native-renderer/backdrop-archive-exporter.test.mjs"
+      - "tools/native-renderer/backdrop-archive-restore.test.mjs"
+      - "tools/native-renderer/backdrop-archive-v3-segments.test.mjs"
+      - "tools/native-renderer/backdrop-archive-v3-restore.test.mjs"
+      - "tools/native-renderer/backdrop-archive-v3-quarantine.test.mjs"
+      - "tools/native-renderer/backdrop-synthetic-restore-fixture.test.mjs"
+      - "tools/native-renderer/fixtures/phase0-synthetic-restore.dycbak"
+      - "tools/native-renderer/backdrop-quarantine-manager.test.mjs"
+      - "tools/native-renderer/backdrop-archive-capabilities.test.mjs"
+      - "tools/native-renderer/backdrop-inventory-contract.test.mjs"
+      - "tools/native-renderer/backdrop-cursor-pagination.test.mjs"
+      - "tools/native-renderer/backdrop-diagnostic-ui.test.mjs"
+      - "底衬开发雷区.md"
+      - "底衬系统重构总纲.md"
+      - "改前必看.md"
+      - ".github/workflows/phase0-package.yml"
+
+  pull_request:
+    branches:
+      - "fix/backdrop-ai-json-contract-clean"
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create full project archive
+        run: git archive --format=zip --output=douYinCover-local-backup-center.zip HEAD
+      - uses: actions/upload-artifact@v4
+        with:
+          name: douYinCover-local-backup-center-project
+          path: douYinCover-local-backup-center.zip
+          if-no-files-found: error
+          retention-days: 7

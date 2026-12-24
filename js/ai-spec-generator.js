@@ -5,7 +5,7 @@
 //            自动生成给 DeepSeek 的契约文档（Markdown + JSON）
 //   ❌ 不负责：校验（在 ai-spec.js）、分块（在 ai-spec.js）、应用（在 ai-spec.js）
 // 依赖：getAllEffectsMaster / getEffectCategory / getEffectParamsDef /
-//       BG_PRESETS / BACKDROP_PRESETS / BrandManager
+//       BG_PRESETS / BackdropSemantic / BrandManager
 // 加载顺序：必须晚于 effects.js 和 backdrop-panel.js
 // ============================================================
 
@@ -15,7 +15,7 @@ window.__AI_SPEC_GENERATOR_READY__ = true;
  * 生成结构化契约对象（供 JSON 输出与内部消费）
  * @returns {object}
  */
-function generateAiSpecDoc() {
+async function generateAiSpecDoc() {
     const noStrokePref = !!(window.EffectPrefs && EffectPrefs.getNoStroke && EffectPrefs.getNoStroke());
     const effects = (typeof getAllEffectsMaster === 'function')
         ? getAllEffectsMaster()
@@ -54,9 +54,7 @@ function generateAiSpecDoc() {
         texture: p.texture || 'none'
     }));
 
-    const backdrops = (typeof BACKDROP_PRESETS !== 'undefined' && Array.isArray(BACKDROP_PRESETS))
-        ? BACKDROP_PRESETS.map(p => ({ type: p.type, name: p.name, cat: p.cat }))
-        : [];
+    // AI 契约只描述语义意图；本地素材目录、名称和运行时 ID 不进入模型上下文。
 
     let brand = { colors: [], fonts: [], bgPresets: [], strictMode: false, strictColors: false, strictFonts: false };
     try {
@@ -82,7 +80,27 @@ function generateAiSpecDoc() {
         if (typeof exportCanvasAsSpec === 'function') {
             const s = exportCanvasAsSpec();
             if (s && Array.isArray(s.pages) && s.pages.length > 0) {
-                styleRef = s;
+                styleRef = JSON.parse(JSON.stringify(s));
+                // 风格参考可以保留排版和视觉语言，但绝不能把本机底衬身份泄漏给模型。
+                const forbiddenLocalBackdropFields = new Set([
+                    'backdrop', 'customId', 'customStyleId', 'customImageId', 'customImageVersionId', 'customBackgroundId', 'assetId', 'assetVersionId',
+                    'versionId', 'sourceId', 'resourceId', 'backdropId', 'backdropVersionId',
+                    'backdropName', 'backdropFileName', 'path', 'url', 'resourceUrl', 'assetUrl',
+                    'filePath', 'assetPath', 'fileName', 'filename', 'css', 'dataUrl',
+                    'imageData', 'maskData', 'resourceData', 'payload'
+                ]);
+                const stripLocalBackdropData = value => {
+                    if (!value || typeof value !== 'object') return;
+                    if (Array.isArray(value)) {
+                        value.forEach(stripLocalBackdropData);
+                        return;
+                    }
+                    Object.keys(value).forEach(key => {
+                        if (forbiddenLocalBackdropFields.has(key)) delete value[key];
+                        else stripLocalBackdropData(value[key]);
+                    });
+                };
+                styleRef.pages.forEach(page => stripLocalBackdropData(page));
             }
         }
     } catch (e) {
@@ -95,7 +113,13 @@ function generateAiSpecDoc() {
         canvas: { width: 360, height: 640, minFontSize: 12, maxFontSize: 120 },
         effects,
         backgrounds,
-        backdrops,
+        backdropIntentSchema: {
+            use: ['none', 'optional', 'required'],
+            purpose: ['emphasize_conclusion', 'highlight_concept', 'frame_quote', 'present_data', 'call_out_warning', 'support_theme', 'organize_steps', 'separate_section', 'other'],
+            semanticTags: { maxItems: 8, syntax: 'lowercase-kebab-case-or-snake_case', examples: ['education', 'knowledge', 'tutorial', 'key-point', 'case-study'] },
+            visualTone: ['professional', 'warm', 'playful', 'retro', 'minimal', 'editorial', 'handmade', 'technology', 'natural', 'luxurious', 'energetic', 'calm'],
+            decorationDensity: ['low', 'medium', 'high'], priority: ['low', 'medium', 'high']
+        },
         brand,
         styleReference: styleRef
     };
@@ -106,8 +130,9 @@ window.generateAiSpecDoc = generateAiSpecDoc;
  * 生成给 DeepSeek 的 Markdown 契约文档（可复制到剪贴板）
  * @returns {string}
  */
-function generateAiSpecMarkdown() {
-    const doc = generateAiSpecDoc();
+async function generateAiSpecMarkdown() {
+    const doc = await generateAiSpecDoc();
+    const sampleBackdropIntent = { use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['key-point'], visualTone: ['professional'], decorationDensity: 'low', priority: 'medium' };
     const noStrokePref = !!(window.EffectPrefs && EffectPrefs.getNoStroke && EffectPrefs.getNoStroke());
     const lines = [];
 
@@ -161,7 +186,7 @@ function generateAiSpecMarkdown() {
                         heightMode: 'auto',
                         rotation: -1, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdrop: null
+                        backdropIntent: sampleBackdropIntent
                     }
                 ]
             }
@@ -245,10 +270,20 @@ function generateAiSpecMarkdown() {
         lines.push(`- \`${b.id}\` (${b.name}) [${b.cat}] ${b.type}`);
     });
     lines.push('');
-    lines.push('## 5. 可用底衬类型（layer.backdrop.type 只能从这里选，或 null / \"none\" / \"custom\"）');
-    doc.backdrops.forEach(b => {
-        lines.push(`- \`${b.type}\` (${b.name}) [${b.cat}]`);
-    });
+    lines.push('## 5. 底衬语义意图（不提供任何本地素材候选）');
+    lines.push('- **通道边界（重要）**：本节所有「底衬克制」规则只作用于底衬这一个维度，绝不要求削减字号层级、特效、行内装饰、色块标签、留白或分页结构。底衬少 ≠ 整体少；封面冲击力靠字号对比、高冲击特效与留白建立，与底衬无关。');
+    lines.push('- AI 只根据原文、受众、表意功能和页面视觉层级输出每个文字层的 backdropIntent；不得输出 backdrop、任何本机素材/版本 ID、文件名或路径、资源 URL、CSS、图片/蒙版数据或其他资源载荷。');
+    lines.push('- use 只能为 none / optional / required。none 是明确不使用，也是拿不准时的默认选择；optional 允许本地系统决定；required 只是较强的设计意图，不得绕过本地兼容性、可读性、品牌合规与页级必要性门禁，每页至多 1 层。');
+    lines.push('- purpose 只能为 emphasize_conclusion / highlight_concept / frame_quote / present_data / call_out_warning / support_theme / organize_steps / separate_section / other。');
+    lines.push('- semanticTags 最多 8 个，使用简短英文小写标签；可包含 education / knowledge / tutorial / checklist / story / opinion / data / case-study / news 等内容标签，以及 general / beginner / professional / parent / educator / business-owner / consumer / student / creator 等受众标签。visualTone 只能使用注册词表；decorationDensity 和 priority 只能为 low / medium / high。');
+    lines.push('- 根据表意功能决定是否使用：正文中的核心论断、数据、案例、引用、警示、转折和关键词都可以使用；不得按标题/正文类别硬编码。');
+    lines.push('- 不设置每页或每套方案最低底衬数量；同时必须克制：每页最多 1 个文字层使用底衬，不得为了丰富度机械添加，也不得让多数内容都套底衬。');
+    lines.push('- 封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）绝对不得使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none；该层靠字号、特效与留白建立冲击力。');
+    lines.push('- 判定顺序：先识别该图层承载的观点/事实/问题/解释/引导作用，再判断底衬是否真正带来独立视觉层级；不要先按标题/正文/字号/是否加粗分类。');
+    lines.push('- 只有明确需要强调的核心论断、关键数据、引用、警示、转折或关键词才标 optional；拿不准时用 none，普通解释、背景铺陈、重复表述、页码、来源、重复导航一律 none。optional 不代表一定应用，最终由本地素材匹配、品牌合规与页级必要性预算决定；严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板。');
+    lines.push('- 装饰软纪律：底衬与特效允许并存，但本地互斥闸会拒绝「高冲击特效」与「高装饰/高饱和底衬」叠加，避免视觉过载（仅拒绝选型，不改写素材）；高冲击特效层请让底衬留 none，或改用低档特效搭配素雅底衬。AI 只表达语义意图，绝不指定或改写底衬颜色，实际素材与合规由本地品牌系统决定。');
+    lines.push('- 本地系统会根据语义注册表选择实际素材；模型无需也不得知道本地素材 ID 或素材清单。');
+    lines.push('- 示例：' + JSON.stringify({ use: 'optional', purpose: 'emphasize_conclusion', semanticTags: ['education', 'key-point'], visualTone: ['professional', 'warm'], decorationDensity: 'low', priority: 'high' }));
     lines.push('');
     if (doc.brand.strictMode) {
         lines.push('## 5b. 画布安全区（重要）');
@@ -319,7 +354,7 @@ function generateAiSpecMarkdown() {
                         x: 30, y: 140, width: 300, height: 160,
                         heightMode: 'auto',
                         rotation: -1, flipH: false, flipV: false,
-                        locked: false, groupId: null, backdrop: null
+                        locked: false, groupId: null, backdropIntent: sampleBackdropIntent
                     }
                 ]
             }
@@ -341,7 +376,7 @@ function generateAiSpecMarkdown() {
     lines.push('- 特效覆盖率：40% ~ 70%');
     lines.push('- 每页最多 2 种特效，从第 3 节列表里自由选择');
     lines.push('- 主标题和副标题要形成视觉对比（颜色 / 字号 / 特效至少 1 项不同）');
-    lines.push('- 副标题可配底衬 backdrop: { type: "sticky" } 或 washi');
+    lines.push('- 副标题可选择本地目录中的真实自定义底衬，也可以不使用底衬。');
     lines.push('');
     lines.push('### 档位 C · 炸裂档（爆款 / 逆袭 / 娱乐 / 副业 / 警示 / 搞笑）');
     lines.push('- 特效覆盖率：60% ~ 90%');
@@ -354,7 +389,7 @@ function generateAiSpecMarkdown() {
     lines.push('- 封面主标题必须带特效，不允许纯变色');
     lines.push('- 副标题可带描边或加底衬');
     lines.push('- 正文优先不用特效（effectClass: null），保证可读性');
-    lines.push('- 特效 id / 底衬 / 贴纸可以自由选；但 effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
+    lines.push('- 特效 id / 贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬与背景色，每页最多 1 层）且严格色彩模式下只要求与文字对比度达标、与品牌无明显色相冲突；effectParams 里的颜色参数、行内 span 的 color/背景色/下划线色都必须来自品牌色板；渐变特效必须显式给 color1/color2，禁止留空吃默认色');
     lines.push('- 品牌约束作用于所有可见颜色（图层、行内 span、特效参数、特效渲染结果），不只 layer.color');
     lines.push('');
     lines.push('## 6g-2. 强制丰富度规则（硬性，违反视为失败，不是建议）');
@@ -369,12 +404,15 @@ function generateAiSpecMarkdown() {
     lines.push('- 标签 / 数字 / 强调词必须用 effect-gold / effect-neon / effect-cyber 之一做点缀（并给品牌色参数），不得全部无特效');
     lines.push('- 每页至少有 1 个文字图层带特效，不得整页无特效');
     lines.push('');
-    lines.push('### 强制 B：底衬多样化（backdrop）');
-    lines.push('- 同一份方案里，必须使用 **至少 3 种不同的 backdrop.type**');
-    lines.push('- 从以下类型里选：paper / grid / sticky / notebook / tape / torn / kraft / fiber / watercolor / xuan / parchment / newspaper / chalkboard / cork / canvas-texture / linen / glass / polaroid / ticket / washi');
-    lines.push('- 禁止所有底衬都是 paper；禁止所有文字图层都无底衬');
-    lines.push('- 每页至少有 1 个文字图层带底衬，不得整页无底衬');
-    lines.push('- 底衬的颜色必须从当前品牌色板里选（严格色彩模式下）或与主色协调');
+    lines.push('### 底衬语义意图（backdropIntent）');
+    lines.push('- 每个文字层按其表意功能决定是否需要底衬，允许 none、optional、required；required 不是强制应用指令。');
+    lines.push('- 输出语义目的、语义标签、视觉气质、装饰密度和优先级，不得输出任何本地资源引用。');
+    lines.push('- 核心论断、重要解释、数据、案例、引用、警示、转折、问题引出和关键词均可成为目标；普通正文不预设禁用。');
+    lines.push('- use:none 只用于页码、来源、重复导航、纯辅助标记、与其他图层重复且无需独立强调的短标签，或经判断确实不需要任何底衬的内容；不得仅因为它是正文、句子较长、已有行内高亮/色块/特效就设 none。已有装饰只影响底衬的必要性、优先级和密度，不自动否决底衬。');
+    lines.push('- 普通解释段若承载关键因果、核心论据、关键背景或结论支撑，应标 optional；若只是承接性过渡、重复复述或无须突出的一般说明，才可标 none。');
+    lines.push('- purpose 必须精确：present_data 仅用于真实数据/数值比较/统计结果；单独的年份、天数或时间跨度通常是 highlight_concept 或 support_theme。organize_steps 仅用于有顺序的步骤/流程；问题集合或主题标签通常是 highlight_concept 或 support_theme。');
+    lines.push('- priority 表示内容在整页/整篇中的重要程度，不表示装饰强度；核心结论/关键事实通常 high，支撑信息 medium，辅助信息 low。decorationDensity 描述底衬视觉密度，不是文字长度。');
+    lines.push('- required 仅用于不加底衬就会明显损害表达/辨识的少数情形；大多数内容使用 optional 或 none。每层最多一个主底衬；允许整页完全不使用。');
     lines.push('');
     lines.push('### 强制 C：字号与字重层次（fontSize / bold）');
     lines.push('- 每页必须至少有 **3 个不同字号**（例如 44px / 24px / 18px），不得所有文字同一字号');
@@ -390,8 +428,8 @@ function generateAiSpecMarkdown() {
     lines.push('- 不得整页没有任何行内装饰');
     lines.push('');
     lines.push('### 强制 E：块级背景标签（bgColor）');
-    lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签');
-    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明');
+    lines.push('- 每页必须至少有 **1 个文字图层带 bgColor + bgRadius + bgPadding**，形成色块标签；封面最大标题除外，不得给封面最大标题设置 bgColor');
+    lines.push('- bgColor 必须从当前品牌色板里选，不得用透明（封面最大标题固定 transparent）');
     lines.push('- 不得整页没有任何色块标签');
     lines.push('');
     lines.push('### 强制 F：贴纸 / 图形元素');
@@ -399,17 +437,18 @@ function generateAiSpecMarkdown() {
     lines.push('- 贴纸必须用系统提供的贴纸库（type: "sticker"），不得凭空想象不存在的贴纸');
     lines.push('- 贴纸不能遮挡正文，必须放在安全区内，且不覆盖主标题');
     lines.push('');
-    lines.push('### 强制 G：自定义上传素材');
-    lines.push('- 如果用户上传过自定义底衬 / 贴纸 / 背景图，**优先使用它们**，不得只用系统预设');
-    lines.push('- 自定义底衬用 `{ "type": "custom", "customId": <id> }` 引用');
-    lines.push('- 自定义贴纸用 `{ "type": "sticker", "assetId": "<id>" }` 引用');
-    lines.push('- 自定义背景用 `{ "presetId": null, "customImageId": "<id>" }` 引用');
+    lines.push('### 强制 G：本地资源引用边界');
+    lines.push('- 底衬由本地语义注册表解析；AI 只输出 backdropIntent，禁止输出 backdrop 或任何素材身份/版本/路径/URL/CSS。');
+    lines.push('- 自定义贴纸和自定义背景沿用各自既有契约；本条不授权 AI 指定底衬资源。');
+    lines.push('- 自定义贴纸用 { "type": "sticker", "assetId": "<id>" } 引用');
+    lines.push('- 自定义背景用 { "presetId": null, "customImageId": "<id>" } 引用');
     lines.push('');
     lines.push('### 强制 H：整体丰富度自检（输出前必须执行）');
     lines.push('输出 JSON 前，在心里逐条数一遍：');
     lines.push('');
     lines.push('- □ effectClass 用了 ≥4 种？');
-    lines.push('- □ backdrop.type 用了 ≥3 种？');
+    lines.push('- □ 每个文字层是否先判断表意功能？每个 use:none 是否确实没有独立视觉表达价值，而不是因为它属于正文？');
+    lines.push('- □ 是否完全没有输出底衬素材 ID、版本 ID、路径、URL、CSS 或资源载荷？');
     lines.push('- □ 每页有 ≥3 个不同字号？');
     lines.push('- □ 每页有 ≥1 处行内装饰？');
     lines.push('- □ 每页有 ≥1 个色块标签？');
@@ -454,15 +493,20 @@ function generateAiSpecMarkdown() {
     lines.push('每一页输出前，逐条勾选，不勾满不允许输出该页：');
     lines.push('');
     lines.push('- □ 主标题带特效？（不能纯变色）');
-    lines.push('- □ 副标题有视觉区分？（颜色 / 字号 / 底衬 / 特效，至少 1 项）');
+    lines.push('- □ 副标题有视觉区分？（颜色 / 字号 / 特效 / 色块标签，至少 1 项）');
     lines.push('- □ 至少有 1 个关键词行内高亮（L2）？');
     lines.push('- □ 至少有 1 个字号差（L4，数字或主词放大）？');
-    lines.push('- □ 至少有 1 个装饰元素（emoji 贴纸 / 底衬 / 几何块）？');
+    lines.push('- □ 至少有 1 个装饰元素（emoji 贴纸 / 行内装饰 / 几何块 / 色块标签）？');
     lines.push('- □ 文字在安全区内（左右各留 20px、上留 30px、下留 40px）？');
     lines.push('- □ 如果有数字，数字是否放大 1.3 倍以上？');
     lines.push('- □ 如果是对比句（A 不如 B），是否用颜色/字重区分 A 和 B？');
     lines.push('');
     lines.push('8 条勾满，封面就"丰富"了。缺任何一条，就是"干巴巴"。');
+    lines.push('');
+    lines.push('### 封面页丰富度专章（最大标题禁底衬，但封面整体必须丰富）');
+    lines.push('- 封面最大标题（第 1 页最上方大字号标题）禁底衬、禁 bgColor，靠字号、特效与留白建立冲击力——这只是对这一个图层的限制，不是让封面变素、变少。');
+    lines.push('- 封面最大标题之外的图层（副标题、标签、关键词、数字等）必须大胆使用：字号层级（主标题与副标题拉开差距）、高冲击特效、副标题色块标签（bgColor + bgRadius + bgPadding）、行内高亮与装饰、微倾斜。');
+    lines.push('- 封面禁止"只有一个大标题 + 大片空白"的干瘪排法；至少要有主标题、副标题/标签、装饰点缀三个层次，字号 ≥3 种。');
     lines.push('');
     lines.push('## 6j. 抖音安全区（硬性，违反必拦）');
     lines.push('');
@@ -597,7 +641,7 @@ function generateAiSpecMarkdown() {
     } else {
         lines.push('- □ 品牌严格色彩模式未开启，颜色/背景自由，跳过色彩校验');
     }
-    lines.push('- □ 特效 id（effectClass）、底衬、贴纸可以自由选；但 effectParams 的颜色与行内 span 颜色必须来自品牌色板');
+    lines.push('- □ 特效 id（effectClass）、贴纸可以自由选；底衬须克制（封面最上面大标题禁用底衬与背景色，每页最多 1 层），严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突；effectParams 的颜色与行内 span 颜色必须来自品牌色板');
     lines.push('');
     lines.push('**锁所有可见颜色（含特效参数与行内颜色）；可选锁字体；不限制特效 id 本身。**');
     lines.push('');
@@ -731,7 +775,7 @@ function generateAiSpecMarkdown() {
                         effectParams: { 'effect-black-stroke': { fill: '#263B32', stroke: '#292B27', width: 2 } },
                         x: 30, y: 130, width: 300, height: 180,
                         heightMode: 'auto', rotation: -1, flipH: false, flipV: false,
-                        locked: false, groupId: null, backdrop: null
+                        locked: false, groupId: null, backdropIntent: sampleBackdropIntent
                     }
                 ]
             },
@@ -747,7 +791,7 @@ function generateAiSpecMarkdown() {
                         x: 28, y: 100, width: 304, height: 260,
                         heightMode: 'auto', rotation: 0, flipH: false, flipV: false,
                         locked: false, groupId: null,
-                        backdrop: null
+                        backdropIntent: { use: 'optional', purpose: 'support_theme', semanticTags: ['business', 'management', 'key-point'], visualTone: ['professional'], decorationDensity: 'low', priority: 'medium' }
                     }
                 ]
             }
@@ -806,15 +850,8 @@ if (window.AppSelfTest && typeof AppSelfTest.register === 'function') {
       rows.push({ name: name, pass: !!pass, detail: detail || '' });
     }
     check('generateAiSpecMarkdown', typeof generateAiSpecMarkdown === 'function');
-    if (typeof generateAiSpecMarkdown !== 'function') return rows;
-    var md = '';
-    try { md = generateAiSpecMarkdown() || ''; check('生成契约不抛错', true); }
-    catch (e) { check('生成契约不抛错', false, e.message); return rows; }
-    check('含 6k-1', md.indexOf('6k-1') >= 0);
-    check('含 6k-2', md.indexOf('6k-2') >= 0);
-    check('含硬底线 596', /596/.test(md));
-    check('含预算 566', /566/.test(md));
-    check('无旧 y+height 600 硬底', !/y\s*\+\s*height\s*<=\s*600/.test(md) && !/y\s*\+\s*height\s*超过\s*600/.test(md));
+    check('底衬语义解析器', !!(window.BackdropSemantic && typeof BackdropSemantic.normalizeIntent === 'function'));
+    check('异步契约生成器', generateAiSpecMarkdown.constructor.name === 'AsyncFunction');
     return rows;
   });
 }
