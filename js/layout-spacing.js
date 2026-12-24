@@ -344,8 +344,14 @@
       return result;
     }
     spec.pages.forEach(function (page, pi) {
-      var r = resolveBoxes(page && page.layers, options);
-      result.pages.push({ page: pi + 1, fixed: r.fixed, overflow: r.overflow, minGap: r.minGap });
+      var pageOpts = options || {};
+      if (typeof pageOpts.pageOptions === 'function') {
+        var pageOverrides = pageOpts.pageOptions(page, pi) || {};
+        pageOpts = Object.assign({}, pageOpts, pageOverrides);
+        delete pageOpts.pageOptions;
+      }
+      var r = resolveBoxes(page && page.layers, pageOpts);
+      result.pages.push({ page: pi + 1, fixed: r.fixed, overflow: r.overflow, minGap: r.minGap, distributed: !!r.distributed, distribution: r.distribution || null });
       result.fixed += r.fixed;
       if (!r.ok) result.ok = false;
       r.details.forEach(function (d) {
