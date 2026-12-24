@@ -641,12 +641,18 @@
         if (typeof confirmFn === 'function' && !confirmFn(message)) {
             return { ok: false, code: 'CANCELLED', reason: '已取消删除' };
         }
-        // 永久删除前必须能够枚举并写回全部项目；数据库不可用时 fail closed。
+        // 与手动保存、自动保存、关闭页面保存共用同一 FIFO 写入锁。
+        // 锁内先重新确认素材仍存在，再清理全部项目引用并执行物理删除。
         if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function' ||
-            typeof w.ProjectDB.put !== 'function') {
-            return { ok: false, code: 'PROJECT_DB_UNAVAILABLE',
-                reason: '项目数据库不可完整读写，已停止永久删除以保护当前项目和历史项目。' };
+            typeof w.ProjectDB.putUnlocked !== 'function' ||
+            typeof w.ProjectDB.withWriteLock !== 'function') {
+            return { ok: false, code: 'PROJECT_WRITE_LOCK_UNAVAILABLE',
+                reason: '项目写入协调机制不可用，已停止永久删除以保护项目数据。' };
         }
+        return w.ProjectDB.withWriteLock(async function () {
+        item = await getBackdropById(canonicalId, { includeHidden: true });
+        if (!item) return { ok: false, code: 'BACKDROP_NOT_FOUND', reason: '底衬已不存在，未执行重复删除。' };
+        name = item.name || name;
         var currentRefsCleared = 0;
         var cur = w.state;
         if (cur && Array.isArray(cur.pages)) {
@@ -680,7 +686,7 @@
                     });
                 }
                 if (projectChanged) {
-                    await w.ProjectDB.put(project);
+                    await w.ProjectDB.putUnlocked(project);
                     historicalProjectsCleaned++;
                 }
             }
@@ -712,6 +718,7 @@
         }
         return { ok: true, id: canonicalId, kind: kind, sourceId: sourceId, name: name, assetId: assetId,
             currentRefsCleared: currentRefsCleared, historicalProjectsCleaned: historicalProjectsCleaned };
+        });
     }
 
     w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getCatalogueDiagnostics, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer, isBackdropRestoreProtected, purgeBackdrop };
