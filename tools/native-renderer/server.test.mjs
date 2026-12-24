@@ -372,7 +372,8 @@ test('native bundle propagates AssetRegistry read failures instead of misreporti
   assert.match(result.missing[0].reason, /AssetRegistry 读取失败：读取 AssetRegistry 资源失败：asset:db-error；IndexedDB transaction aborted/);
 });
 
-test('native bundle drops an orphaned sticker layer after its asset was permanently deleted', async () => {
+test('native bundle reconciles and omits an orphaned sticker layer after its asset was permanently deleted', async () => {
+  const cleanedReferences = [];
   const context = {
     state: { pages: [{ id: 'p1', layers: [
       { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: '' },
@@ -381,6 +382,7 @@ test('native bundle drops an orphaned sticker layer after its asset was permanen
     window: {
       localStorage: { getItem: () => null },
       AssetRegistry: { get: async () => null },
+      __removeAssetReferences: async id => { cleanedReferences.push(id); },
       ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
     },
     Date, Set, Map, Promise, JSON, String, Math
@@ -389,6 +391,7 @@ test('native bundle drops an orphaned sticker layer after its asset was permanen
   const result = await context.window.buildNativeExportBundle({});
   assert.equal(result.missing.length, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(result.pages[0].layers.map(layer => layer.id))), ['body']);
+  assert.deepEqual(cleanedReferences, ['sun-ray']);
   assert.ok(result.warnings.some(item => item.kind === 'deletedAssetReference' && item.assetId === 'sun-ray'));
 });
 
