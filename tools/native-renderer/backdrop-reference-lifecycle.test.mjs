@@ -181,7 +181,7 @@ test('permanent backdrop deletion fails closed when project database cannot be f
   vm.runInContext(librarySource, context, { filename: 'js/backdrop-library.js' });
   const result = await window.BackdropLibrary.purgeBackdrop('image:7', { confirm: () => true });
   assert.equal(result.ok, false);
-  assert.equal(result.code, 'PROJECT_DB_UNAVAILABLE');
+  assert.equal(result.code, 'PROJECT_WRITE_LOCK_UNAVAILABLE');
   assert.equal(physicalPurges, 0);
   assert.equal(window.state.pages[0].layers[0].backdrop.customId, 7);
 });
