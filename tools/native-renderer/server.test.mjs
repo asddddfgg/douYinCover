@@ -419,7 +419,7 @@ test('native bundle removes legacy asset identity strings instead of treating th
     ['body'],
     'legacy resource identity strings must not survive as phantom image layers'
   );
-  assert.deepEqual(cleanedReferences, ['asset:sun-ray', 'asset:leaf-sprig']);
+  assert.deepEqual(cleanedReferences, ['sun-ray', 'asset:leaf-sprig']);
   assert.equal(result.warnings.filter(item => item.kind === 'deletedAssetReference').length, 2);
 });
 
