@@ -160,24 +160,30 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     await delCard.locator('.bd-del').click({ force: true });
     await page.waitForFunction(count => document.querySelectorAll('#backdrop-grid .backdrop-card[data-custom-id]').length < count,
       cardCountBeforeDelete, { timeout: 10000 });
-    const afterDelete = await page.evaluate(async rawId => {
-      const rows = await new Promise(res => {
-        const r = indexedDB.open('douyin_backdrops_db');
-        r.onsuccess = () => {
-          const db = r.result;
+    const afterDelete = await page.evaluate(async ({ rawId, projectId, layerId }) => {
+      const rows = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
           const tx = db.transaction('backdrops', 'readonly');
-          const req = tx.objectStore('backdrops').getAll();
-          req.onsuccess = () => { res(req.result); db.close(); };
+          const getAll = tx.objectStore('backdrops').getAll();
+          getAll.onsuccess = () => { resolve(getAll.result); db.close(); };
+          getAll.onerror = () => { reject(getAll.error); db.close(); };
         };
       });
-      const row = rows.find(x => String(x.id) === String(rawId));
+      const project = await ProjectDB.get(projectId);
+      const layer = project && project.data && project.data.pages.flatMap(p => p.layers || []).find(item => item.id === layerId);
       return {
-        softDeleted: !!row && !!row.deletedAt,
-        historyStillResolves: !!(await window.BackdropLibrary.getBackdropById('image:' + rawId, { includeHidden: true }))
+        recordPurged: !rows.some(item => String(item.id) === String(rawId)),
+        historicalReferenceCleared: !!layer && !(layer.backdrop && layer.backdrop.type === 'custom' &&
+          String(layer.backdrop.customId) === String(rawId)),
+        catalogueResolves: !!(await window.BackdropLibrary.getBackdropById('image:' + rawId, { includeHidden: true }))
       };
-    }, cardId);
-    assert.equal(afterDelete.softDeleted, true, 'delete must soft-delete the raw-ID record, not a phantom canonical-ID record');
-    assert.equal(afterDelete.historyStillResolves, true, 'soft-deleted asset must remain resolvable for the historical project');
+    }, { rawId: cardId, projectId, layerId });
+    assert.equal(afterDelete.recordPurged, true, 'permanent delete must physically remove the raw-ID record');
+    assert.equal(afterDelete.historicalReferenceCleared, true, 'permanent delete must clear historical project references before removing the asset');
+    assert.equal(afterDelete.catalogueResolves, false, 'a permanently deleted asset must no longer resolve');
   } finally {
     await browser.close();
     await rm(tmp, { recursive: true, force: true });
