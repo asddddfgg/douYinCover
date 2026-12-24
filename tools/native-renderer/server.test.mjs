@@ -372,10 +372,11 @@ test('native bundle propagates AssetRegistry read failures instead of misreporti
   assert.match(result.missing[0].reason, /AssetRegistry 读取失败：读取 AssetRegistry 资源失败：asset:db-error；IndexedDB transaction aborted/);
 });
 
-test('native bundle still blocks an asset whose registry row and portable inline content are both missing', async () => {
+test('native bundle drops an orphaned sticker layer after its asset was permanently deleted', async () => {
   const context = {
     state: { pages: [{ id: 'p1', layers: [
-      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: '' }
+      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: '' },
+      { id: 'body', type: 'text', content: '正文保留' }
     ] }] },
     window: {
       localStorage: { getItem: () => null },
@@ -386,8 +387,9 @@ test('native bundle still blocks an asset whose registry row and portable inline
   };
   runInNewContext(bundle, context);
   const result = await context.window.buildNativeExportBundle({});
-  assert.equal(result.missing.length, 1);
-  assert.equal(result.missing[0].assetId, 'sun-ray');
+  assert.equal(result.missing.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.pages[0].layers.map(layer => layer.id))), ['body']);
+  assert.ok(result.warnings.some(item => item.kind === 'deletedAssetReference' && item.assetId === 'sun-ray'));
 });
 
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
