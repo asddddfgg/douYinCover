@@ -192,7 +192,8 @@ test('AssetRegistry cache refresh rejects read failures instead of reporting a f
   assert.match(block, /req\.onerror = \(\) => reject\(/);
   assert.match(block, /tx\.onabort = \(\) => reject\(/);
   assert.match(block, /catch \(error\) \{\s*reject\(error\);/);
-  const getStart = stickersSource.indexOf('  async function get(id) {');
+  const registryStart = stickersSource.indexOf('const AssetRegistry = (function () {');
+  const getStart = stickersSource.indexOf('  async function get(id) {', registryStart);
   const getEnd = stickersSource.indexOf('\n  async function list(', getStart);
   const getBlock = stickersSource.slice(getStart, getEnd);
   assert.ok(getStart >= 0 && getEnd > getStart);
