@@ -267,7 +267,7 @@
         warnings.push({
           kind: 'deletedAssetReference',
           assetId: id,
-          reason: '贴纸素材已永久删除，已从导出快照中移除失效图层引用'
+          reason: '资产已永久删除，已从导出快照中移除失效图层引用'
         });
         continue;
       }
