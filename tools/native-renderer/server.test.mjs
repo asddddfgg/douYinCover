@@ -399,7 +399,7 @@ test('native bundle removes legacy asset identity strings instead of treating th
   const cleanedReferences = [];
   const context = {
     state: { pages: [{ id: 'p1', layers: [
-      { id: 'sun', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'svg', content: 'asset:sun-ray' },
+      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: 'asset:sun-ray' },
       { id: 'leaf', type: 'sticker', assetId: 'asset:leaf-sprig', stickerType: 'svg', content: 'asset:leaf-sprig' },
       { id: 'body', type: 'text', content: '正文保留' }
     ] }] },
