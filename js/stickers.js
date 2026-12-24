@@ -557,11 +557,10 @@ const AssetRegistry = (function () {
       const st = window.state || ((typeof state !== 'undefined') ? state : null);
       if (!st) return live;
       // 1) 所有页的图层
-      (st.pages || []).forEach(page => {
-        (page.layers || []).forEach(layer => {
-          if (!layer) return;
-          if (layer.assetId) live.add(layer.assetId);
-          if (layer.backdrop && layer.backdrop.customId != null) {
+      const collectPageAssetRefs = pages => (pages || []).forEach(page => {
+        (page && page.layers || []).forEach(layer => {
+          if (layer && layer.assetId) live.add(layer.assetId);
+          if (layer && layer.backdrop && layer.backdrop.customId != null) {
             // 底衬 customId 是 legacy 数字 id，需查 douyin_backdrop_asset_map 映射到 assetId
             try {
               const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
@@ -571,6 +570,11 @@ const AssetRegistry = (function () {
           }
         });
       });
+      collectPageAssetRefs(st.pages || []);
+      // Undo/redo snapshots are still reachable project state and must keep their assets alive.
+      if (st.history && Array.isArray(st.history.stack)) {
+        st.history.stack.forEach(snapshot => collectPageAssetRefs(snapshot && snapshot.pages));
+      }
       // 2) 背景图片
       const bg = st.background;
       if (bg) {
