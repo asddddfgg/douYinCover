@@ -418,11 +418,11 @@ const AssetRegistry = (function () {
     if (existing && existing.type === 'backdrop') {
       throw new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。');
     }
-    if (typeof w.__removeAssetReferences !== 'function') {
+    if (typeof window.__removeAssetReferences !== 'function') {
       throw new Error('项目引用清理接口不可用，已停止删除资产以避免留下失效引用。');
     }
     // 所有通用资产删除入口统一先清理当前项目、历史项目和撤销快照，再物理删除 IndexedDB 记录。
-    await w.__removeAssetReferences(id);
+    await window.__removeAssetReferences(id);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
@@ -615,10 +615,10 @@ const AssetRegistry = (function () {
     const all = Array.from(memoryCache.values());
     let savedProjects = [];
     try {
-      if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function') {
+      if (!window.ProjectDB || typeof window.ProjectDB.getAll !== 'function') {
         throw new Error('项目数据库不可用');
       }
-      savedProjects = await w.ProjectDB.getAll();
+      savedProjects = await window.ProjectDB.getAll();
     } catch (error) {
       throw new Error('无法核实历史项目的资产引用，已停止孤儿资产清理：' +
         (error && error.message ? error.message : String(error)));
@@ -1213,7 +1213,7 @@ async function removeStickerAssetReferences(assetId) {
         return removed;
     };
 
-    const projectDB = window.ProjectDB;
+    const projectDB = windowindow.ProjectDB;
     if (!projectDB || typeof projectDB.getAll !== 'function' || typeof projectDB.put !== 'function') {
         throw new Error('项目数据库不可用，无法确认所有项目引用已清理；已停止删除贴纸。');
     }
@@ -1261,7 +1261,7 @@ async function removeStickerAssetReferences(assetId) {
 }
 
 // AssetRegistry.remove 在模块上方定义；将统一引用清理器挂到 window 供其调用。
-window.__removeAssetReferences = removeStickerAssetReferences;
+windowindow.__removeAssetReferences = removeStickerAssetReferences;
 
 async function deleteUploadedSticker(assetId) {
     // AssetRegistry.remove 是统一删除入口：负责先清理所有项目引用再物理删除。
