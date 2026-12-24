@@ -170,7 +170,15 @@
           // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可恢复的 content。
           // data URL / 裸 SVG / emoji 直接打包；blob URL 与同源相对路径在隔离渲染前读取并内嵌。
           const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
-          if (inline && !inlineAssetSources.has(layer.assetId)) inlineAssetSources.set(layer.assetId, layer);
+          const layerAssetId = String(layer.assetId);
+          const layerAssetAlias = 'asset:' + layerAssetId.replace(/^asset:/i, '');
+          const inlineIsAssetIdentity = !!inline &&
+            (inline === layerAssetId || inline === layerAssetAlias);
+          // 同一资源可能被多个图层引用：跳过仅存标识符的旧 content，
+          // 继续从后续图层寻找真正的内嵌载荷或可恢复路径。
+          if (inline && !inlineIsAssetIdentity && !inlineAssetSources.has(layer.assetId)) {
+            inlineAssetSources.set(layer.assetId, layer);
+          }
           if (inline && !inlineAssetFallbacks.has(layer.assetId) &&
               (/^data:image\//i.test(inline) || /^<svg[\s>]/i.test(inline) ||
                (layer.stickerType === 'emoji' && inline.length <= 16 && !/^(blob:|https?:|\/|\.\.?\/)/i.test(inline)))) {
@@ -258,6 +266,7 @@
       const contentIsAssetIdentity = !!(sourceContent && sourceAssetId &&
         (sourceContent === sourceAssetId || sourceContent === legacyAssetAlias));
       if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
+          !inlineAssetFallbacks.has(id) && !inlineAssetSources.has(id) &&
           (!sourceContent || contentIsAssetIdentity)) {
         // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
         if (typeof w.__removeAssetReferences !== 'function') {
