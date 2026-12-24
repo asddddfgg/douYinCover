@@ -192,6 +192,35 @@ test('native bundle recovers missing registry assets from portable inline sticke
   assert.ok(source.includes('const asset = await AssetRegistry.get(layer.assetId)'));
 });
 
+test('native bundle waits for sticker registry seeding before resolving referenced assets', async () => {
+  let finishSeeding;
+  let registryRead = false;
+  const seedReady = new Promise(resolve => { finishSeeding = resolve; });
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'sun', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'svg', content: '' }
+    ] }] },
+    window: {
+      __stickersModuleReady: seedReady,
+      AssetRegistry: { get: async id => {
+        registryRead = true;
+        return id === 'asset:sun-ray' ? { id, type: 'svg', name: 'sun-ray', data: 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E' } : null;
+      } },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const pending = context.window.buildNativeExportBundle({});
+  await Promise.resolve();
+  assert.equal(registryRead, false);
+  finishSeeding();
+  const result = await pending;
+  assert.equal(registryRead, true);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.assets[0].id, 'asset:sun-ray');
+});
+
 test('native bundle behaviorally recovers sun-ray and leaf-sprig from embedded image data when registry rows are missing', async () => {
   const context = {
     state: { pages: [{ id: 'p1', layers: [
