@@ -523,6 +523,8 @@ test('permanently deleting a sticker clears current and saved project layer refe
   assert.ok(cleanupUnused.includes('savedProjects = await w.ProjectDB.getAll()'));
   assert.ok(cleanupUnused.includes('collectLiveAssetIds(savedProjects)'),
     'orphan cleanup must protect assets referenced by closed historical projects');
+  assert.ok(stickersSource.includes('snapshot && snapshot.pages'),
+    'orphan cleanup must also protect assets still reachable through undo history');
   assert.ok(deletion.includes('AssetRegistry.remove(assetId)'));
 });
 
