@@ -72,3 +72,68 @@ test('底衬素材删除不提供改写项目历史引用的接口', async () =>
     await browser.close();
   }
 });
+
+
+test('项目保存必须等待底衬删除锁，并在锁释放后重新序列化当前状态', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.route('http://127.0.0.1:4173/**', route => route.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+    await page.goto('http://127.0.0.1:4173/test.html');
+    await page.addScriptTag({ content: projectSource });
+    const result = await page.evaluate(async () => {
+      const oldProject = {
+        id: 'project-existing', name: '已有项目', createdAt: 1, updatedAt: 1,
+        data: { pages: [{ id: 'page-1', layers: [
+          { id: 'layer-1', type: 'text', content: '保留文字', backdrop: { type: 'custom', customId: 7 } }
+        ] }] }
+      };
+      await ProjectDB.put(oldProject);
+      window.state = {
+        background: {}, pages: [{ id: 'page-1', layers: [
+          { id: 'layer-1', type: 'text', content: '当前画布文字', backdrop: { type: 'custom', customId: 7 } }
+        ] }], currentPageId: 'page-1', guides: [], snapEnabled: true
+      };
+
+      let releasePurge;
+      let enteredPurge;
+      const purgeEntered = new Promise(resolve => { enteredPurge = resolve; });
+      const purgeGate = new Promise(resolve => { releasePurge = resolve; });
+      const purge = ProjectDB.withWriteLock(async () => {
+        enteredPurge();
+        await purgeGate;
+        delete window.state.pages[0].layers[0].backdrop;
+        const projects = await ProjectDB.getAll();
+        for (const project of projects) {
+          for (const page of project.data.pages || []) {
+            for (const layer of page.layers || []) {
+              if (layer.backdrop && layer.backdrop.type === 'custom' &&
+                  String(layer.backdrop.customId) === '7') delete layer.backdrop;
+            }
+          }
+          await ProjectDB.putUnlocked(project);
+        }
+      });
+      await purgeEntered;
+      const save = ProjectManager.save(true);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      releasePurge();
+      await Promise.all([purge, save]);
+
+      const projects = await ProjectDB.getAll();
+      const residual = projects.flatMap(project => project.data.pages || [])
+        .flatMap(page => page.layers || [])
+        .filter(layer => layer.backdrop && layer.backdrop.type === 'custom' &&
+          String(layer.backdrop.customId) === '7').length;
+      return { residual, savedProjectCount: projects.length };
+    });
+    assert.equal(result.residual, 0, 'queued save must serialize the post-purge state, not its pre-lock snapshot');
+    assert.ok(result.savedProjectCount >= 2, 'existing project and current-project save should both remain present');
+  } finally {
+    await browser.close();
+  }
+});
