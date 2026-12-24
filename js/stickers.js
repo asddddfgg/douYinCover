@@ -1167,7 +1167,63 @@ async function saveUploadedSticker(file) {
     }
 }
 
+// 永久删除贴纸前，先解除当前画布及所有已保存项目对该 assetId 的引用。
+// 不能只删除 IndexedDB 记录：否则项目仍保留 assetId，导出会把已删除素材当成必需资源再次读取。
+async function removeStickerAssetReferences(assetId) {
+    const key = String(assetId);
+    const stripFromPages = (pages) => {
+        let removed = 0;
+        (pages || []).forEach(page => {
+            if (!page || !Array.isArray(page.layers)) return;
+            const before = page.layers.length;
+            page.layers = page.layers.filter(layer => !layer || String(layer.assetId || '') !== key);
+            removed += before - page.layers.length;
+        });
+        return removed;
+    };
+
+    const projectDB = window.ProjectDB;
+    if (!projectDB || typeof projectDB.getAll !== 'function' || typeof projectDB.put !== 'function') {
+        throw new Error('项目数据库不可用，无法确认所有项目引用已清理；已停止删除贴纸。');
+    }
+
+    // 先清理持久化项目。任一项目读写失败都停止物理删除，避免留下指向不存在素材的引用。
+    const projects = await projectDB.getAll();
+    let historicalReferencesCleared = 0;
+    for (const original of projects || []) {
+        if (!original || !original.data || !Array.isArray(original.data.pages)) continue;
+        const project = JSON.parse(JSON.stringify(original));
+        const removed = stripFromPages(project.data.pages);
+        if (removed > 0) {
+            await projectDB.put(project);
+            historicalReferencesCleared += removed;
+        }
+    }
+
+    // 再同步当前内存画布，并通过项目管理器保存当前项目。
+    const currentState = window.state;
+    let currentReferencesCleared = 0;
+    if (currentState && Array.isArray(currentState.pages)) {
+        currentReferencesCleared = stripFromPages(currentState.pages);
+        if (currentReferencesCleared > 0) {
+            currentState.selectedLayerId = null;
+            currentState.selectedLayerIds = [];
+            currentState.editingLayerId = null;
+            if (typeof currentState.saveState === 'function') currentState.saveState();
+            if (typeof window.renderAll === 'function') window.renderAll();
+            else if (typeof window.renderCanvas === 'function') window.renderCanvas();
+            if (window.ProjectManager && typeof window.ProjectManager.getCurrentId === 'function' &&
+                window.ProjectManager.getCurrentId() && typeof window.ProjectManager.save === 'function') {
+                await window.ProjectManager.save(true);
+            }
+        }
+    }
+    return { currentReferencesCleared, historicalReferencesCleared };
+}
+
 async function deleteUploadedSticker(assetId) {
+    // 引用清理必须先成功，之后才允许物理删除资产记录。
+    await removeStickerAssetReferences(assetId);
     await AssetRegistry.remove(assetId);
     let recent = getRecentStickerIds().filter(x => x !== assetId);
     try { localStorage.setItem(STICKER_RECENT_KEY, JSON.stringify(recent)); } catch (e) {}
