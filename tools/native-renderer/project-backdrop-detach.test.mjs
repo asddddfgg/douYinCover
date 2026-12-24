@@ -137,3 +137,57 @@ test('项目保存必须等待底衬删除锁，并在锁释放后重新序列�
     await browser.close();
   }
 });
+
+
+test('不同浏览器标签页的项目保存与底衬删除共享 Web Lock', async () => {
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext();
+  try {
+    const first = await context.newPage();
+    const second = await context.newPage();
+    const route = page => page.route('http://127.0.0.1:4173/**', request => request.fulfill({
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><head></head><body></body></html>'
+    }));
+    await Promise.all([route(first), route(second)]);
+    await Promise.all([
+      first.goto('http://127.0.0.1:4173/test.html'),
+      second.goto('http://127.0.0.1:4173/test.html')
+    ]);
+    await Promise.all([
+      first.addScriptTag({ content: projectSource }),
+      second.addScriptTag({ content: projectSource })
+    ]);
+    const supported = await first.evaluate(() => !!(navigator.locks && navigator.locks.request));
+    assert.equal(supported, true, 'supported Chromium runtime must provide cross-tab Web Locks');
+
+    await first.evaluate(() => {
+      window.__lockEntered = false;
+      window.__releaseWriteLock = null;
+      window.__heldLock = ProjectDB.withWriteLock(async () => {
+        window.__lockEntered = true;
+        await new Promise(resolve => { window.__releaseWriteLock = resolve; });
+      });
+    });
+    await first.waitForFunction(() => window.__lockEntered === true);
+    await second.evaluate(() => {
+      window.state = {
+        background: {}, pages: [{ id: 'page-1', layers: [
+          { id: 'layer-1', type: 'text', content: '跨标签页保存' }
+        ] }], currentPageId: 'page-1', guides: [], snapEnabled: true
+      };
+      window.__saveFinished = false;
+      ProjectManager.save(true).then(() => { window.__saveFinished = true; });
+    });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const savedBeforeRelease = await second.evaluate(() => window.__saveFinished);
+    await first.evaluate(() => window.__releaseWriteLock());
+    await first.waitForFunction(() => window.__heldLock);
+    await second.waitForFunction(() => window.__saveFinished === true);
+    assert.equal(savedBeforeRelease, false, 'a second tab must not write while the destructive-operation lock is held');
+  } finally {
+    await context.close();
+    await browser.close();
+  }
+});
