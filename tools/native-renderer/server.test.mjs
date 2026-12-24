@@ -395,6 +395,34 @@ test('native bundle reconciles and omits an orphaned sticker layer after its ass
   assert.ok(result.warnings.some(item => item.kind === 'deletedAssetReference' && item.assetId === 'sun-ray'));
 });
 
+test('native bundle removes legacy asset identity strings instead of treating them as inline payloads', async () => {
+  const cleanedReferences = [];
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'sun', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'svg', content: 'asset:sun-ray' },
+      { id: 'leaf', type: 'sticker', assetId: 'asset:leaf-sprig', stickerType: 'svg', content: 'asset:leaf-sprig' },
+      { id: 'body', type: 'text', content: '正文保留' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => null },
+      __removeAssetReferences: async id => { cleanedReferences.push(id); },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.equal(result.missing.length, 0);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(result.pages[0].layers.map(layer => layer.id))),
+    ['body'],
+    'legacy resource identity strings must not survive as phantom image layers'
+  );
+  assert.deepEqual(cleanedReferences, ['asset:sun-ray', 'asset:leaf-sprig']);
+  assert.equal(result.warnings.filter(item => item.kind === 'deletedAssetReference').length, 2);
+});
+
 test('native bundle blocks export when deleted asset references cannot be durably cleaned', async () => {
   for (const cleanup of [null, async () => { throw new Error('ProjectDB write failed'); }]) {
     const context = {
