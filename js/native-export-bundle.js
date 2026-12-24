@@ -248,6 +248,18 @@
       // 删除语义优先于旧项目 content 兜底：从本次导出快照剔除失效贴纸层，不再按旧 assetId 请求资源。
       if (!asset && !registryReadError && sourceLayer && sourceLayer.type === 'sticker' &&
           !(typeof sourceLayer.content === 'string' && sourceLayer.content.trim())) {
+        // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
+        if (typeof w.__removeAssetReferences === 'function') {
+          try {
+            await w.__removeAssetReferences(id);
+          } catch (error) {
+            warnings.push({
+              kind: 'deletedAssetReferenceCleanupFailed',
+              assetId: id,
+              reason: error && error.message ? error.message : String(error)
+            });
+          }
+        }
         for (const page of pages) {
           page.layers = (page.layers || []).filter(layer =>
             !(layer && layer.type === 'sticker' && String(layer.assetId) === String(id)));
