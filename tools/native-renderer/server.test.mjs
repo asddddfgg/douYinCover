@@ -207,8 +207,8 @@ test('native bundle behaviorally recovers sun-ray and leaf-sprig from embedded i
   };
   runInNewContext(bundle, context);
   const result = await context.window.buildNativeExportBundle({});
-  assert.deepEqual(result.missing, []);
-  assert.deepEqual(result.assets.map(x => x.id).sort(), ['leaf-sprig', 'sun-ray']);
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.assets.map(x => x.id).sort().join(','), 'leaf-sprig,sun-ray');
   assert.ok(result.assets.every(x => x.recoveredFromLayerContent === true));
 });
 
