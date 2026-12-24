@@ -181,6 +181,17 @@ test('native bundle preserves the requested page order', () => {
   assert.ok(bundle.includes('pageIds.map(id => allPages.find(p => p && p.id === id))'));
 });
 
+test('native bundle recovers missing registry assets from portable inline sticker content', () => {
+  assert.ok(bundle.includes('const inlineAssetFallbacks = new Map()'));
+  assert.ok(bundle.includes('inlineAssetFallbacks.set(layer.assetId'));
+  assert.ok(bundle.includes('/^data:image\\//i.test(inline)'));
+  assert.ok(bundle.includes('recoveredFromLayerContent: !(asset && asset.data)'));
+  assert.ok(bundle.includes('且图层未保留可独立传输的内嵌资源'));
+  // The isolated renderer installs bundled assets before resolving each layer's persistent assetId.
+  assert.ok(source.includes("await putAll('douyin_assets_db', 'assets', assets, 'id')"));
+  assert.ok(source.includes('const asset = await AssetRegistry.get(layer.assetId)'));
+});
+
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
   assert.match(source, /\/index\.html/);
   assert.match(source, /renderCanvas\(\)/);
