@@ -95,7 +95,7 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-json"></button><div id="backdrop-grid"></div></body></html>');
     await page.evaluate(() => {
       window.__storedBackdrops = [];
       window.CustomBackdropStyleDB = {
@@ -109,7 +109,7 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     });
     await page.addScriptTag({ content: source });
     await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
-    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('#btn-backdrop-json').click();
     const batch = {
       format: 'douyin-custom-backdrop', version: 1,
       backdrops: [
@@ -164,7 +164,7 @@ test('批量导入保存失败后重试成功会清除旧失败状态', async ()
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-json"></button><div id="backdrop-grid"></div></body></html>');
     await page.evaluate(() => {
       window.__storedBackdrops = [];
       window.__putAttempts = 0;
@@ -182,7 +182,7 @@ test('批量导入保存失败后重试成功会清除旧失败状态', async ()
     });
     await page.addScriptTag({ content: source });
     await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
-    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('#btn-backdrop-json').click();
     const payload = { format: 'douyin-custom-backdrop', version: 1, name: '重试闭环底衬', css: 'background:#123456' };
     await page.locator('.backdrop-workshop-code').fill(JSON.stringify(payload));
     await page.locator('[data-parse]').click();
@@ -205,7 +205,7 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-json"></button><div id="backdrop-grid"></div></body></html>');
     await page.evaluate(() => {
       window.__storedBackdrops = [];
       window.CustomBackdropStyleDB = {
@@ -225,7 +225,7 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
     await page.addScriptTag({ content: source });
     await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
     page.on('dialog', dialog => dialog.accept());
-    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('#btn-backdrop-json').click();
 
     const importCss = async css => {
       const payload = { format: 'douyin-custom-backdrop', version: 1, name: '同名版本底衬', css };
@@ -274,7 +274,7 @@ test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
-    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-json"></button><div id="backdrop-grid"></div></body></html>');
     await page.evaluate(() => {
       window.__semanticWrites = [];
       window.CustomBackdropStyleDB = { getAll: async () => [], put: async () => {}, delete: async () => {} };
@@ -301,7 +301,7 @@ test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版
     });
     await page.addScriptTag({ content: source });
     await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
-    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('#btn-backdrop-json').click();
     await page.locator('[data-image-semantic]').click();
     assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /CSS · 教育重点卡片 · 未登记/);
     assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /图片 · 重点图片底衬 · 未登记/);
