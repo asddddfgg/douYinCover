@@ -59,34 +59,82 @@
 
   async function recoverLayerContentAsset(id, layer) {
     const content = layer && typeof layer.content === 'string' ? layer.content.trim() : '';
-    if (!content || !w.fetch || !w.Uint8Array || typeof w.btoa !== 'function') return null;
+    if (!content) return null;
     const isBlobUrl = /^blob:/i.test(content);
-    // Only same-origin relative paths and live Blob URLs are portable candidates.
-    // Remote URLs and arbitrary schemes are deliberately excluded from offline export.
-    if (!isBlobUrl && (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(content) ||
+    // Only live Blob URLs and relative paths inside the editor bundle are eligible.
+    // Never fetch remote URLs, absolute filesystem paths, or parent-directory paths.
+    if (!isBlobUrl && (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(content) ||
         content.split(/[?#]/)[0].split('/').includes('..'))) return null;
-    const response = await w.fetch(content, { credentials: 'same-origin' });
-    if (!response || !response.ok) {
-      throw new Error('图层资源地址读取失败：' + content.slice(0, 160));
-    }
-    const blob = await response.blob();
-    if (!blob || !/^image\//i.test(blob.type || '') || !blob.size || blob.size > 20 * 1024 * 1024) {
-      throw new Error('图层资源不是有效图片或超过 20MB 限制：' + content.slice(0, 120));
-    }
-    const bytes = new w.Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-      binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-    }
-    const data = 'data:' + blob.type + ';base64,' + w.btoa(binary);
-    return {
-      id,
-      type: layer.stickerType === 'svg' || blob.type === 'image/svg+xml' ? 'svg' : 'image',
-      name: layer.name || layer.title || '',
-      data
-    };
-  }
 
+    let blob = null;
+    let fetchError = null;
+    if (w.fetch) {
+      try {
+        const response = await w.fetch(content, { credentials: 'same-origin' });
+        if (!response || !response.ok) throw new Error('图层资源地址读取失败');
+        blob = await response.blob();
+      } catch (error) {
+        fetchError = error;
+      }
+    }
+    if (blob && /^image\//i.test(blob.type || '') && blob.size > 0 && blob.size <= 20 * 1024 * 1024 &&
+        w.Uint8Array && typeof w.btoa === 'function') {
+      const bytes = new w.Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return {
+        id,
+        type: layer.stickerType === 'svg' || blob.type === 'image/svg+xml' ? 'svg' : 'image',
+        name: layer.name || layer.title || '',
+        data: 'data:' + blob.type + ';base64,' + w.btoa(binary)
+      };
+    }
+
+    // The editor normally runs from file:// on Windows. Fetching a relative file
+    // URL is blocked there, but an image element can still decode a sibling asset.
+    // Rasterize it before handoff so the isolated Chromium context never depends
+    // on the original file:// origin or its object-URL lifetime.
+    if (w.Image && w.document && typeof w.document.createElement === 'function') {
+      try {
+        const image = new w.Image();
+        image.src = content;
+        if (typeof image.decode === 'function') {
+          await image.decode();
+        } else {
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error('图层本地图片解码失败'));
+          });
+        }
+        if (!image.naturalWidth || !image.naturalHeight ||
+            image.naturalWidth > 16384 || image.naturalHeight > 16384 ||
+            image.naturalWidth * image.naturalHeight > 64000000) {
+          throw new Error('图层本地图片尺寸无效或过大');
+        }
+        const canvas = w.document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('无法创建本地图片恢复画布');
+        context.drawImage(image, 0, 0);
+        const data = canvas.toDataURL('image/png');
+        if (!/^data:image\/png;base64,/i.test(data)) throw new Error('本地图片无法转换为可传输 PNG');
+        return { id, type: 'image', name: layer.name || layer.title || '', data };
+      } catch (error) {
+        const detail = error && error.message ? error.message : String(error);
+        throw new Error('图层本地图片读取失败：' + detail +
+          (fetchError ? '；Fetch：' + (fetchError.message || String(fetchError)) : ''));
+      }
+    }
+    if (fetchError) {
+      throw new Error('图层资源地址读取失败：' + content.slice(0, 160) +
+        '；' + (fetchError.message || String(fetchError)));
+    }
+    if (blob) throw new Error('图层资源不是有效图片或超过 20MB 限制：' + content.slice(0, 120));
+    return null;
+  }
   async function buildNativeExportBundle(options) {
     options = options || {};
     // 贴纸模块初始化会异步打开 IndexedDB 并播种内置素材。
