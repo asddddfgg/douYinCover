@@ -18,7 +18,7 @@ const openLauncher = await readFile(new URL('./open-designer.ps1', import.meta.u
 const openLauncherVbs = await readFile(new URL('../../打开设计器.vbs', import.meta.url), 'utf8');
 const brandManager = await readFile(new URL('../../js/brand-manager.js', import.meta.url), 'utf8');
 const app = await readFile(new URL('../../js/app.js', import.meta.url), 'utf8');
-const stickersSource = await readFile(new URL('../../js/stickers.js', import.meta.url), 'utf8');
+const stickersSource = (await readFile(new URL('../../js/stickers.js', import.meta.url), 'utf8')).replace(/\r\n/g, '\n');
 const fontManager = await readFile(new URL('../../js/font-manager.js', import.meta.url), 'utf8');
 
 test('renderer binds only to loopback and chooses a random port', () => {
@@ -191,7 +191,7 @@ test('AssetRegistry cache refresh rejects read failures instead of reporting a f
   assert.ok(start >= 0 && end > start);
   assert.match(block, /req\.onerror = \(\) => reject\(/);
   assert.match(block, /tx\.onabort = \(\) => reject\(/);
-  assert.match(block, /reject\(err\)/);
+  assert.match(block, /catch \(error\) \{\s*reject\(error\);/);
 });
 
 test('renderer fails closed when font or effect libraries fail startup initialization', () => {
@@ -235,7 +235,10 @@ test('native bundle waits for sticker registry seeding before resolving referenc
       __stickersModuleReady: seedReady,
       AssetRegistry: { get: async id => {
         registryRead = true;
-        return id === 'asset:sun-ray' ? { id, type: 'svg', name: 'sun-ray', data: 'data:image/svg+xml,%3Csvg%3E%3C/svg%3E' } : null;
+        return id === 'asset:sun-ray' ? {
+          id, type: 'svg', name: 'sun-ray',
+          data: 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M50%204%20L57%2035%20L88%2020%20L65%2048%20L96%2055%20L64%2061%20L82%2089%20L54%2070%20L42%2098%20L39%2066%20L8%2078%20L31%2053%20L4%2038%20L37%2041%20Z%22%20fill%3D%22%23F5B942%22%2F%3E%3C%2Fsvg%3E'
+        } : null;
       } },
       ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
     },
@@ -252,11 +255,13 @@ test('native bundle waits for sticker registry seeding before resolving referenc
   assert.equal(result.assets[0].id, 'asset:sun-ray');
 });
 
-test('native bundle behaviorally recovers sun-ray and leaf-sprig from embedded image data when registry rows are missing', async () => {
+test('native bundle preserves embedded SVG payloads when registry rows are missing', async () => {
+  const sunData = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M50%204%20L57%2035%20L88%2020%20L65%2048%20L96%2055%20L64%2061%20L82%2089%20L54%2070%20L42%2098%20L39%2066%20L8%2078%20L31%2053%20L4%2038%20L37%2041%20Z%22%20fill%3D%22%23F5B942%22%2F%3E%3C%2Fsvg%3E';
+  const leafData = 'data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org/2000/svg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Cpath%20d%3D%22M18%2082%20C24%2030%2062%2010%2087%2013%20C86%2048%2064%2076%2018%2082%20Z%22%20fill%3D%22%233E8B57%22%2F%3E%3Cpath%20d%3D%22M20%2080%20L79%2020%22%20stroke%3D%22%231F5A36%22%20stroke-width%3D%224%22%2F%3E%3C%2Fsvg%3E';
   const context = {
     state: { pages: [{ id: 'p1', layers: [
-      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: 'data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E' },
-      { id: 'leaf', type: 'sticker', assetId: 'leaf-sprig', stickerType: 'svg', content: 'data:image/svg+xml;utf8,%3Csvg%3E%3C/svg%3E' }
+      { id: 'sun', type: 'sticker', assetId: 'asset:sun-ray', stickerType: 'svg', content: sunData },
+      { id: 'leaf', type: 'sticker', assetId: 'asset:leaf-sprig', stickerType: 'svg', content: leafData }
     ] }] },
     window: {
       localStorage: { getItem: () => null },
@@ -268,8 +273,58 @@ test('native bundle behaviorally recovers sun-ray and leaf-sprig from embedded i
   runInNewContext(bundle, context);
   const result = await context.window.buildNativeExportBundle({});
   assert.equal(result.missing.length, 0);
-  assert.equal(result.assets.map(x => x.id).sort().join(','), 'leaf-sprig,sun-ray');
+  assert.deepEqual(result.assets.map(x => x.id).sort(), ['asset:leaf-sprig', 'asset:sun-ray']);
   assert.ok(result.assets.every(x => x.recoveredFromLayerContent === true));
+  const byId = new Map(result.assets.map(x => [x.id, x.data]));
+  assert.equal(byId.get('asset:sun-ray'), sunData);
+  assert.equal(byId.get('asset:leaf-sprig'), leafData);
+});
+
+test('native bundle restores a missing registry row from a same-origin local image path', async () => {
+  const pngBytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]).buffer;
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'legacy-sun', type: 'sticker', assetId: 'asset:legacy-sun', stickerType: 'image', content: 'vendor/stickers/sun-ray.png' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => null },
+      fetch: async (url, options) => {
+        assert.equal(url, 'vendor/stickers/sun-ray.png');
+        assert.equal(options.credentials, 'same-origin');
+        return { ok: true, blob: async () => ({
+          type: 'image/png', size: 12, arrayBuffer: async () => pngBytes
+        }) };
+      },
+      Uint8Array,
+      btoa: value => Buffer.from(value, 'binary').toString('base64'),
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.equal(result.missing.length, 0);
+  assert.equal(result.assets.length, 1);
+  assert.equal(result.assets[0].id, 'asset:legacy-sun');
+  assert.equal(result.assets[0].data, 'data:image/png;base64,' + Buffer.from(pngBytes).toString('base64'));
+  assert.equal(result.assets[0].recoveredFromLayerContent, true);
+});
+
+test('native bundle propagates AssetRegistry read failures instead of misreporting missing assets', async () => {
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'sun', type: 'sticker', assetId: 'asset:db-error', stickerType: 'svg', content: '' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => { throw new Error('IndexedDB transaction aborted'); } },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  await assert.rejects(context.window.buildNativeExportBundle({}), /读取 AssetRegistry 资源失败：asset:db-error；IndexedDB transaction aborted/);
 });
 
 test('native bundle still blocks an asset whose registry row and portable inline content are both missing', async () => {
