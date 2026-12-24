@@ -246,8 +246,16 @@
       const sourceLayer = assetLayerRefs.get(id);
       // AssetRegistry 明确返回不存在（不是读取异常）且图层没有内嵌内容，说明其 assetId 已失效。
       // 删除语义优先于空内容旧引用：从本次导出快照剔除失效图层，不再按旧 assetId 请求资源。
+      const sourceContent = sourceLayer && typeof sourceLayer.content === 'string'
+        ? sourceLayer.content.trim() : '';
+      // 旧版项目可能把资源标识本身重复写入 content（例如 asset:sun-ray）。
+      // 这不是图片/SVG/Emoji 载荷，也不是可读取的文件路径；当注册表已明确确认该资源不存在时，
+      // 必须按失效引用清理，不能把标识字符串当作资源内容继续交给渲染器。
+      const contentIsAssetIdentity = !!(sourceLayer && sourceLayer.assetId &&
+        sourceContent && (sourceContent === String(sourceLayer.assetId) ||
+          /^asset:[a-z0-9][a-z0-9._-]*$/i.test(sourceContent)));
       if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
-          !(typeof sourceLayer.content === 'string' && sourceLayer.content.trim())) {
+          (!sourceContent || contentIsAssetIdentity)) {
         // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
         if (typeof w.__removeAssetReferences !== 'function') {
           missing.push({
