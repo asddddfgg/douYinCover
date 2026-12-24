@@ -120,7 +120,9 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     await page.locator('#backdrop-grid .backdrop-card[data-custom-id]').first().click();
     await page.waitForFunction(id => {
       const layer = window.state.pages.flatMap(p => p.layers || []).find(x => x.id === id);
-      return layer && layer.backdrop && layer.backdrop.type === 'custom';
+      const card = document.querySelector('#backdrop-grid .backdrop-card[data-custom-id]');
+      return layer && layer.backdrop && layer.backdrop.type === 'custom' &&
+        card && card.classList.contains('active');
     }, layerId, { timeout: 10000 });
     assert.ok(!alerts.some(m => /找不到|失败/.test(m)), 'clicking a freshly uploaded backdrop must not report "not found"');
 
