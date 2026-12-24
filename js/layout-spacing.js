@@ -134,17 +134,6 @@
     return round(box.textH + box.topExtra + box.bottomExtra);
   }
 
-  /** 是否构成「单一垂直列」：所有 box 的水平投影有公共交集 */
-  function isSingleColumn(boxes) {
-    if (boxes.length < 2) return true;
-    var maxLeft = -Infinity, minRight = Infinity;
-    boxes.forEach(function (b) {
-      if (b.left > maxLeft) maxLeft = b.left;
-      if (b.right < minRight) minRight = b.right;
-    });
-    return maxLeft < minRight - 0.5;
-  }
-
   /**
    * 安全区内垂直分布：
    *   可用高 A = contentBottom - safeTop
@@ -212,8 +201,9 @@
     for (var i = 1; i < boxes.length; i++) {
       var b = boxes[i];
       var desired = null;
+      // 竖版画布始终保持单列阅读流：即使两个文字框横向错开，
+      // 也必须纵向排在前一个内容组之后，不能形成并排双列。
       for (var j = 0; j < i; j++) {
-        if (!overlapsX(boxes[j], b)) continue;
         var cand = boxes[j].bottom + gap;
         if (desired === null || cand > desired) desired = cand;
       }
@@ -296,7 +286,7 @@
     }
 
     // 分布阶段：仅在装得下、单列布局时重新分配余量，避免贴顶/底部大片空白
-    if (opts.distribute && overflow <= 0.5 && isSingleColumn(boxes)) {
+    if (opts.distribute && overflow <= 0.5) {
       var dist = distributeVertically(boxes, opts, contentBottom);
       if (dist && dist.applied) {
         changed++;
@@ -306,20 +296,10 @@
       }
     }
 
-    // 统计实际相邻间距（只统计水平相交、中间没有其它层的相邻对）
+    // 单列阅读流按纵向顺序统计相邻内容组间距，不因横向错位而漏检。
     var gaps = [];
-    for (var i = 0; i < boxes.length; i++) {
-      for (var j = 0; j < boxes.length; j++) {
-        if (i === j) continue;
-        var a = boxes[i], b = boxes[j];
-        if (a.top >= b.top) continue;
-        if (!overlapsX(a, b)) continue;
-        var blocked = boxes.some(function (c) {
-          return c !== a && c !== b && overlapsX(a, c) && overlapsX(c, b) &&
-            c.top >= a.top && c.top < b.top;
-        });
-        if (!blocked) gaps.push(round(b.top - a.bottom));
-      }
+    for (var i = 1; i < boxes.length; i++) {
+      gaps.push(round(boxes[i].top - boxes[i - 1].bottom));
     }
     result.minGap = gaps.length ? Math.min.apply(null, gaps) : null;
     result.fixed = changed;
