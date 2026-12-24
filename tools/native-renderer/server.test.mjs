@@ -488,3 +488,49 @@ test('PNG response validation accepts valid PNG Base64 with trailing padding', (
   assert.equal(validPng.endsWith('='), true);
   assert.equal(inspect(validPng).valid, true, JSON.stringify(inspect(validPng)));
 });
+
+
+test('permanently deleting a sticker clears current and saved project layer references before deleting its asset', () => {
+  const start = stickersSource.indexOf('async function removeStickerAssetReferences(assetId)');
+  const end = stickersSource.indexOf('async function deleteUploadedSticker(assetId)', start);
+  const cleanup = stickersSource.slice(start, end);
+  const deletionStart = end;
+  const deletionEnd = stickersSource.indexOf('// ---------- 贴纸改色', deletionStart);
+  const deletion = stickersSource.slice(deletionStart, deletionEnd);
+  assert.ok(start >= 0 && end > start && deletionEnd > deletionStart);
+  assert.ok(cleanup.includes('window.ProjectDB'));
+  assert.ok(cleanup.includes('projectDB.getAll()'));
+  assert.ok(cleanup.includes('projectDB.put(project)'));
+  assert.ok(cleanup.includes('currentState.pages'));
+  assert.ok(cleanup.includes('currentState.saveState()'));
+  assert.ok(cleanup.includes('window.ProjectManager.save(true)'));
+  assert.ok(deletion.indexOf('removeStickerAssetReferences(assetId)') <
+    deletion.indexOf('AssetRegistry.remove(assetId)'),
+    'all project references must be removed before the IndexedDB asset is physically deleted');
+});
+
+test('native export omits sticker layers whose asset records were permanently deleted', async () => {
+  const context = {
+    window: {
+      __stickersModuleReady: Promise.resolve(),
+      AssetRegistry: { get: async () => null },
+      localStorage: { getItem: () => null }
+    },
+    state: {
+      pages: [{
+        id: 'page-1',
+        layers: [
+          { id: 'deleted-sun-ray', type: 'sticker', assetId: 'asset:sun-ray', content: '' },
+          { id: 'kept-text', type: 'text', content: '保留正文' }
+        ]
+      }],
+      background: {}
+    }
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.equal(result.missing.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.pages[0].layers.map(layer => layer.id))), ['kept-text']);
+  assert.ok(result.warnings.some(item =>
+    item.kind === 'deletedAssetReference' && item.assetId === 'asset:sun-ray'));
+});
