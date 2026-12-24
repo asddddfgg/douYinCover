@@ -723,8 +723,9 @@ async function initStickersModule() {
 
 // ---------- 内置素材 → AssetRegistry（只做一次） ----------
 async function seedBuiltinStickers() {
-    if (localStorage.getItem(STICKER_BUILTIN_SEED_KEY) === 'done') return;
-
+    // The completion flag is only historical metadata, not proof that IndexedDB
+    // still contains every built-in row. register() deduplicates by type + data,
+    // so rechecking the complete source library is safe and repairs missing rows.
     const list = [];
     Object.keys(STICKER_LIBRARY).forEach(catKey => {
         const lib = STICKER_LIBRARY[catKey];
