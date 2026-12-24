@@ -345,7 +345,7 @@ test('native export fails closed for a sibling file:// image that cannot be embe
     assert.equal(result.assets.length, 0, 'a file-origin image must not be claimed as portable when browser security prevents reading its pixels');
     assert.equal(result.missing.length, 1);
     assert.equal(result.missing[0].assetId, 'asset:file-origin-sun');
-    assert.match(result.missing[0].reason, /图层本地图片读取失败|图层资源地址读取失败/,
+    assert.match(result.missing[0].reason, /图层内嵌资源恢复失败：浏览器 file:\/\/ 安全策略禁止|图层本地图片读取失败|图层资源地址读取失败/,
       'the export diagnostic must explain why the sibling file could not be embedded');
   } finally {
     await browser.close();
