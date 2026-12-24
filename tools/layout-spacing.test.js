@@ -144,8 +144,8 @@ function assertBalanced(page, tolerance) {
 {
   const page = { layers: [
     text(100, 54, { content: '主标题', x: 24, width: 150 }),
-    text(100, 42, { content: '错位说明', x: 190, width: 145 }),
-    text(100, 36, { content: '第三信息组', x: 70, width: 220 }),
+    text(160, 42, { content: '错位说明', x: 190, width: 145 }),
+    text(230, 36, { content: '第三信息组', x: 70, width: 220 }),
     pageNum(527)
   ] };
   const r = LayoutSpacing.resolveSpec({ pages: [page] }, {
