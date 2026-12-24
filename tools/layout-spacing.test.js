@@ -111,6 +111,35 @@ function assertBalanced(page, tolerance) {
   assert.equal(JSON.stringify(a), JSON.stringify(b), 'distribution must be deterministic');
 }
 
+// 6a) 封面保留人工/AI 构图，普通内容页采用紧凑分组分布
+{
+  const cover = { layers: [text(92, 52), text(210, 30), pageNum(527)] };
+  const body = { layers: [text(60, 40), text(160, 40), text(300, 40), pageNum(527)] };
+  const result = LayoutSpacing.resolveSpec({ pages: [cover, body] }, {
+    gap: 20,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (l) { return Number(l.height) || 0; },
+    isAnchorLayer: isPageNumber,
+    pageOptions: function (_page, index) {
+      return index === 0
+        ? { distribute: false, gap: 20, minGap: 8 }
+        : { distribute: true, gap: 20, minGap: 6, outerShare: 0.72, maxGap: 32, topBias: 0.38 };
+    }
+  });
+  assert.equal(Number(cover.layers[0].y), 92, 'cover composition must not be evenly redistributed');
+  assert.equal(Number(cover.layers[1].y), 210, 'cover supporting line must retain its designed position');
+  assert.equal(result.pages[0].distributed, false, 'cover must not use body distribution');
+  assert.equal(result.pages[1].distributed, true, 'body page must use compact distribution');
+  const bodyYs = body.layers.filter(function (l) { return !isPageNumber(l); }).map(function (l) { return Number(l.y); }).sort(function (a,b) { return a-b; });
+  for (let i = 1; i < bodyYs.length; i++) {
+    const gap = bodyYs[i] - (bodyYs[i - 1] + 40);
+    assert.ok(gap >= 20 - 0.5, 'body gap must retain readability minimum');
+    assert.ok(gap <= 32 + 0.5, 'body gap must not become loose');
+  }
+  assert.equal(Number(body.layers[3].y), 527, 'body page number remains anchored');
+}
+
 // 6) 默认 distribute:false 保持旧行为（不改变 y）
 {
   const page = { layers: [text(65, 80), text(175, 115), pageNum(527)] };
