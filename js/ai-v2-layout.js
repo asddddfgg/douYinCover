@@ -36,25 +36,33 @@
   /** 支持 {left,right,top,bottom} 与 {x,y,width,height} 两种安全区写法 */
   function getSafe(constraints) {
     var s = (constraints && constraints.safeArea) || {};
+    var baseLeft = DEFAULT_SAFE.left, baseRight = DEFAULT_SAFE.right;
+    var baseTop = DEFAULT_SAFE.top, baseBottom = DEFAULT_SAFE.bottom;
     var left, right, top, bottom;
-    if (num(s.left, null) != null || num(s.right, null) != null || num(s.top, null) != null || num(s.bottom, null) != null) {
-      left = num(s.left, DEFAULT_SAFE.left);
-      right = num(s.right, DEFAULT_SAFE.right);
-      top = num(s.top, DEFAULT_SAFE.top);
-      bottom = num(s.bottom, DEFAULT_SAFE.bottom);
-    } else if (num(s.x, null) != null && num(s.y, null) != null && num(s.width, null) != null && num(s.height, null) != null) {
-      left = num(s.x, 0);
-      top = num(s.y, 0);
-      right = W - (num(s.x, 0) + num(s.width, W));
-      bottom = H - (num(s.y, 0) + num(s.height, H));
+    var hasMargins = s.left != null || s.right != null || s.top != null || s.bottom != null;
+    var hasRect = s.x != null && s.y != null && s.width != null && s.height != null;
+
+    if (hasMargins) {
+      // 模型/调用方只能收紧基础安全区，不能把平台边界放宽。
+      left = Math.max(baseLeft, num(s.left, baseLeft));
+      right = Math.max(baseRight, num(s.right, baseRight));
+      top = Math.max(baseTop, num(s.top, baseTop));
+      bottom = Math.max(baseBottom, num(s.bottom, baseBottom));
+    } else if (hasRect) {
+      var sx = num(s.x, 0), sy = num(s.y, 0);
+      var sw = num(s.width, W), sh = num(s.height, H);
+      left = Math.max(baseLeft, sx);
+      top = Math.max(baseTop, sy);
+      right = Math.max(baseRight, W - (sx + sw));
+      bottom = Math.max(baseBottom, H - (sy + sh));
     } else {
-      left = DEFAULT_SAFE.left; right = DEFAULT_SAFE.right;
-      top = DEFAULT_SAFE.top; bottom = DEFAULT_SAFE.bottom;
+      left = baseLeft; right = baseRight; top = baseTop; bottom = baseBottom;
     }
-    left = clamp(left, 0, W / 2 - 20);
-    right = clamp(right, 0, W / 2 - 20);
-    top = clamp(top, 0, H / 2 - 20);
-    bottom = clamp(bottom, 0, H / 2 - 20);
+
+    left = clamp(left, baseLeft, W / 2 - 20);
+    right = clamp(right, baseRight, W / 2 - 20);
+    top = clamp(top, baseTop, H / 2 - 20);
+    bottom = clamp(bottom, baseBottom, H / 2 - 20);
     return { left: left, top: top, right: W - right, bottom: H - bottom };
   }
 
@@ -203,16 +211,42 @@
             rotation: l.geometry.rotation, backdrop: null
           });
         });
+        var originalColumns = spacingItems.map(function (tmp) {
+          return { x: tmp.x, width: tmp.width };
+        });
         var spacing = w.LayoutSpacing.resolveLayers(spacingItems, {
           gap: 20, minGap: 6, safeTop: safe.top, safeBottom: safe.bottom,
-          measure: function (tmp) { return estimate(tmp._src).estimatedHeight; }
+          safeLeft: safe.left, safeRight: safe.right,
+          forceSingleColumn: true, distribute: true, outerShare: 0.5, maxGap: 96,
+          isAnchorLayer: function (tmp) { return !!(tmp._src && (tmp._src.role === 'footer' || tmp._src._role === 'footer')); },
+          measure: function (tmp) {
+            var source = tmp._src;
+            var measuredSource = Object.assign({}, source, {
+              geometry: Object.assign({}, source.geometry, { width: tmp.width })
+            });
+            return estimate(measuredSource).estimatedHeight;
+          }
         });
-        spacingItems.forEach(function (tmp) { tmp._src.geometry.y = tmp.y; });
+        var columnAdjusted = false;
+        spacingItems.forEach(function (tmp, index) {
+          if (Math.abs(tmp.x - originalColumns[index].x) > 0.5 ||
+              Math.abs(tmp.width - originalColumns[index].width) > 0.5) columnAdjusted = true;
+          tmp._src.geometry.x = tmp.x;
+          tmp._src.geometry.y = tmp.y;
+          tmp._src.geometry.width = tmp.width;
+        });
+        if (columnAdjusted) {
+          issues.push({
+            pageIndex: pageIndex,
+            code: 'SINGLE_COLUMN_ENFORCED',
+            message: '文字内容已统一到单列纵向布局，禁止左右并排内容列。'
+          });
+        }
         if (spacing.fixed > 0) {
           issues.push({
             pageIndex: pageIndex,
             code: 'SPACING_ADJUSTED',
-            message: '文字图层间距已自动调整为 ≥20px（移动 ' + spacing.fixed + ' 层）。'
+            message: '文字图层已按动态安全区纵向分布（移动 ' + spacing.fixed + ' 层）。'
           });
         }
       }
@@ -236,7 +270,7 @@
     });
 
     var adjusted = issues.filter(function (i) {
-      return ['FONT_SIZE_REDUCED', 'SAFE_AREA_ADJUSTED', 'WIDTH_CLAMPED', 'HEIGHT_CLAMPED', 'SPACING_ADJUSTED'].indexOf(i.code) >= 0;
+      return ['FONT_SIZE_REDUCED', 'SAFE_AREA_ADJUSTED', 'WIDTH_CLAMPED', 'HEIGHT_CLAMPED', 'SPACING_ADJUSTED', 'SINGLE_COLUMN_ENFORCED'].indexOf(i.code) >= 0;
     }).length;
 
     return {

@@ -36,20 +36,32 @@
   function safeBox(s) {
     var W = (S.CANVAS || DC.CANVAS || {}).width || 360;
     var H = (S.CANVAS || DC.CANVAS || {}).height || 640;
-    if (!s) return { left: 28, right: W - 28, top: 46, bottom: H - 62 };
-    if (Number.isFinite(Number(s.left)) || Number.isFinite(Number(s.right)) ||
-        Number.isFinite(Number(s.top)) || Number.isFinite(Number(s.bottom))) {
-      var l = Number.isFinite(Number(s.left)) ? Number(s.left) : 28;
-      var r = Number.isFinite(Number(s.right)) ? Number(s.right) : 28;
-      var t = Number.isFinite(Number(s.top)) ? Number(s.top) : 46;
-      var b = Number.isFinite(Number(s.bottom)) ? Number(s.bottom) : 62;
+    var base = DC.SAFE || { left: 28, right: 28, top: 46, bottom: 62 };
+    var baseLeft = base.left || 28, baseRight = base.right || 28;
+    var baseTop = base.top || 46, baseBottom = base.bottom || 62;
+    if (!s) return { left: baseLeft, right: W - baseRight, top: baseTop, bottom: H - baseBottom };
+
+    var hasMargins = s.left != null || s.right != null || s.top != null || s.bottom != null;
+    var hasRect = s.x != null && s.y != null && s.width != null && s.height != null;
+    if (hasMargins) {
+      // 约束只允许收紧统一平台安全区，不能放宽。
+      var l = Math.max(baseLeft, safeNum(s.left, baseLeft));
+      var r = Math.max(baseRight, safeNum(s.right, baseRight));
+      var t = Math.max(baseTop, safeNum(s.top, baseTop));
+      var b = Math.max(baseBottom, safeNum(s.bottom, baseBottom));
       return { left: l, right: W - r, top: t, bottom: H - b };
     }
-    if (Number.isFinite(Number(s.x)) && Number.isFinite(Number(s.y)) &&
-        Number.isFinite(Number(s.width)) && Number.isFinite(Number(s.height))) {
-      return { left: Number(s.x), right: Number(s.x) + Number(s.width), top: Number(s.y), bottom: Number(s.y) + Number(s.height) };
+    if (hasRect) {
+      var x = safeNum(s.x, 0), y = safeNum(s.y, 0);
+      var width = safeNum(s.width, W), height = safeNum(s.height, H);
+      return {
+        left: Math.max(baseLeft, x),
+        right: Math.min(W - baseRight, x + width),
+        top: Math.max(baseTop, y),
+        bottom: Math.min(H - baseBottom, y + height)
+      };
     }
-    return { left: 28, right: W - 28, top: 46, bottom: H - 62 };
+    return { left: baseLeft, right: W - baseRight, top: baseTop, bottom: H - baseBottom };
   }
 
   function validate(input, options) {
@@ -146,10 +158,21 @@
           return;
         }
 
+        var pageSafeBottom = safe.bottom;
+        (page.layers || []).forEach(function (candidate) {
+          if (!candidate || candidate.type !== 'text' || candidate.role !== 'footer' || !obj(candidate.geometry)) return;
+          var fg = candidate.geometry;
+          var angle = Math.abs(num(fg.rotation) ? fg.rotation : 0) * Math.PI / 180;
+          var extraY = Math.max(0, (fg.width * Math.abs(Math.sin(angle)) +
+            fg.height * Math.abs(Math.cos(angle)) - fg.height) / 2);
+          pageSafeBottom = Math.min(pageSafeBottom, fg.y - extraY - 20);
+        });
+
         var counts = { glyph: 0, container: 0, annotation: 0, decoration: 0 };
         var usedRoles = {};
         var usedSizes = {};
         var textChunks = [];
+        var textColumnBounds = [];
 
         page.layers.forEach(function (layer, li) {
           var lp = ppp + '.layers[' + li + ']';
@@ -188,8 +211,14 @@
               if (g.x < safe.left - 0.5) add(lp + '.geometry.x', 'E_SAFE_X', '文字超出左右安全区');
               if (g.x + g.width > safe.right + 0.5) add(lp + '.geometry.x', 'E_SAFE_X', '文字超出左右安全区');
               if (g.y < safe.top - 0.5) add(lp + '.geometry.y', 'E_SAFE_TOP', '文字超出顶部安全区');
-              if (g.y + g.height > safe.bottom + 0.5) add(lp + '.geometry.y', 'E_SAFE_BOTTOM', '文字超出底部安全区');
+              if (layer.role !== 'footer' && g.y + g.height > pageSafeBottom + 0.5) add(lp + '.geometry.y', 'E_SAFE_BOTTOM', '文字超出当前页面动态内容底线 ' + pageSafeBottom + 'px');
+              if (layer.role === 'footer' && g.y + g.height > safe.bottom + 0.5) add(lp + '.geometry.y', 'E_FOOTER_SAFE', '页码超出平台底部安全边界');
             }
+          }
+
+          if (layer.type === 'text' && layer.visible !== false && layer.role !== 'footer' &&
+              obj(g) && num(g.x) && num(g.width)) {
+            textColumnBounds.push({ left: g.x, right: g.x + g.width });
           }
 
           // ---------- text ----------
@@ -422,6 +451,15 @@
             }
           }
         });
+
+        // 所有正文文字框必须共享同一水平轴，禁止左右并排/多列内容布局。
+        if (textColumnBounds.length > 1) {
+          var maxLeft = Math.max.apply(null, textColumnBounds.map(function (b) { return b.left; }));
+          var minRight = Math.min.apply(null, textColumnBounds.map(function (b) { return b.right; }));
+          if (maxLeft >= minRight - 0.5) {
+            add(ppp + '.layers', 'E_LAYOUT_COLUMNS', '文字内容必须单列纵向排列，不能左右并排或分成多列');
+          }
+        }
 
         // ---------- 每页预算 ----------
         Object.keys(counts).forEach(function (cat) {

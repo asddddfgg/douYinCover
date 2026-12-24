@@ -22,8 +22,11 @@
   var DEFAULTS = {
     gap: 20,          // 目标可视间距
     minGap: 6,        // 压缩后的最小间距
-    safeTop: 30,
-    safeBottom: 546,   // 平台 62 + 一行正文 32 → 640-62-32
+    safeTop: 46,
+    safeBottom: 578,   // 画布底部 62px 平台安全区
+    safeLeft: 28,
+    safeRight: 332,
+    forceSingleColumn: false,
     canvasWidth: 360,
     includeBackdrop: true,
     includeRotation: true,
@@ -46,6 +49,9 @@
     o.minGap = Math.max(0, num(o.minGap, DEFAULTS.minGap));
     o.safeTop = num(o.safeTop, DEFAULTS.safeTop);
     o.safeBottom = num(o.safeBottom, DEFAULTS.safeBottom);
+    o.safeLeft = num(o.safeLeft, DEFAULTS.safeLeft);
+    o.safeRight = num(o.safeRight, DEFAULTS.safeRight);
+    o.forceSingleColumn = !!o.forceSingleColumn;
     o.canvasWidth = Math.max(1, num(o.canvasWidth, DEFAULTS.canvasWidth));
     o.outerShare = Math.min(1, Math.max(0, num(o.outerShare, DEFAULTS.outerShare)));
     o.maxGap = Math.max(o.gap, num(o.maxGap, DEFAULTS.maxGap));
@@ -79,7 +85,7 @@
     var extraY = 0, visualW = w;
     if (opts.includeRotation) {
       var rad = Math.abs(num(layer.rotation, 0)) * Math.PI / 180;
-      var cos = Math.cos(rad), sin = Math.sin(rad);
+      var cos = Math.abs(Math.cos(rad)), sin = Math.abs(Math.sin(rad));
       var visualH = w * sin + textH * cos;
       extraY = Math.max(0, (visualH - textH) / 2);
       visualW = w * cos + textH * sin;
@@ -240,6 +246,19 @@
 
   function resolveBoxes(layers, options) {
     var opts = optsOf(options);
+    // AI 排版路径强制单列：保留每层宽度与文本对齐方式，只把文本框放到同一水平中心轴。
+    // 页码锚点不参与列归一化，且宽度超出安全区时先收窄再测量真实高度。
+    if (opts.forceSingleColumn) {
+      var maxWidth = Math.max(1, opts.safeRight - opts.safeLeft);
+      var centerX = (opts.safeLeft + opts.safeRight) / 2;
+      (layers || []).forEach(function (layer) {
+        if (!isTextLayer(layer) ||
+            (typeof opts.isAnchorLayer === 'function' && opts.isAnchorLayer(layer))) return;
+        var width = Math.min(maxWidth, Math.max(1, num(layer.width, opts.canvasWidth)));
+        layer.width = round(width);
+        layer.x = round(centerX - width / 2);
+      });
+    }
     var allBoxes = (layers || [])
       .map(function (l, i) { return isTextLayer(l) ? makeBox(l, i, opts) : null; })
       .filter(Boolean);
@@ -248,7 +267,7 @@
     var anchorBoxes = [];
     var boxes = allBoxes;
     // 分布模式：把页码等锚定层分离出来，不参与堆叠与分布，也不作为内容底界竞争者
-    if (opts.distribute && typeof opts.isAnchorLayer === 'function') {
+    if ((opts.distribute || opts.forceSingleColumn) && typeof opts.isAnchorLayer === 'function') {
       anchorBoxes = allBoxes.filter(function (b) { return opts.isAnchorLayer(b.layer); });
       boxes = allBoxes.filter(function (b) { return !opts.isAnchorLayer(b.layer); });
     }
@@ -356,7 +375,7 @@
   }
 
   return {
-    VERSION: '1.0.0',
+    VERSION: '1.1.0',
     DEFAULTS: DEFAULTS,
     resolveSpec: resolveSpec,
     resolveLayers: resolveLayers

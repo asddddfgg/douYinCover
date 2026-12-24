@@ -196,8 +196,8 @@ const AiImportUI = (function () {
     }
 
     /**
-     * 依次执行两条硬约束（安全区越界 / 单页高度预算）。
-     * 失败时统一渲染错误提示并返回 ok:false，成功返回 { ok:true, spec }。
+     * 依次执行两条硬约束（动态安全区 / 真实纵向容量）。
+     * 页码空间按单页/多页及自定义页码位置动态计算；超限不删除原文。
      * 历史重复：parseSpec 主路径与兜底路径各写了完全相同的一份（共 4 段）。
      */
     function applyHardConstraints(spec) {
@@ -209,7 +209,7 @@ const AiImportUI = (function () {
                 showResult(
                     '<div style="color:#f85149;line-height:1.6;"><b>❌ 安全区越界无法自动修复（' + failures.length + ' 处）</b><br>' +
                     lines.join('<br>') +
-                    '<br><small style="color:#8b949e;">请把上面的提示贴回 AI，让它删减内容或拆页后重新生成。</small></div>',
+                    '<br><small style="color:#8b949e;">请让 AI 调整纵向排布或拆页；不得删除原文内容。</small></div>',
                     'error'
                 );
                 return { ok: false, spec: spec };
@@ -222,9 +222,9 @@ const AiImportUI = (function () {
                 const pages = b.pages || [];
                 const lines = pages.map(p => '· 第 ' + p.page + ' 页总高 ' + p.total + 'px，超出预算 ' + (p.total - p.budget) + 'px（预算 ' + p.budget + 'px）');
                 showResult(
-                    '<div style="color:#f85149;line-height:1.6;"><b>❌ 单页文字总高度超出预算（' + pages.length + ' 页）</b><br>' +
+                    '<div style="color:#f85149;line-height:1.6;"><b>❌ 页面纵向内容超出可用容量（' + pages.length + ' 页）</b><br>' +
                     lines.join('<br>') +
-                    '<br><small style="color:#8b949e;">请让 AI 把超出的页拆成两页，或删减内容后重新生成。</small></div>',
+                    '<br><small style="color:#8b949e;">请让 AI 压缩层间距至6px；仍放不下时拆页，保留全部原文。</small></div>',
                     'error'
                 );
                 return { ok: false, spec: spec };
@@ -920,17 +920,36 @@ const AiImportUI = (function () {
                 try {
                     if (typeof _estimateTextRenderHeight === 'function') {
                         let overflowCount = 0;
+                        const dc = window.DesignConstants || {};
+                        const bounds = typeof dc.getContentBounds === 'function'
+                            ? dc.getContentBounds(page, { pageCount: pagesArr.length })
+                            : { top: 46, bottom: pagesArr.length > 1 ? 542 : 578 };
                         (page.layers || []).forEach(l => {
                             if (!l || l.type !== 'text') return;
+                            const isFooter = !!(window.PageNumbers && PageNumbers.isPageNumberLayer &&
+                                PageNumbers.isPageNumberLayer(l));
                             const estH = _estimateTextRenderHeight(l);
                             const realH = Math.max(estH, Number(l.height) || 0);
-                            if ((Number(l.y) || 0) + realH > 596) overflowCount++;
+                            const top = Number(l.y) || 0;
+                            const width = Math.max(1, Number(l.width) || 360);
+                            const rotation = Math.abs(Number(l.rotation) || 0) * Math.PI / 180;
+                            const extraY = Math.max(0, (width * Math.abs(Math.sin(rotation)) +
+                                realH * Math.abs(Math.cos(rotation)) - realH) / 2);
+                            const bd = l.backdrop;
+                            const pad = bd && bd.type && bd.type !== 'none'
+                                ? Math.max(0, Number.isFinite(Number(bd.padding)) ? Number(bd.padding) : 12) : 0;
+                            const visualTop = top - extraY - pad;
+                            const visualBottom = top + realH + extraY + pad;
+                            const safeTop = isFooter ? ((dc.SAFE && dc.SAFE.top) || 46) : bounds.top;
+                            const safeBottom = isFooter && dc.CANVAS && dc.SAFE
+                                ? dc.CANVAS.height - dc.SAFE.bottom : (isFooter ? 578 : bounds.bottom);
+                            if (visualTop < safeTop || visualBottom > safeBottom) overflowCount++;
                         });
                         if (overflowCount > 0) {
                             const warnBadge = document.createElement('div');
                             warnBadge.style.cssText = 'position:absolute;top:6px;right:6px;background:#f85149;color:#fff;font-size:10px;padding:2px 7px;border-radius:4px;z-index:6;font-weight:600;';
                             warnBadge.textContent = '⚠ ' + overflowCount + ' 越界';
-                            warnBadge.title = '该页有 ' + overflowCount + ' 个图层越出底部安全区，应用时会自动上移或缩字';
+                            warnBadge.title = '该页有 ' + overflowCount + ' 个图层越出动态内容安全区，应用前需调整纵向排布';
                             thumb.appendChild(warnBadge);
                         }
                     }

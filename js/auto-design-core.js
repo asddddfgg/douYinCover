@@ -13,20 +13,40 @@
  * ============================================================ */
 (function (root, factory) {
     'use strict';
-    var api = factory();
+    var api = factory(root.DesignConstants || null);
     if (typeof module === 'object' && module.exports) module.exports = api;
     else root.AutoDesignCore = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (designConstants) {
     'use strict';
 
     // ---------- 0. 常量 ----------
-    var CANVAS = { W: 360, H: 640 };
-    // 抖音竖版安全区：上 46 遮标题栏，下 62 遮操作栏，左右 28 留呼吸
-    // 底部再向上预留一行正文（默认 20px × 1.6 ≈ 32px），给页码/操作栏留呼吸
-    var CONTENT_LINE_HEIGHT = 32;
-    var SAFE = { l: 28, r: 28, t: 46, b: 62, contentBottom: CANVAS.H - 62 - CONTENT_LINE_HEIGHT };
+    var DC = designConstants || {};
+    var CANVAS = {
+        W: DC.CANVAS && DC.CANVAS.width || 360,
+        H: DC.CANVAS && DC.CANVAS.height || 640
+    };
+    // 平台安全边界统一读取 DesignConstants；额外32px仅作为本地模板的构图密度余量，
+    // 不再冒充全局安全底线，也不参与 AI 单页/多页动态内容区计算。
+    // 兼容旧调用方保留该导出值；不再参与安全区或页面容量计算。
+    var CONTENT_LINE_HEIGHT = DC.CONTENT_LINE_HEIGHT || 32;
+    var PAGE_NUMBER = DC.PAGE_NUMBER || { y: 562, height: 16, gap: 20 };
+    var SAFE = {
+        l: DC.SAFE && DC.SAFE.left || 28,
+        r: DC.SAFE && DC.SAFE.right || 28,
+        t: DC.SAFE && DC.SAFE.top || 46,
+        b: DC.SAFE && DC.SAFE.bottom || 62,
+        contentBottom: CANVAS.H - (DC.SAFE && DC.SAFE.bottom || 62)
+    };
     var CONTENT_W = CANVAS.W - SAFE.l - SAFE.r;   // 304
-    var CONTENT_H = CANVAS.H - SAFE.t - SAFE.b - CONTENT_LINE_HEIGHT;   // 500
+    // 单页使用完整平台安全区；多页为统一页码锚点预留20px。
+    var CONTENT_H = CANVAS.H - SAFE.t - SAFE.b;   // 532
+    function contentBottomFor(pageCount) {
+        var bottom = CANVAS.H - SAFE.b;
+        return pageCount > 1 ? Math.min(bottom, PAGE_NUMBER.y - PAGE_NUMBER.gap) : bottom;
+    }
+    function contentHeightFor(pageCount) {
+        return Math.max(0, contentBottomFor(pageCount) - SAFE.t);
+    }
     var DEFAULT_COLORS = ['#FF0050', '#00F2FE', '#111111', '#FFFFFF'];
     var DEFAULT_BG = '#F5F1E8';
     var NO_START = /^[。，、．,.！？!?：:；;）)\]】》」』”’…·%‰]$/;
@@ -754,10 +774,10 @@
     // ---------- 8. 方案 A：语义匹配（居中 · 编辑感 · 一条细线） ----------
     function layoutPlanA(ctx, pd, planId) {
         var t = ctx.theme, first = pd.isFirst, total = pd.total;
+        var contentBottom = contentBottomFor(total), contentH = contentHeightFor(total);
         var kicker = ctx.kicker || '';
         var kickerH = kicker ? 15 : 0, kickerGap = kicker ? 14 : 0;
         var ruleH = first ? 2 : 0, gapTitle = first ? 16 : 0, gapRule = first ? 18 : 0;
-        var footH = total > 1 ? 12 : 0, footGap = total > 1 ? 18 : 0;
         var titleText = first ? ctx.title : (pd.heading || '');
         var titleSizes = first ? [46, 42, 38, 34, 30, 26, 24] : [30, 26, 24, 22, 20];
         var chosen = null;
@@ -768,8 +788,8 @@
                 bold: true, balance: true
             }, ctx) : null;
             var titleH = tf ? Math.ceil(tf.height) : 0;
-            var fixed = kickerH + kickerGap + titleH + gapTitle + ruleH + gapRule + footH + footGap;
-            var avail = CONTENT_H - fixed;
+            var fixed = kickerH + kickerGap + titleH + gapTitle + ruleH + gapRule;
+            var avail = contentH - fixed;
             if (avail >= 88 || i === titleSizes.length - 1) {
                 chosen = { tf: tf, titleH: titleH, bodyAvail: Math.max(56, avail) };
                 break;
@@ -780,9 +800,9 @@
             sizes: [23, 21, 20, 19, 18, 17, 16], lineHeight: 1.62
         }, ctx) : null;
         var bodyH = bf ? Math.ceil(bf.height) : 0;
-        var blockH = kickerH + kickerGap + chosen.titleH + gapTitle + ruleH + gapRule + bodyH + footH + footGap;
-        var startY = SAFE.t + Math.round(Math.max(0, CONTENT_H - blockH) * 0.40);
-        startY = clamp(startY, SAFE.t, Math.max(SAFE.t, CANVAS.H - SAFE.b - blockH));
+        var blockH = kickerH + kickerGap + chosen.titleH + gapTitle + ruleH + gapRule + bodyH;
+        var startY = SAFE.t + Math.round(Math.max(0, contentH - blockH) * 0.40);
+        startY = clamp(startY, SAFE.t, Math.max(SAFE.t, contentBottom - blockH));
 
         var layers = [], y = startY, n = 0;
         function nid() { return planId + '-p' + (pd.index + 1) + '-l' + (++n); }
@@ -831,7 +851,7 @@
         if (total > 1) {
             layers.push(textLayer({
                 id: nid(), content: pad2(pd.index + 1) + ' / ' + pad2(total),
-                x: SAFE.l, y: CANVAS.H - SAFE.b - 13, width: CONTENT_W, height: 12,
+                x: SAFE.l, y: PAGE_NUMBER.y, width: CONTENT_W, height: PAGE_NUMBER.height,
                 fontSize: 11, color: t.text, align: 'right', opacity: 0.42,
                 letterSpacing: 1, fontFamily: ctx.fontFamily, role: 'footer'
             }));
@@ -842,6 +862,7 @@
     // ---------- 9. 方案 B：视觉冲击（左对齐 · 巨字 · 品牌色块承载标题） ----------
     function layoutPlanB(ctx, pd, planId) {
         var t = ctx.theme, first = pd.isFirst, total = pd.total;
+        var contentBottom = contentBottomFor(total), contentH = contentHeightFor(total);
         var useBlock = t.accentRatio >= 3.2;          // 色块上压字必须够对比
         var titleText = first ? ctx.title : (pd.heading || '');
         var kicker = ctx.kicker || '';
@@ -863,8 +884,8 @@
                 bold: true, balance: true
             }, ctx) : null;
             var th = tf ? Math.ceil(tf.height) : 0;
-            var fixed = kickerH + kickerGap + th + padY * 2 + 20 + (total > 1 ? 34 : 0) + badgeReserve + 20;
-            var avail = CONTENT_H - fixed;
+            var fixed = kickerH + kickerGap + th + padY * 2 + 20 + badgeReserve + 20;
+            var avail = contentH - fixed;
             if (avail >= 84 || i === titleSizes.length - 1) {
                 chosen = { tf: tf, th: th, bodyAvail: Math.max(52, avail) };
                 break;
@@ -877,9 +898,9 @@
         }, ctx) : null;
         var bh = bf ? Math.ceil(bf.height) : 0;
         var blockH = kickerH + kickerGap + chosen.th + padY * 2 + 20 + bh +
-            (total > 1 ? 34 : 0) + badgeReserve + 20;
-        var startY = SAFE.t + Math.round(Math.max(0, CONTENT_H - blockH) * 0.40);
-        startY = clamp(startY, SAFE.t, Math.max(SAFE.t, CANVAS.H - SAFE.b - blockH));
+            badgeReserve + 20;
+        var startY = SAFE.t + Math.round(Math.max(0, contentH - blockH) * 0.40);
+        startY = clamp(startY, SAFE.t, Math.max(SAFE.t, contentBottom - blockH));
 
         var layers = [], n = 0, y = startY;
         function nid() { return planId + '-p' + (pd.index + 1) + '-l' + (++n); }
@@ -925,7 +946,7 @@
             var badgeBg = (t.secondary && t.secondary !== t.accent) ? t.secondary : t.accent;
             layers.push(textLayer({
                 id: nid(), content: badge,
-                x: SAFE.l, y: CANVAS.H - SAFE.b - 26, width: badgeW, height: 22,
+                x: SAFE.l, y: contentBottom - 32, width: badgeW, height: 22,
                 fontSize: 12, color: badgeBg === t.accent ? t.textInverseStrict : t.secondaryInverse,
                 bold: true, align: 'center',
                 bgColor: badgeBg, bgRadius: 11, bgPadding: 5,
@@ -935,7 +956,7 @@
         if (total > 1) {
             layers.push(textLayer({
                 id: nid(), content: pad2(pd.index + 1) + ' / ' + pad2(total),
-                x: SAFE.l + 184, y: CANVAS.H - SAFE.b - 13, width: 120, height: 12,
+                x: SAFE.l + 184, y: PAGE_NUMBER.y, width: 120, height: PAGE_NUMBER.height,
                 fontSize: 11, color: t.text, align: 'right', opacity: 0.42,
                 letterSpacing: 1, fontFamily: ctx.fontFamily, role: 'footer'
             }));
@@ -946,9 +967,10 @@
     // ---------- 10. 方案 C：品牌高级感（顶对齐 · 大留白 · 发丝线） ----------
     function layoutPlanC(ctx, pd, planId) {
         var t = ctx.theme, first = pd.isFirst, total = pd.total;
+        var contentBottom = contentBottomFor(total), contentH = contentHeightFor(total);
         var kicker = ctx.kicker || '';
         var kickerH = kicker ? 13 : 0, kickerGap = kicker ? 18 : 0;
-        var hairH = 1, gapTitle = 18, gapHair = 20, footH = 12, footGap = 16;
+        var hairH = 1, gapTitle = 18, gapHair = 20, footH = PAGE_NUMBER.height;
         var titleText = first ? ctx.title : (pd.heading || '');
         var titleSizes = first ? [38, 34, 30, 28, 26, 24] : [22, 20, 19, 18];
         var chosen = null;
@@ -958,8 +980,8 @@
                 sizes: [titleSizes[i]], lineHeight: 1.34, bold: true, balance: true
             }, ctx) : null;
             var th = tf ? Math.ceil(tf.height) : 0;
-            var fixed = 44 + kickerH + kickerGap + th + gapTitle + hairH + gapHair + footH + footGap;
-            var avail = CONTENT_H - fixed;
+            var fixed = 44 + kickerH + kickerGap + th + gapTitle + hairH + gapHair;
+            var avail = contentH - fixed;
             if (avail >= 88 || i === titleSizes.length - 1) {
                 chosen = { tf: tf, th: th, bodyAvail: Math.max(56, avail) };
                 break;
@@ -972,7 +994,7 @@
         var bh = bf ? Math.ceil(bf.height) : 0;
         // 单页时整块略微下沉到视觉中心；多页保持统一顶对齐，跨页节奏一致
         var blockH = kickerH + kickerGap + chosen.th + gapTitle + hairH + gapHair + bh;
-        var free = Math.max(0, CONTENT_H - 44 - blockH);
+        var free = Math.max(0, contentH - 44 - blockH);
         var y = total > 1 ? SAFE.t + 44 : SAFE.t + 44 + Math.round(free * 0.34);
 
         var layers = [], n = 0;
@@ -1011,10 +1033,10 @@
                 role: 'body'
             }));
         }
-        var footY = CANVAS.H - SAFE.b - 13;
+        var footY = PAGE_NUMBER.y;
         // 底部发丝线：给整版加一条"下边界"，避免单页时下方出现大片无意义空白
-        var lineY = Math.max(CANVAS.H - SAFE.b - 44, y + bh + 14);
-        if (lineY <= footY - 6) {
+        var lineY = Math.max(contentBottom - 8, y + bh + 14);
+        if (lineY <= contentBottom - 1) {
             layers.push(shapeLayer({
                 id: nid(), x: SAFE.l, y: lineY, width: CONTENT_W, height: 1,
                 fill: t.text, opacity: 0.12
@@ -1043,14 +1065,16 @@
      * 排版是估算出来的，遇到超长句/超长标题就可能塞不下，
      * 这时不能硬挤（会压到页脚、越出安全区），而是回退到"多分一页"。
      */
-    function pageNeedsReflow(page) {
-        var bottom = CANVAS.H - SAFE.b, top = SAFE.t;
+    function pageNeedsReflow(page, pageCount) {
+        var bottom = contentBottomFor(pageCount || 1), top = SAFE.t;
         var texts = [], bad = false;
         (page.layers || []).forEach(function (l) {
             if (!l || l.type !== 'text') return;
-            if (l.y < top - 0.5 || l.y + l.height > bottom + 0.5 ||
+            var isFooter = l._role === 'footer';
+            if ((!isFooter && (l.y < top - 0.5 || l.y + l.height > bottom + 0.5)) ||
+                (isFooter && (l.y < top - 0.5 || l.y + l.height > CANVAS.H - SAFE.b + 0.5)) ||
                 l.x < SAFE.l - 0.5 || l.x + l.width > CANVAS.W - SAFE.r + 0.5) bad = true;
-            texts.push(l);
+            if (!isFooter) texts.push(l);
         });
         for (var i = 0; i < texts.length && !bad; i++) {
             for (var j = i + 1; j < texts.length; j++) {
@@ -1109,7 +1133,7 @@
         for (var attempt = 0; attempt < 6; attempt++) {
             pageData = paginate(analysis, { charsPerPage: capacity, maxLines: maxLines });
             pages = buildPages(pageData);
-            if (!pages.some(pageNeedsReflow)) break;
+            if (!pages.some(function (page) { return pageNeedsReflow(page, pageData.length); })) break;
             capacity = Math.max(28, Math.round(capacity * 0.7));
             maxLines = Math.max(4, maxLines - 1);
         }
@@ -1197,6 +1221,7 @@
                 return;
             }
             var planText = '';
+            var contentBottom = contentBottomFor(plan.pages.length);
             plan.pages.forEach(function (pg, pi) {
                 var where = pid + ' 第' + (pi + 1) + '页';
                 var texts = [];
@@ -1219,8 +1244,11 @@
                         if (l.y < SAFE.t - 0.5) {
                             errors.push({ code: 'E_SAFE_TOP', at: at, message: '文字超出顶部安全区' });
                         }
-                        if (l.y + l.height > CANVAS.H - SAFE.b + 0.5) {
-                            errors.push({ code: 'E_SAFE_BOTTOM', at: at, message: '文字超出底部安全区' });
+                        if ((l._role || 'body') !== 'footer' && l.y + l.height > contentBottom + 0.5) {
+                            errors.push({ code: 'E_SAFE_BOTTOM', at: at, message: '文字超出当前页面动态内容底线 ' + contentBottom + 'px' });
+                        }
+                        if (l._role === 'footer' && l.y + l.height > CANVAS.H - SAFE.b + 0.5) {
+                            errors.push({ code: 'E_FOOTER_SAFE', at: at, message: '页码超出平台底部安全边界' });
                         }
                         var fs = parseFloat(l.fontSize);
                         if (!(fs >= 9 && fs <= 96)) {
@@ -1345,6 +1373,9 @@
         CONTENT_LINE_HEIGHT: CONTENT_LINE_HEIGHT,
         CONTENT_W: CONTENT_W,
         CONTENT_H: CONTENT_H,
+        PAGE_NUMBER: PAGE_NUMBER,
+        contentHeightFor: contentHeightFor,
+        contentBottomFor: contentBottomFor,
         PLANS: PLANS,
         DEFAULT_COLORS: DEFAULT_COLORS,
 
