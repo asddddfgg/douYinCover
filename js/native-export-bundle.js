@@ -51,6 +51,11 @@
 
   async function buildNativeExportBundle(options) {
     options = options || {};
+    // 贴纸模块初始化会异步打开 IndexedDB 并播种内置素材。
+    // 必须等它完成后再读取 assetId，否则导出可能抢在资源注册完成前误报资源缺失。
+    if (w.__stickersModuleReady && typeof w.__stickersModuleReady.then === 'function') {
+      await w.__stickersModuleReady;
+    }
     const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
     const appState = (typeof state !== 'undefined') ? state : w.state;
     const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
