@@ -60,6 +60,7 @@
     const warnings = [];
     const usedFamilies = new Set();
     const usedAssetIds = new Set();
+    const inlineAssetFallbacks = new Map();
     const usedEffectIds = new Set();
     const usedCustomBackdropStyleIds = new Set();
 
@@ -67,8 +68,23 @@
       for (const layer of (page.layers || [])) {
         if (!layer) continue;
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
-        if (layer.assetId) usedAssetIds.add(layer.assetId);
-        if (!layer.assetId && layer.content && /^blob:/i.test(String(layer.content))) {
+        if (layer.assetId) {
+          usedAssetIds.add(layer.assetId);
+          // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可独立传输的 content。
+          // 只接受内嵌 data URL、裸 SVG 或 emoji；blob/远程/相对路径不能保证在隔离导出环境中可用。
+          const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
+          if (inline && !inlineAssetFallbacks.has(layer.assetId) &&
+              (/^data:image\//i.test(inline) || /^<svg[\s>]/i.test(inline) ||
+               (layer.stickerType === 'emoji' && inline.length <= 16 && !/^(blob:|https?:|\/|\.\.?\/)/i.test(inline)))) {
+            inlineAssetFallbacks.set(layer.assetId, {
+              id: layer.assetId,
+              type: layer.stickerType === 'emoji' ? 'emoji' :
+                (layer.stickerType === 'svg' || /^<svg[\s>]/i.test(inline) ? 'svg' : 'image'),
+              name: layer.name || layer.title || '',
+              data: inline
+            });
+          }
+        } else if (layer.content && /^blob:/i.test(String(layer.content))) {
           missing.push({ kind: 'asset', assetId: '(blob-url)', reason: '贴纸/图片只有 blob URL，缺少可传输资产' });
         }
         if (layer.backdrop && layer.backdrop.type === 'custom' && layer.backdrop.customId != null) {
@@ -123,11 +139,16 @@
     for (const id of usedAssetIds) {
       if (String(id).startsWith('backdrop:') || String(id).startsWith('bgImage:')) continue;
       const asset = await getAsset(id);
-      if (!asset || !asset.data) {
-        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在' });
+      const resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
+      if (!resolved || !resolved.data) {
+        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源' });
         continue;
       }
-      assets.push({ id: asset.id, type: asset.type, name: asset.name || '', data: asset.data, cacheKey: resourceKey('asset', asset.id, asset.data) });
+      assets.push({
+        id: resolved.id, type: resolved.type, name: resolved.name || '',
+        data: resolved.data, cacheKey: resourceKey('asset', resolved.id, resolved.data),
+        recoveredFromLayerContent: !(asset && asset.data)
+      });
     }
 
     const backdrops = [];
