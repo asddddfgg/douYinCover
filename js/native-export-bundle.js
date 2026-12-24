@@ -92,10 +92,13 @@
       };
     }
 
-    // The editor normally runs from file:// on Windows. Fetching a relative file
-    // URL is blocked there, but an image element can still decode a sibling asset.
-    // Rasterize it before handoff so the isolated Chromium context never depends
-    // on the original file:// origin or its object-URL lifetime.
+    // A file:// image may display in the editor, but its opaque origin taints
+    // Canvas. Browsers intentionally forbid reading those pixels back into a
+    // portable export bundle. Do not claim that Image.decode() alone makes the
+    // bytes transferable; require an embedded data URL or a registered asset.
+    if (w.location && w.location.protocol === 'file:') {
+      throw new Error('浏览器 file:// 安全策略禁止将相邻本地图片读取为可传输像素；请将图片作为正式资源导入并保存后再导出');
+    }
     if (w.Image && w.document && typeof w.document.createElement === 'function') {
       try {
         const image = new w.Image();
