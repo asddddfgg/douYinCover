@@ -26,7 +26,13 @@
     safeBottom: 546,   // 平台 62 + 一行正文 32 → 640-62-32
     canvasWidth: 360,
     includeBackdrop: true,
-    includeRotation: true
+    includeRotation: true,
+    // 垂直分布（safeTop ~ contentBottom 内均衡排布），默认关闭以兼容既有调用方
+    distribute: false,
+    outerShare: 0.5,   // 余量中分给「上下留白」的比例，其余给内部间距
+    maxGap: 96,        // 内部间距上限，避免元素少时被拉到两端显得松散
+    topBias: 0.5,      // 上下留白中顶部占比（0.45 = 视觉重心略高于几何中心）
+    isAnchorLayer: null // 锚定层判定（页码等），不参与分布、保持原 y
   };
 
   function num(v, d) {
@@ -41,6 +47,10 @@
     o.safeTop = num(o.safeTop, DEFAULTS.safeTop);
     o.safeBottom = num(o.safeBottom, DEFAULTS.safeBottom);
     o.canvasWidth = Math.max(1, num(o.canvasWidth, DEFAULTS.canvasWidth));
+    o.outerShare = Math.min(1, Math.max(0, num(o.outerShare, DEFAULTS.outerShare)));
+    o.maxGap = Math.max(o.gap, num(o.maxGap, DEFAULTS.maxGap));
+    o.topBias = Math.min(1, Math.max(0, num(o.topBias, DEFAULTS.topBias)));
+    o.distribute = !!o.distribute;
     return o;
   }
 
@@ -120,6 +130,82 @@
     return m === Infinity ? 0 : m;
   }
 
+  function visualHeight(box) {
+    return round(box.textH + box.topExtra + box.bottomExtra);
+  }
+
+  /** 是否构成「单一垂直列」：所有 box 的水平投影有公共交集 */
+  function isSingleColumn(boxes) {
+    if (boxes.length < 2) return true;
+    var maxLeft = -Infinity, minRight = Infinity;
+    boxes.forEach(function (b) {
+      if (b.left > maxLeft) maxLeft = b.left;
+      if (b.right < minRight) minRight = b.right;
+    });
+    return maxLeft < minRight - 0.5;
+  }
+
+  /**
+   * 安全区内垂直分布：
+   *   可用高 A = contentBottom - safeTop
+   *   内容实高 C = Σ可视高度 + (n - 1) * gap
+   *   余量 R = A - C
+   *   - R <= 0：装不下，返回 applied:false，由调用方保留原堆叠/压缩结果
+   *   - R > 0：R 拆成「上下留白 outerR」与「内部间距增量 innerR」，
+   *             innerR 受 maxGap 约束，超出回流到上下留白；topBias 控制重心。
+   * 保证：每块 top >= safeTop、bottom <= contentBottom、内部间距 >= gap，确定性。
+   */
+  function distributeVertically(boxes, opts, contentBottom) {
+    var n = boxes.length;
+    if (!n) return { applied: false, reason: 'no-boxes' };
+    var A = contentBottom - opts.safeTop;
+    if (A <= 0) return { applied: false, reason: 'no-room' };
+
+    var C = 0;
+    boxes.forEach(function (b) { C += visualHeight(b); });
+    C += (n - 1) * opts.gap;
+    var R = A - C;
+    if (R <= 0.5) return { applied: false, reason: 'no-remainder', remainder: round(R) };
+
+    var outerR = R * opts.outerShare;
+    var innerR = R - outerR;
+    var innerSlots = Math.max(0, n - 1);
+    if (innerSlots === 0) {
+      // 单个元素：全部余量给上下留白 → 垂直居中
+      outerR = R;
+      innerR = 0;
+    } else {
+      var innerCap = Math.max(0, opts.maxGap - opts.gap) * innerSlots;
+      if (innerR > innerCap) {
+        outerR += (innerR - innerCap);
+        innerR = innerCap;
+      }
+    }
+    var extraGap = innerSlots > 0 ? innerR / innerSlots : 0;
+    var effGap = opts.gap + extraGap;
+    var topPad = outerR * opts.topBias;
+    var bottomPad = outerR - topPad;
+
+    var cursor = opts.safeTop + topPad;
+    boxes.forEach(function (b) {
+      // 把「可视顶」放到 cursor：layer.y - topExtra = cursor
+      var targetY = cursor + b.topExtra;
+      moveBox(b, targetY - num(b.layer.y, 0));
+      cursor = b.top + visualHeight(b) + effGap;
+    });
+
+    return {
+      applied: true,
+      remainder: round(R),
+      topPad: round(topPad),
+      bottomPad: round(bottomPad),
+      effectiveGap: round(effGap),
+      contentBottom: round(contentBottom),
+      safeTop: round(opts.safeTop),
+      maxBottom: round(maxBottom(boxes))
+    };
+  }
+
   /** 从上到下排布；mode=normal 只往下推，mode=compress 允许拉回以压缩间距 */
   function stack(boxes, gap, mode, safeTop) {
     var moved = 0;
@@ -154,31 +240,69 @@
 
   function resolveBoxes(layers, options) {
     var opts = optsOf(options);
-    var boxes = (layers || [])
+    var allBoxes = (layers || [])
       .map(function (l, i) { return isTextLayer(l) ? makeBox(l, i, opts) : null; })
       .filter(Boolean);
 
-    var result = { ok: true, fixed: 0, details: [], boxes: boxes, overflow: 0, gap: opts.gap, minGap: null };
-    if (boxes.length < 2) return result;
+    var result = { ok: true, fixed: 0, details: [], boxes: allBoxes, overflow: 0, gap: opts.gap, minGap: null, distribution: null };
+    var anchorBoxes = [];
+    var boxes = allBoxes;
+    // 分布模式：把页码等锚定层分离出来，不参与堆叠与分布，也不作为内容底界竞争者
+    if (opts.distribute && typeof opts.isAnchorLayer === 'function') {
+      anchorBoxes = allBoxes.filter(function (b) { return opts.isAnchorLayer(b.layer); });
+      boxes = allBoxes.filter(function (b) { return !opts.isAnchorLayer(b.layer); });
+    }
+    if (boxes.length < 2) {
+      // 单个内容层也需要垂直居中（分布模式），否则保持旧行为
+      if (opts.distribute && boxes.length === 1) {
+        var contentBottomOne = opts.safeBottom;
+        if (anchorBoxes.length) contentBottomOne = Math.min(contentBottomOne, minTop(anchorBoxes) - opts.gap);
+        var distOne = distributeVertically(boxes, opts, contentBottomOne);
+        if (distOne && distOne.applied) {
+          result.fixed = 1;
+          result.distributed = true;
+          result.distribution = distOne;
+          result.details.push('单元素垂直居中：余量 ' + distOne.remainder + 'px');
+        }
+      }
+      return result;
+    }
 
     boxes.sort(function (a, b) {
       if (a.top !== b.top) return a.top - b.top;
       return a.left - b.left;
     });
 
+    // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
+    var contentBottom = opts.safeBottom;
+    if (opts.distribute && anchorBoxes.length) {
+      contentBottom = Math.min(contentBottom, minTop(anchorBoxes) - opts.gap);
+    }
+
     var changed = stack(boxes, opts.gap, 'normal', opts.safeTop);
-    var overflow = maxBottom(boxes) - opts.safeBottom;
+    var overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
     if (overflow > 0.5) {
       var shift = shiftUp(boxes, overflow, opts.safeTop);
       if (shift > 0) changed++;
-      overflow = maxBottom(boxes) - opts.safeBottom;
+      overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
 
       if (overflow > 0.5) {
         var compressGap = Math.max(opts.minGap, opts.gap - Math.ceil(overflow / Math.max(1, boxes.length - 1)));
         changed += stack(boxes, compressGap, 'compress', opts.safeTop);
-        var shift2 = shiftUp(boxes, maxBottom(boxes) - opts.safeBottom, opts.safeTop);
+        var shift2 = shiftUp(boxes, maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom), opts.safeTop);
         if (shift2 > 0) changed++;
-        overflow = maxBottom(boxes) - opts.safeBottom;
+        overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
+      }
+    }
+
+    // 分布阶段：仅在装得下、单列布局时重新分配余量，避免贴顶/底部大片空白
+    if (opts.distribute && overflow <= 0.5 && isSingleColumn(boxes)) {
+      var dist = distributeVertically(boxes, opts, contentBottom);
+      if (dist && dist.applied) {
+        changed++;
+        result.distributed = true;
+        result.distribution = dist;
+        result.details.push('安全区内垂直分布：余量 ' + dist.remainder + 'px，顶留 ' + dist.topPad + 'px / 底留 ' + dist.bottomPad + 'px，间距 ' + dist.effectiveGap + 'px');
       }
     }
 

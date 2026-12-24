@@ -33,6 +33,36 @@
         if (!name) throw new Error('请填写底衬名称');
         return name;
     }
+    // 严格色彩模式下对 CSS 底衬做前置品牌合规提示：与 AI 选型共用宽松判据，
+    // 只提示、不阻断、不改写用户素材。
+    function brandComplianceHint(item) {
+        const semantic = w.BackdropSemantic;
+        const bm = w.BrandManager;
+        if (!item || !semantic || typeof semantic.evaluateBackdropBrand !== 'function' || !bm) return null;
+        let strict = false;
+        let palette = [];
+        try {
+            strict = !!(bm.isStrictColors && bm.isStrictColors());
+            const active = (bm.getActiveColors && bm.getActiveColors()) || [];
+            const all = (bm.getAllColors && bm.getAllColors()) || [];
+            palette = (active.length ? active : all)
+                .map(c => String(c || '').toUpperCase())
+                .filter(c => /^#[0-9A-F]{6}$/.test(c));
+        } catch (e) { return null; }
+        if (!strict || !palette.length) return null;
+        const cssText = [item.css, item.before, item.after].filter(Boolean).join('\n');
+        const result = semantic.evaluateBackdropBrand({ kind: 'css', cssText: cssText }, {
+            brandMode: 'strict', brandPalette: palette
+        });
+        return {
+            ok: result.ok,
+            offenders: result.ok ? [] : [result.code || 'BRAND_HUE_CONFLICT'],
+            text: result.ok
+                ? '严格色彩合规：与品牌色无明显色相冲突'
+                : '严格色彩偏离：' + (result.reason || '底衬主色与品牌色板色相冲突') +
+                  '（可导入保存，但严格色彩模式下不会被 AI 选中；素材不会被改写）'
+        };
+    }
     function splitDeclarations(raw) {
         const parts = [];
         let start = 0, depth = 0, quote = '';
@@ -92,7 +122,7 @@
     }
     function normalizeItem(item) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('底衬项目格式无效：每款必须是 JSON 对象');
-        const allowed = new Set(['name', 'css', 'before', 'after']);
+        const allowed = new Set(['name', 'css', 'before', 'after', 'semanticProfile']);
         Object.keys(item).forEach(key => { if (!allowed.has(key)) throw new Error('底衬项目出现不支持的字段：' + key); });
         const name = cleanName(item.name);
         const css = normalizeDeclarations(item.css, false);
@@ -100,59 +130,116 @@
         if (item.after != null && typeof item.after !== 'string') throw new Error('after 必须是 CSS 字符串；没有伪元素时请省略该字段');
         const before = item.before ? normalizeDeclarations(item.before, true) : '';
         const after = item.after ? normalizeDeclarations(item.after, true) : '';
+        let semanticProfile = null;
+        if (item.semanticProfile != null) {
+            if (!w.BackdropSemantic || typeof w.BackdropSemantic.normalizeStoredProfile !== 'function') {
+                throw new Error('底衬语义规范尚未就绪，无法导入 semanticProfile');
+            }
+            semanticProfile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
+            if (!semanticProfile) throw new Error('semanticProfile 无效：必须提供有效语义与兼容字段');
+        }
         const now = Date.now();
         return {
             id: 'bcs-' + now.toString(36) + '-' + Math.random().toString(36).slice(2, 9),
             format: FORMAT, version: VERSION, name, css, before, after,
-            createdAt: now, updatedAt: now
+            createdAt: now, updatedAt: now,
+            ...(semanticProfile ? { semanticProfile: semanticProfile } : {})
         };
     }
-    function parsePayload(raw) {
-        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
-        let source = raw.trim();
-        const fenced = source.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-        if (fenced) source = fenced[1].trim();
-        let data;
-        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message + '。请让 AI 只输出合法 JSON，不要添加说明文字。'); }
-        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
-            throw new Error('顶层必须包含 format:"' + FORMAT + '" 和 version:1。请使用工坊样例格式。');
+    function splitJsonRoots(raw) {
+        const fence = String.fromCharCode(96, 96, 96);
+        const source = String(raw || '').replace(/^\uFEFF/, '')
+            .replace(new RegExp('^\\s*' + fence + '(?:json)?\\s*$','gim'), '')
+            .trim();
+        if (!source) throw new Error('请粘贴底衬 JSON');
+        const roots = [];
+        let start = -1, depth = 0, inString = false, escaped = false;
+        for (let i = 0; i < source.length; i++) {
+            const ch = source[i];
+            if (start < 0) {
+                if (/\s|,/.test(ch)) continue;
+                if (ch !== '{') throw new Error('JSON 根内容必须是对象；每款对象都必须包含 format 和 version:1');
+                start = i; depth = 1; inString = false; escaped = false;
+                continue;
+            }
+            if (inString) {
+                if (escaped) escaped = false;
+                else if (ch === '\\') escaped = true;
+                else if (ch === '"') inString = false;
+                continue;
+            }
+            if (ch === '"') inString = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                    roots.push(source.slice(start, i + 1));
+                    start = -1;
+                }
+                if (depth < 0) throw new Error('JSON 对象括号不匹配');
+            }
         }
-        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
-        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
-        let list;
+        if (start >= 0 || inString || depth !== 0) throw new Error('JSON 对象不完整：请检查末尾括号或字符串引号');
+        if (!roots.length) throw new Error('没有找到有效 JSON 对象');
+        return roots.map((root, index) => {
+            try { return { data: JSON.parse(root), error: null }; }
+            catch (error) { return { data: null, error: '第 ' + (index + 1) + ' 个 JSON 对象解析失败：' + error.message }; }
+        });
+    }
+    function payloadItems(data, rootIndex) {
+        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
+            throw new Error('第 ' + rootIndex + ' 个 JSON 对象顶层必须包含 format:"' + FORMAT + '" 和 version:1');
+        }
+        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops', 'semanticProfile']);
+        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('第 ' + rootIndex + ' 个 JSON 对象顶层出现不支持的字段：' + key); });
         if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
-            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
-            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
-            list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
-        if (!list.length || list.length > 100) throw new Error('每批最多导入 100 款底衬');
-        return list.map(normalizeItem);
+            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) {
+                throw new Error('第 ' + rootIndex + ' 个 JSON 对象使用批量格式时，顶层只允许 format、version、backdrops');
+            }
+            if (!Array.isArray(data.backdrops) || !data.backdrops.length) throw new Error('第 ' + rootIndex + ' 个 JSON 对象的 backdrops 必须是非空数组');
+            return data.backdrops;
+        }
+        return [{ name: data.name, css: data.css, before: data.before, after: data.after, semanticProfile: data.semanticProfile }];
+    }
+    function parsePayload(raw) {
+        const roots = splitJsonRoots(raw);
+        const items = [];
+        roots.forEach((root, index) => {
+            if (root.error) throw new Error(root.error);
+            items.push(...payloadItems(root.data, index + 1));
+        });
+        if (!items.length || items.length > 100) throw new Error('每批最多导入 100 款底衬');
+        return items.map(normalizeItem);
     }
     function parsePayloadPartial(raw) {
-        if (typeof raw !== 'string' || !raw.trim()) throw new Error('请粘贴底衬 JSON');
-        let source = raw.trim();
-        const fenced = source.match(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i);
-        if (fenced) source = fenced[1].trim();
-        let data;
-        try { data = JSON.parse(source); } catch (e) { throw new Error('JSON 解析失败：' + e.message); }
-        if (!data || typeof data !== 'object' || Array.isArray(data) || data.format !== FORMAT || data.version !== VERSION) {
-            throw new Error('顶层必须包含正确的 format 和 version:1');
-        }
-        const allowedRoot = new Set(['format', 'version', 'name', 'css', 'before', 'after', 'backdrops']);
-        Object.keys(data).forEach(key => { if (!allowedRoot.has(key)) throw new Error('顶层出现不支持的字段：' + key); });
-        let list;
-        if (Object.prototype.hasOwnProperty.call(data, 'backdrops')) {
-            if (Object.keys(data).some(key => !['format', 'version', 'backdrops'].includes(key))) throw new Error('批量格式顶层只允许 format、version、backdrops 三个字段');
-            if (!Array.isArray(data.backdrops)) throw new Error('backdrops 必须是数组');
-            list = data.backdrops;
-        } else list = [{ name: data.name, css: data.css, before: data.before, after: data.after }];
-        if (!list.length || list.length > 100) throw new Error('每批最多校验 100 款底衬');
+        const roots = splitJsonRoots(raw);
         const valid = [], invalid = [];
-        list.forEach((item, index) => {
-            try { valid.push({ index: index + 1, item: normalizeItem(item) }); }
-            catch (error) { invalid.push({ index: index + 1, name: item && item.name ? String(item.name).slice(0, 40) : '未命名底衬', error: error.message }); }
+        let total = 0;
+        roots.forEach((root, rootIndex) => {
+            if (root.error) {
+                total++;
+                invalid.push({ index: total, name: 'JSON 对象', error: root.error });
+                return;
+            }
+            let list;
+            try { list = payloadItems(root.data, rootIndex + 1); }
+            catch (error) {
+                total++;
+                invalid.push({ index: total, name: root.data && root.data.name ? String(root.data.name).slice(0, 40) : 'JSON 对象', error: error.message });
+                return;
+            }
+            const offset = total;
+            total += list.length;
+            list.forEach((item, itemIndex) => {
+                const index = offset + itemIndex + 1;
+                try { valid.push({ index, item: normalizeItem(item) }); }
+                catch (error) {
+                    invalid.push({ index, name: item && item.name ? String(item.name).slice(0, 40) : '未命名底衬', error: error.message });
+                }
+            });
         });
-        return { valid, invalid, total: list.length };
+        if (!total || total > 100) throw new Error('每批最多校验 100 款底衬');
+        return { valid, invalid, total };
     }
     function ruleFor(item, selector) {
         let css = selector + '{' + item.css + '}';
@@ -184,6 +271,19 @@
                 version: VERSION,
                 revision: Math.max(1, Number(item.revision) || 1)
             };
+            if (item.semanticProfile) {
+                if (w.BackdropSemantic && typeof w.BackdropSemantic.normalizeStoredProfile === 'function') {
+                    const profile = w.BackdropSemantic.normalizeStoredProfile(item.semanticProfile);
+                    if (profile) normalized.semanticProfile = profile;
+                    else {
+                        normalized.semanticProfileInvalid = true;
+                        normalized.semanticProfileRaw = JSON.parse(JSON.stringify(item.semanticProfile));
+                    }
+                } else {
+                    normalized.semanticProfileInvalid = true;
+                    normalized.semanticProfileRaw = JSON.parse(JSON.stringify(item.semanticProfile));
+                }
+            }
             if (item.backupArchived === true) normalized.backupArchived = true;
             if (item.deletedAt) normalized.deletedAt = Number(item.deletedAt) || Date.now();
             return normalized;
@@ -223,21 +323,77 @@
         item.revision = sameName.reduce((max, record) => Math.max(max, Number(record.revision) || 1), 0) + 1;
         // 每次导入都创建新 ID 和新版本；旧记录不更新，历史作品继续引用原版本。
         await CustomBackdropStyleDB.put(item);
+        const persisted = await CustomBackdropStyleDB.getAll();
+        if (!Array.isArray(persisted) || !persisted.some(record => record && record.id === item.id)) {
+            throw new Error('写入后未能从本地数据库读回该底衬，结果未确认；请先刷新工坊核对列表');
+        }
         records.push(item);
+        ensureStyleTag();
+        renderCards();
+    }
+    async function updateSemanticProfile(id, profile) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义注册');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.updateSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案持久化接口尚未就绪');
+        }
+        const saved = await CustomBackdropStyleDB.updateSemanticProfile(id, profile);
+        item.semanticProfile = saved;
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
+        item.updatedAt = Date.now();
+        return saved;
+    }
+    async function clearSemanticProfile(id) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义档案回滚');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.clearSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案回滚接口尚未就绪');
+        }
+        await CustomBackdropStyleDB.clearSemanticProfile(id);
+        delete item.semanticProfile;
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
+        item.updatedAt = Date.now();
+        return true;
+    }
+    async function restoreSemanticProfile(id, profile) {
+        await load();
+        const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
+        if (!item) throw new Error('底衬不存在或不可用于语义档案恢复');
+        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.restoreSemanticProfile !== 'function') {
+            throw new Error('底衬语义档案恢复接口尚未就绪');
+        }
+        await CustomBackdropStyleDB.restoreSemanticProfile(id, profile);
+        delete item.semanticProfileInvalid;
+        delete item.semanticProfileRaw;
+        if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+        else delete item.semanticProfile;
+        item.updatedAt = Date.now();
+        return true;
+    }
+    // 永久删除后同步工坊内存记录与样式标签（由统一永久删除编排调用）。
+    function purgeLocal(id) {
+        records = records.filter(x => x.id !== id);
         ensureStyleTag();
         renderCards();
     }
     async function remove(id) {
         const item = records.find(x => x.id === id && !x.deletedAt && !x.backupArchived);
         if (!item) return;
-        if (!confirm('确定从底衬列表删除「' + item.name + '」吗？已有作品仍保留原底衬效果；不会改写任何历史项目。')) return;
-        if (!CustomBackdropStyleDB || typeof CustomBackdropStyleDB.markDeleted !== 'function') {
-            throw new Error('底衬安全删除接口尚未就绪，未删除任何数据。');
+        // 永久删除统一走 BackdropLibrary.purgeBackdrop 编排：清理当前与全部历史项目引用、
+        // 物理抹除记录与样式规则；恢复保护态与一次确认均在编排内完成。
+        if (!w.BackdropLibrary || typeof w.BackdropLibrary.purgeBackdrop !== 'function') {
+            throw new Error('底衬永久删除接口尚未就绪，未删除任何数据。');
         }
-        await CustomBackdropStyleDB.markDeleted(id);
-        item.deletedAt = Date.now();
-        ensureStyleTag();
-        renderCards();
+        const result = await w.BackdropLibrary.purgeBackdrop('css:' + id);
+        if (result && result.ok) {
+            purgeLocal(id);
+        } else if (result && result.reason) {
+            throw new Error(result.reason);
+        }
     }
     async function apply(id) {
         const layer = w.state && state.getSelectedLayer ? state.getSelectedLayer() : null;
@@ -264,6 +420,9 @@
         }
     }
     function renderCards() {
+        // 统一底衬面板由 backdrop-panel.js 渲染全部三类（图片/蒙版/CSS）到同一网格；
+        // 工坊不再往该网格追加独立 CSS 卡片，避免重复入口与重复素材网格。
+        if (w.__UNIFIED_BACKDROP_GRID__) return;
         const grid = document.getElementById('backdrop-grid');
         if (!grid || currentBackdropCategory !== 'custom') return;
         grid.querySelectorAll('.custom-css-backdrop-card').forEach(el => el.remove());
@@ -310,7 +469,40 @@
             del.textContent = '×';
             del.title = '删除自定义底衬';
             del.addEventListener('click', e => { e.stopPropagation(); remove(item.id).catch(err => alert(err.message)); });
-            card.append(preview, name, del);
+            const semanticButton = document.createElement('button');
+            semanticButton.type = 'button';
+            semanticButton.className = 'bd-semantic';
+            semanticButton.textContent = item.semanticProfile ? '编辑语义' : '添加语义';
+            semanticButton.title = '编辑本地语义档案；保存后即启用并参与 AI 匹配';
+            semanticButton.addEventListener('click', async e => {
+                e.stopPropagation();
+                const template = {
+                    profileVersion: 1,
+                    purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
+                    visualTone: ['minimal'], decorationDensity: 'low',
+                    readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: [] },
+                    compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                    geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false },
+                    renderCost: 1
+                };
+                const initial = item.semanticProfile || template;
+                const raw = window.prompt('编辑底衬语义档案 JSON；保存后即启用并参与 AI 匹配。', JSON.stringify(initial, null, 2));
+                if (raw == null) return;
+                try {
+                    const profile = JSON.parse(raw);
+                    profile.semanticReady = true;
+                    await updateSemanticProfile(item.id, profile);
+                    const compliance = brandComplianceHint(item);
+                    statusText(
+                        '语义档案已保存并启用，可参与 AI 本地匹配。' +
+                        (compliance ? (compliance.ok ? ' ' + compliance.text : ' ' + compliance.text) : ''),
+                        !!(compliance && !compliance.ok));
+                    renderCards();
+                } catch (error) {
+                    alert('语义档案保存失败：' + (error && error.message ? error.message : error));
+                }
+            });
+            card.append(preview, name, semanticButton, del);
             const layer = state.getSelectedLayer && state.getSelectedLayer();
             if (layer && layer.backdrop && layer.backdrop.type === 'custom-css' && layer.backdrop.customStyleId === item.id) card.classList.add('active');
             card.addEventListener('click', () => { apply(item.id); });
@@ -321,15 +513,29 @@
         return {
             format: FORMAT, version: VERSION, name: '自然撕边牛皮纸',
             css: 'background:linear-gradient(180deg,#e8d0a5,#d8b98a);box-shadow:0 3px 8px rgba(0,0,0,.16);clip-path:polygon(0 5%,5% 0,12% 4%,20% 1%,30% 5%,40% 0,52% 4%,64% 1%,75% 5%,88% 0,100% 4%,98% 95%,90% 100%,78% 96%,65% 100%,52% 96%,40% 100%,28% 96%,15% 100%,0 95%)',
-            before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)'
+            before: 'inset:0;background:repeating-linear-gradient(0deg,transparent 0,rgba(255,255,255,.14) 1px,transparent 3px,transparent 5px)',
+            semanticProfile: {
+                profileVersion: 1,
+                purposes: ['frame_quote', 'support_theme', 'highlight_concept'],
+                semanticTags: ['paper', 'handmade', 'editorial', 'education'],
+                contentTypes: ['knowledge', 'story', 'opinion'],
+                audiences: ['general', 'educator', 'parent'],
+                visualTone: ['warm', 'handmade', 'editorial'],
+                decorationDensity: 'medium',
+                readability: { minFontSize: 18, maxTextLength: 28, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid', 'gradient'] },
+                compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false },
+                renderCost: 1
+            }
         };
     }
     function makeAiPrompt() {
         return [
             '你是 DouYinCover 底衬工坊的 CSS 底衬设计器。根据我给出的视觉要求设计一款可导入底衬。',
-            '【输出】只输出一个合法 JSON 对象；禁止 Markdown 代码围栏、解释文字、注释、尾随逗号和额外字段。',
-            '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略"}',
-            '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串。禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
+            '【输出】每款输出一个完整合法 JSON 对象；可连续输出多个对象，也可用一个 backdrops 数组批量包装；禁止解释文字、注释、尾随逗号和额外字段。',
+            '【单款结构】{"format":"douyin-custom-backdrop","version":1,"name":"中文名称","css":"属性:值;属性:值","before":"可省略","after":"可省略","semanticProfile":{...}}',
+            '【字段】name 必填；css 必填且非空；before/after 可省略，存在时必须是 CSS 声明字符串；semanticProfile 必填，用于本地语义注册表，禁止输出 id、createdAt、updatedAt、selector、html、svg、script。',
+            '【semanticProfile】不写 status，profileVersion=1；导入后即启用并参与 AI 匹配；purposes/semanticTags/contentTypes/audiences/visualTone 描述适用语义；decorationDensity=low/medium/high；readability 包含 minFontSize/maxTextLength/allowsMultiLine/minContrast/backgroundModes；compatibility 包含 roles/blockedRoles/allowedEffectFamilies/blockedEffectFamilies/renderers/brandModes；geometry 包含 minWidth/maxWidth/minHeight/maxHeight/maxAreaRatio/allowsRotation；renderCost 为 0 到 100 的数字。只描述素材本身真实支持的场景，不要夸大。',
             '【css 主体允许属性】background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、border、border-color、border-width、border-style、border-radius、border-top-color、border-top-width、border-top-style、border-right-color、border-right-width、border-right-style、border-bottom-color、border-bottom-width、border-bottom-style、border-left-color、border-left-width、border-left-style、box-shadow、clip-path、filter、outline、outline-color、outline-width、outline-style、outline-offset、mix-blend-mode。',
             '【before/after 允许属性】content、background、background-color、background-image、background-size、background-position、background-position-x、background-position-y、background-repeat、background-repeat-x、background-repeat-y、background-attachment、background-origin、background-clip、inset、top、right、bottom、left、width、height、border、border-color、border-width、border-style、border-radius、box-shadow、clip-path、opacity、transform、transform-origin。',
             '【允许值】颜色 HEX/RGB/RGBA/HSL；linear-gradient、radial-gradient、repeating-linear-gradient、repeating-radial-gradient；box-shadow；border-radius；clip-path polygon/circle/ellipse/inset；filter blur/brightness/contrast/saturate/grayscale/sepia/hue-rotate/drop-shadow；transform rotate/scale/translate/skew；mix-blend-mode 标准关键字。',
@@ -348,11 +554,16 @@
         modal.innerHTML = '<div class="backdrop-workshop-dialog">' +
             '<div class="backdrop-workshop-head"><strong>底衬工坊</strong><button type="button" data-close>×</button></div>' +
             '<p class="backdrop-workshop-hint">复制样例给 AI，让它只按规定格式生成 CSS 声明。导入后先预览，满意再收藏。</p>' +
-            '<div class="backdrop-workshop-actions"><button type="button" data-copy>复制 JSON 样例</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button></div>' +
-            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款 JSON，或包含 backdrops 数组的批量 JSON…"></textarea>' +
+            '<div class="backdrop-workshop-actions"><button type="button" data-copy>一键复制样例模板</button><button type="button" data-prompt>复制 AI 提示词</button><button type="button" data-sample>载入样例</button><button type="button" data-fields>字段说明</button><button type="button" data-image-semantic>补充语义</button></div>' +
+            '<div class="backdrop-workshop-fields" data-fields-panel hidden>' +
+            '<p>批量导入 <code>douyin-custom-backdrop</code> JSON：顶层只允许 format/version、name、css、before/after、semanticProfile；批量用 <code>{"format":"douyin-custom-backdrop","version":1,"backdrops":[...]}</code>。</p>' +
+            '<p>无需填写 <code>status</code>，导入即启用并参与 AI 匹配。标签类字段只能用小写英文 slug；purposes / visualTone 用规定枚举；compatibility 的 roles / renderers / brandModes 至少各 1 项。点击“一键复制样例模板”可直接复制一份完整样例。</p>' +
+            '</div>' +
+            '<div class="backdrop-workshop-image-semantic" data-image-semantic-panel hidden></div>' +
+            '<textarea class="backdrop-workshop-code" spellcheck="false" aria-label="底衬 JSON 代码" placeholder="粘贴单款、backdrops 批量 JSON，或连续多个独立 JSON 对象…"></textarea>' +
             '<label class="backdrop-workshop-file-label">或一次选择多个 JSON 文件 <input type="file" data-files accept=".json,application/json" multiple></label>' +
             '<div class="backdrop-workshop-batch-list" data-batch-list></div>' +
-            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">首款隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
+            '<div class="backdrop-workshop-preview-wrap"><div class="backdrop-workshop-preview-label">当前选中款隔离预览</div><div class="backdrop-workshop-preview" data-preview><div class="backdrop-workshop-preview-shape"></div></div></div>' +
             '<div class="backdrop-workshop-status" role="status">支持批量粘贴或多文件选择；逐款校验，合格项可勾选导入。单批最多 100 款。</div>' +
             '<div class="backdrop-workshop-footer"><button type="button" data-parse>校验并预览</button><button type="button" data-save disabled>批量导入已选底衬</button><button type="button" data-discard>清空草稿</button></div>' +
             '</div>';
@@ -362,6 +573,80 @@
         const shape = modal.querySelector('.backdrop-workshop-preview-shape');
         const status = modal.querySelector('.backdrop-workshop-status');
         const saveBtn = modal.querySelector('[data-save]');
+        const imageSemanticButton = modal.querySelector('[data-image-semantic]');
+        const imageSemanticPanel = modal.querySelector('[data-image-semantic-panel]');
+        imageSemanticPanel.style.cssText = 'max-height:220px;overflow:auto;margin:8px 0;padding:8px;border:1px solid #30363d;border-radius:6px;background:#0d1117;';
+        imageSemanticButton.addEventListener('click', async () => {
+            imageSemanticPanel.hidden = !imageSemanticPanel.hidden;
+            if (imageSemanticPanel.hidden) return;
+            imageSemanticPanel.replaceChildren();
+            const heading = document.createElement('strong');
+            heading.textContent = '全部自定义底衬语义档案';
+            imageSemanticPanel.appendChild(heading);
+            try {
+                if (!w.BackdropLibrary || typeof w.BackdropLibrary.getAllBackdropsMaster !== 'function') throw new Error('统一底衬目录尚未就绪');
+                const catalogue = await w.BackdropLibrary.getAllBackdropsMaster();
+                const coverage = await w.BackdropLibrary.getSemanticCoverage(catalogue);
+                const coverageLine = document.createElement('p');
+                coverageLine.textContent = '当前自定义底衬目录：' + coverage.total + ' 款（图片 ' + coverage.byKind.image + '、形状/蒙版 ' + coverage.byKind.mask + '、CSS ' + coverage.byKind.css + '）；语义已就绪 ' + coverage.active + ' 款；未登记旧素材 ' + coverage.unclassified + ' 款（AI 可按需进行低置信度本地视觉推断）；基础语义待补齐 ' + coverage.draft + ' 款、无效档案 ' + coverage.invalid + ' 款不参与匹配。';
+                imageSemanticPanel.appendChild(coverageLine);
+                if (typeof w.BackdropLibrary.getCatalogueDiagnostics === 'function') {
+                    const diagnostics = await w.BackdropLibrary.getCatalogueDiagnostics(catalogue);
+                    const image = diagnostics.image || {};
+                    const css = diagnostics.css || {};
+                    const indexed = diagnostics.catalogue || {};
+                    const diagnosticLine = document.createElement('p');
+                    diagnosticLine.textContent = '素材库核对：底层图片/蒙版存储 ' + (image.stored || 0) +
+                        ' 条（可见 ' + (image.available || 0) + '、无效 ' + (image.invalid || 0) +
+                        '、待完成导入 ' + (image.pendingImport || 0) + '、已归档 ' + (image.archived || 0) +
+                        '、已删除 ' + (image.deleted || 0) + '）；CSS 存储 ' + (css.stored || 0) +
+                        ' 条（可见 ' + (css.visible || 0) + '、可参与目录 ' + (css.available || 0) +
+                        '、无效 ' + (css.invalid || 0) + '、待完成导入 ' + (css.pendingImport || 0) +
+                        '、已归档 ' + (css.archived || 0) + '、已删除 ' + (css.deleted || 0) +
+                        '）；统一 AI 目录实际收录 ' + (indexed.total || 0) + ' 款（图片 ' +
+                        ((indexed.byKind && indexed.byKind.image) || 0) + '、蒙版 ' +
+                        ((indexed.byKind && indexed.byKind.mask) || 0) + '、CSS ' +
+                        ((indexed.byKind && indexed.byKind.css) || 0) + '）。';
+                    imageSemanticPanel.appendChild(diagnosticLine);
+                }
+                const entries = catalogue.filter(entry => entry && ['image', 'mask', 'css'].includes(entry.kind));
+                if (!entries.length) {
+                    const empty = document.createElement('p'); empty.textContent = '当前没有可管理的图片或形状/蒙版底衬。'; imageSemanticPanel.appendChild(empty); return;
+                }
+                for (const entry of entries) {
+                    const item = await w.BackdropLibrary.getBackdropById(entry.id);
+                    if (!item) continue;
+                    const row = document.createElement('div'); row.className = 'backdrop-workshop-batch-row';
+                    const label = document.createElement('span');
+                    const profile = item.semanticProfile;
+                    const kindLabel = item.kind === 'css' ? 'CSS' : (item.kind === 'mask' ? '形状/蒙版' : '图片');
+                    label.textContent = kindLabel + ' · ' + item.name + ' · ' + (profile ? (profile.semanticReady === false ? '基础语义待补齐' : '语义已就绪') : '未登记语义');
+                    const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = profile ? '编辑语义' : '添加语义';
+                    edit.addEventListener('click', async () => {
+                        const template = {
+                            profileVersion: 1, purposes: ['support_theme'], semanticTags: [], contentTypes: [], audiences: [],
+                            visualTone: ['minimal'], decorationDensity: 'low',
+                            readability: { minFontSize: 16, maxTextLength: 40, allowsMultiLine: true, minContrast: 4.5, backgroundModes: ['solid'] },
+                            compatibility: { roles: ['headline', 'subheadline', 'body', 'quote', 'keyword'], blockedRoles: ['source'], allowedEffectFamilies: [], blockedEffectFamilies: [], renderers: ['editor', 'preview', 'chromium'], brandModes: ['balanced', 'strict'] },
+                            geometry: { minWidth: 24, maxWidth: 340, minHeight: 24, maxHeight: 640, maxAreaRatio: 1, allowsRotation: false }, renderCost: 1
+                        };
+                        const raw = w.prompt('编辑该素材的语义档案 JSON；保存后即启用并参与 AI 匹配。', JSON.stringify(profile || template, null, 2));
+                        if (raw == null) return;
+                        try {
+                            const parsed = JSON.parse(raw);
+                            parsed.semanticReady = true;
+                            await w.BackdropLibrary.setSemanticProfile(item.id, parsed);
+                            label.textContent = kindLabel + ' · ' + item.name + ' · 语义已就绪';
+                            edit.textContent = '编辑语义';
+                            statusText('自定义底衬语义档案已保存并启用，可参与 AI 本地匹配。');
+                        } catch (error) { statusText('语义档案保存失败：' + (error && error.message ? error.message : error), true); }
+                    });
+                    row.append(label, edit); imageSemanticPanel.appendChild(row);
+                }
+            } catch (error) {
+                const message = document.createElement('p'); message.textContent = '读取自定义底衬失败：' + (error && error.message ? error.message : error); imageSemanticPanel.appendChild(message);
+            }
+        });
         function statusText(msg, bad) {
             status.textContent = msg;
             status.classList.toggle('is-error', !!bad);
@@ -383,8 +668,12 @@
         modal.querySelector('[data-copy]').addEventListener('click', async () => {
             try {
                 await navigator.clipboard.writeText(JSON.stringify(makeSample(), null, 2));
-                statusText('样例已复制。把样例和你的视觉要求一起发给 AI。');
+                statusText('样例模板已一键复制。把样例和你的视觉要求一起发给 AI，或直接改字段后批量导入。');
             } catch (e) { code.value = sample; code.focus(); code.select(); statusText('浏览器未授权剪贴板，已将样例放入编辑框，请手动复制。'); }
+        });
+        modal.querySelector('[data-fields]').addEventListener('click', () => {
+            const panel = modal.querySelector('[data-fields-panel]');
+            panel.hidden = !panel.hidden;
         });
         modal.querySelector('[data-prompt]').addEventListener('click', async () => {
             const prompt = makeAiPrompt();
@@ -405,13 +694,32 @@
             const list = modal.querySelector('[data-batch-list]');
             list.replaceChildren();
             pendingItems.forEach((item, index) => {
-                const row = document.createElement('label');
+                const row = document.createElement('div');
                 row.className = 'backdrop-workshop-batch-row';
                 const check = document.createElement('input');
                 check.type = 'checkbox'; check.checked = true; check.dataset.batchIndex = String(index);
                 const title = document.createElement('span');
                 title.textContent = '✓ ' + item.name;
-                row.append(check, title);
+                title.style.flex = '1';
+                const compliance = brandComplianceHint(item);
+                if (compliance) {
+                    const badge = document.createElement('span');
+                    badge.className = 'backdrop-workshop-compliance' + (compliance.ok ? '' : ' is-error');
+                    badge.textContent = compliance.ok ? ' · 严格色彩合规' : ' · ' + compliance.text;
+                    title.appendChild(badge);
+                }
+                const previewButton = document.createElement('button');
+                previewButton.type = 'button';
+                previewButton.textContent = draft && draft.id === item.id ? '正在预览' : '预览此款';
+                previewButton.dataset.previewIndex = String(index);
+                previewButton.addEventListener('click', () => {
+                    draft = item;
+                    previewItem(item);
+                    list.querySelectorAll('[data-preview-index]').forEach(button => {
+                        button.textContent = button === previewButton ? '正在预览' : '预览此款';
+                    });
+                });
+                row.append(check, title, previewButton);
                 list.appendChild(row);
             });
             (errors || []).forEach(entry => {
@@ -432,9 +740,12 @@
             }
             const duplicateNames = pendingItems.map(x => x.name.toLocaleLowerCase()).filter((name, i, all) => all.indexOf(name) !== i);
             const duplicateCount = new Set(duplicateNames).size;
+            const deviations = pendingItems.filter(x => { const h = brandComplianceHint(x); return h && !h.ok; });
             statusText(sourceLabel + '：共 ' + result.total + ' 款，合格 ' + result.valid.length + ' 款，失败 ' + result.invalid.length +
                 ' 款。当前待导入 ' + pendingItems.length + ' 款。' +
-                (duplicateCount ? ' 注意：批次内有同名项目，保存时会安全跳过重复名称。' : ''));
+                (duplicateCount ? ' 注意：同名底衬会作为新版本保存，不会覆盖旧版本。' : '') +
+                (deviations.length ? ' 其中 ' + deviations.length + ' 款偏离严格色彩品牌色板，严格模式下不会被 AI 选中（素材未被改写）。' : ''),
+                false);
         }
         modal.querySelector('[data-parse]').addEventListener('click', () => {
             try {
@@ -456,11 +767,11 @@
             for (const file of files) {
                 try {
                     const result = parsePayloadPartial(await file.text());
-                    total += result.total;
-                    if (pendingItems.length + result.valid.length > 100) {
-                        errors.push({ index: 1, name: file.name, error: '本次多文件导入超过 100 款上限，后续文件未加入' });
+                    if (total + result.total > 100) {
+                        errors.push({ index: 1, name: file.name, error: '本次多文件导入总数超过 100 款上限，该文件未加入' });
                         break;
                     }
+                    total += result.total;
                     pendingItems.push(...result.valid.map(entry => entry.item));
                     errors.push(...result.invalid.map(entry => ({ ...entry, name: file.name + ' / ' + entry.name })));
                 } catch (error) {
@@ -478,22 +789,33 @@
         });
         saveBtn.addEventListener('click', async () => {
             const selected = Array.from(modal.querySelectorAll('[data-batch-index]:checked'))
-                .map(input => pendingItems[Number(input.dataset.batchIndex)]).filter(Boolean);
+                .map(input => ({ index: Number(input.dataset.batchIndex), item: pendingItems[Number(input.dataset.batchIndex)] }))
+                .filter(entry => entry.item);
             if (!selected.length) { statusText('请至少勾选一款合格底衬。', true); return; }
             saveBtn.disabled = true;
-            let success = 0, failed = [];
-            for (const item of selected) {
-                try { await save(item); success++; }
-                catch (error) { failed.push(item.name + '：' + error.message); }
+            const savedIds = new Set();
+            const failed = [];
+            for (const entry of selected) {
+                try {
+                    await save(entry.item);
+                    savedIds.add(entry.item.id);
+                } catch (error) {
+                    failed.push({ index: entry.index + 1, itemId: entry.item.id, name: entry.item.name, error: error && error.message ? error.message : String(error) });
+                }
             }
-            const allFailures = validationErrors.concat(failed.map((message, index) => ({
-                index: index + 1, name: '导入失败', error: message
-            })));
-            statusText('批量导入完成：成功 ' + success + ' 款，跳过/失败 ' + allFailures.length + ' 款。' +
-                (allFailures.length ? ' ' + allFailures.map(entry => '第 ' + entry.index + ' 款「' + entry.name + '」：' + entry.error).join('；') : ''));
-            pendingItems = pendingItems.filter(item => !selected.includes(item));
-            renderBatchList(allFailures);
+            pendingItems = pendingItems.filter(item => !savedIds.has(item.id));
+            validationErrors = validationErrors.filter(entry => !entry.itemId || !savedIds.has(entry.itemId)).concat(failed);
+            const success = savedIds.size;
+            statusText('批量导入结束：成功 ' + success + ' 款，失败 ' + failed.length + ' 款。' +
+                (failed.length ? ' 失败项目已保留并重新勾选，可修复后重试。' : ''));
+            renderBatchList(validationErrors);
             draft = pendingItems[0] || null;
+            if (draft) previewItem(draft);
+            else {
+                shape.removeAttribute('style');
+                shape.removeAttribute('data-custom-backdrop-style');
+                const old = modal.querySelector('#backdrop-workshop-preview-style'); if (old) old.remove();
+            }
         });
         modal.querySelector('[data-discard]').addEventListener('click', () => {
             draft = null; pendingItems = []; validationErrors = []; code.value = ''; modal.querySelector('[data-files]').value = ''; saveBtn.disabled = true;
@@ -509,21 +831,22 @@
             renderCards();
             if (typeof w.renderCanvas === 'function') w.renderCanvas();
         } catch (e) { console.error('[BackdropWorkshop] 初始化失败', e); }
-        const button = document.getElementById('btn-backdrop-workshop');
+        const button = document.getElementById('btn-backdrop-json');
         if (button && button.dataset.bound !== '1') {
             button.dataset.bound = '1';
             button.addEventListener('click', show);
         }
     }
     w.CustomBackdropWorkshop = {
-        init, load, renderCards, getAll: () => records.slice(),
+        init, load, renderCards, getAll: () => records.slice(), updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile,
         // 保留已删除素材的解析能力，确保历史作品仍能渲染；目录列表由 BackdropLibrary 过滤。
         has: id => records.some(x => x.id === id),
+        purgeLocal,
         getSample: () => JSON.stringify(makeSample(), null, 2),
         getAiPrompt: makeAiPrompt,
-        validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after })),
+        validatePayload: raw => parsePayload(raw).map(item => ({ name: item.name, css: item.css, before: item.before, after: item.after, semanticProfile: item.semanticProfile || null })),
         buildExportCss: ids => records.filter(x => ids.includes(x.id)).map(x => ({
-            id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || ''
+            id: x.id, name: x.name, css: x.css, before: x.before || '', after: x.after || '', semanticProfile: x.semanticProfile || null
         })),
         installExternal: items => {
             records = (Array.isArray(items) ? items : []).filter(item =>

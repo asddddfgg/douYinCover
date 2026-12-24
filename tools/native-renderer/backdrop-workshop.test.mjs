@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright';
 
 const source = await readFile(new URL('../../js/backdrop-workshop.js', import.meta.url), 'utf8');
+const semanticSource = await readFile(new URL('../../js/backdrop-semantic.js', import.meta.url), 'utf8');
 
 test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保持一致', async () => {
   const browser = await chromium.launch({ headless: true });
@@ -11,6 +12,9 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     const page = await browser.newPage();
     await page.setContent('<!doctype html><html><head></head><body></body></html>');
     await page.addScriptTag({ content: source });
+    // The sample contains semanticProfile, so mirror the production dependency graph:
+    // load the local semantic contract before validating/importing that sample.
+    await page.addScriptTag({ content: semanticSource });
     const result = await page.evaluate(() => {
       const workshop = window.CustomBackdropWorkshop;
       const sample = workshop.getSample();
@@ -77,7 +81,8 @@ test('底衬工坊样例、AI 提示词和 CSS 校验在真实 Chromium 中保�
     assert.match(result.prompt, /【禁止】/);
     assert.match(result.prompt, /background-position-x/);
     assert.match(result.prompt, /background-repeat-y/);
-    assert.match(result.prompt, /只输出一个合法 JSON 对象/);
+    assert.match(result.prompt, /每款输出一个完整合法 JSON 对象/);
+    assert.match(result.prompt, /可连续输出多个对象/);
     assert.ok(result.prompt.includes('\\n') === false, '提示词必须使用真实换行而不是字面量反斜杠 n');
     assert.ok(result.prompt.includes('\n'), '提示词必须分行，方便直接复制给 AI');
     assert.equal(result.normalizedSample.name, '自然撕边牛皮纸');
@@ -121,6 +126,20 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     await page.waitForFunction(() => window.__storedBackdrops.length === 2);
     assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), ['批量导入甲', '批量导入乙']);
 
+    // One physical file / paste buffer may contain multiple independent JSON roots.
+    const rootA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象甲', css: 'background:#123456' });
+    const rootBad = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象错误项', css: 'position:absolute;background:red' });
+    const rootWrongFormat = JSON.stringify({ format: 'wrong-format', version: 1, name: '错误格式', css: 'background:red' });
+    const rootMalformed = '{"format":"douyin-custom-backdrop","version":1,"name":"语法错误","css": }';
+    const rootB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '连续对象乙', css: 'background:#abcdef' });
+    await page.locator('.backdrop-workshop-code').fill([rootA, rootBad, rootWrongFormat, rootMalformed, rootB].join('\n'));
+    await page.locator('[data-parse]').click();
+    assert.equal(await page.locator('[data-batch-index]').count(), 2);
+    assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 3);
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 4);
+    assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.slice(2).map(x => x.name)), ['连续对象甲', '连续对象乙']);
+
     const fileA = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, name: '文件导入丙', css: 'background:#123456' });
     const fileB = JSON.stringify({ format: 'douyin-custom-backdrop', version: 1, backdrops: [
       { name: '文件导入丁', css: 'background:#abcdef' }
@@ -131,10 +150,51 @@ test('底衬工坊界面支持批量粘贴、逐款跳过错误项和多 JSON �
     ]);
     await page.waitForFunction(() => document.querySelectorAll('[data-batch-index]').length === 2);
     await page.locator('[data-save]').click();
-    await page.waitForFunction(() => window.__storedBackdrops.length === 4);
+    await page.waitForFunction(() => window.__storedBackdrops.length === 6);
     assert.deepEqual(await page.evaluate(() => window.__storedBackdrops.map(x => x.name)), [
-      '批量导入甲', '批量导入乙', '文件导入丙', '文件导入丁'
+      '批量导入甲', '批量导入乙', '连续对象甲', '连续对象乙', '文件导入丙', '文件导入丁'
     ]);
+  } finally {
+    await browser.close();
+  }
+});
+
+
+test('批量导入保存失败后重试成功会清除旧失败状态', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__storedBackdrops = [];
+      window.__putAttempts = 0;
+      window.CustomBackdropStyleDB = {
+        getAll: async () => window.__storedBackdrops.slice(),
+        put: async item => {
+          window.__putAttempts++;
+          if (window.__putAttempts === 1) throw new Error('模拟一次性写入失败');
+          window.__storedBackdrops.push({ ...item });
+        }
+      };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    await page.locator('#btn-backdrop-workshop').click();
+    const payload = { format: 'douyin-custom-backdrop', version: 1, name: '重试闭环底衬', css: 'background:#123456' };
+    await page.locator('.backdrop-workshop-code').fill(JSON.stringify(payload));
+    await page.locator('[data-parse]').click();
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => document.querySelectorAll('.backdrop-workshop-batch-row.is-error').length === 1);
+    assert.equal(await page.locator('[data-batch-index]').count(), 1, 'failed item must remain pending');
+    assert.equal(await page.locator('[data-batch-index]').isChecked(), true, 'failed item must remain retryable');
+    await page.locator('[data-save]').click();
+    await page.waitForFunction(() => window.__storedBackdrops.length === 1);
+    assert.equal(await page.locator('.backdrop-workshop-batch-row.is-error').count(), 0,
+      'successful retry must clear the stale failure row');
+    assert.equal(await page.locator('[data-batch-index]').count(), 0, 'successfully saved item must leave the pending list');
   } finally {
     await browser.close();
   }
@@ -209,3 +269,52 @@ test('CSS 底衬同名导入创建不可变版本，删除最新版本后历史�
     await browser.close();
   }
 });
+
+test('底衬语义管理覆盖 CSS 工坊素材，而不只管理图片和蒙版', async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html><html><head></head><body><button id="btn-backdrop-workshop"></button><div id="backdrop-grid"></div></body></html>');
+    await page.evaluate(() => {
+      window.__semanticWrites = [];
+      window.CustomBackdropStyleDB = { getAll: async () => [], put: async () => {}, delete: async () => {} };
+      window.currentBackdropCategory = 'custom';
+      window.state = { pages: [], getSelectedLayer: () => null };
+      window.renderCanvas = () => {};
+      const css = { id: 'css:bcs-education-card-0001', kind: 'css', name: '教育重点卡片', semanticProfile: null };
+      const image = { id: 'image:7', kind: 'image', name: '重点图片底衬', semanticProfile: null };
+      window.BackdropLibrary = {
+        getAllBackdropsMaster: async () => [css, image],
+        getSemanticCoverage: async () => ({
+          total: 2, active: 0, draft: 0, unclassified: 2, invalid: 0,
+          byKind: { image: 1, mask: 0, css: 1 }
+        }),
+        getCatalogueDiagnostics: async () => ({
+          image: { stored: 1, available: 1, invalid: 0 },
+          css: { stored: 1, visible: 1, available: 1, invalid: 0 },
+          catalogue: { total: 2, byKind: { image: 1, mask: 0, css: 1 } }
+        }),
+        getBackdropById: async id => id === css.id ? { ...css } : { ...image },
+        setSemanticProfile: async (id, profile) => { window.__semanticWrites.push({ id, profile }); }
+      };
+      window.prompt = (message, initial) => { window.__semanticPromptInitial = JSON.parse(initial); return JSON.stringify({ status: 'active', profileVersion: 1 }); };
+    });
+    await page.addScriptTag({ content: source });
+    await page.evaluate(async () => { await window.CustomBackdropWorkshop.init(); });
+    await page.locator('#btn-backdrop-workshop').click();
+    await page.locator('[data-image-semantic]').click();
+    assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /CSS · 教育重点卡片 · 未登记/);
+    assert.match(await page.locator('[data-image-semantic-panel]').innerText(), /图片 · 重点图片底衬 · 未登记/);
+    const cssRow = page.locator('.backdrop-workshop-batch-row').filter({ hasText: 'CSS · 教育重点卡片' });
+    await cssRow.locator('button').click();
+    await page.waitForFunction(() => window.__semanticWrites.length === 1);
+    assert.equal(await page.evaluate(() => window.__semanticWrites[0].id), 'css:bcs-education-card-0001');
+    assert.equal(await page.evaluate(() => window.__semanticPromptInitial.geometry.maxHeight), 640,
+      'new CSS semantic profiles must support full-height text layers instead of the old 240px cap');
+    assert.equal(await page.evaluate(() => window.__semanticPromptInitial.geometry.maxAreaRatio), 1,
+      'new CSS semantic profiles must not reject otherwise compatible full-area text layers by the old 35% default');
+  } finally {
+    await browser.close();
+  }
+});
+

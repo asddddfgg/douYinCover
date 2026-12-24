@@ -429,6 +429,30 @@ const AssetRegistry = (function () {
     });
   }
 
+  // 底衬永久删除专用：物理抹除 type==='backdrop' 的资产记录。
+  // 通用 remove() 刻意拦截 backdrop 以保护历史作品；当用户从底衬面板显式永久删除时，
+  // 由编排层先清理全部项目引用，再调用本接口抹除资产。仍受恢复保护态只读检查约束。
+  async function purgeBackdropAsset(id) {
+    if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
+    await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const request = store.get(id);
+      let found = false;
+      request.onsuccess = () => {
+        const item = request.result;
+        if (!item || item.type !== 'backdrop') return;
+        found = true;
+        store.delete(id);
+      };
+      request.onerror = () => reject(request.error || new Error('读取待删除底衬资产失败'));
+      tx.oncomplete = () => { memoryCache.delete(id); resolve(found); };
+      tx.onerror = () => reject(tx.error || new Error('底衬资产物理删除失败'));
+      tx.onabort = () => reject(tx.error || new Error('底衬资产物理删除已取消'));
+    });
+  }
+
     function toSrc(asset, color) {
     if (!asset) return '';
     if (asset.type === 'svg') {
@@ -613,7 +637,7 @@ const AssetRegistry = (function () {
   return {
     init: openDB,
     refresh: async () => { await openDB(); await loadAllIntoCache(); return true; },
-    register, registerBatch, get, list, remove, toSrc,
+    register, registerBatch, get, list, remove, purgeBackdropAsset, toSrc,
     collectLiveAssetIds, cleanupUnused,
     isReady: () => !!db
   };

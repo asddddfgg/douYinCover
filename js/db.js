@@ -111,7 +111,29 @@ const BackdropDB = (function () {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').getAll();
             req.onsuccess = () => resolve((req.result || []).filter(item => !item.backupArchived && !item.deletedAt && !item.portableImportId));
-            req.onerror = (e) => reject(e);
+            req.onerror = () => reject(req.error || new Error('图片底衬读取失败'));
+        });
+    }
+
+    async function getBackdropInventoryDiagnostics() {
+        const db = await openDB();
+        return new Promise((resolve, reject) => {
+            const tx = db.transaction('backdrops', 'readonly');
+            const req = tx.objectStore('backdrops').getAll();
+            req.onsuccess = () => {
+                const rows = Array.isArray(req.result) ? req.result : [];
+                const visible = rows.filter(item => item && !item.backupArchived && !item.deletedAt && !item.portableImportId);
+                resolve({
+                    stored: rows.length,
+                    available: visible.length,
+                    archived: rows.filter(item => item && item.backupArchived === true).length,
+                    deleted: rows.filter(item => item && !!item.deletedAt).length,
+                    pendingImport: rows.filter(item => item && !!item.portableImportId).length,
+                    invalid: visible.filter(item => !Number.isSafeInteger(item.id) || item.id < 0 ||
+                        typeof item.name !== 'string' || typeof item.dataUrl !== 'string' || !/^data:image\//i.test(item.dataUrl)).length
+                });
+            };
+            req.onerror = () => reject(req.error || new Error('图片底衬库存诊断读取失败'));
         });
     }
 
@@ -121,7 +143,7 @@ const BackdropDB = (function () {
             const tx = db.transaction('backdrops', 'readonly');
             const req = tx.objectStore('backdrops').get(id);
             req.onsuccess = () => resolve(req.result || null);
-            req.onerror = (e) => reject(e);
+            req.onerror = () => reject(req.error || new Error('图片底衬读取失败'));
         });
     }
 
@@ -145,6 +167,95 @@ const BackdropDB = (function () {
                 tx.oncomplete = () => resolve(insertedId);
                 tx.onerror = () => reject(tx.error || new Error('图片底衬版本保存失败'));
                 tx.onabort = () => reject(tx.error || new Error('图片底衬版本保存已取消'));
+            });
+        });
+    }
+
+    async function updateBackdropSemanticProfile(id, profile) {
+        if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeProfile !== 'function') {
+            throw new Error('底衬语义规范尚未就绪');
+        }
+        const normalized = BackdropSemantic.normalizeStoredProfile(profile);
+        if (!normalized) throw new Error('底衬语义档案无效：缺少有效语义或兼容字段');
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let failure = null;
+                let saved = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义注册');
+                        return;
+                    }
+                    const previousVersion = Number(item.semanticProfile && item.semanticProfile.profileVersion) || 0;
+                    item.semanticProfile = Object.assign({}, normalized, {
+                        profileVersion: Math.max(normalized.profileVersion, previousVersion + 1, 1)
+                    });
+                    item.updatedAt = Date.now();
+                    saved = item.semanticProfile;
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(saved);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案写入已取消'));
+            });
+        });
+    }
+
+    async function clearBackdropSemanticProfile(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案回滚');
+                        return;
+                    }
+                    delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案回滚读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案回滚写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案回滚已取消'));
+            });
+        });
+    }
+
+    async function restoreBackdropSemanticProfile(id, profile) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案恢复');
+                        return;
+                    }
+                    if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+                    else delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案恢复读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案恢复写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案恢复已取消'));
             });
         });
     }
@@ -174,10 +285,35 @@ const BackdropDB = (function () {
         });
     }
 
+    // 永久删除：物理抹除图片/蒙版底衬记录（面板 X 入口专用）。
+    // 仍走 withBackdropWriteLock，因此在恢复保护态下会被 assertBackdropRestoreUnlocked 拒绝。
+    async function purgeBackdrop(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction('backdrops', 'readwrite');
+                const store = tx.objectStore('backdrops');
+                let found = false;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    found = true;
+                    const delReq = store.delete(id);
+                    delReq.onerror = () => reject(delReq.error || new Error('图片底衬物理删除失败'));
+                };
+                req.onerror = () => reject(req.error || new Error('图片底衬删除读取失败'));
+                tx.oncomplete = () => resolve(found);
+                tx.onerror = () => reject(tx.error || new Error('图片底衬物理删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('图片底衬物理删除已取消'));
+            });
+        });
+    }
 
 
 
-        return { addBackdrop, getAllBackdrops, getBackdropById, markBackdropDeleted, upsertBackdropByName };
+
+        return { addBackdrop, getAllBackdrops, getBackdropInventoryDiagnostics, getBackdropById, markBackdropDeleted, purgeBackdrop, upsertBackdropByName, updateSemanticProfile: updateBackdropSemanticProfile, clearSemanticProfile: clearBackdropSemanticProfile, restoreSemanticProfile: restoreBackdropSemanticProfile };
 })();
 window.BackdropDB = BackdropDB;
 
@@ -292,6 +428,95 @@ const CustomBackdropStyleDB = (function () {
         });
     }
 
+    async function updateSemanticProfile(id, profile) {
+        if (!window.BackdropSemantic || typeof BackdropSemantic.normalizeProfile !== 'function') {
+            throw new Error('底衬语义规范尚未就绪');
+        }
+        const normalized = BackdropSemantic.normalizeStoredProfile(profile);
+        if (!normalized) throw new Error('底衬语义档案无效：缺少有效语义或兼容字段');
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let failure = null;
+                let saved = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义注册');
+                        return;
+                    }
+                    const previousVersion = Number(item.semanticProfile && item.semanticProfile.profileVersion) || 0;
+                    item.semanticProfile = Object.assign({}, normalized, {
+                        profileVersion: Math.max(normalized.profileVersion, previousVersion + 1, 1)
+                    });
+                    item.updatedAt = Date.now();
+                    saved = item.semanticProfile;
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(saved);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案写入已取消'));
+            });
+        });
+    }
+
+    async function clearSemanticProfile(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案回滚');
+                        return;
+                    }
+                    delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案回滚读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案回滚写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案回滚已取消'));
+            });
+        });
+    }
+
+    async function restoreSemanticProfile(id, profile) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let failure = null;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item || item.deletedAt || item.backupArchived || item.portableImportId) {
+                        failure = new Error('底衬不存在或不可用于语义档案恢复');
+                        return;
+                    }
+                    if (profile && typeof profile === 'object') item.semanticProfile = JSON.parse(JSON.stringify(profile));
+                    else delete item.semanticProfile;
+                    item.updatedAt = Date.now();
+                    store.put(item);
+                };
+                req.onerror = () => { failure = req.error || new Error('底衬语义档案恢复读取失败'); };
+                tx.oncomplete = () => failure ? reject(failure) : resolve(true);
+                tx.onerror = () => reject(tx.error || failure || new Error('底衬语义档案恢复写入失败'));
+                tx.onabort = () => reject(tx.error || failure || new Error('底衬语义档案恢复已取消'));
+            });
+        });
+    }
+
     async function markDeleted(id) {
         return withBackdropWriteLock(async () => {
             const db = await openDB();
@@ -314,6 +539,31 @@ const CustomBackdropStyleDB = (function () {
         });
     }
 
-    return { getAll, put, markDeleted };
+    // 永久删除：物理抹除 CSS 底衬记录（面板 X 入口专用）。
+    // 同样走 withBackdropWriteLock，恢复保护态下会被拒绝。
+    async function purge(id) {
+        return withBackdropWriteLock(async () => {
+            const db = await openDB();
+            return new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                let found = false;
+                const req = store.get(id);
+                req.onsuccess = () => {
+                    const item = req.result;
+                    if (!item) return;
+                    found = true;
+                    const delReq = store.delete(id);
+                    delReq.onerror = () => reject(delReq.error || new Error('CSS 底衬物理删除失败'));
+                };
+                req.onerror = () => reject(req.error || new Error('CSS 底衬删除读取失败'));
+                tx.oncomplete = () => resolve(found);
+                tx.onerror = () => reject(tx.error || new Error('CSS 底衬物理删除失败'));
+                tx.onabort = () => reject(tx.error || new Error('CSS 底衬物理删除已取消'));
+            });
+        });
+    }
+
+    return { getAll, put, markDeleted, purge, updateSemanticProfile, clearSemanticProfile, restoreSemanticProfile };
 })();
 window.CustomBackdropStyleDB = CustomBackdropStyleDB;

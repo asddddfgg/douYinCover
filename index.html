@@ -393,16 +393,24 @@
 
                 <div class="panel-section" id="backdrop-panel-section">
                     <h3><i class="fa-solid fa-note-sticky"></i> 自定义文字底衬</h3>
-                    <p class="hint">只显示你自己上传或制作的底衬。选中文字图层后，点击素材即可应用；也可以不使用底衬。</p>
+                    <p class="hint">选中文字图层后，点击素材即可应用；点右上角 × 永久删除。未登记语义的素材需补充语义后才能被 AI 调用。</p>
+                    <div id="backdrop-filter-bar" class="backdrop-filter-bar">
+                        <button type="button" class="backdrop-filter-chip active" data-filter="all">全部</button>
+                        <button type="button" class="backdrop-filter-chip" data-filter="image">图片</button>
+                        <button type="button" class="backdrop-filter-chip" data-filter="mask">蒙版</button>
+                        <button type="button" class="backdrop-filter-chip" data-filter="css">CSS</button>
+                    </div>
                     <div id="backdrop-grid" class="backdrop-grid"></div>
                     <div class="backdrop-actions-row">
-                        <button id="btn-backdrop-upload" class="btn btn-flex1"><i class="fa-solid fa-upload"></i> 上传底衬图片</button>
-                        <input type="file" id="backdrop-file-input" accept="image/*" class="file-input-hidden">
-                        <button id="btn-backdrop-format" class="btn btn-flex1" title="查看/复制底衬格式"><i class="fa-solid fa-code"></i> 查看格式</button>
+                        <button id="btn-backdrop-add" class="btn btn-primary btn-flex1"><i class="fa-solid fa-plus"></i> 添加底衬（图片 / 蒙版）</button>
+                        <input type="file" id="backdrop-file-input" accept="image/*,.svg,.json" class="file-input-hidden" multiple>
                     </div>
                     <div class="backdrop-actions-row" style="margin-top:6px;">
-                        <button id="btn-backdrop-import" class="btn btn-flex1"><i class="fa-solid fa-shapes"></i> 批量导入形状</button>
-                        <button id="btn-backdrop-workshop" class="btn btn-flex1"><i class="fa-solid fa-wand-magic-sparkles"></i> 底衬工坊</button>
+                        <button id="btn-backdrop-json" class="btn btn-flex1"><i class="fa-solid fa-wand-magic-sparkles"></i> 批量导入语义 JSON / CSS</button>
+                        <button id="btn-backdrop-revoke" class="btn btn-flex1" title="移除当前文字图层的底衬，保留文字与其他属性"><i class="fa-solid fa-eraser"></i> 撤销底衬</button>
+                    </div>
+                    <div class="backdrop-actions-row" style="margin-top:6px;">
+                        <button id="btn-backdrop-shapes-json" class="btn btn-flex1" style="font-size:11px;">粘贴形状 / 蒙版 JSON（查看格式）</button>
                     </div>
                     <div id="backdrop-import-panel" style="display:none; margin-top:6px; border:1px dashed #30363d; border-radius:6px; padding:8px; background:#0d1117;">
                         <div class="text-sm-muted" style="margin-bottom:6px;">
@@ -650,6 +658,7 @@
     <script src="js/backdrop-panel.js"></script>
     <script src="js/backdrop-workshop.js"></script>
     <script src="js/backdrop-library.js"></script>
+    <script src="js/backdrop-semantic.js"></script>
     <script src="js/backdrop-portable-json.js"></script>
     <script src="js/features.js"></script>
     <script src="js/design-constants.js"></script>
