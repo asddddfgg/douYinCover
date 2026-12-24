@@ -140,6 +140,26 @@ function assertBalanced(page, tolerance) {
   assert.equal(Number(body.layers[3].y), 527, 'body page number remains anchored');
 }
 
+// 5b) 竖版单列硬约束：横向错位不能形成并排双列，必须转为纵向阅读顺序
+{
+  const page = { layers: [
+    text(100, 54, { content: '主标题', x: 24, width: 150 }),
+    text(100, 42, { content: '侧边说明', x: 190, width: 145 }),
+    pageNum(527)
+  ] };
+  const r = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    distribute: false,
+    gap: 20,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (l) { return Number(l.height) || 0; }
+  });
+  assert.equal(r.ok, true, 'offset text blocks must resolve into one vertical flow');
+  const first = page.layers[0], second = page.layers[1];
+  assert.ok(Number(second.y) >= Number(first.y) + Number(first.height) + 20 - 0.5,
+    'horizontally offset text blocks must stack vertically, never sit side by side');
+}
+
 // 6) 默认 distribute:false 保持旧行为（不改变 y）
 {
   const page = { layers: [text(65, 80), text(175, 115), pageNum(527)] };
