@@ -114,8 +114,8 @@
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
         if (layer.assetId) {
           usedAssetIds.add(layer.assetId);
-          // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可独立传输的 content。
-          // 只接受内嵌 data URL、裸 SVG 或 emoji；blob/远程/相对路径不能保证在隔离导出环境中可用。
+          // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可恢复的 content。
+          // data URL / 裸 SVG / emoji 直接打包；blob URL 与同源相对路径在隔离渲染前读取并内嵌。
           const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
           if (inline && !inlineAssetSources.has(layer.assetId)) inlineAssetSources.set(layer.assetId, layer);
           if (inline && !inlineAssetFallbacks.has(layer.assetId) &&
