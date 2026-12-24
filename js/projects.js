@@ -28,7 +28,15 @@ const ProjectDB = (function () {
     let writeTail = Promise.resolve();
     function withWriteLock(task) {
         if (typeof task !== 'function') return Promise.reject(new TypeError('项目写入任务必须是函数'));
-        const run = writeTail.then(() => task(), () => task());
+        const execute = () => {
+            const locks = window.navigator && window.navigator.locks;
+            // Web Locks 将同一源下的多个标签页纳入同一互斥区；不支持时仍保留单标签页 FIFO 锁。
+            if (locks && typeof locks.request === 'function') {
+                return locks.request('douyin-cover-project-db-write', { mode: 'exclusive' }, task);
+            }
+            return task();
+        };
+        const run = writeTail.then(execute, execute);
         writeTail = run.then(() => undefined, () => undefined);
         return run;
     }
