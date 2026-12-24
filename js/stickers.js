@@ -1213,7 +1213,7 @@ async function removeStickerAssetReferences(assetId) {
         return removed;
     };
 
-    const projectDB = windowindow.ProjectDB;
+    const projectDB = window.ProjectDB;
     if (!projectDB || typeof projectDB.getAll !== 'function' || typeof projectDB.put !== 'function') {
         throw new Error('项目数据库不可用，无法确认所有项目引用已清理；已停止删除贴纸。');
     }
@@ -1261,7 +1261,7 @@ async function removeStickerAssetReferences(assetId) {
 }
 
 // AssetRegistry.remove 在模块上方定义；将统一引用清理器挂到 window 供其调用。
-windowindow.__removeAssetReferences = removeStickerAssetReferences;
+window.__removeAssetReferences = removeStickerAssetReferences;
 
 async function deleteUploadedSticker(assetId) {
     // AssetRegistry.remove 是统一删除入口：负责先清理所有项目引用再物理删除。
