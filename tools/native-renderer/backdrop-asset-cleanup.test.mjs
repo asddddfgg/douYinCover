@@ -184,7 +184,7 @@ test('持久化项目引用写入失败时，AssetRegistry 必须保留资产而
       window.assertBackdropRestoreUnlocked = () => {};
     });
     await page.addScriptTag({ content: registrySource });
-    await page.addScriptTag({ content: referenceCleanupSource + '\\nwindow.__removeAssetReferences = removeStickerAssetReferences;' });
+    await page.addScriptTag({ content: referenceCleanupSource + '\nwindow.__removeAssetReferences = removeStickerAssetReferences;' });
     const result = await page.evaluate(async () => {
       await AssetRegistry.init();
       const id = await AssetRegistry.register({
