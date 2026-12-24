@@ -192,6 +192,44 @@ test('native bundle recovers missing registry assets from portable inline sticke
   assert.ok(source.includes('const asset = await AssetRegistry.get(layer.assetId)'));
 });
 
+test('native bundle behaviorally recovers sun-ray and leaf-sprig from embedded image data when registry rows are missing', async () => {
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: 'data:image/svg+xml;charset=utf-8,%3Csvg%3E%3C/svg%3E' },
+      { id: 'leaf', type: 'sticker', assetId: 'leaf-sprig', stickerType: 'svg', content: 'data:image/svg+xml;utf8,%3Csvg%3E%3C/svg%3E' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => null },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.deepEqual(result.missing, []);
+  assert.deepEqual(result.assets.map(x => x.id).sort(), ['leaf-sprig', 'sun-ray']);
+  assert.ok(result.assets.every(x => x.recoveredFromLayerContent === true));
+});
+
+test('native bundle still blocks an asset whose registry row and portable inline content are both missing', async () => {
+  const context = {
+    state: { pages: [{ id: 'p1', layers: [
+      { id: 'sun', type: 'sticker', assetId: 'sun-ray', stickerType: 'svg', content: '' }
+    ] }] },
+    window: {
+      localStorage: { getItem: () => null },
+      AssetRegistry: { get: async () => null },
+      ProjectManager: { getCurrentId: () => 'test-project', getName: () => 'test' }
+    },
+    Date, Set, Map, Promise, JSON, String, Math
+  };
+  runInNewContext(bundle, context);
+  const result = await context.window.buildNativeExportBundle({});
+  assert.equal(result.missing.length, 1);
+  assert.equal(result.missing[0].assetId, 'sun-ray');
+});
+
 test('renderer loads the app and invokes its real renderCanvas entry point', () => {
   assert.match(source, /\/index\.html/);
   assert.match(source, /renderCanvas\(\)/);
