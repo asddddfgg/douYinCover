@@ -1804,6 +1804,7 @@ function _measureTextHeightByDom(layer) {
             'white-space:pre-wrap',
             'word-break:break-word',
             'overflow-wrap:break-word',
+            'text-wrap:pretty',
             'box-sizing:border-box',
             'position:relative'
         ].join(';');
@@ -2009,7 +2010,7 @@ function buildSpecPageNode(page, options) {
 
         const inner = document.createElement('div');
         inner.innerHTML = layer.content || '';
-        inner.style.cssText = 'width:100%;white-space:pre-wrap;word-break:break-word;';
+        inner.style.cssText = 'width:100%;white-space:pre-wrap;word-break:break-word;text-wrap:pretty;';
         const fsMatch = String(layer.fontSize || '20px').match(/^([\d.]+)/);
         const fsPx = fsMatch ? parseFloat(fsMatch[1]) : 20;
         inner.style.fontSize = (fsPx * scale) + 'px';
