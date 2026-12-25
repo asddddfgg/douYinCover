@@ -241,17 +241,53 @@
         innerR = innerCap;
       }
     }
-    var extraGap = innerSlots > 0 ? innerR / innerSlots : 0;
-    var effGap = opts.gap + extraGap;
+    // 组间距不再机械等距：相邻视觉组越高，交界处获得略多呼吸空间；
+    // 总间距仍受 minGap / maxGap 约束，剩余空间不足时按权重分配。
+    var gapExtras = [];
+    var gapWeights = [];
+    for (var gi = 0; gi < innerSlots; gi++) {
+      gapExtras.push(0);
+      gapWeights.push(Math.sqrt(Math.max(1,
+        (visualHeight(boxes[gi]) + visualHeight(boxes[gi + 1])) / 2
+      )));
+    }
+    var gapRemaining = innerR;
+    var activeGaps = gapWeights.map(function (_weight, index) { return index; });
+    while (gapRemaining > 0.01 && activeGaps.length) {
+      var weightTotal = activeGaps.reduce(function (sum, index) {
+        return sum + gapWeights[index];
+      }, 0);
+      if (weightTotal <= 0) break;
+      var allocated = 0;
+      activeGaps.forEach(function (index) {
+        var share = gapRemaining * gapWeights[index] / weightTotal;
+        var capacity = Math.max(0, opts.maxGap - opts.gap - gapExtras[index]);
+        var add = Math.min(share, capacity);
+        gapExtras[index] += add;
+        allocated += add;
+      });
+      if (allocated <= 0.01) break;
+      gapRemaining -= allocated;
+      activeGaps = activeGaps.filter(function (index) {
+        return gapExtras[index] < opts.maxGap - opts.gap - 0.01;
+      });
+    }
+    var gapTotal = gapExtras.reduce(function (sum, extra) { return sum + extra; }, 0);
+    var effectiveGap = innerSlots ? opts.gap + gapTotal / innerSlots : opts.gap;
+    var minEffectiveGap = innerSlots
+      ? opts.gap + Math.min.apply(null, gapExtras) : opts.gap;
+    var maxEffectiveGap = innerSlots
+      ? opts.gap + Math.max.apply(null, gapExtras) : opts.gap;
     var topPad = outerR * opts.topBias;
     var bottomPad = outerR - topPad;
 
     var cursor = opts.safeTop + topPad;
-    boxes.forEach(function (b) {
+    boxes.forEach(function (b, index) {
       // 把「可视顶」放到 cursor：layer.y - topExtra = cursor
       var targetY = cursor;
       moveBox(b, targetY - b.top);
-      cursor = b.top + visualHeight(b) + effGap;
+      cursor = b.top + visualHeight(b);
+      if (index < innerSlots) cursor += opts.gap + gapExtras[index];
     });
 
     return {
@@ -259,7 +295,9 @@
       remainder: round(R),
       topPad: round(topPad),
       bottomPad: round(bottomPad),
-      effectiveGap: round(effGap),
+      effectiveGap: round(effectiveGap),
+      minEffectiveGap: round(minEffectiveGap),
+      maxEffectiveGap: round(maxEffectiveGap),
       contentBottom: round(contentBottom),
       safeTop: round(opts.safeTop),
       maxBottom: round(maxBottom(boxes))
