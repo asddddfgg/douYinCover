@@ -1138,7 +1138,14 @@ const AiImportUI = (function () {
                 risk: cr ? cr.risk : null
             };
         });
-        items.sort((a, b) => b.quality - a.quality);
+        // Quality remains the primary ordering. When candidates are otherwise tied,
+        // prefer a readable cover; unknown contrast is neutral, not an automatic failure.
+        const readabilityRank = risk => risk === 'low' ? 2 : risk === 'high' ? 0 : 1;
+        items.forEach(item => { item.readabilityRank = readabilityRank(item.risk); });
+        items.sort((a, b) =>
+            (b.quality - a.quality) ||
+            (b.readabilityRank - a.readabilityRank)
+        );
         return items;
     }
 
