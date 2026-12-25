@@ -2002,72 +2002,8 @@ function autoFitToSafeArea(spec, options) {
     let skipped = 0;
     const details = [];
 
-    spec.pages.forEach((page, pi) => {
-        // 先收集本页所有文字图层的包围盒，用于冲突检测
-        const boxes = (page.layers || []).map((l, li) => {
-            if (!l || l.type !== 'text') return null;
-            const h = Math.max(_estimateTextRenderHeight(l), Number(l.height) || 0);
-            return { li, layer: l, top: Number(l.y) || 0, h, bottom: (Number(l.y) || 0) + h };
-        }).filter(Boolean);
-
-        (page.layers || []).forEach((layer, li) => {
-            if (!layer || layer.type !== 'text') return;
-            const estH = _estimateTextRenderHeight(layer);
-            const declaredH = Number(layer.height) || 0;
-            const realH = Math.max(estH, declaredH);
-            const bottom = (Number(layer.y) || 0) + realH;
-            if (bottom <= SAFE_BOTTOM) return;
-
-            const overflow = bottom - SAFE_BOTTOM;
-            const curTop = Number(layer.y) || 0;
-
-            // 尝试 1：上移，但必须不撞上方图层、不撞顶部安全线
-            const newY = curTop - overflow;
-            if (newY >= SAFE_TOP) {
-                // 检查是否与其它图层重叠（当前图层的 top 改成 newY 后，其底 = newY + realH）
-                const overlap = boxes.some(other => {
-                    if (other.layer === layer) return false;
-                    const otherTop = Number(other.layer.y) || 0;
-                    const otherBottom = otherTop + (Number(other.layer.height) || 0);
-                    // 两个区间 [newY, newY+realH] 与 [otherTop, otherBottom] 是否相交
-                    return !(newY + realH <= otherTop + 1 || newY >= otherBottom - 1);
-                });
-                if (!overlap) {
-                    layer.y = newY;
-                    fixed++;
-                    details.push('P' + (pi + 1) + ' L' + (li + 1) + '：上移 ' + Math.round(overflow) + 'px');
-                    return;
-                }
-                // 上移会撞图层 → 落到尝试 2
-            }
-
-            // 尝试 2：上移到顶 + 缩小字号
-            const availableH = SAFE_BOTTOM - SAFE_TOP;
-            const curFont = parseFloat(layer.fontSize) || 28;
-            const curPad = Number(layer.bgPadding) || 0;
-            const textOnlyH = realH - (curPad * 2 + 2);
-            const scale = Math.min(1, availableH / realH);
-            const newFont = Math.max(MIN_FONT, Math.floor(curFont * scale));
-            if (newFont < curFont) {
-                layer.fontSize = newFont + 'px';
-                layer.y = SAFE_TOP;
-                if (curPad > 0) {
-                    layer.bgPadding = Math.max(2, Math.floor(curPad * scale));
-                }
-                const newTextH = textOnlyH * scale;
-                const newPad = (layer.bgPadding || 0) * 2 + 2;
-                layer.height = Math.max(10, Math.ceil(newTextH + newPad));
-                fixed++;
-                details.push('P' + (pi + 1) + ' L' + (li + 1) + '：字号 ' + curFont + '→' + newFont + 'px + 上移到顶部');
-                return;
-            }
-
-            // 两种修复都不行 → 跳过并记录，不强行上移（否则会叠字）
-            skipped++;
-            details.push('P' + (pi + 1) + ' L' + (li + 1) + '：上移会与上方图层重叠且缩字已到下限，跳过（请让 AI 拆页）');
-        });
-    });
-
+    // AI JSON 的 groupId 代表有意设计的视觉组合。
+    // 不再逐图层单独上移/缩字，避免先拆散组合再进入统一间距处理。
     // ✅ 分布前先把每层 height 同步成实测高度，保证余量计算用真实渲染高度
     syncSpecTextHeights(spec);
 
@@ -2121,7 +2057,15 @@ function autoFitToSafeArea(spec, options) {
     const synced = syncSpecTextHeights(spec);
     if (synced > 0) console.log('[AiSpec] autoFit 后同步 ' + synced + ' 个图层高度');
 
-    return { ok: true, fixed, skipped, details, spacing };
+    if (!spacing || spacing.ok === false) {
+        skipped += spacing && spacing.pages
+            ? spacing.pages.filter(p => p.overflow > 0 || (p.minGap != null && p.minGap < 6)).length
+            : 1;
+        if (spacing && Array.isArray(spacing.details)) {
+            Array.prototype.push.apply(details, spacing.details);
+        }
+    }
+    return { ok: !!spacing && spacing.ok === true, fixed, skipped, details, spacing };
 }
 window.autoFitToSafeArea = autoFitToSafeArea;
 
