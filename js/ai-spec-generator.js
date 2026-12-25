@@ -268,10 +268,12 @@ async function generateAiSpecMarkdown() {
     lines.push('第 1 步：识别本页内容的视觉方向（强冲击 / 理性分析 / 情感 / 生活 / 知识干货 / 警示）');
     lines.push('第 2 步：识别每个文字图层的角色（封面主标题 / 正文标题 / 关键词 / 标签 / 对话 / 引用 / 局部标注）');
     lines.push('第 3 步：在 3 节的候选里，按「适合」字段匹配角色；用「不适合」字段排掉不合适的');
-    lines.push('第 4 步：按内容需要选择视觉手段；不同机制不是配额，不要为了凑变化而混用。');    lines.push('');
+    lines.push('第 4 步：按内容需要选择视觉手段；不同机制不是配额，不要为了凑变化而混用。');
+    lines.push('');
     lines.push('硬规则：');
     lines.push('- 封面主标题先用字号、字重、对比和构图建立焦点；只有确实有帮助时才选择醒目特效，不强制指定特效家族或强度。');
-    lines.push('- 正文标题、标签、引用和局部标注按内容角色选择效果；所有效果均可不用。');    lines.push('- applyMode 为 inline-only 的特效不能整层应用；applyMode 为 layer-only 的特效不能只作用于部分文字');
+    lines.push('- 正文标题、标签、引用和局部标注按内容角色选择效果；所有效果均可不用。');
+    lines.push('- applyMode 为 inline-only 的特效不能整层应用；applyMode 为 layer-only 的特效不能只作用于部分文字');
     if (noStrokePref) {
         lines.push('- 用户明确不喜欢描边类特效：禁止输出 family=stroke 的特效（如 effect-black-stroke / effect-red-stroke）');
     }
@@ -400,18 +402,11 @@ async function generateAiSpecMarkdown() {
     lines.push('- 自定义贴纸用 { "type": "sticker", "assetId": "<id>" } 引用');
     lines.push('- 自定义背景用 { "presetId": null, "customImageId": "<id>" } 引用');
     lines.push('');
-    lines.push('### 强制 H：整体丰富度自检（输出前必须执行）');
-    lines.push('输出 JSON 前，在心里逐条数一遍：');
-    lines.push('');
-    lines.push('- □ effectClass 用了 ≥4 种？');
-    lines.push('- □ 每个文字层是否先判断表意功能？每个 use:none 是否确实没有独立视觉表达价值，而不是因为它属于正文？');
-    lines.push('- □ 是否完全没有输出底衬素材 ID、版本 ID、路径、URL、CSS 或资源载荷？');
-    lines.push('- □ 每页有 ≥3 个不同字号？');
-    lines.push('- □ 每页有 ≥1 处行内装饰？');
-    lines.push('- □ 每页有 ≥1 个色块标签？');
-    lines.push('- □ ≥2 页有贴纸/图形？');
-    lines.push('');
-    lines.push('**8 条缺任何 1 条，整份方案作废，必须重做。不得输出「凑合能用」的方案。**');
+    lines.push('### 输出前自检（只检查实际质量，不凑数量）');
+    lines.push('- 封面是否有明确主题和单一主视觉焦点？');
+    lines.push('- 普通页是否保留原文，并把观点、解释、证据组织成清晰的纵向阅读顺序？');
+    lines.push('- 是否存在无意义留白、重叠、越界或影响阅读的装饰？');
+    lines.push('- 是否误输出任何本地底衬素材 ID、版本 ID、路径、URL、CSS 或资源载荷？');
     lines.push('');
     lines.push('## 6h. 视觉层次（按需要组合）');
     lines.push('');
