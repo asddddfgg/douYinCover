@@ -580,6 +580,8 @@ function extractTopLevelFunction(source, name) {
     'page count must be driven by the 566px budget rather than subjective splitting');
   assert.match(specSource, /最大标题之外，副标题\/标签层.*高冲击特效.*副标题色块标签.*行内装饰/,
     'cover must build richness outside the top headline');
+  assert.match(specSource, /输出 3 份完整、独立、可单独解析的 douyin-cover-spec JSON（方案 A\/B\/C）/,
+    'the chunk-based AI task must request the same three independent JSON plans as the contract');
   assert.match(specSource, /const richnessScore = Math\.min\(10, coverRichness \+ layoutRichness\)/,
     'quality score must quantify cover/layout richness independently of backdrops');
   assert.doesNotMatch(specSource, /if \(hasBackdrop > 0\) layoutRichness/,
