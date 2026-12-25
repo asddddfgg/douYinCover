@@ -331,6 +331,13 @@
       refresh(box);
     });
 
+    // 分组前按文字排序不够：容器/形状可能延伸到组内文字上方。
+    // 绑定完整视觉边界后重新排序，确保组的纵向阅读顺序依据真实可视顶部。
+    boxes.sort(function (a, b) {
+      if (a.top !== b.top) return a.top - b.top;
+      return a.index - b.index;
+    });
+
     // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
     var contentBottom = opts.safeBottom;
     if (opts.distribute && anchorBoxes.length) {
