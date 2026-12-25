@@ -306,26 +306,13 @@
       anchorBoxes = allBoxes.filter(function (b) { return opts.isAnchorLayer(b.layer); });
       boxes = allBoxes.filter(function (b) { return !opts.isAnchorLayer(b.layer); });
     }
-    if (boxes.length < 2) {
-      // 单个内容层也需要垂直居中（分布模式），否则保持旧行为
-      if (opts.distribute && boxes.length === 1) {
-        var contentBottomOne = opts.safeBottom;
-        if (anchorBoxes.length) contentBottomOne = Math.min(contentBottomOne, minTop(anchorBoxes) - opts.gap);
-        var distOne = distributeVertically(boxes, opts, contentBottomOne);
-        if (distOne && distOne.applied) {
-          result.fixed = 1;
-          result.distributed = true;
-          result.distribution = distOne;
-          result.details.push('单元素垂直居中：余量 ' + distOne.remainder + 'px');
-        }
-      }
-      return result;
-    }
-
     boxes.sort(function (a, b) {
       if (a.top !== b.top) return a.top - b.top;
       return a.left - b.left;
     });
+
+    // 显式同组图层作为整体移动，避免标签、标题、说明被自动间距拆散。
+    boxes = groupBoxes(boxes);
 
     // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
     var contentBottom = opts.safeBottom;
@@ -333,10 +320,45 @@
       contentBottom = Math.min(contentBottom, minTop(anchorBoxes) - opts.gap);
     }
 
-    // 显式同组图层作为整体移动，避免标签、标题、说明被自动间距拆散。
-    boxes = groupBoxes(boxes);
+    // 单个视觉组也必须服从安全区；封面构图只在越界时校正，不做居中拉伸。
+    if (boxes.length < 2) {
+      if (boxes.length === 1) {
+        var single = boxes[0];
+        if (single.top < opts.safeTop) {
+          moveBox(single, opts.safeTop - single.top);
+          result.fixed++;
+        }
+        var singleOverflow = single.bottom - contentBottom;
+        if (singleOverflow > 0.5) {
+          var singleRoom = Math.max(0, single.top - opts.safeTop);
+          var singleShift = Math.min(singleOverflow, singleRoom);
+          if (singleShift > 0.5) {
+            moveBox(single, -singleShift);
+            result.fixed++;
+          }
+          singleOverflow = single.bottom - contentBottom;
+        }
+        if (opts.distribute && singleOverflow <= 0.5) {
+          var distOne = distributeVertically(boxes, opts, contentBottom);
+          if (distOne && distOne.applied) {
+            result.fixed++;
+            result.distributed = true;
+            result.distribution = distOne;
+            result.details.push('单元素垂直居中：余量 ' + distOne.remainder + 'px');
+          }
+        }
+        result.overflow = Math.max(0, round(singleOverflow));
+        result.ok = result.overflow <= 0.5;
+        if (!result.ok) result.details.push('单个视觉组无法在安全区内完整容纳');
+      }
+      return result;
+    }
 
-    var changed = stack(boxes, opts.gap, 'normal', opts.safeTop);
+    var changed = 0;
+    if (boxes[0].top < opts.safeTop) {
+      if (moveBox(boxes[0], opts.safeTop - boxes[0].top)) changed++;
+    }
+    changed += stack(boxes, opts.gap, 'normal', opts.safeTop);
     var overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
     if (overflow > 0.5) {
       var shift = shiftUp(boxes, overflow, opts.safeTop);
