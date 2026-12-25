@@ -1079,7 +1079,7 @@
         }
         var footY = CANVAS.H - SAFE.b - 13;
         // 底部发丝线：给整版加一条"下边界"，避免单页时下方出现大片无意义空白
-        var lineY = Math.max(CANVAS.H - SAFE.b - 44, y + bh + 14);
+        var lineY = Math.max(CANVAS.H - SAFE.b - 44, y + 14);
         if (lineY <= footY - 6) {
             layers.push(shapeLayer({
                 id: nid(), x: SAFE.l, y: lineY, width: CONTENT_W, height: 1,
