@@ -717,6 +717,14 @@ function extractTopLevelFunction(source, name) {
   assert.equal(JSON.stringify(switcherState.pages), pagesBeforeMissingCanvas,
     'missing canvas container must not mutate the project pages');
 
+  // Safe-area rejection happens before validateSpec declares its warnings array.
+  const applyStart = specSource.indexOf('async function applyCoverSpec(spec, options)');
+  const validateStart = specSource.indexOf('const { ok, errors, warnings } = validateSpec(spec);', applyStart);
+  assert.ok(applyStart >= 0 && validateStart > applyStart, 'applyCoverSpec validation order must remain explicit');
+  const earlySafeAreaGuard = specSource.slice(applyStart, validateStart);
+  assert.doesNotMatch(earlySafeAreaGuard, /warnings, applied: false/,
+    'early safe-area rejection must not read the not-yet-declared warnings variable');
+
   // Visual richness scoring: decoupled from backdrops, rewards cover hierarchy.
   const scoreStart = specSource.indexOf('function scoreSpecQuality(spec)');
   assert.notEqual(scoreStart, -1, 'scoreSpecQuality must exist');
