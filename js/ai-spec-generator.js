@@ -613,7 +613,7 @@ async function generateAiSpecMarkdown() {
     lines.push('### 6l-7. 字体、排版和装饰');
     lines.push('- 品牌严格模式下所有文字图层使用 `Xiaolai-Regular`；不得擅自切换到其他字体。');
     lines.push('- 标题要有清楚的视觉层级；正文优先左对齐、行距舒适、段落分明。只有短标题或明确需要时才使用居中对齐。');
-    lines.push('- 不要在连续句子或词组内部手动插入换行（\\\\n）；除非明确表达段落、列表或诗句结构，否则保持完整自然文本，由画布按实际字体和文本框宽度自动换行。');
+    lines.push('- 不要在连续句子或词组内部手动插入换行（\\n）；除非明确表达段落、列表或诗句结构，否则保持完整自然文本，由画布按实际字体和文本框宽度自动换行。');
     lines.push('- 长文字减少描边、发光、立体等强特效；可使用 `effectClass: null`，或使用已列出的低干扰效果。');
     lines.push('- 装饰只用于组织信息：细线、简洁几何块、编号、克制的自然形态；装饰不得抢过文字主体。');
     lines.push('- 不要为了「看起来设计感强」而添加无意义贴纸、伪文字、随机图案或未经用户要求的插画。');
@@ -686,7 +686,7 @@ async function generateAiSpecMarkdown() {
     lines.push('');
     lines.push('## 6k. 安全区 + 软换行（手机端体验关键）');
     lines.push('- 左右各留 20px，上留 30px；硬底线 y + 实际高度 ≤ 596；单页文字总高 ≤ 566；即 x ∈ [20, 340-width]、y ∈ [30, 596-height]');
-    lines.push('- 禁止仅因单行超过 10 个中文字而插入 `\\\\n`；不要把词组或句子拆开。保留有意义的段落/列表/诗句换行，其余交给浏览器自然换行。');
+    lines.push('- 禁止仅因单行超过 10 个中文字而插入 `\\n`；不要把词组或句子拆开。保留有意义的段落/列表/诗句换行，其余交给浏览器自然换行。');
     lines.push('- 长段落按语义分段，不按像素宽度逐行切字；尤其禁止让一个汉字独占段落末行。');
     lines.push('');
     lines.push('### 6k-1. 每页高度预算表（硬约束，生成时必须自己算）');
@@ -711,12 +711,8 @@ async function generateAiSpecMarkdown() {
     lines.push('    totalHeight = 0');
     lines.push('    for each layer in page.layers where layer.type == "text":');
     lines.push('        lineCount = 0');
-    lines.push('        仅在段落/列表/诗句边界保留显式换行；普通句子不按字符宽度手动拆行');
-    lines.push('            lineWidth = 0');
-    lines.push('            for each char in line:');
-    lines.push('                if char is Chinese: lineWidth += fontSize');
-    lines.push('                else: lineWidth += fontSize * 0.55');
-    lines.push('            lineCount += max(1, ceil(lineWidth / layer.width))');
+    lines.push('        lineCount = measureWithActualBrowserFontAndTextBoxWidth(layer)');
+    lines.push('        保留段落/列表/诗句的显式换行；普通句子不按字符宽度手动拆行');
     lines.push('        layerHeight = lineCount * fontSize * lineHeight + (bgPadding or 0) * 2 + 4');
     lines.push('        if layer.y + layerHeight > 596:');
     lines.push('            REWRITE the sentence or move complete semantic content to another page; NEVER delete an arbitrary final line');
