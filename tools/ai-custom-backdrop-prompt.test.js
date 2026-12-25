@@ -562,6 +562,8 @@ function extractTopLevelFunction(source, name) {
   assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
   assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
     'direct AI asset references must be stripped before a restored candidate is rendered');
+  assert.match(specSource, /hasOwnProperty\.call\(src, 'groupId'\)[\s\S]*layer\.groupId = src\.groupId/,
+    'AI visual group ids must survive layer normalization before A/B/C rendering');
   assert.match(specSource, /use: 'none', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
     'missing backdropIntent must fall back to none and must not infer purpose from headline/body role');
   assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
