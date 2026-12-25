@@ -100,6 +100,16 @@
     };
   }
 
+  function companionBounds(layer) {
+    var y = num(layer.y, 0);
+    var h = Math.max(0, num(layer.height, 0));
+    var w = Math.max(0, num(layer.width, 0));
+    var rad = Math.abs(num(layer.rotation, 0)) * Math.PI / 180;
+    var visualH = w * Math.sin(rad) + h * Math.cos(rad);
+    var centerY = y + h / 2;
+    return { top: centerY - visualH / 2, bottom: centerY + visualH / 2 };
+  }
+
   function refresh(box) {
     if (Array.isArray(box.members)) {
       var top = Infinity, bottom = -Infinity;
@@ -109,10 +119,9 @@
         bottom = Math.max(bottom, member.bottom);
       });
       (box.companions || []).forEach(function (layer) {
-        var y = num(layer.y, 0);
-        var h = Math.max(0, num(layer.height, 0));
-        top = Math.min(top, y);
-        bottom = Math.max(bottom, y + h);
+        var bounds = companionBounds(layer);
+        top = Math.min(top, bounds.top);
+        bottom = Math.max(bottom, bounds.bottom);
       });
       box.top = top === Infinity ? 0 : top;
       box.bottom = bottom === -Infinity ? 0 : bottom;
