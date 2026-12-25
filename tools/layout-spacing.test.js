@@ -295,6 +295,34 @@ realSpecs.forEach(function (s) {
   });
 });
 
+// 10) 同组旋转形状容器按真实旋转包围盒参与边界和组间距计算
+{
+  const hero = text(100, 30, { content: '视觉组标题', groupId: 'rotated-panel' });
+  const panel = {
+    type: 'shape', x: 60, y: 90, width: 240, height: 60,
+    rotation: 30, groupId: 'rotated-panel'
+  };
+  const following = text(150, 40, { content: '下一信息组', groupId: 'following' });
+  const page = { layers: [hero, following, panel] };
+  const visualHeight = Number(panel.width) * Math.sin(Math.PI / 6)
+    + Number(panel.height) * Math.cos(Math.PI / 6);
+  const visualBottom = Number(panel.y) + Number(panel.height) / 2 + visualHeight / 2;
+  const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    distribute: false,
+    gap: 20,
+    minGap: 6,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (layer) { return Number(layer.height) || 0; }
+  });
+  assert.equal(result.ok, true, 'rotated visual group should resolve');
+  assert.ok(Number(following.y) >= visualBottom + 20 - 0.5,
+    'the next group must clear the rotated container visual bottom plus the required gap');
+  assert.equal(Number(panel.rotation), 30, 'layout must preserve the container rotation');
+  assert.equal(Number(panel.y) - Number(hero.y), -10,
+    'the rotated container must preserve its original offset from the group title');
+}
+
 console.log('LayoutSpacing vertical distribution tests passed (1/2/3/4 elements, anchor, overflow, determinism, real A/B/C specs)');
 
 // 8) 普通页组间距按相邻视觉组高度形成轻微节奏变化，而非机械等距
