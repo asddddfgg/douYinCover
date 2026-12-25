@@ -110,6 +110,12 @@
         top = Math.min(top, member.top);
         bottom = Math.max(bottom, member.bottom);
       });
+      (box.companions || []).forEach(function (layer) {
+        var y = num(layer.y, 0);
+        var h = Math.max(0, num(layer.height, 0));
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y + h);
+      });
       box.top = top === Infinity ? 0 : top;
       box.bottom = bottom === -Infinity ? 0 : bottom;
       box.textH = Math.max(0, box.bottom - box.top);
