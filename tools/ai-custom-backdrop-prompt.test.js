@@ -725,6 +725,24 @@ function extractTopLevelFunction(source, name) {
   assert.doesNotMatch(earlySafeAreaGuard, /warnings, applied: false/,
     'early safe-area rejection must not read the not-yet-declared warnings variable');
 
+  // Candidate ranking: quality is primary; cover readability breaks equal-quality ties.
+  const rankFn = extractTopLevelFunction(importUiSource, 'rankSpecsLocal');
+  const rankSandbox = {
+    window: {},
+    scoreSpecQuality(spec) { return { total: spec.quality }; },
+    estimateCoverReadability(spec) { return { risk: spec.risk, contrast: spec.contrast }; },
+    String, Array, Math
+  };
+  vm.runInNewContext(rankFn + '\\nwindow.rankSpecsLocal = rankSpecsLocal;', rankSandbox);
+  const ranked = rankSandbox.window.rankSpecsLocal([
+    { quality: 80, risk: 'high', pages: [{ layers: [{ type: 'text', content: '低对比方案' }] }] },
+    { quality: 80, risk: 'low', pages: [{ layers: [{ type: 'text', content: '高对比方案' }] }] },
+    { quality: 81, risk: 'high', pages: [{ layers: [{ type: 'text', content: '质量优先方案' }] }] }
+  ]);
+  assert.equal(ranked[0].title, '质量优先方案', 'overall quality remains the primary ranking criterion');
+  assert.equal(ranked[1].title, '高对比方案', 'readability breaks equal-quality ties in favor of the safer cover');
+  assert.equal(ranked[2].title, '低对比方案', 'high contrast risk loses an equal-quality tie');
+
   // Visual richness scoring: decoupled from backdrops, rewards cover hierarchy.
   const scoreStart = specSource.indexOf('function scoreSpecQuality(spec)');
   assert.notEqual(scoreStart, -1, 'scoreSpecQuality must exist');
