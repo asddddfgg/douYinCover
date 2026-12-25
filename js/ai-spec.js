@@ -953,28 +953,34 @@ window.buildTextLayer = buildTextLayer;
    4. 应用器
    ============================================================ */
 function normalizeSpecLayer(src, idx) {
+    let layer;
     if (typeof _normalizeTemplateLayer === 'function') {
-        return _normalizeTemplateLayer(src, idx);
+        layer = _normalizeTemplateLayer(src, idx);
+    } else {
+        // 兜底（模板归一化器未加载时）
+        layer = Object.assign({
+            id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
+            type: 'text',
+            content: '',
+            fontSize: '20px',
+            fontFamily: 'sans-serif',
+            color: '#ffffff',
+            bgColor: 'transparent',
+            bold: false, italic: false, underline: false, strike: false,
+            align: 'left', vertical: false,
+            letterSpacing: 0, lineHeight: 1.2, opacity: 1,
+            effectClass: null,
+            rotation: 0, flipH: false, flipV: false,
+            x: 35, y: 250, width: 290, height: 48,
+            heightMode: 'auto',
+            locked: false,
+            groupId: null
+        }, JSON.parse(JSON.stringify(src || {})));
     }
-    // 兜底（cover-templates.js 未加载时）
-    const layer = Object.assign({
-        id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
-        type: 'text',
-        content: '',
-        fontSize: '20px',
-        fontFamily: 'sans-serif',
-        color: '#ffffff',
-        bgColor: 'transparent',
-        bold: false, italic: false, underline: false, strike: false,
-        align: 'left', vertical: false,
-        letterSpacing: 0, lineHeight: 1.2, opacity: 1,
-        effectClass: null,
-        rotation: 0, flipH: false, flipV: false,
-        x: 35, y: 250, width: 290, height: 48,
-        heightMode: 'auto',
-        locked: false,
-        groupId: null
-    }, JSON.parse(JSON.stringify(src || {})));
+    // 视觉分组是 AI JSON 的版面语义；模板归一化不得丢弃原始 groupId。
+    if (src && Object.prototype.hasOwnProperty.call(src, 'groupId')) {
+        layer.groupId = src.groupId;
+    }
     return layer;
 }
 // 保留页级 notes 到页对象上
