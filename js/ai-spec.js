@@ -1385,10 +1385,10 @@ async function applyCoverSpec(spec, options) {
         if (violations.length > 0) {
             const lines = violations.map(v => '第 ' + v.page + ' 页图层 ' + v.layer + ' 底部 ' + v.bottom + 'px（超 ' + v.overflow + 'px）');
             if (!dryRun) {
-                return { ok: false, errors: ['安全区越界：' + lines.join('；')], warnings, applied: false, pages: null };
+                return { ok: false, errors: ['安全区越界：' + lines.join('；')], warnings: [], applied: false, pages: null };
             }
             // dryRun 也拦截，防止预览越界方案
-            return { ok: false, errors: ['安全区越界：' + lines.join('；')], warnings, applied: false, pages: null };
+            return { ok: false, errors: ['安全区越界：' + lines.join('；')], warnings: [], applied: false, pages: null };
         }
     }
 
