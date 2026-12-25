@@ -771,7 +771,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '## 任务',
         '请根据上面的契约和分块数据，输出一份完整的 douyin-cover-spec JSON：',
         '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
-        '2. 封面页（layout=hero 的块）用大字号 + 强特效',
+        '2. 封面页（layout=hero 的块）用大字号、清晰主焦点和有张力的构图；只有确实有帮助时才加醒目特效，不强制使用特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
         '5. 每个文字层先按表意功能和页面层级判断 backdropIntent，不按标题/正文、字号或加粗状态一刀切。核心论断、关键事实、数据、案例、引用、警示、转折和关键词可成为目标；必须克制，每页最多 1 个文字层使用底衬，不得让多数内容都套底衬。封面最上面大标题（第 1 页最上方的大字号标题，即封面最大标题）绝对不得使用底衬，也不得有背景色（bgColor 必须为 transparent），其 backdropIntent.use 必须为 none。只有明确需要强调时才标 optional；拿不准选 none，普通解释、背景铺陈、页码、来源、重复导航、纯辅助标记一律 none。已有行内高亮、色块或特效不自动禁止底衬。严格色彩模式下底衬只要求与文字对比度达标且与品牌无明显色相冲突，不要求逐色等于品牌色板；AI 不得指定或改写底衬颜色。AI 不得指定本地素材 ID、版本、路径、URL 或 CSS；不设最低数量。',
@@ -783,8 +783,8 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '## 视觉纪律（底衬克制只作用于底衬，不削减丰富度）',
         '',
         '- **通道边界（重要）**：底衬的克制（每页最多 1 层、封面最大标题禁底衬与背景色）仅约束底衬这一个维度，绝不要求减少字号层级、特效、行内装饰、色块标签或留白。封面冲击力靠字号对比、高冲击特效与留白建立，不得因底衬克制而把封面做得素、做得少。',
-        '- 冲击力来自**字号对比、留白、层级**，不是特效数量；同一文字图层最多 1 个主特效，但每页仍须满足强制丰富度规则（≥3 种字号、≥1 处行内装饰、≥1 个色块标签、≥1 个特效）。',
-        '- 封面页（第 1 页）：最大标题之外，副标题/标签层应大胆用字号层级 + 高冲击特效 + 副标题色块标签 + 行内装饰建立丰富度；只有封面最大标题本身禁底衬、禁 bgColor。',
+        '- 冲击力来自**字号对比、留白、层级和构图**，不是特效数量；同一文字图层最多 1 个主特效，不设置每页固定字号、装饰或特效配额。',
+        '- 封面页（第 1 页）：最大标题之外，副标题/标签层可按内容需要使用高冲击特效、副标题色块标签、行内装饰和微倾斜，建立封面整体丰富度；这些手段按需组合，不要求全部出现。',
         '- 长文按语义分页，每页只承载一个信息中心；优先控制在 3-4 页，不要为了塞进一页把字号缩到不可读，也不要为凑页数把内容拆碎。',
         '- 背景只能用上面列出的品牌预设；文字色 / 底色只能引用上面列出的品牌色或 transparent。',
         '- 底衬只输出 backdropIntent；本地系统根据语义注册表选择真实素材并完成全部合规与预算裁决，模型不得输出任何底衬资源引用，也不得指定或改写底衬颜色。',
@@ -3364,15 +3364,15 @@ function scoreSpecQuality(spec) {
     const coverEffects = coverLayers.filter(l => l.effectClass).length;
     const coverBgTags = coverLayers.filter(l => l.bgColor && l.bgColor !== 'transparent' && l.bgColor !== 'rgba(0, 0, 0, 0)').length;
     let coverRichness = 0;
-    if (coverFontSizes >= 3) coverRichness += 2;
-    if (coverEffects >= 1) coverRichness += 2;
-    if (coverBgTags >= 1) coverRichness += 1;
+    if (coverFontSizes >= 2) coverRichness += 2;
+    if (coverLayers.length >= 2) coverRichness += 2;
+    if (coverEffects >= 1) coverRichness += 1;
     const avgBgTags = bgTagCount / pageCount;
     const avgInlineDecor = inlineDecorCount / pageCount;
     let layoutRichness = 0;
-    if (avgBgTags >= 1) layoutRichness += 2;
-    if (avgInlineDecor >= 1) layoutRichness += 2;
-    if (fontSizes.size >= 3) layoutRichness += 2;
+    if (fontSizes.size >= 2) layoutRichness += 2;
+    if (textCount / pageCount >= 2) layoutRichness += 2;
+    if (avgBgTags > 0 || avgInlineDecor > 0) layoutRichness += 1;
     const richnessScore = Math.min(10, coverRichness + layoutRichness);
     const richness = {
         score: richnessScore,
