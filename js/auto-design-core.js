@@ -751,63 +751,6 @@
         };
     }
 
-    // 将句子按原顺序组成少量纵向内容块，避免普通页正文成为单一文字墙。
-    // 不改写、不删减原文；只在自然句群之间增加可读的段落间距。
-    function splitBodySections(text, maxSections) {
-        var units = String(text == null ? '' : text).split(/\n+/).map(function (v) { return v.trim(); }).filter(Boolean);
-        if (units.length <= 1) return units;
-        var count = Math.min(maxSections || 3, units.length);
-        var total = units.reduce(function (n, v) { return n + charLen(v); }, 0);
-        var sections = [], current = [], currentLen = 0;
-        units.forEach(function (unit, index) {
-            var remainingUnits = units.length - index;
-            var remainingSlots = count - sections.length;
-            var target = total / count;
-            if (current.length && remainingSlots > 1 &&
-                currentLen + charLen(unit) > target &&
-                remainingUnits >= remainingSlots) {
-                sections.push(current.join('\n'));
-                current = [];
-                currentLen = 0;
-            }
-            current.push(unit);
-            currentLen += charLen(unit);
-        });
-        if (current.length) sections.push(current.join('\n'));
-        return sections;
-    }
-
-    function fitBodySections(text, options, ctx) {
-        var sections = splitBodySections(text, 3);
-        if (!sections.length) return null;
-        var gap = sections.length > 1 ? 12 : 0;
-        var sizes = (options.sizes || []).slice();
-        for (var i = 0; i < sizes.length; i++) {
-            var size = sizes[i], blocks = [], totalHeight = gap * (sections.length - 1), valid = true;
-            sections.forEach(function (content) {
-                var fit = fitBlock(content, {
-                    width: options.width,
-                    maxHeight: options.maxHeight,
-                    sizes: [size],
-                    lineHeight: options.lineHeight
-                }, ctx);
-                if (!fit || !fit.ok) { valid = false; return; }
-                var height = Math.ceil(fit.height);
-                blocks.push({ content: content, height: height, fontSize: fit.fontSize });
-                totalHeight += height;
-            });
-            if (valid && totalHeight <= options.maxHeight) {
-                return { blocks: blocks, height: totalHeight, fontSize: size, gap: gap };
-            }
-        }
-        // 空间不足时退回单块排版，避免缩小到不可读或丢失内容。
-        var fallback = fitBlock(text, options, ctx);
-        return fallback ? {
-            blocks: [{ content: text, height: Math.ceil(fallback.height), fontSize: fallback.fontSize }],
-            height: Math.ceil(fallback.height), fontSize: fallback.fontSize, gap: 0
-        } : null;
-    }
-
     // ---------- 8. 方案 A：语义匹配（居中 · 编辑感 · 一条细线） ----------
     function layoutPlanA(ctx, pd, planId) {
         var t = ctx.theme, first = pd.isFirst, total = pd.total;
@@ -832,11 +775,11 @@
                 break;
             }
         }
-        var bf = pd.bodyText ? fitBodySections(pd.bodyText, {
+        var bf = pd.bodyText ? fitBlock(pd.bodyText, {
             width: CONTENT_W, maxHeight: chosen.bodyAvail,
             sizes: [23, 21, 20, 19, 18, 17, 16], lineHeight: 1.62
         }, ctx) : null;
-        var bodyH = bf ? bf.height : 0;
+        var bodyH = bf ? Math.ceil(bf.height) : 0;
         var blockH = kickerH + kickerGap + chosen.titleH + gapTitle + ruleH + gapRule + bodyH + footH + footGap;
         var startY = SAFE.t + Math.round(Math.max(0, CONTENT_H - blockH) * 0.40);
         startY = clamp(startY, SAFE.t, Math.max(SAFE.t, CANVAS.H - SAFE.b - blockH));
@@ -878,15 +821,12 @@
             y += ruleH + gapRule;
         }
         if (bf) {
-            bf.blocks.forEach(function (block, index) {
-                layers.push(textLayer({
-                    id: nid(), content: block.content, x: SAFE.l, y: y, width: CONTENT_W, height: block.height,
-                    fontSize: block.fontSize, color: t.text, align: 'center',
-                    lineHeight: 1.62, opacity: 0.86, fontFamily: ctx.fontFamily, letterSpacing: 0.2,
-                    role: 'body'
-                }));
-                y += block.height + (index < bf.blocks.length - 1 ? bf.gap : 0);
-            });
+            layers.push(textLayer({
+                id: nid(), content: pd.bodyText, x: SAFE.l, y: y, width: CONTENT_W, height: bodyH,
+                fontSize: bf.fontSize, color: t.text, align: 'center',
+                lineHeight: 1.62, opacity: 0.86, fontFamily: ctx.fontFamily, letterSpacing: 0.2,
+                role: 'body'
+            }));
         }
         if (total > 1) {
             layers.push(textLayer({
@@ -931,11 +871,11 @@
             }
         }
         var bodyW = CONTENT_W - 12, bodyX = SAFE.l + 12;
-        var bf = pd.bodyText ? fitBodySections(pd.bodyText, {
+        var bf = pd.bodyText ? fitBlock(pd.bodyText, {
             width: bodyW, maxHeight: chosen.bodyAvail,
             sizes: [22, 21, 20, 19, 18, 17, 16], lineHeight: 1.66
         }, ctx) : null;
-        var bh = bf ? bf.height : 0;
+        var bh = bf ? Math.ceil(bf.height) : 0;
         var blockH = kickerH + kickerGap + chosen.th + padY * 2 + 20 + bh +
             (total > 1 ? 34 : 0) + badgeReserve + 20;
         var startY = SAFE.t + Math.round(Math.max(0, CONTENT_H - blockH) * 0.40);
@@ -973,14 +913,11 @@
             layers.push(shapeLayer({
                 id: nid(), x: 26, y: y, width: 3, height: bh, fill: t.accent, cornerRadius: 1.5
             }));
-            bf.blocks.forEach(function (block, index) {
-                layers.push(textLayer({
-                    id: nid(), content: block.content, x: bodyX, y: y, width: bodyW, height: block.height,
-                    fontSize: block.fontSize, color: t.text, align: 'left',
-                    lineHeight: 1.66, opacity: 0.9, fontFamily: ctx.fontFamily, role: 'body'
-                }));
-                y += block.height + (index < bf.blocks.length - 1 ? bf.gap : 0);
-            });
+            layers.push(textLayer({
+                id: nid(), content: pd.bodyText, x: bodyX, y: y, width: bodyW, height: bh,
+                fontSize: bf.fontSize, color: t.text, align: 'left',
+                lineHeight: 1.66, opacity: 0.9, fontFamily: ctx.fontFamily, role: 'body'
+            }));
         }
         if (badge) {
             var badgeW = Math.min(160, Math.ceil(charLen(badge) * 12 + 26));
@@ -1028,11 +965,11 @@
                 break;
             }
         }
-        var bf = pd.bodyText ? fitBodySections(pd.bodyText, {
+        var bf = pd.bodyText ? fitBlock(pd.bodyText, {
             width: CONTENT_W, maxHeight: chosen.bodyAvail,
             sizes: [19, 18, 17, 16, 15], lineHeight: 1.86
         }, ctx) : null;
-        var bh = bf ? bf.height : 0;
+        var bh = bf ? Math.ceil(bf.height) : 0;
         // 单页时整块略微下沉到视觉中心；多页保持统一顶对齐，跨页节奏一致
         var blockH = kickerH + kickerGap + chosen.th + gapTitle + hairH + gapHair + bh;
         var free = Math.max(0, CONTENT_H - 44 - blockH);
@@ -1067,19 +1004,16 @@
         }));
         y += hairH + gapHair;
         if (bf) {
-            bf.blocks.forEach(function (block, index) {
-                layers.push(textLayer({
-                    id: nid(), content: block.content, x: SAFE.l, y: y, width: CONTENT_W, height: block.height,
-                    fontSize: block.fontSize, color: t.text, align: 'left',
-                    lineHeight: 1.86, opacity: 0.78, fontFamily: ctx.fontFamily, letterSpacing: 0.2,
-                    role: 'body'
-                }));
-                y += block.height + (index < bf.blocks.length - 1 ? bf.gap : 0);
-            });
+            layers.push(textLayer({
+                id: nid(), content: pd.bodyText, x: SAFE.l, y: y, width: CONTENT_W, height: bh,
+                fontSize: bf.fontSize, color: t.text, align: 'left',
+                lineHeight: 1.86, opacity: 0.78, fontFamily: ctx.fontFamily, letterSpacing: 0.2,
+                role: 'body'
+            }));
         }
         var footY = CANVAS.H - SAFE.b - 13;
         // 底部发丝线：给整版加一条"下边界"，避免单页时下方出现大片无意义空白
-        var lineY = Math.max(CANVAS.H - SAFE.b - 44, y + 14);
+        var lineY = Math.max(CANVAS.H - SAFE.b - 44, y + bh + 14);
         if (lineY <= footY - 6) {
             layers.push(shapeLayer({
                 id: nid(), x: SAFE.l, y: lineY, width: CONTENT_W, height: 1,
