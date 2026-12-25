@@ -733,7 +733,7 @@ function extractTopLevelFunction(source, name) {
     estimateCoverReadability(spec) { return { risk: spec.risk, contrast: spec.contrast }; },
     String, Array, Math
   };
-  vm.runInNewContext(rankFn + '\\nwindow.rankSpecsLocal = rankSpecsLocal;', rankSandbox);
+  vm.runInNewContext(rankFn + '\nwindow.rankSpecsLocal = rankSpecsLocal;', rankSandbox);
   const ranked = rankSandbox.window.rankSpecsLocal([
     { quality: 80, risk: 'high', pages: [{ layers: [{ type: 'text', content: '低对比方案' }] }] },
     { quality: 80, risk: 'low', pages: [{ layers: [{ type: 'text', content: '高对比方案' }] }] },
