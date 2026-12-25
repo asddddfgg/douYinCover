@@ -140,6 +140,32 @@ function assertBalanced(page, tolerance) {
   assert.equal(Number(body.layers[3].y), 527, 'body page number remains anchored');
 }
 
+// 6b) 普通页采用上部聚焦：不把稀疏信息组平均摊满整页
+{
+  const page = { layers: [text(60, 40), text(160, 40), text(260, 40), pageNum(527)] };
+  const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    gap: 20,
+    minGap: 6,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (layer) { return Number(layer.height) || 0; },
+    isAnchorLayer: isPageNumber,
+    pageOptions: function () {
+      return { distribute: true, gap: 20, minGap: 6, outerShare: 0.72, maxGap: 26, topBias: 0.22 };
+    }
+  });
+  assert.equal(result.ok, true, 'compact content page should resolve');
+  const content = contentLayers(page);
+  const firstTop = Math.min.apply(null, content.map(function (l) { return Number(l.y); }));
+  assert.ok(firstTop >= SAFE_TOP, 'content must remain inside the top safe area');
+  assert.ok(firstTop <= 116, 'sparse content should stay visually anchored near the upper reading area');
+  for (let i = 1; i < content.length; i++) {
+    const previousBottom = Number(content[i - 1].y) + Number(content[i - 1].height);
+    assert.ok(Number(content[i].y) - previousBottom <= 26.5, 'content groups must remain compact');
+  }
+  assert.equal(Number(page.layers[3].y), 527, 'page number remains anchored');
+}
+
 // 5b) 竖版单列硬约束：横向错位不能形成并排双列，必须转为纵向阅读顺序
 {
   const page = { layers: [
