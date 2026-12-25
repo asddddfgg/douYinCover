@@ -194,6 +194,27 @@ function assertBalanced(page, tolerance) {
 }
 
 
+// 5e) 视觉容器顶部早于组内文字时，完整视觉组仍按容器边界参与纵向排序
+{
+  const heroTitle = text(200, 40, { content: '主标题', groupId: 'hero' });
+  const heroPanel = { type: 'shape', y: 100, height: 140, x: 20, width: 320, groupId: 'hero' };
+  const body = text(140, 40, { content: '正文说明', groupId: 'body' });
+  const page = { layers: [heroTitle, body, heroPanel] };
+  const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    distribute: false,
+    gap: 20,
+    minGap: 6,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (layer) { return Number(layer.height) || 0; }
+  });
+  assert.equal(result.ok, true, 'container-led visual group should resolve');
+  assert.ok(Number(body.y) >= Number(heroPanel.y) + Number(heroPanel.height) + 20 - 0.5,
+    'the next group must follow the full container boundary, even when the container starts above its text');
+  assert.equal(Number(heroTitle.y), 200, 'cover hero text should retain its designed position when already safe');
+  assert.equal(Number(heroPanel.y), 100, 'the visual container must remain attached to its hero group');
+}
+
  // 5d) 单个封面文字组越过安全区时只校正边界，不做居中重排
 {
   const coverTitle = text(590, 600, { groupId: 'cover-hero' });
