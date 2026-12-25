@@ -169,7 +169,9 @@ function assertBalanced(page, tolerance) {
   const title = text(100, 48, { content: '标题', groupId: 'hero' });
   const tag = text(112, 20, { content: '主题标签', x: 190, width: 110, groupId: 'hero' });
   const body = text(138, 42, { content: '说明', groupId: 'body' });
-  const page = { layers: [title, tag, body] };
+  const container = { type: 'shape', y: 98, x: 176, width: 130, height: 60, groupId: 'hero' };
+  const containerOffset = Number(container.y) - Number(title.y);
+  const page = { layers: [title, tag, body, container] };
   const titleOffset = Number(tag.y) - Number(title.y);
   const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
     distribute: false,
@@ -182,6 +184,8 @@ function assertBalanced(page, tolerance) {
   assert.equal(result.ok, true, 'grouped AI layers should resolve');
   assert.equal(Number(tag.y) - Number(title.y), titleOffset,
     'layers in the same visual group must retain their relative y offset');
+  assert.equal(Number(container.y) - Number(title.y), containerOffset,
+    'same-group non-text containers must move with the text composition');
   assert.ok(Number(body.y) >= Math.max(Number(title.y) + Number(title.height), Number(tag.y) + Number(tag.height)) + 20 - 0.5,
     'the next semantic group must follow the complete visual group');
 }
@@ -189,7 +193,7 @@ function assertBalanced(page, tolerance) {
 
  // 5d) 单个封面文字组越过安全区时只校正边界，不做居中重排
 {
-  const coverTitle = text(590, 40, { groupId: 'cover-hero' });
+  const coverTitle = text(590, 600, { groupId: 'cover-hero' });
   const page = { layers: [coverTitle] };
   const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
     distribute: false,
