@@ -548,97 +548,15 @@ function validateSpec(spec) {
 window.validateSpec = validateSpec;
 
 /* ============================================================
-   AI 硬编码特效强制替换
-   DeepSeek 训练数据里『教育类=black-stroke/gold』权重太重，
-   契约改什么都没用，只能在应用前强制洗一遍
+   AI 特效保真：不再按随机白名单替换模型已选的视觉效果
+   只保留兼容入口；合法性与品牌安全仍由既有校验流程负责。
    ============================================================ */
-const FORCE_POOL_COVER = ['effect-viral', 'effect-neon', 'effect-fire', 'effect-cyber', 'effect-3d', 'effect-glitch'];
-const FORCE_POOL_BODY = ['effect-neon', 'effect-cyber', 'effect-3d', 'effect-glitch', 'effect-hk', 'effect-lightning'];
-
 function forceReplaceHardcodedEffects(spec) {
-    if (!spec || !Array.isArray(spec.pages) || !spec.pages.length) return { ok: false, changed: 0, details: [] };
-    let fxValid = new Set();
-    let fxFamily = new Map();
-    try {
-        if (typeof getAllEffectsMaster === 'function' && typeof inferSemantics === 'function') {
-            getAllEffectsMaster().forEach(function(e) {
-                if (!e || !e.id) return;
-                fxValid.add(e.id);
-                try { var s = inferSemantics(e); fxFamily.set(e.id, s && s.family); } catch (err) {}
-            });
-        }
-    } catch (e) {}
-
-    var pickPool = function(pool, used) {
-        var avail = pool.filter(function(id) { return fxValid.has(id); });
-        if (!avail.length) return null;
-        var fresh = avail.filter(function(id) { return !used.has(id); });
-        var arr = fresh.length ? fresh : avail;
-        return arr[Math.floor(Math.random() * arr.length)];
+    return {
+        ok: !!(spec && Array.isArray(spec.pages)),
+        changed: 0,
+        details: []
     };
-
-    var changed = 0;
-    var details = [];
-    var usedFamilies = new Set();
-
-    // 封面主标题：禁止 text-stroke / metal-fill / soft-glow / highlight / drop-shadow
-    var cover = spec.pages[0];
-    if (cover && Array.isArray(cover.layers)) {
-        var t = cover.layers.find(function(l) { return l && l.type === 'text' && l.bold; });
-        if (t) {
-            var curFx = t.effectClass;
-            var curFam = curFx ? fxFamily.get(curFx) : null;
-            var isWeak = !curFx || curFam === 'text-stroke' || curFam === 'metal-fill' || curFam === 'soft-glow' || curFam === 'highlight' || curFam === 'drop-shadow';
-            if (isWeak) {
-                var pick = pickPool(FORCE_POOL_COVER, usedFamilies);
-                if (pick) {
-                    t.effectClass = pick;
-                    t.effectParams = t.effectParams || {};
-                    if (!t.effectParams[pick]) t.effectParams[pick] = {};
-                    var nf = fxFamily.get(pick);
-                    if (nf) usedFamilies.add(nf);
-                    changed++;
-                    details.push('封面主标题 ' + (curFx || '(无)') + ' → ' + pick);
-                }
-            } else if (curFam) {
-                usedFamilies.add(curFam);
-            }
-        }
-    }
-
-    // 其他标题：同 family 超过 50% 就换
-    var allBold = [];
-    spec.pages.forEach(function(p, pi) {
-        (p.layers || []).forEach(function(l) { if (l && l.type === 'text' && l.bold) allBold.push({ page: pi, layer: l }); });
-    });
-    var famCnt = {};
-    allBold.forEach(function(x) {
-        var f = x.layer.effectClass ? fxFamily.get(x.layer.effectClass) : null;
-        if (f) famCnt[f] = (famCnt[f] || 0) + 1;
-    });
-    var total = allBold.length || 1;
-    for (var i = 1; i < allBold.length; i++) {
-        var x = allBold[i];
-        var f = x.layer.effectClass ? fxFamily.get(x.layer.effectClass) : null;
-        if (!f) continue;
-        if ((famCnt[f] || 0) / total > 0.5) {
-            var pick2 = pickPool(FORCE_POOL_BODY, usedFamilies);
-            if (pick2) {
-                var old = x.layer.effectClass;
-                x.layer.effectClass = pick2;
-                x.layer.effectParams = x.layer.effectParams || {};
-                if (!x.layer.effectParams[pick2]) x.layer.effectParams[pick2] = {};
-                var nf2 = fxFamily.get(pick2);
-                if (nf2) usedFamilies.add(nf2);
-                famCnt[f] = Math.max(0, (famCnt[f] || 1) - 1);
-                if (nf2) famCnt[nf2] = (famCnt[nf2] || 0) + 1;
-                changed++;
-                details.push('P' + (x.page + 1) + ' 标题 ' + old + ' → ' + pick2);
-            }
-        }
-    }
-
-    return { ok: true, changed: changed, details: details };
 }
 window.forceReplaceHardcodedEffects = forceReplaceHardcodedEffects;
 
