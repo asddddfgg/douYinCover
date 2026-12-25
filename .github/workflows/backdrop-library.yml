@@ -103,7 +103,7 @@ jobs:
           3. 在底衬工坊打开“管理图片/蒙版语义”，核对图片、蒙版、CSS 与统一 AI 目录数量。
           4. 执行一次 AI 方案导入，分别观察 optional 与 required 底衬意图是否按本地真实素材匹配。
           5. 将页面显示的完整统计行、错误提示和测试结果反馈给开发者；不要清理浏览器数据或删除已有素材。
-          本包构建提交：${GITHUB_SHA}
+          本包构建提交：${PACKAGE_SHA}
           EOF
           (cd /tmp/douyincover-package && zip -qr "$GITHUB_WORKSPACE/dist/douYinCover-local-test-$PACKAGE_SHA.zip" .)
           unzip -t "dist/douYinCover-local-test-$PACKAGE_SHA.zip"
@@ -112,6 +112,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: douYinCover-local-test-${{ github.event.pull_request.head.sha || github.sha }}
-          path: dist/douYinCover-local-test-${{ env.PACKAGE_SHA }}.zip
+          path: dist/douYinCover-local-test-${{ github.event.pull_request.head.sha || github.sha }}.zip
           if-no-files-found: error
           retention-days: 14
