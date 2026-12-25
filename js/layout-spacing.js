@@ -131,6 +131,9 @@
         member.layer.y = round(num(member.layer.y, 0) + delta);
         refresh(member);
       });
+      (box.companions || []).forEach(function (layer) {
+        layer.y = round(num(layer.y, 0) + delta);
+      });
       refresh(box);
       return true;
     }
@@ -313,6 +316,15 @@
 
     // 显式同组图层作为整体移动，避免标签、标题、说明被自动间距拆散。
     boxes = groupBoxes(boxes);
+    // 同一 groupId 下的非文字容器/形状也随文字组移动，维持组合关系。
+    boxes.forEach(function (box) {
+      if (!Array.isArray(box.members) || !box.members.length) return;
+      var groupId = box.members[0].layer.groupId;
+      box.companions = (layers || []).filter(function (layer) {
+        return layer && layer.type !== 'text' && layer.groupId === groupId
+          && isFinite(Number(layer.y));
+      });
+    });
 
     // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
     var contentBottom = opts.safeBottom;
