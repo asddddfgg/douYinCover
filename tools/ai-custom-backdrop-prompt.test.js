@@ -725,6 +725,33 @@ function extractTopLevelFunction(source, name) {
   assert.doesNotMatch(earlySafeAreaGuard, /warnings, applied: false/,
     'early safe-area rejection must not read the not-yet-declared warnings variable');
 
+  // Cover contrast estimates must inspect the actual hero title, not whichever text layer happens to be first.
+  const readabilityStart = specSource.indexOf('function estimateCoverReadability(spec)');
+  const readabilityEnd = specSource.indexOf('window.estimateCoverReadability = estimateCoverReadability;', readabilityStart);
+  assert.ok(readabilityStart >= 0 && readabilityEnd > readabilityStart, 'estimateCoverReadability must exist');
+  const readabilityFn = specSource.slice(readabilityStart, readabilityEnd);
+  const readabilitySandbox = {
+    window: {},
+    getAllBgPresets() { return []; },
+    Utils: {
+      hex: { isValid() { return true; } },
+      color: { contrastRatio() { return 5.2; } }
+    },
+    Number, String, Array, Math, isFinite
+  };
+  vm.runInNewContext(readabilityFn + '\\nwindow.estimateCoverReadability = estimateCoverReadability;', readabilitySandbox);
+  const coverReadability = readabilitySandbox.window.estimateCoverReadability({
+    pages: [{
+      bg: { color1: '#ffffff' },
+      layers: [
+        { type: 'text', content: '眉题', fontSize: '16px', color: '#111111', width: 100, height: 20 },
+        { type: 'text', content: '真正的封面主标题', fontSize: '52px', color: '#263B32', bold: true, width: 300, height: 120 }
+      ]
+    }]
+  });
+  assert.equal(coverReadability.textColor, '#263B32',
+    'cover readability must evaluate the largest hero title rather than the first small label');
+
   // Candidate ranking: quality is primary; cover readability breaks equal-quality ties.
   const rankFn = extractTopLevelFunction(importUiSource, 'rankSpecsLocal');
   const rankSandbox = {
