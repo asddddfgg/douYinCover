@@ -1995,7 +1995,6 @@ function autoFitToSafeArea(spec, options) {
     const SAFE_TOP = 30;
     // 底部：平台安全区 62 + 一行正文 32 → 内容底 546
     const SAFE_BOTTOM = (window.DesignConstants && DesignConstants.SAFE && DesignConstants.SAFE.contentBottom) || 546;
-    const MIN_FONT = options.minFont || 14;
     if (!spec || !Array.isArray(spec.pages)) return { ok: false, fixed: 0, reason: 'spec 无效' };
 
     let fixed = 0;
