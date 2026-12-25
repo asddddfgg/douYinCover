@@ -50,21 +50,11 @@ function firstJsonAfter(markdown, heading) {
 }
 
 function extractTopLevelFunction(source, name) {
-  let start = source.indexOf('async function ' + name + '(');
-  if (start < 0) start = source.indexOf('function ' + name + '(');
+  const start = source.indexOf('async function ' + name + '(');
   assert.notEqual(start, -1, 'missing helper: ' + name);
-  const lineStart = source.lastIndexOf('\n', start) + 1;
-  const indent = (source.slice(lineStart, start).match(/^\s*/) || [''])[0].length;
-  const tail = source.slice(start);
-  const nextFunction = new RegExp('\\r?\\n' + ' '.repeat(indent) + '(?:async )?function\\s+[A-Za-z_$]').exec(tail);
-  if (nextFunction) {
-    const extracted = tail.slice(0, nextFunction.index);
-    assert.match(extracted.trimEnd(), /\}$/,'helper must end with a closing brace: ' + name);
-    return extracted;
-  }
-  const closing = /\r?\n\}\r?\n/.exec(tail);
-  assert.ok(closing, 'unterminated helper: ' + name);
-  return tail.slice(0, closing.index + closing[0].length);
+  const match = /\r?\n\}\r?\n/.exec(source.slice(start));
+  assert.ok(match, 'unterminated helper: ' + name);
+  return source.slice(start, start + match.index + match[0].length);
 }
 
 (async () => {
@@ -763,7 +753,10 @@ function extractTopLevelFunction(source, name) {
     'cover readability must evaluate the largest hero title rather than the first small label');
 
   // Candidate ranking: quality is primary; cover readability breaks equal-quality ties.
-  const rankFn = extractTopLevelFunction(importUiSource, 'rankSpecsLocal');
+  const rankStart = importUiSource.indexOf('function rankSpecsLocal(specs)');
+  const rankEnd = importUiSource.indexOf('function openPreviewOverlay', rankStart);
+  assert.ok(rankStart >= 0 && rankEnd > rankStart, 'rankSpecsLocal must exist before preview rendering');
+  const rankFn = importUiSource.slice(rankStart, rankEnd);
   const rankSandbox = {
     window: {},
     scoreSpecQuality(spec) { return { total: spec.quality }; },
