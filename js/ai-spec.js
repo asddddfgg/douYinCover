@@ -1040,7 +1040,7 @@ function normalizeCjkTerminalOrphan(content) {
     const lines = source.split('\n');
     let last = lines.length - 1;
     while (last >= 0 && lines[last] === '') last--;
-    if (last <= 0 || !/^[\\u3400-\\u9fff]$/.test(lines[last])) return source;
+    if (last <= 0 || !/^[\u3400-\u9fff]$/.test(lines[last])) return source;
     const previous = lines[last - 1];
     if (!previous || previous.trim() !== previous || previous.length < 4) return source;
     if (/[。！？；：，、,.!?;:]$/.test(previous)) return source;
