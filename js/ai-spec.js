@@ -4519,6 +4519,14 @@ const AI_SPEC_SELFTEST_CASES = [
 
 function selfTestAiSpecPipeline() {
     const results = [];
+    const orphanCases = [
+        { input: '环境是\\n第三位老\\n师', expected: '环境是\\n第三位老师' },
+        { input: '我们给孩子创造什么样的气\\n围', expected: '我们给孩子创造什么样的气围' },
+        { input: '第一行\\n\\n师', expected: '第一行\\n\\n师' },
+        { input: '春\\n夏\\n秋', expected: '春\\n夏\\n秋' }
+    ];
+    const orphanOk = orphanCases.every(test => normalizeCjkTerminalOrphan(test.input) === test.expected);
+    results.push({ name: '中文段落末尾单字孤行修复并保留有意换行', ok: orphanOk, steps: { cases: orphanCases.length } });
     AI_SPEC_SELFTEST_CASES.forEach((tc, i) => {
         const row = { name: tc.name, steps: {} };
         try {
