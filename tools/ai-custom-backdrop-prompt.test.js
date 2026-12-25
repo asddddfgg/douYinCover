@@ -50,7 +50,8 @@ function firstJsonAfter(markdown, heading) {
 }
 
 function extractTopLevelFunction(source, name) {
-  const start = source.indexOf('async function ' + name + '(');
+  let start = source.indexOf('async function ' + name + '(');
+  if (start < 0) start = source.indexOf('function ' + name + '(');
   assert.notEqual(start, -1, 'missing helper: ' + name);
   const match = /\r?\n\}\r?\n/.exec(source.slice(start));
   assert.ok(match, 'unterminated helper: ' + name);
