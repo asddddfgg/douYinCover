@@ -4277,7 +4277,17 @@ function estimateCoverReadability(spec) {
     const layers = (page.layers || []).filter(l => l && l.type === 'text');
     if (!layers.length) { result.ok = false; return result; }
 
-    const primary = layers[0];
+    // 预览层顺序不保证主标题排第一；以字号为主、字重和面积为辅识别封面主焦点。
+    const primary = layers.reduce((best, layer) => {
+        if (!best) return layer;
+        const size = parseFloat(layer.fontSize) || 0;
+        const bestSize = parseFloat(best.fontSize) || 0;
+        if (size !== bestSize) return size > bestSize ? layer : best;
+        if (!!layer.bold !== !!best.bold) return layer.bold ? layer : best;
+        const area = (Number(layer.width) || 0) * (Number(layer.height) || 0);
+        const bestArea = (Number(best.width) || 0) * (Number(best.height) || 0);
+        return area > bestArea ? layer : best;
+    }, null);
     const textColor = primary.color || '#ffffff';
 
     // 背景色估算：优先 page.bg 的 color1/color2，其次 state.background
