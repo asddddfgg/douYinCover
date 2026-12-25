@@ -325,3 +325,30 @@ console.log('LayoutSpacing vertical distribution tests passed (1/2/3/4 elements,
   });
   assert.equal(Number(page.layers[4].y), 527, 'page number remains anchored');
 }
+
+// 9) 组间距权重使用完整视觉组高度：较高的容器组合获得更多呼吸空间
+{
+  const heroText = text(75, 80, { groupId: 'hero-panel' });
+  const heroShape = { type: 'shape', x: 20, y: 65, width: 320, height: 120, groupId: 'hero-panel' };
+  const detail = text(220, 80, { groupId: 'detail' });
+  const note = text(330, 80, { groupId: 'note' });
+  const page = { layers: [heroText, heroShape, detail, note, pageNum(527)] };
+  const result = resolve([page], { outerShare: 0.72, maxGap: 26, topBias: 0.22 });
+  assert.equal(result.ok, true, 'container-led groups must remain inside the safe area');
+
+  const heroBottom = Math.max(
+    Number(heroText.y) + Number(heroText.height),
+    Number(heroShape.y) + Number(heroShape.height)
+  );
+  const gapAfterHero = Number(detail.y) - heroBottom;
+  const gapAfterDetail = Number(note.y) - (Number(detail.y) + Number(detail.height));
+  assert.ok(gapAfterHero > gapAfterDetail + 0.1,
+    'a taller container-led visual group should receive more space after it');
+  assert.equal(Number(heroShape.y) - Number(heroText.y), -10,
+    'the container must preserve its offset while the whole group is repositioned');
+  [gapAfterHero, gapAfterDetail].forEach(function (gap) {
+    assert.ok(gap >= GAP - 0.5, 'visual group spacing must preserve the 20px minimum');
+    assert.ok(gap <= 26 + 0.5, 'visual group spacing must respect the 26px maximum');
+  });
+  assert.equal(Number(page.layers[4].y), 527, 'page number remains anchored');
+}
