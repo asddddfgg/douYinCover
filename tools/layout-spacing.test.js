@@ -186,8 +186,11 @@ function assertBalanced(page, tolerance) {
     'layers in the same visual group must retain their relative y offset');
   assert.equal(Number(container.y) - Number(title.y), containerOffset,
     'same-group non-text containers must move with the text composition');
-  assert.ok(Number(body.y) >= Math.max(Number(title.y) + Number(title.height), Number(tag.y) + Number(tag.height)) + 20 - 0.5,
-    'the next semantic group must follow the complete visual group');
+  assert.ok(Number(body.y) >= Math.max(
+    Number(title.y) + Number(title.height),
+    Number(tag.y) + Number(tag.height),
+    Number(container.y) + Number(container.height)
+  ) + 20 - 0.5, 'the next semantic group must follow the complete visual group');
 }
 
 
