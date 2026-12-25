@@ -103,6 +103,18 @@
   }
 
   function refresh(box) {
+    if (Array.isArray(box.members)) {
+      var top = Infinity, bottom = -Infinity;
+      box.members.forEach(function (member) {
+        refresh(member);
+        top = Math.min(top, member.top);
+        bottom = Math.max(bottom, member.bottom);
+      });
+      box.top = top === Infinity ? 0 : top;
+      box.bottom = bottom === -Infinity ? 0 : bottom;
+      box.textH = Math.max(0, box.bottom - box.top);
+      return;
+    }
     var y = num(box.layer.y, 0);
     box.top = y - box.topExtra;
     box.bottom = y + box.textH + box.bottomExtra;
@@ -114,6 +126,14 @@
 
   function moveBox(box, delta) {
     if (Math.abs(delta) < 0.5) return false;
+    if (Array.isArray(box.members)) {
+      box.members.forEach(function (member) {
+        member.layer.y = round(num(member.layer.y, 0) + delta);
+        refresh(member);
+      });
+      refresh(box);
+      return true;
+    }
     box.layer.y = round(num(box.layer.y, 0) + delta);
     refresh(box);
     return true;
@@ -131,7 +151,51 @@
   }
 
   function visualHeight(box) {
+    if (Array.isArray(box.members)) return round(box.bottom - box.top);
     return round(box.textH + box.topExtra + box.bottomExtra);
+  }
+
+  // 明确 groupId 的图层作为一个视觉组参与纵向排布；组内相对坐标不变。
+  // 未分组图层仍各自独立，兼容既有 JSON。
+  function groupBoxes(boxes) {
+    var groups = new Map();
+    var ordered = [];
+    boxes.forEach(function (box) {
+      var rawId = box.layer && box.layer.groupId;
+      if (rawId === null || rawId === undefined || String(rawId).trim() === '') {
+        ordered.push(box);
+        return;
+      }
+      var key = typeof rawId + ':' + String(rawId);
+      var group = groups.get(key);
+      if (!group) {
+        group = {
+          members: [],
+          layer: box.layer,
+          index: box.index,
+          top: box.top,
+          bottom: box.bottom,
+          textH: 0,
+          topExtra: 0,
+          bottomExtra: 0,
+          left: box.left,
+          right: box.right,
+          fromY: box.top
+        };
+        groups.set(key, group);
+        ordered.push(group);
+      }
+      group.members.push(box);
+      group.index = Math.min(group.index, box.index);
+      group.left = Math.min(group.left, box.left);
+      group.right = Math.max(group.right, box.right);
+      group.top = Math.min(group.top, box.top);
+      group.bottom = Math.max(group.bottom, box.bottom);
+    });
+    ordered.forEach(function (box) {
+      if (Array.isArray(box.members)) refresh(box);
+    });
+    return ordered;
   }
 
   /**
@@ -178,8 +242,8 @@
     var cursor = opts.safeTop + topPad;
     boxes.forEach(function (b) {
       // 把「可视顶」放到 cursor：layer.y - topExtra = cursor
-      var targetY = cursor + b.topExtra;
-      moveBox(b, targetY - num(b.layer.y, 0));
+      var targetY = cursor;
+      moveBox(b, targetY - b.top);
       cursor = b.top + visualHeight(b) + effGap;
     });
 
@@ -268,6 +332,9 @@
     if (opts.distribute && anchorBoxes.length) {
       contentBottom = Math.min(contentBottom, minTop(anchorBoxes) - opts.gap);
     }
+
+    // 显式同组图层作为整体移动，避免标签、标题、说明被自动间距拆散。
+    boxes = groupBoxes(boxes);
 
     var changed = stack(boxes, opts.gap, 'normal', opts.safeTop);
     var overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
