@@ -53,9 +53,13 @@ function extractTopLevelFunction(source, name) {
   let start = source.indexOf('async function ' + name + '(');
   if (start < 0) start = source.indexOf('function ' + name + '(');
   assert.notEqual(start, -1, 'missing helper: ' + name);
-  const match = /\r?\n\}\r?\n/.exec(source.slice(start));
-  assert.ok(match, 'unterminated helper: ' + name);
-  return source.slice(start, start + match.index + match[0].length);
+  const lineStart = source.lastIndexOf('\\n', start) + 1;
+  const indent = (source.slice(lineStart, start).match(/^\\s*/) || [''])[0].length;
+  const nextFunction = new RegExp('\\\\r?\\\\n' + ' '.repeat(indent) + '(?:async )?function\\\\s+[A-Za-z_$]').exec(source.slice(start));
+  assert.ok(nextFunction, 'unterminated helper: ' + name);
+  const extracted = source.slice(start, start + nextFunction.index);
+  assert.match(extracted.trimEnd(), /\\}$/,'helper must end with a closing brace: ' + name);
+  return extracted;
 }
 
 (async () => {
