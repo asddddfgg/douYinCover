@@ -245,6 +245,13 @@
       innerR = 0;
     } else {
       var innerCap = Math.max(0, opts.maxGap - opts.gap) * innerSlots;
+      // 留出部分间距容量给相邻组高度差，避免空白较多时所有间距同时顶到 maxGap，
+      // 否则权重算法退化成机械等距；未用于节奏变化的余量回流到上下留白。
+      var rhythmBudget = innerCap * 0.65;
+      if (innerR > rhythmBudget) {
+        outerR += (innerR - rhythmBudget);
+        innerR = rhythmBudget;
+      }
       if (innerR > innerCap) {
         outerR += (innerR - innerCap);
         innerR = innerCap;
