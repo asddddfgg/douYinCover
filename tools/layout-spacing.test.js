@@ -186,6 +186,21 @@ function assertBalanced(page, tolerance) {
     'the next semantic group must follow the complete visual group');
 }
 
+
+ // 5d) 单个封面文字组越过安全区时只校正边界，不做居中重排
+{
+  const coverTitle = text(590, 40, { groupId: 'cover-hero' });
+  const page = { layers: [coverTitle] };
+  const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    distribute: false,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (layer) { return Number(layer.height) || 0; }
+  });
+  assert.equal(result.ok, false, 'a visual group taller than the available safe area must be rejected');
+  assert.ok(Number(coverTitle.y) >= 30, 'single cover layer must not remain above the safe top');
+}
+
 // 6) 默认 distribute:false 保持旧行为（不改变 y）
 {
   const page = { layers: [text(65, 80), text(175, 115), pageNum(527)] };
