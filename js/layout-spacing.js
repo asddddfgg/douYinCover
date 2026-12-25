@@ -330,6 +330,7 @@
         return layer && layer.type !== 'text' && layer.groupId === groupId
           && isFinite(Number(layer.y));
       });
+      refresh(box);
     });
 
     // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
