@@ -106,7 +106,7 @@ jobs:
           本包构建提交：${GITHUB_SHA}
           EOF
           (cd /tmp/douyincover-package && zip -qr "$GITHUB_WORKSPACE/dist/douYinCover-local-test-$PACKAGE_SHA.zip" .)
-          unzip -t "dist/douYinCover-local-test-$GITHUB_SHA.zip"
+          unzip -t "dist/douYinCover-local-test-$PACKAGE_SHA.zip"
       - name: Upload local test ZIP
         if: always()
         uses: actions/upload-artifact@v4
