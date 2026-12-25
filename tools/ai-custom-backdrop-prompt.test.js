@@ -739,7 +739,7 @@ function extractTopLevelFunction(source, name) {
     },
     Number, String, Array, Math, isFinite
   };
-  vm.runInNewContext(readabilityFn + '\\nwindow.estimateCoverReadability = estimateCoverReadability;', readabilitySandbox);
+  vm.runInNewContext(readabilityFn + '\nwindow.estimateCoverReadability = estimateCoverReadability;', readabilitySandbox);
   const coverReadability = readabilitySandbox.window.estimateCoverReadability({
     pages: [{
       bg: { color1: '#ffffff' },
