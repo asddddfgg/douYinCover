@@ -769,7 +769,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         '```',
         styleReminder,
         '## 任务',
-        '请根据上面的契约和分块数据，输出一份完整的 douyin-cover-spec JSON：',
+        '请根据上面的契约和分块数据，输出 3 份完整、独立、可单独解析的 douyin-cover-spec JSON（方案 A/B/C）：',
         '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
         '2. 封面页（layout=hero 的块）用大字号、清晰主焦点和有张力的构图；只有确实有帮助时才加醒目特效，不强制使用特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
