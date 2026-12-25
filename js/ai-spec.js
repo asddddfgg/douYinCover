@@ -1037,7 +1037,7 @@ window.buildTextLayer = buildTextLayer;
 // 仅修复段落末尾由 AI 错误插入换行造成的单个汉字孤行；保留中间换行、空行、列表和诗句。
 function normalizeCjkTerminalOrphan(content) {
     const source = String(content == null ? '' : content);
-    const lines = source.split('\\n');
+    const lines = source.split('\n');
     let last = lines.length - 1;
     while (last >= 0 && lines[last] === '') last--;
     if (last <= 0 || !/^[\\u3400-\\u9fff]$/.test(lines[last])) return source;
@@ -1046,7 +1046,7 @@ function normalizeCjkTerminalOrphan(content) {
     if (/[。！？；：，、,.!?;:]$/.test(previous)) return source;
     lines[last - 1] = previous + lines[last];
     lines.splice(last, 1);
-    return lines.join('\\n');
+    return lines.join('\n');
 }
 window.normalizeCjkTerminalOrphan = normalizeCjkTerminalOrphan;
 
