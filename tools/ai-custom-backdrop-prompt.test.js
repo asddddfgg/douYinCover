@@ -562,6 +562,14 @@ function extractTopLevelFunction(source, name) {
   assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
   assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
     'direct AI asset references must be stripped before a restored candidate is rendered');
+  assert.match(md, /普通页每页围绕一个明确主题组织，可包含多个彼此相关的观点/,
+    'ordinary pages must retain several related information blocks instead of collapsing to one text block');
+  assert.match(md, /不得删除原文中的有效观点、数据、证据或案例/,
+    'overflow handling must preserve meaningful source information');
+  assert.match(md, /按语义边界把完整内容组拆到后续页面/,
+    'overflow must be handled by semantic pagination, not content deletion');
+  assert.doesNotMatch(md, /DELETE last 1 line|DELETE this layer entirely/,
+    'the AI contract must never instruct destructive content removal to fit a page');
   assert.match(md, /封面与普通页中，同一视觉组合[\s\S]*容器\/形状必须填写相同的非空 groupId/,
     'the AI contract must assign the same group id to related text and its visual container');
   assert.match(specSource, /hasOwnProperty\.call\(src, 'groupId'\)[\s\S]*layer\.groupId = src\.groupId/,
