@@ -163,6 +163,29 @@ function assertBalanced(page, tolerance) {
     'alternating horizontal offsets must preserve one continuous vertical reading order');
 }
 
+
+ // 5c) 相同 groupId 的标题/标签/说明作为整体移动，组内相对位置必须保持
+{
+  const title = text(100, 48, { content: '标题', groupId: 'hero' });
+  const tag = text(112, 20, { content: '主题标签', x: 190, width: 110, groupId: 'hero' });
+  const body = text(138, 42, { content: '说明', groupId: 'body' });
+  const page = { layers: [title, tag, body] };
+  const titleOffset = Number(tag.y) - Number(title.y);
+  const result = LayoutSpacing.resolveSpec({ pages: [page] }, {
+    distribute: false,
+    gap: 20,
+    minGap: 6,
+    safeTop: 30,
+    safeBottom: 546,
+    measure: function (layer) { return Number(layer.height) || 0; }
+  });
+  assert.equal(result.ok, true, 'grouped AI layers should resolve');
+  assert.equal(Number(tag.y) - Number(title.y), titleOffset,
+    'layers in the same visual group must retain their relative y offset');
+  assert.ok(Number(body.y) >= Math.max(Number(title.y) + Number(title.height), Number(tag.y) + Number(tag.height)) + 20 - 0.5,
+    'the next semantic group must follow the complete visual group');
+}
+
 // 6) 默认 distribute:false 保持旧行为（不改变 y）
 {
   const page = { layers: [text(65, 80), text(175, 115), pageNum(527)] };
