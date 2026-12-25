@@ -909,6 +909,8 @@ button, input, select, textarea {
     word-break: break-word;
     overflow-wrap: break-word;
     white-space: pre-wrap;
+    /* 中文段落避免最后只剩一个汉字：支持 pretty 的浏览器会优化孤字行；旧浏览器保持原换行行为。 */
+    text-wrap: pretty;
     box-sizing: border-box;
 }
 
