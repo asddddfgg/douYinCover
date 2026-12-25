@@ -2045,7 +2045,7 @@ function autoFitToSafeArea(spec, options) {
                         distribute: options.bodyDistribute !== false && options.distribute !== false,
                         outerShare: options.bodyOuterShare != null ? options.bodyOuterShare : 0.72,
                         maxGap: options.bodyMaxGap != null ? options.bodyMaxGap : 26,
-                        topBias: options.bodyTopBias != null ? options.bodyTopBias : 0.38
+                        topBias: options.bodyTopBias != null ? options.bodyTopBias : 0.22
                     };
                 }
             });
