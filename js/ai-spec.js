@@ -1034,29 +1034,39 @@ window.buildTextLayer = buildTextLayer;
 /* ============================================================
    4. 应用器
    ============================================================ */
+// 仅修复段落末尾由 AI 错误插入换行造成的单个汉字孤行；保留中间换行、空行、列表和诗句。
+function normalizeCjkTerminalOrphan(content) {
+    const source = String(content == null ? '' : content);
+    const lines = source.split('\n');
+    let last = lines.length - 1;
+    while (last >= 0 && lines[last] === '') last--;
+    if (last <= 0 || !/^[\u3400-\u9fff]$/.test(lines[last])) return source;
+    const previous = lines[last - 1];
+    if (!previous || previous.trim() !== previous || previous.length < 4) return source;
+    if (/[。！？；：，、,.!?;:]$/.test(previous)) return source;
+    lines[last - 1] = previous + lines[last];
+    lines.splice(last, 1);
+    return lines.join('\n');
+}
+window.normalizeCjkTerminalOrphan = normalizeCjkTerminalOrphan;
+
 function normalizeSpecLayer(src, idx) {
+    let layer;
     if (typeof _normalizeTemplateLayer === 'function') {
-        return _normalizeTemplateLayer(src, idx);
+        layer = _normalizeTemplateLayer(src, idx);
+    } else {
+        layer = Object.assign({
+            id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
+            type: 'text', content: '', fontSize: '20px', fontFamily: 'sans-serif',
+            color: '#ffffff', bgColor: 'transparent',
+            bold: false, italic: false, underline: false, strike: false,
+            align: 'left', vertical: false, letterSpacing: 0, lineHeight: 1.2, opacity: 1,
+            effectClass: null, rotation: 0, flipH: false, flipV: false,
+            x: 35, y: 250, width: 290, height: 48, heightMode: 'auto',
+            locked: false, groupId: null
+        }, JSON.parse(JSON.stringify(src || {})));
     }
-    // 兜底（cover-templates.js 未加载时）
-    const layer = Object.assign({
-        id: 'ai-layer-' + Date.now() + '-' + idx + '-' + Math.floor(Math.random() * 1000),
-        type: 'text',
-        content: '',
-        fontSize: '20px',
-        fontFamily: 'sans-serif',
-        color: '#ffffff',
-        bgColor: 'transparent',
-        bold: false, italic: false, underline: false, strike: false,
-        align: 'left', vertical: false,
-        letterSpacing: 0, lineHeight: 1.2, opacity: 1,
-        effectClass: null,
-        rotation: 0, flipH: false, flipV: false,
-        x: 35, y: 250, width: 290, height: 48,
-        heightMode: 'auto',
-        locked: false,
-        groupId: null
-    }, JSON.parse(JSON.stringify(src || {})));
+    if (layer && layer.type === 'text') layer.content = normalizeCjkTerminalOrphan(layer.content);
     return layer;
 }
 // 保留页级 notes 到页对象上
@@ -4509,6 +4519,14 @@ const AI_SPEC_SELFTEST_CASES = [
 
 function selfTestAiSpecPipeline() {
     const results = [];
+    const orphanCases = [
+        { input: '环境是\n第三位老\n师', expected: '环境是\n第三位老师' },
+        { input: '我们给孩子创造什么样的气\n围', expected: '我们给孩子创造什么样的气围' },
+        { input: '第一行\n\n师', expected: '第一行\n\n师' },
+        { input: '春\n夏\n秋', expected: '春\n夏\n秋' }
+    ];
+    const orphanOk = orphanCases.every(test => normalizeCjkTerminalOrphan(test.input) === test.expected);
+    results.push({ name: '中文段落末尾单字孤行修复并保留有意换行', ok: orphanOk, steps: { cases: orphanCases.length } });
     AI_SPEC_SELFTEST_CASES.forEach((tc, i) => {
         const row = { name: tc.name, steps: {} };
         try {
