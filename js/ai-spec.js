@@ -3321,7 +3321,7 @@ function scoreSpecQuality(spec) {
     else if (colors.size === 1) sColor += 6;
     else if (colors.size > 4 && colors.size <= 6) sColor += 8;
     else if (colors.size > 6) sColor += 3;
-    if (hasBackdrop > 0) sColor += 3;
+    // 底衬是独立语义能力，不作为方案质量加分项，避免排序偏向装饰更多的方案。
     dim.color.score = Math.min(15, sColor);
     dim.color.note = colors.size + ' 种颜色 · ' + hasBackdrop + ' 处底衬';
 
@@ -3330,14 +3330,11 @@ function scoreSpecQuality(spec) {
     if (textCount === 0) sEffect = 0;
     else {
         const ratio = effectCount / textCount;
-        if (ratio >= 0.2 && ratio <= 0.7) sEffect += 15;
-        else if (ratio > 0.7 && ratio <= 0.9) sEffect += 10;
-        else if (ratio > 0.9) sEffect += 5;
-        else sEffect += 6;
-        // 封面有无特效
-        const firstPage = pages[0] || {};
-        const firstText = ((firstPage.layers || []).find(l => l && l.type === 'text')) || null;
-        if (firstText && firstText.effectClass) sEffect += 5;
+        // 适量使用有加分，但无特效仍是合格选择；过度覆盖会降低分数。
+        if (ratio === 0) sEffect = 14;
+        else if (ratio <= 0.5) sEffect = 15;
+        else if (ratio <= 0.75) sEffect = 12;
+        else sEffect = 8;
     }
     dim.effect.score = Math.min(20, sEffect);
     dim.effect.note = textCount ? Math.round((effectCount / textCount) * 100) + '% 图层带特效' : '无文字图层';
@@ -3372,7 +3369,7 @@ function scoreSpecQuality(spec) {
     let layoutRichness = 0;
     if (fontSizes.size >= 2) layoutRichness += 2;
     if (textCount / pageCount >= 2) layoutRichness += 2;
-    if (avgBgTags > 0 || avgInlineDecor > 0) layoutRichness += 1;
+    if (textCount / pageCount >= 3) layoutRichness += 1;
     const richnessScore = Math.min(10, coverRichness + layoutRichness);
     const richness = {
         score: richnessScore,
