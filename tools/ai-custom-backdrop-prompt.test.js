@@ -570,6 +570,8 @@ function extractTopLevelFunction(source, name) {
     'overflow must be handled by semantic pagination, not content deletion');
   assert.doesNotMatch(md, /DELETE last 1 line|DELETE this layer entirely/,
     'the AI contract must never instruct destructive content removal to fit a page');
+  assert.match(md, /同一信息组内部必须有真实主次[\s\S]*组内元素可以紧凑/,
+    'ordinary-page visual groups must express internal typography hierarchy and reading order');
   assert.match(md, /封面与普通页中，同一视觉组合[\s\S]*容器\/形状必须填写相同的非空 groupId/,
     'the AI contract must assign the same group id to related text and its visual container');
   assert.match(specSource, /hasOwnProperty\.call\(src, 'groupId'\)[\s\S]*layer\.groupId = src\.groupId/,
