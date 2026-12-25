@@ -296,3 +296,32 @@ realSpecs.forEach(function (s) {
 });
 
 console.log('LayoutSpacing vertical distribution tests passed (1/2/3/4 elements, anchor, overflow, determinism, real A/B/C specs)');
+
+// 8) 普通页组间距按相邻视觉组高度形成轻微节奏变化，而非机械等距
+{
+  const page = { layers: [
+    text(55, 80, { content: '短信息组 A', groupId: 'group-a' }),
+    text(155, 80, { content: '短信息组 B', groupId: 'group-b' }),
+    text(255, 120, { content: '较长信息组 C', groupId: 'group-c' }),
+    text(395, 80, { content: '短信息组 D', groupId: 'group-d' }),
+    pageNum(527)
+  ] };
+  const result = resolve([page], {
+    outerShare: 0.72,
+    maxGap: 26,
+    topBias: 0.22
+  });
+  assert.equal(result.ok, true, 'variable rhythm must still fit inside the safe area');
+  const groups = contentLayers(page);
+  const gaps = [];
+  for (let i = 1; i < groups.length; i++) {
+    gaps.push(Number(groups[i].y) - (Number(groups[i - 1].y) + Number(groups[i - 1].height)));
+  }
+  assert.ok(gaps[1] > gaps[0] + 0.1,
+    'the boundary next to the taller information group should receive more breathing room');
+  gaps.forEach(function (gap) {
+    assert.ok(gap >= GAP - 0.5, 'variable group gap must not fall below the readable minimum');
+    assert.ok(gap <= 26 + 0.5, 'variable group gap must respect the compact maximum');
+  });
+  assert.equal(Number(page.layers[4].y), 527, 'page number remains anchored');
+}
