@@ -390,12 +390,25 @@ const AiImportUI = (function () {
                     const label = String.fromCharCode(65 + gi);
                     let normalized = [];
                     try {
-                        if (typeof autoFitToSafeArea === 'function') {
-                            try { autoFitToSafeArea(item.spec, {}); } catch (e) {}
+                        if (typeof autoFitToSafeArea !== 'function') {
+                            rejectedCandidates.push({ label, errors: ['AI 方案版面处理器尚未就绪'] });
+                            continue;
+                        }
+                        const fitResult = autoFitToSafeArea(item.spec, {});
+                        if (!fitResult || fitResult.ok !== true) {
+                            const reasons = fitResult && Array.isArray(fitResult.details) ? fitResult.details.slice(0, 4) : [];
+                            rejectedCandidates.push({
+                                label,
+                                errors: ['版面无法在保留视觉组合的前提下适配安全区' + (reasons.length ? '：' + reasons.join('；') : '')]
+                            });
+                            continue;
                         }
                         syncHeights(item.spec);
                         normalized = (item.spec.pages || []).map((p, i) => normalizeSpecPage(p, i));
-                    } catch (e) { normalized = []; }
+                    } catch (e) {
+                        rejectedCandidates.push({ label, errors: ['版面处理失败：' + (e && e.message || String(e))] });
+                        normalized = [];
+                    }
                     if (!normalized.length) {
                         rejectedCandidates.push({ label, errors: ['方案没有可用页面'] });
                         continue;
@@ -1125,7 +1138,14 @@ const AiImportUI = (function () {
                 risk: cr ? cr.risk : null
             };
         });
-        items.sort((a, b) => b.quality - a.quality);
+        // Quality remains the primary ordering. When candidates are otherwise tied,
+        // prefer a readable cover; unknown contrast is neutral, not an automatic failure.
+        const readabilityRank = risk => risk === 'low' ? 2 : risk === 'high' ? 0 : 1;
+        items.forEach(item => { item.readabilityRank = readabilityRank(item.risk); });
+        items.sort((a, b) =>
+            (b.quality - a.quality) ||
+            (b.readabilityRank - a.readabilityRank)
+        );
         return items;
     }
 

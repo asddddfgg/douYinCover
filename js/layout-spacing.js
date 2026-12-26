@@ -1,14 +1,12 @@
 /* ============================================================
-   layout-spacing.js — 文字图层纵向间距 / 重叠修复（纯函数）
-   解决问题：
-     ✅ JSON 里声明的 height 往往小于真实渲染高度
-     ✅ 底衬 padding、旋转后的包围盒会继续向外扩
-     ✅ 结果就是相邻文字层贴住甚至叠在一起
+   layout-spacing.js — AI JSON 文字组合纵向排布 / 安全区修复（纯函数）
    规则：
-     ✅ 只在「水平方向有交集」的文字层之间调整纵向位置
-     ✅ 从上到下按「上一层的可视底边 + gap」排布
-     ✅ 先保位置推开；装不下时整体上移 → 压缩间距 → 仍不行则报告
-     ✅ 不处理 text ↔ shape：装饰/色块压在文字下是有意设计
+     ✅ 竖版单列：不同内容组按纵向顺序排布，不形成并排双列
+     ✅ 相同 groupId 的文字、标签和容器作为一个视觉组合，整体移动并保留相对位置
+     ✅ 未分组图层保持独立；无关装饰形状不随文字移动
+     ✅ 按真实渲染高度、底衬 padding 和旋转包围盒检查间距
+     ✅ 封面保留原构图，只校正重叠和安全区越界；普通页使用紧凑组间距
+     ✅ 空间不足时压缩组间距；仍无法容纳则明确报告，不擅自拆散组合
    ============================================================ */
 (function (root, factory) {
   'use strict';
@@ -102,7 +100,34 @@
     };
   }
 
+  function companionBounds(layer) {
+    var y = num(layer.y, 0);
+    var h = Math.max(0, num(layer.height, 0));
+    var w = Math.max(0, num(layer.width, 0));
+    var rad = Math.abs(num(layer.rotation, 0)) * Math.PI / 180;
+    var visualH = w * Math.sin(rad) + h * Math.cos(rad);
+    var centerY = y + h / 2;
+    return { top: centerY - visualH / 2, bottom: centerY + visualH / 2 };
+  }
+
   function refresh(box) {
+    if (Array.isArray(box.members)) {
+      var top = Infinity, bottom = -Infinity;
+      box.members.forEach(function (member) {
+        refresh(member);
+        top = Math.min(top, member.top);
+        bottom = Math.max(bottom, member.bottom);
+      });
+      (box.companions || []).forEach(function (layer) {
+        var bounds = companionBounds(layer);
+        top = Math.min(top, bounds.top);
+        bottom = Math.max(bottom, bounds.bottom);
+      });
+      box.top = top === Infinity ? 0 : top;
+      box.bottom = bottom === -Infinity ? 0 : bottom;
+      box.textH = Math.max(0, box.bottom - box.top);
+      return;
+    }
     var y = num(box.layer.y, 0);
     box.top = y - box.topExtra;
     box.bottom = y + box.textH + box.bottomExtra;
@@ -114,6 +139,17 @@
 
   function moveBox(box, delta) {
     if (Math.abs(delta) < 0.5) return false;
+    if (Array.isArray(box.members)) {
+      box.members.forEach(function (member) {
+        member.layer.y = round(num(member.layer.y, 0) + delta);
+        refresh(member);
+      });
+      (box.companions || []).forEach(function (layer) {
+        layer.y = round(num(layer.y, 0) + delta);
+      });
+      refresh(box);
+      return true;
+    }
     box.layer.y = round(num(box.layer.y, 0) + delta);
     refresh(box);
     return true;
@@ -131,18 +167,51 @@
   }
 
   function visualHeight(box) {
+    if (Array.isArray(box.members)) return round(box.bottom - box.top);
     return round(box.textH + box.topExtra + box.bottomExtra);
   }
 
-  /** 是否构成「单一垂直列」：所有 box 的水平投影有公共交集 */
-  function isSingleColumn(boxes) {
-    if (boxes.length < 2) return true;
-    var maxLeft = -Infinity, minRight = Infinity;
-    boxes.forEach(function (b) {
-      if (b.left > maxLeft) maxLeft = b.left;
-      if (b.right < minRight) minRight = b.right;
+  // 明确 groupId 的图层作为一个视觉组参与纵向排布；组内相对坐标不变。
+  // 未分组图层仍各自独立，兼容既有 JSON。
+  function groupBoxes(boxes) {
+    var groups = new Map();
+    var ordered = [];
+    boxes.forEach(function (box) {
+      var rawId = box.layer && box.layer.groupId;
+      if (rawId === null || rawId === undefined || String(rawId).trim() === '') {
+        ordered.push(box);
+        return;
+      }
+      var key = typeof rawId + ':' + String(rawId);
+      var group = groups.get(key);
+      if (!group) {
+        group = {
+          members: [],
+          layer: box.layer,
+          index: box.index,
+          top: box.top,
+          bottom: box.bottom,
+          textH: 0,
+          topExtra: 0,
+          bottomExtra: 0,
+          left: box.left,
+          right: box.right,
+          fromY: box.top
+        };
+        groups.set(key, group);
+        ordered.push(group);
+      }
+      group.members.push(box);
+      group.index = Math.min(group.index, box.index);
+      group.left = Math.min(group.left, box.left);
+      group.right = Math.max(group.right, box.right);
+      group.top = Math.min(group.top, box.top);
+      group.bottom = Math.max(group.bottom, box.bottom);
     });
-    return maxLeft < minRight - 0.5;
+    ordered.forEach(function (box) {
+      if (Array.isArray(box.members)) refresh(box);
+    });
+    return ordered;
   }
 
   /**
@@ -176,22 +245,65 @@
       innerR = 0;
     } else {
       var innerCap = Math.max(0, opts.maxGap - opts.gap) * innerSlots;
+      // 留出部分间距容量给相邻组高度差，避免空白较多时所有间距同时顶到 maxGap，
+      // 否则权重算法退化成机械等距；未用于节奏变化的余量回流到上下留白。
+      var rhythmBudget = innerCap * 0.65;
+      if (innerR > rhythmBudget) {
+        outerR += (innerR - rhythmBudget);
+        innerR = rhythmBudget;
+      }
       if (innerR > innerCap) {
         outerR += (innerR - innerCap);
         innerR = innerCap;
       }
     }
-    var extraGap = innerSlots > 0 ? innerR / innerSlots : 0;
-    var effGap = opts.gap + extraGap;
+    // 组间距不再机械等距：相邻视觉组越高，交界处获得略多呼吸空间；
+    // 总间距仍受 minGap / maxGap 约束，剩余空间不足时按权重分配。
+    var gapExtras = [];
+    var gapWeights = [];
+    for (var gi = 0; gi < innerSlots; gi++) {
+      gapExtras.push(0);
+      gapWeights.push(Math.sqrt(Math.max(1,
+        (visualHeight(boxes[gi]) + visualHeight(boxes[gi + 1])) / 2
+      )));
+    }
+    var gapRemaining = innerR;
+    var activeGaps = gapWeights.map(function (_weight, index) { return index; });
+    while (gapRemaining > 0.01 && activeGaps.length) {
+      var weightTotal = activeGaps.reduce(function (sum, index) {
+        return sum + gapWeights[index];
+      }, 0);
+      if (weightTotal <= 0) break;
+      var allocated = 0;
+      activeGaps.forEach(function (index) {
+        var share = gapRemaining * gapWeights[index] / weightTotal;
+        var capacity = Math.max(0, opts.maxGap - opts.gap - gapExtras[index]);
+        var add = Math.min(share, capacity);
+        gapExtras[index] += add;
+        allocated += add;
+      });
+      if (allocated <= 0.01) break;
+      gapRemaining -= allocated;
+      activeGaps = activeGaps.filter(function (index) {
+        return gapExtras[index] < opts.maxGap - opts.gap - 0.01;
+      });
+    }
+    var gapTotal = gapExtras.reduce(function (sum, extra) { return sum + extra; }, 0);
+    var effectiveGap = innerSlots ? opts.gap + gapTotal / innerSlots : opts.gap;
+    var minEffectiveGap = innerSlots
+      ? opts.gap + Math.min.apply(null, gapExtras) : opts.gap;
+    var maxEffectiveGap = innerSlots
+      ? opts.gap + Math.max.apply(null, gapExtras) : opts.gap;
     var topPad = outerR * opts.topBias;
     var bottomPad = outerR - topPad;
 
     var cursor = opts.safeTop + topPad;
-    boxes.forEach(function (b) {
+    boxes.forEach(function (b, index) {
       // 把「可视顶」放到 cursor：layer.y - topExtra = cursor
-      var targetY = cursor + b.topExtra;
-      moveBox(b, targetY - num(b.layer.y, 0));
-      cursor = b.top + visualHeight(b) + effGap;
+      var targetY = cursor;
+      moveBox(b, targetY - b.top);
+      cursor = b.top + visualHeight(b);
+      if (index < innerSlots) cursor += opts.gap + gapExtras[index];
     });
 
     return {
@@ -199,7 +311,9 @@
       remainder: round(R),
       topPad: round(topPad),
       bottomPad: round(bottomPad),
-      effectiveGap: round(effGap),
+      effectiveGap: round(effectiveGap),
+      minEffectiveGap: round(minEffectiveGap),
+      maxEffectiveGap: round(maxEffectiveGap),
       contentBottom: round(contentBottom),
       safeTop: round(opts.safeTop),
       maxBottom: round(maxBottom(boxes))
@@ -212,8 +326,9 @@
     for (var i = 1; i < boxes.length; i++) {
       var b = boxes[i];
       var desired = null;
+      // 竖版画布始终保持单列阅读流：即使两个文字框横向错开，
+      // 也必须纵向排在前一个内容组之后，不能形成并排双列。
       for (var j = 0; j < i; j++) {
-        if (!overlapsX(boxes[j], b)) continue;
         var cand = boxes[j].bottom + gap;
         if (desired === null || cand > desired) desired = cand;
       }
@@ -252,25 +367,29 @@
       anchorBoxes = allBoxes.filter(function (b) { return opts.isAnchorLayer(b.layer); });
       boxes = allBoxes.filter(function (b) { return !opts.isAnchorLayer(b.layer); });
     }
-    if (boxes.length < 2) {
-      // 单个内容层也需要垂直居中（分布模式），否则保持旧行为
-      if (opts.distribute && boxes.length === 1) {
-        var contentBottomOne = opts.safeBottom;
-        if (anchorBoxes.length) contentBottomOne = Math.min(contentBottomOne, minTop(anchorBoxes) - opts.gap);
-        var distOne = distributeVertically(boxes, opts, contentBottomOne);
-        if (distOne && distOne.applied) {
-          result.fixed = 1;
-          result.distributed = true;
-          result.distribution = distOne;
-          result.details.push('单元素垂直居中：余量 ' + distOne.remainder + 'px');
-        }
-      }
-      return result;
-    }
-
     boxes.sort(function (a, b) {
       if (a.top !== b.top) return a.top - b.top;
       return a.left - b.left;
+    });
+
+    // 显式同组图层作为整体移动，避免标签、标题、说明被自动间距拆散。
+    boxes = groupBoxes(boxes);
+    // 同一 groupId 下的非文字容器/形状也随文字组移动，维持组合关系。
+    boxes.forEach(function (box) {
+      if (!Array.isArray(box.members) || !box.members.length) return;
+      var groupId = box.members[0].layer.groupId;
+      box.companions = (layers || []).filter(function (layer) {
+        return layer && layer.type !== 'text' && layer.groupId === groupId
+          && isFinite(Number(layer.y));
+      });
+      refresh(box);
+    });
+
+    // 分组前按文字排序不够：容器/形状可能延伸到组内文字上方。
+    // 绑定完整视觉边界后重新排序，确保组的纵向阅读顺序依据真实可视顶部。
+    boxes.sort(function (a, b) {
+      if (a.top !== b.top) return a.top - b.top;
+      return a.index - b.index;
     });
 
     // 内容底界：有页码锚定层时留出 gap，避免内容压到页脚
@@ -279,7 +398,45 @@
       contentBottom = Math.min(contentBottom, minTop(anchorBoxes) - opts.gap);
     }
 
-    var changed = stack(boxes, opts.gap, 'normal', opts.safeTop);
+    // 单个视觉组也必须服从安全区；封面构图只在越界时校正，不做居中拉伸。
+    if (boxes.length < 2) {
+      if (boxes.length === 1) {
+        var single = boxes[0];
+        if (single.top < opts.safeTop) {
+          moveBox(single, opts.safeTop - single.top);
+          result.fixed++;
+        }
+        var singleOverflow = single.bottom - contentBottom;
+        if (singleOverflow > 0.5) {
+          var singleRoom = Math.max(0, single.top - opts.safeTop);
+          var singleShift = Math.min(singleOverflow, singleRoom);
+          if (singleShift > 0.5) {
+            moveBox(single, -singleShift);
+            result.fixed++;
+          }
+          singleOverflow = single.bottom - contentBottom;
+        }
+        if (opts.distribute && singleOverflow <= 0.5) {
+          var distOne = distributeVertically(boxes, opts, contentBottom);
+          if (distOne && distOne.applied) {
+            result.fixed++;
+            result.distributed = true;
+            result.distribution = distOne;
+            result.details.push('单元素垂直居中：余量 ' + distOne.remainder + 'px');
+          }
+        }
+        result.overflow = Math.max(0, round(singleOverflow));
+        result.ok = result.overflow <= 0.5;
+        if (!result.ok) result.details.push('单个视觉组无法在安全区内完整容纳');
+      }
+      return result;
+    }
+
+    var changed = 0;
+    if (boxes[0].top < opts.safeTop) {
+      if (moveBox(boxes[0], opts.safeTop - boxes[0].top)) changed++;
+    }
+    changed += stack(boxes, opts.gap, 'normal', opts.safeTop);
     var overflow = maxBottom(boxes) - (opts.distribute ? contentBottom : opts.safeBottom);
     if (overflow > 0.5) {
       var shift = shiftUp(boxes, overflow, opts.safeTop);
@@ -296,7 +453,7 @@
     }
 
     // 分布阶段：仅在装得下、单列布局时重新分配余量，避免贴顶/底部大片空白
-    if (opts.distribute && overflow <= 0.5 && isSingleColumn(boxes)) {
+    if (opts.distribute && overflow <= 0.5) {
       var dist = distributeVertically(boxes, opts, contentBottom);
       if (dist && dist.applied) {
         changed++;
@@ -306,20 +463,10 @@
       }
     }
 
-    // 统计实际相邻间距（只统计水平相交、中间没有其它层的相邻对）
+    // 单列阅读流按纵向顺序统计相邻内容组间距，不因横向错位而漏检。
     var gaps = [];
-    for (var i = 0; i < boxes.length; i++) {
-      for (var j = 0; j < boxes.length; j++) {
-        if (i === j) continue;
-        var a = boxes[i], b = boxes[j];
-        if (a.top >= b.top) continue;
-        if (!overlapsX(a, b)) continue;
-        var blocked = boxes.some(function (c) {
-          return c !== a && c !== b && overlapsX(a, c) && overlapsX(c, b) &&
-            c.top >= a.top && c.top < b.top;
-        });
-        if (!blocked) gaps.push(round(b.top - a.bottom));
-      }
+    for (var i = 1; i < boxes.length; i++) {
+      gaps.push(round(boxes[i].top - boxes[i - 1].bottom));
     }
     result.minGap = gaps.length ? Math.min.apply(null, gaps) : null;
     result.fixed = changed;
@@ -344,8 +491,14 @@
       return result;
     }
     spec.pages.forEach(function (page, pi) {
-      var r = resolveBoxes(page && page.layers, options);
-      result.pages.push({ page: pi + 1, fixed: r.fixed, overflow: r.overflow, minGap: r.minGap });
+      var pageOpts = options || {};
+      if (typeof pageOpts.pageOptions === 'function') {
+        var pageOverrides = pageOpts.pageOptions(page, pi) || {};
+        pageOpts = Object.assign({}, pageOpts, pageOverrides);
+        delete pageOpts.pageOptions;
+      }
+      var r = resolveBoxes(page && page.layers, pageOpts);
+      result.pages.push({ page: pi + 1, fixed: r.fixed, overflow: r.overflow, minGap: r.minGap, distributed: !!r.distributed, distribution: r.distribution || null });
       result.fixed += r.fixed;
       if (!r.ok) result.ok = false;
       r.details.forEach(function (d) {

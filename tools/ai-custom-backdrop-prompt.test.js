@@ -562,6 +562,20 @@ function extractTopLevelFunction(source, name) {
   assert.match(specSource, /先复核并应用所有已成功解析的本地引用/);
   assert.match(specSource, /forbiddenResourceKeys\.forEach\(key => \{ delete targetLayer\[key\]; \}\)/,
     'direct AI asset references must be stripped before a restored candidate is rendered');
+  assert.match(md, /普通页每页围绕一个明确主题组织，可包含多个彼此相关的观点/,
+    'ordinary pages must retain several related information blocks instead of collapsing to one text block');
+  assert.match(md, /不得删除原文中的有效观点、数据、证据或案例/,
+    'overflow handling must preserve meaningful source information');
+  assert.match(md, /按语义边界把完整内容组拆到后续页面/,
+    'overflow must be handled by semantic pagination, not content deletion');
+  assert.doesNotMatch(md, /DELETE last 1 line|DELETE this layer entirely/,
+    'the AI contract must never instruct destructive content removal to fit a page');
+  assert.match(md, /同一信息组内部必须有真实主次[\s\S]*组内元素可以紧凑/,
+    'ordinary-page visual groups must express internal typography hierarchy and reading order');
+  assert.match(md, /封面与普通页中，同一视觉组合[\s\S]*容器\/形状必须填写相同的非空 groupId/,
+    'the AI contract must assign the same group id to related text and its visual container');
+  assert.match(specSource, /hasOwnProperty\.call\(src, 'groupId'\)[\s\S]*layer\.groupId = src\.groupId/,
+    'AI visual group ids must survive layer normalization before A/B/C rendering');
   assert.match(specSource, /use: 'none', purpose: 'other', semanticTags: \[\], visualTone: \[\]/,
     'missing backdropIntent must fall back to none and must not infer purpose from headline/body role');
   assert.doesNotMatch(specSource, /headline: 'emphasize_conclusion', subheadline: 'highlight_concept'/,
@@ -580,6 +594,8 @@ function extractTopLevelFunction(source, name) {
     'page count must be driven by the 566px budget rather than subjective splitting');
   assert.match(specSource, /最大标题之外，副标题\/标签层.*高冲击特效.*副标题色块标签.*行内装饰/,
     'cover must build richness outside the top headline');
+  assert.match(specSource, /输出 3 份完整、独立、可单独解析的 douyin-cover-spec JSON（方案 A\/B\/C）/,
+    'the chunk-based AI task must request the same three independent JSON plans as the contract');
   assert.match(specSource, /const richnessScore = Math\.min\(10, coverRichness \+ layoutRichness\)/,
     'quality score must quantify cover/layout richness independently of backdrops');
   assert.doesNotMatch(specSource, /if \(hasBackdrop > 0\) layoutRichness/,
@@ -710,6 +726,62 @@ function extractTopLevelFunction(source, name) {
     'missing canvas container must be reported as an application failure');
   assert.equal(JSON.stringify(switcherState.pages), pagesBeforeMissingCanvas,
     'missing canvas container must not mutate the project pages');
+
+  // Safe-area rejection happens before validateSpec declares its warnings array.
+  const applyStart = specSource.indexOf('async function applyCoverSpec(spec, options)');
+  const validateStart = specSource.indexOf('const { ok, errors, warnings } = validateSpec(spec);', applyStart);
+  assert.ok(applyStart >= 0 && validateStart > applyStart, 'applyCoverSpec validation order must remain explicit');
+  const earlySafeAreaGuard = specSource.slice(applyStart, validateStart);
+  assert.doesNotMatch(earlySafeAreaGuard, /warnings, applied: false/,
+    'early safe-area rejection must not read the not-yet-declared warnings variable');
+
+  // Cover contrast estimates must inspect the actual hero title, not whichever text layer happens to be first.
+  const readabilityStart = specSource.indexOf('function estimateCoverReadability(spec)');
+  const readabilityEnd = specSource.indexOf('window.estimateCoverReadability = estimateCoverReadability;', readabilityStart);
+  assert.ok(readabilityStart >= 0 && readabilityEnd > readabilityStart, 'estimateCoverReadability must exist');
+  const readabilityFn = specSource.slice(readabilityStart, readabilityEnd);
+  const readabilitySandbox = {
+    window: {},
+    getAllBgPresets() { return []; },
+    Utils: {
+      hex: { isValid() { return true; } },
+      color: { contrastRatio() { return 5.2; } }
+    },
+    Number, String, Array, Math, isFinite
+  };
+  vm.runInNewContext(readabilityFn + '\nwindow.estimateCoverReadability = estimateCoverReadability;', readabilitySandbox);
+  const coverReadability = readabilitySandbox.window.estimateCoverReadability({
+    pages: [{
+      bg: { color1: '#ffffff' },
+      layers: [
+        { type: 'text', content: '眉题', fontSize: '16px', color: '#111111', width: 100, height: 20 },
+        { type: 'text', content: '真正的封面主标题', fontSize: '52px', color: '#263B32', bold: true, width: 300, height: 120 }
+      ]
+    }]
+  });
+  assert.equal(coverReadability.textColor, '#263B32',
+    'cover readability must evaluate the largest hero title rather than the first small label');
+
+  // Candidate ranking: quality is primary; cover readability breaks equal-quality ties.
+  const rankStart = importUiSource.indexOf('function rankSpecsLocal(specs)');
+  const rankEnd = importUiSource.indexOf('function openPreviewOverlay', rankStart);
+  assert.ok(rankStart >= 0 && rankEnd > rankStart, 'rankSpecsLocal must exist before preview rendering');
+  const rankFn = importUiSource.slice(rankStart, rankEnd);
+  const rankSandbox = {
+    window: {},
+    scoreSpecQuality(spec) { return { total: spec.quality }; },
+    estimateCoverReadability(spec) { return { risk: spec.risk, contrast: spec.contrast }; },
+    String, Array, Math
+  };
+  vm.runInNewContext(rankFn + '\nwindow.rankSpecsLocal = rankSpecsLocal;', rankSandbox);
+  const ranked = rankSandbox.window.rankSpecsLocal([
+    { quality: 80, risk: 'high', pages: [{ layers: [{ type: 'text', content: '低对比方案' }] }] },
+    { quality: 80, risk: 'low', pages: [{ layers: [{ type: 'text', content: '高对比方案' }] }] },
+    { quality: 81, risk: 'high', pages: [{ layers: [{ type: 'text', content: '质量优先方案' }] }] }
+  ]);
+  assert.equal(ranked[0].title, '质量优先方案', 'overall quality remains the primary ranking criterion');
+  assert.equal(ranked[1].title, '高对比方案', 'readability breaks equal-quality ties in favor of the safer cover');
+  assert.equal(ranked[2].title, '低对比方案', 'high contrast risk loses an equal-quality tie');
 
   // Visual richness scoring: decoupled from backdrops, rewards cover hierarchy.
   const scoreStart = specSource.indexOf('function scoreSpecQuality(spec)');
