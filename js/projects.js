@@ -23,14 +23,37 @@ const ProjectDB = (function () {
         return dbPromise;
     }
 
-    async function put(project) {
+    // 所有项目写入共用 FIFO 互斥队列。底衬永久删除会在同一队列中
+    // 完成引用清理和物理删除，避免删除前截取的旧快照在删除后写回。
+    let writeTail = Promise.resolve();
+    function withWriteLock(task) {
+        if (typeof task !== 'function') return Promise.reject(new TypeError('项目写入任务必须是函数'));
+        const writer = { put: putUnlocked, remove: removeUnlocked };
+        const execute = () => {
+            const locks = window.navigator && window.navigator.locks;
+            // Web Locks 将同一源下的多个标签页纳入同一互斥区；不支持时仍保留单标签页 FIFO 锁。
+            if (locks && typeof locks.request === 'function') {
+                return locks.request('douyin-cover-project-db-write', { mode: 'exclusive' }, () => task(writer));
+            }
+            return task(writer);
+        };
+        const run = writeTail.then(execute, execute);
+        writeTail = run.then(() => undefined, () => undefined);
+        return run;
+    }
+
+    async function putUnlocked(project) {
         const db = await open();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
             tx.objectStore(STORE).put(project);
             tx.oncomplete = () => resolve();
             tx.onerror = (e) => reject(e);
+            tx.onabort = (e) => reject(e);
         });
+    }
+    function put(project) {
+        return withWriteLock(writer => writer.put(project));
     }
     async function getAll() {
         const db = await open();
@@ -50,17 +73,25 @@ const ProjectDB = (function () {
             req.onerror = (e) => reject(e);
         });
     }
-    async function remove(id) {
+    async function removeUnlocked(id) {
         const db = await open();
         return new Promise((resolve, reject) => {
             const tx = db.transaction(STORE, 'readwrite');
             tx.objectStore(STORE).delete(id);
             tx.oncomplete = () => resolve();
             tx.onerror = (e) => reject(e);
+            tx.onabort = (e) => reject(e);
         });
     }
-    return { put, getAll, get, remove };
+    function remove(id) {
+        return withWriteLock(writer => writer.remove(id));
+    }
+    return { put, getAll, get, remove, withWriteLock };
 })();
+
+// Shared project database API: cross-module operations such as permanent backdrop
+// deletion must enumerate and update every saved project, not only the live state.
+window.ProjectDB = ProjectDB;
 
 const ProjectManager = (function () {
     const AUTOSAVE_KEY = 'douyin_autosave_project_id';
@@ -124,11 +155,14 @@ const ProjectManager = (function () {
 
     // ✅ 关闭页面/刷新专用：纯数据写入，不截图，能赶在 beforeunload 前完成
     function saveSync() {
-        if (!state) return;
-        const now = Date.now();
-        if (!currentProjectId) currentProjectId = 'proj-' + now;
-        // 复用已有缩略图（避免关页面时再跑 html2canvas 被杀掉）
-        ProjectDB.get(currentProjectId).then(existing => {
+        if (!state) return Promise.resolve();
+        // 等待正在执行的底衬删除；拿到锁后再序列化，绝不把锁前旧快照排队写回。
+        return ProjectDB.withWriteLock(async (writer) => {
+            if (!state) return;
+            const now = Date.now();
+            if (!currentProjectId) currentProjectId = 'proj-' + now;
+            let existing = null;
+            try { existing = await ProjectDB.get(currentProjectId); } catch (e) {}
             const record = {
                 id: currentProjectId,
                 name: currentProjectName,
@@ -137,21 +171,7 @@ const ProjectManager = (function () {
                 createdAt: existing?.createdAt || now,
                 data: serializeState()
             };
-            // 不 await，但 IndexedDB 的 put 事务在页面卸载前通常会完成
-            ProjectDB.put(record).catch(() => {});
-            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
-            isDirty = false;
-        }).catch(() => {
-            // 读不到旧记录也照样存
-            const record = {
-                id: currentProjectId,
-                name: currentProjectName,
-                thumbnail: '',
-                updatedAt: now,
-                createdAt: now,
-                data: serializeState()
-            };
-            ProjectDB.put(record).catch(() => {});
+            await writer.put(record);
             localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
             isDirty = false;
         });
@@ -160,26 +180,30 @@ const ProjectManager = (function () {
 
 
 
-
     async function save(silent = false) {
         if (!state) return;
-        const thumb = await captureThumbnail();
-        const now = Date.now();
-        if (!currentProjectId) currentProjectId = 'proj-' + now;
-        const existing = await ProjectDB.get(currentProjectId);
-        const record = {
-            id: currentProjectId,
-            name: currentProjectName,
-            thumbnail: thumb,
-            updatedAt: now,
-            createdAt: existing?.createdAt || now,
-            data: serializeState()
-        };
-        await ProjectDB.put(record);
-        isDirty = false;
-        localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
-        updateProjectTitleUI();
-        if (!silent) showProjectToast('项目已保存 ✓');
+        return ProjectDB.withWriteLock(async (writer) => {
+            if (!state) return;
+            // 缩略图与项目数据必须在同一写锁内采集，避免删除后保存旧视觉缩略图。
+            const thumb = await captureThumbnail();
+            const now = Date.now();
+            if (!currentProjectId) currentProjectId = 'proj-' + now;
+            const existing = await ProjectDB.get(currentProjectId);
+            const record = {
+                id: currentProjectId,
+                name: currentProjectName,
+                thumbnail: thumb,
+                updatedAt: now,
+                createdAt: existing?.createdAt || now,
+                // 必须在取得写锁后读取最新状态，不能复用等待期间形成的旧项目快照。
+                data: serializeState()
+            };
+            await writer.put(record);
+            isDirty = false;
+            localStorage.setItem(AUTOSAVE_KEY, currentProjectId);
+            updateProjectTitleUI();
+            if (!silent) showProjectToast('项目已保存 ✓');
+        });
     }
 
     async function saveAs() {
@@ -227,63 +251,76 @@ const ProjectManager = (function () {
     }
 
     async function openProject(id) {
-        const proj = await ProjectDB.get(id);
-        if (!proj) return;
+        const preview = await ProjectDB.get(id);
+        if (!preview) return;
         if (isDirty) {
             const ok = confirm('当前项目有未保存修改，是否先保存？');
             if (ok) await save(true);
         }
-        suspendAutosave = true;
-                state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
-        state.pages = JSON.parse(JSON.stringify(proj.data.pages));
-        state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
-        state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
-        state.snapEnabled = proj.data.snapEnabled !== false;
-        state.selectedLayerIds = [];
-        state.selectedLayerId = null;
-        state.editingLayerId = null;
-        state.history.stack = [];
-        state.history.pointer = -1;
-        state.history.record();
+        // 读取和载入必须与永久删除互斥；锁等待期间不复用旧的 preview 快照。
+        return ProjectDB.withWriteLock(async (writer) => {
+            const proj = await ProjectDB.get(id);
+            if (!proj) return;
+            suspendAutosave = true;
+            state.background = normalizeBackground(JSON.parse(JSON.stringify(proj.data.background)));
+            state.pages = JSON.parse(JSON.stringify(proj.data.pages));
+            state.currentPageId = proj.data.currentPageId || state.pages[0]?.id;
+            state.guides = JSON.parse(JSON.stringify(proj.data.guides || []));
+            state.snapEnabled = proj.data.snapEnabled !== false;
+            state.selectedLayerIds = [];
+            state.selectedLayerId = null;
+            state.editingLayerId = null;
+            state.history.stack = [];
+            state.history.pointer = -1;
+            state.history.record();
 
-        currentProjectId = proj.id;
-        currentProjectName = proj.name;
-        isDirty = false;
-        localStorage.setItem(AUTOSAVE_KEY, proj.id);
+            currentProjectId = proj.id;
+            currentProjectName = proj.name;
+            isDirty = false;
+            localStorage.setItem(AUTOSAVE_KEY, proj.id);
 
-        if (typeof renderAll === 'function') renderAll();
-        if (window.Guides) Guides.renderGuides();
-        closeProjectPanel();
-        updateProjectTitleUI();
-        showProjectToast(`已打开「${proj.name}」`);
-        setTimeout(() => { suspendAutosave = false; }, 500);
+            if (typeof renderAll === 'function') renderAll();
+            if (window.Guides) Guides.renderGuides();
+            closeProjectPanel();
+            updateProjectTitleUI();
+            showProjectToast(`已打开「${proj.name}」`);
+            setTimeout(() => { suspendAutosave = false; }, 500);
+        });
     }
 
     async function duplicateProject(id) {
-        const proj = await ProjectDB.get(id);
-        if (!proj) return;
-        const copy = {
-            ...proj,
-            id: 'proj-' + Date.now(),
-            name: proj.name + ' 副本',
-            createdAt: Date.now(),
-            updatedAt: Date.now()
-        };
-        await ProjectDB.put(copy);
+        const created = await ProjectDB.withWriteLock(async (writer) => {
+            const proj = await ProjectDB.get(id);
+            if (!proj) return false;
+            const copy = {
+                ...proj,
+                id: 'proj-' + Date.now(),
+                name: proj.name + ' 副本',
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+            };
+            await writer.put(copy);
+            return true;
+        });
+        if (!created) return;
         renderProjectList();
         showProjectToast('项目已复制');
     }
 
     async function renameProject(id) {
-        const proj = await ProjectDB.get(id);
-        if (!proj) return;
-        const name = prompt('输入新名称：', proj.name);
-        if (!name) return;
-        proj.name = name.trim();
-        proj.updatedAt = Date.now();
-        await ProjectDB.put(proj);
+        const renamed = await ProjectDB.withWriteLock(async (writer) => {
+            const proj = await ProjectDB.get(id);
+            if (!proj) return null;
+            const name = prompt('输入新名称：', proj.name);
+            if (!name) return null;
+            proj.name = name.trim();
+            proj.updatedAt = Date.now();
+            await writer.put(proj);
+            return proj.name;
+        });
+        if (!renamed) return;
         if (id === currentProjectId) {
-            currentProjectName = proj.name;
+            currentProjectName = renamed;
             updateProjectTitleUI();
         }
         renderProjectList();
@@ -429,9 +466,10 @@ const ProjectManager = (function () {
 
                 const lastId = localStorage.getItem(AUTOSAVE_KEY);
         if (lastId) {
-            ProjectDB.get(lastId).then(proj => {
+            ProjectDB.withWriteLock(async () => {
+                const proj = await ProjectDB.get(lastId);
                 if (!proj) return;
-                // ✅ 关键修复：读取项目后必须真正把数据载入 state（不只是记 id/名字）
+                // 启动恢复也参与写入协调，避免与正在执行的永久删除交叉载入旧项目快照。
                 currentProjectId = proj.id;
                 currentProjectName = proj.name;
                 localStorage.setItem(AUTOSAVE_KEY, proj.id);
@@ -465,7 +503,7 @@ const ProjectManager = (function () {
         window.addEventListener('beforeunload', (e) => {
             if (isDirty && !suspendAutosave) {
                 // ✅ 关页面/刷新：走同步纯数据保存（不截图），避免 html2canvas 被杀掉导致丢数据
-                saveSync();
+                saveSync().catch(() => {});
                 // 不弹确认框，直接让浏览器正常卸载（数据已尽量同步写入）
             }
         });

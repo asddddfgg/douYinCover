@@ -576,7 +576,11 @@ function extractTopLevelFunction(source, name) {
     'the global-restraint leakage sentence must be removed from buildDeepSeekPrompt');
   assert.match(specSource, /通道边界（重要）.*仅约束底衬这一个维度/,
     'buildDeepSeekPrompt must declare that backdrop restraint does not reduce richness');
-  assert.match(specSource, /优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算/,
+  assert.match(generatorSource, /单页内容底线578px，多页默认内容底线542px/,
+    'AI V1 prompt must distinguish single-page and multi-page safe content bounds');
+  assert.match(generatorSource, /严禁删除原文内容或通过缩小 height 字段/,
+    'AI prompt must preserve source content when a page does not fit');
+  assert.match(specSource, /优先合并为 3-4 页，仅当单页纵向真实可视包围盒与间距无法装入动态内容区/,
     'page count must be driven by the 566px budget rather than subjective splitting');
   assert.match(specSource, /最大标题之外，副标题\/标签层.*高冲击特效.*副标题色块标签.*行内装饰/,
     'cover must build richness outside the top headline');

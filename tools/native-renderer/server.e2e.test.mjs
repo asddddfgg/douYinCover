@@ -86,6 +86,9 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
       } })
     });
     assert.equal(unsafeCss.status, 400, 'renderer must reject external CSS resources');
+    const visibleAssetData = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#ff00ff"/></svg>'
+    );
     const payload = {
         scale: 2,
         bundle: {
@@ -131,7 +134,7 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
               x: 30, y: 200, width: 300, height: 80, opacity: 1
             }]
           }],
-          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], customBackdropStyles: [{ id: 'bcs-e2e-fixture-01', name: 'E2E CSS backdrop', css: 'background:linear-gradient(90deg,#ff2442,#ffcc55);border-radius:12px;box-shadow:0 2px 6px rgba(0,0,0,.2)', before: 'inset:0;background:repeating-linear-gradient(45deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 2px,transparent 5px)', after: '' }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
+          fonts: [], assets: [{ id: 'e2e-image-asset', type: 'image', name: 'E2E asset', data: visibleAssetData }], backdrops: [{ customId: 42, name: 'E2E backdrop', dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=', isMask: true }], customBackdropStyles: [{ id: 'bcs-e2e-fixture-01', name: 'E2E CSS backdrop', css: 'background:linear-gradient(90deg,#ff2442,#ffcc55);border-radius:12px;box-shadow:0 2px 6px rgba(0,0,0,.2)', before: 'inset:0;background:repeating-linear-gradient(45deg,transparent 0,rgba(255,255,255,.2) 1px,transparent 2px,transparent 5px)', after: '' }], backgroundImages: [{ customImageId: 77, dataUrl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/S7sAAAAASUVORK5CYII=' }],
           effects: [{ id: 'e2e-custom-glow', name: 'E2E glow', template: 'text-shadow: 0 0 6px {color}', params: { color: { default: '#ffffff' } } }],
           missing: [], warnings: []
         }
@@ -152,6 +155,29 @@ test('end-to-end: Chromium renders the real editor canvas to PNG', { timeout: 18
     const png = Buffer.from(result.pages[0].data, 'base64');
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
     assert.ok(png.length > 1000, 'PNG output should contain rendered content');
+    const pixelBrowser = await chromium.launch({ headless: true });
+    try {
+      const pixelPage = await pixelBrowser.newPage();
+      const magentaPixels = await pixelPage.evaluate(async pngData => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + pngData;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d');
+        context.drawImage(image, 0, 0);
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+        let count = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] > 220 && pixels[i + 1] < 80 && pixels[i + 2] > 220 && pixels[i + 3] > 0) count++;
+        }
+        return count;
+      }, result.pages[0].data);
+      assert.ok(magentaPixels > 50, 'final PNG must contain visible pixels from the bundled sticker asset');
+    } finally {
+      await pixelBrowser.close();
+    }
     assert.equal(png.readUInt32BE(16), 720, 'scale=2 should produce a 720px wide image');
     assert.equal(png.readUInt32BE(20), 1280, 'scale=2 should produce a 1280px tall image');
     assert.ok(Buffer.from(result.pages[1].data, 'base64').length > 1000);

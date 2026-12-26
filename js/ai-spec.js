@@ -187,6 +187,21 @@ function sanitizeSpecBrand(spec, options) {
     return out;
 }
 
+function getSpecContentBounds(page, pageCount) {
+    const DC = window.DesignConstants || {};
+    if (typeof DC.getContentBounds === 'function') {
+        return DC.getContentBounds(page, { pageCount: pageCount });
+    }
+    const safe = DC.SAFE || { top: 46, bottom: 62 };
+    const canvas = DC.CANVAS || { height: 640 };
+    const pageNumber = DC.PAGE_NUMBER || { y: 562, gap: 20 };
+    let bottom = canvas.height - safe.bottom;
+    if (pageCount > 1 && (!page || page._autoPageNumbers !== false)) {
+        bottom = Math.min(bottom, pageNumber.y - pageNumber.gap);
+    }
+    return { top: safe.top, bottom: bottom, height: Math.max(0, bottom - safe.top) };
+}
+
 function validateSpec(spec) {
     const errors = [];
     const warnings = [];
@@ -417,7 +432,9 @@ function validateSpec(spec) {
             // 2h. 抖音安全区检查（下越界 = error，其它 = warning）
             // ✅ 关键升级：heightMode='auto' 时用估算渲染高度，而非 height 字段
             try {
-                const SAFE_L = 20, SAFE_R = 20, SAFE_T = 30, SAFE_B = 40;
+                const SAFE = (window.DesignConstants && DesignConstants.SAFE) || { left: 28, right: 28, top: 46, bottom: 62 };
+                const bounds = getSpecContentBounds(page, (spec.pages || []).length);
+                const SAFE_L = SAFE.left, SAFE_R = SAFE.right, SAFE_T = bounds.top;
                 const sx = Number(layer.x) || 0;
                 const sy = Number(layer.y) || 0;
                 const sw = Number(layer.width) || 100;
@@ -434,12 +451,11 @@ function validateSpec(spec) {
                 if (sy < SAFE_T) {
                     warnings.push(lw + '：上越安全区（y=' + sy + '，建议 ≥' + SAFE_T + '）');
                 }
-                // ✅ 底部安全线：600 是抖音 UI 栏起点，再留 4px 视觉余量 → 596
-                if (sy + sh > 596) {
+                if (!(window.PageNumbers && PageNumbers.isPageNumberLayer && PageNumbers.isPageNumberLayer(layer)) && sy + sh > bounds.bottom) {
                     const hint = (estH > declaredH)
                         ? '（自动高度实测 ' + estH + 'px，字段声明 ' + declaredH + 'px）'
                         : '';
-                    errors.push(lw + '：下越安全区（y+实际高度=' + Math.round(sy + sh) + hint + '，抖音底部 UI 栏会遮挡，建议 ≤596）');
+                    errors.push(lw + '：下越安全区（y+实际高度=' + Math.round(sy + sh) + hint + '，当前页面内容底线 ≤' + bounds.bottom + '）');
                 }
             } catch (e) {
                 if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 安全区检查失败', e);
@@ -852,7 +868,7 @@ async function buildDeepSeekPrompt(rawText, separators, options) {
         styleReminder,
         '## 任务',
         '请根据上面的契约和分块数据，输出一份完整的 douyin-cover-spec JSON：',
-        '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页所有文字图层高度之和超过 566px 预算、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
+        '1. 每个 chunk 必须覆盖到；优先合并为 3-4 页，仅当单页纵向真实可视包围盒与间距无法装入动态内容区、或内容语义确实无法同页承载时才按 layout.pagesNeeded 拆页，不要为凑页数把内容拆碎',
         '2. 封面页（layout=hero 的块）用大字号 + 强特效',
         '3. 给 3 个封面标题候选（titleCandidates）',
         '4. 页面整体背景使用契约里列出的品牌 presetId，不要自定义 color1/color2；页面背景与文字图层自定义底衬是两种不同字段，不能互相替代。',
@@ -1927,7 +1943,7 @@ window._measureTextHeight = _measureTextHeight;
 /**
  * 把 spec 里所有文字图层的 height 同步为「实测渲染高度」。
  * 为什么必须是唯一实现：validateSpec / enforce* 都用 Math.max(实测, 声明) 判定，
- * 如果只改了 y 不改 height，会被旧的声明高度顶回去，出现 596/597 反复差 1px。
+ * 如果只改了 y 不改 height，会被旧的声明高度顶回去，出现安全边界反复差 1px。
  * 历史重复：autoFitToSafeArea 尾部、ai-import-ui.doPreview、ai-import-ui 候选预览各写了一份。
  * @param {object} spec
  * @returns {number} 被同步的图层数
@@ -2045,7 +2061,9 @@ function buildSpecPageNode(page, options) {
         const pageNo = Number(options.pageNumber);
         const totalPages = Number(options.totalPages);
         const hasOwn = !!(PN && (page && page.layers || []).some(l => PN.isPageNumberLayer(l)));
-        if (PN && pageNo > 0 && totalPages > 1 && !hasOwn) {
+        const pageNumbersEnabled = !!(PN && (typeof PN.isAutoEnabled === 'function'
+            ? PN.isAutoEnabled([page]) : page && page._autoPageNumbers !== false));
+        if (PN && pageNumbersEnabled && pageNo > 0 && totalPages > 1 && !hasOwn) {
             const style = PN.pickStyle([page], {});
             const num = document.createElement('div');
             num.className = 'spec-page-number';
@@ -2074,207 +2092,174 @@ window.buildSpecPageNode = buildSpecPageNode;
 
 function autoFitToSafeArea(spec, options) {
     options = options || {};
-    const SAFE_TOP = 30;
-    // 底部：平台安全区 62 + 一行正文 32 → 内容底 546
-    const SAFE_BOTTOM = (window.DesignConstants && DesignConstants.SAFE && DesignConstants.SAFE.contentBottom) || 546;
-    const MIN_FONT = options.minFont || 14;
     if (!spec || !Array.isArray(spec.pages)) return { ok: false, fixed: 0, reason: 'spec 无效' };
-
+    const DC = window.DesignConstants || {};
+    const SAFE = DC.SAFE || { top: 46, bottom: 62 };
+    const pageResults = [];
     let fixed = 0;
     let skipped = 0;
     const details = [];
 
+    // 每页独立计算内容底线：单页不预留页码；多页为页码预留 20px。
     spec.pages.forEach((page, pi) => {
-        // 先收集本页所有文字图层的包围盒，用于冲突检测
-        const boxes = (page.layers || []).map((l, li) => {
-            if (!l || l.type !== 'text') return null;
-            const h = Math.max(_estimateTextRenderHeight(l), Number(l.height) || 0);
-            return { li, layer: l, top: Number(l.y) || 0, h, bottom: (Number(l.y) || 0) + h };
-        }).filter(Boolean);
-
-        (page.layers || []).forEach((layer, li) => {
-            if (!layer || layer.type !== 'text') return;
-            const estH = _estimateTextRenderHeight(layer);
-            const declaredH = Number(layer.height) || 0;
-            const realH = Math.max(estH, declaredH);
-            const bottom = (Number(layer.y) || 0) + realH;
-            if (bottom <= SAFE_BOTTOM) return;
-
-            const overflow = bottom - SAFE_BOTTOM;
-            const curTop = Number(layer.y) || 0;
-
-            // 尝试 1：上移，但必须不撞上方图层、不撞顶部安全线
-            const newY = curTop - overflow;
-            if (newY >= SAFE_TOP) {
-                // 检查是否与其它图层重叠（当前图层的 top 改成 newY 后，其底 = newY + realH）
-                const overlap = boxes.some(other => {
-                    if (other.layer === layer) return false;
-                    const otherTop = Number(other.layer.y) || 0;
-                    const otherBottom = otherTop + (Number(other.layer.height) || 0);
-                    // 两个区间 [newY, newY+realH] 与 [otherTop, otherBottom] 是否相交
-                    return !(newY + realH <= otherTop + 1 || newY >= otherBottom - 1);
-                });
-                if (!overlap) {
-                    layer.y = newY;
-                    fixed++;
-                    details.push('P' + (pi + 1) + ' L' + (li + 1) + '：上移 ' + Math.round(overflow) + 'px');
-                    return;
-                }
-                // 上移会撞图层 → 落到尝试 2
-            }
-
-            // 尝试 2：上移到顶 + 缩小字号
-            const availableH = SAFE_BOTTOM - SAFE_TOP;
-            const curFont = parseFloat(layer.fontSize) || 28;
-            const curPad = Number(layer.bgPadding) || 0;
-            const textOnlyH = realH - (curPad * 2 + 2);
-            const scale = Math.min(1, availableH / realH);
-            const newFont = Math.max(MIN_FONT, Math.floor(curFont * scale));
-            if (newFont < curFont) {
-                layer.fontSize = newFont + 'px';
-                layer.y = SAFE_TOP;
-                if (curPad > 0) {
-                    layer.bgPadding = Math.max(2, Math.floor(curPad * scale));
-                }
-                const newTextH = textOnlyH * scale;
-                const newPad = (layer.bgPadding || 0) * 2 + 2;
-                layer.height = Math.max(10, Math.ceil(newTextH + newPad));
-                fixed++;
-                details.push('P' + (pi + 1) + ' L' + (li + 1) + '：字号 ' + curFont + '→' + newFont + 'px + 上移到顶部');
-                return;
-            }
-
-            // 两种修复都不行 → 跳过并记录，不强行上移（否则会叠字）
+        const bounds = typeof DC.getContentBounds === 'function'
+            ? DC.getContentBounds(page, { pageCount: spec.pages.length })
+            : { top: SAFE.top || 46, bottom: spec.pages.length > 1 && page._autoPageNumbers !== false ? 542 : 578 };
+        if (!window.LayoutSpacing || typeof LayoutSpacing.resolveLayers !== 'function') {
             skipped++;
-            details.push('P' + (pi + 1) + ' L' + (li + 1) + '：上移会与上方图层重叠且缩字已到下限，跳过（请让 AI 拆页）');
+            details.push('P' + (pi + 1) + '：纵向排版器未加载');
+            return;
+        }
+        const spacing = LayoutSpacing.resolveLayers(page.layers || [], {
+            gap: options.gap != null ? options.gap : 20,
+            minGap: options.minGap != null ? options.minGap : 6,
+            safeTop: bounds.top,
+            safeBottom: bounds.bottom,
+            safeLeft: (DC.SAFE && DC.SAFE.left) || 28,
+            safeRight: (DC.CANVAS && DC.CANVAS.width) ? DC.CANVAS.width - ((DC.SAFE && DC.SAFE.right) || 28) : 332,
+            forceSingleColumn: true,
+            measure: function (layer) { return _estimateTextRenderHeight(layer); },
+            distribute: options.distribute !== false,
+            outerShare: options.outerShare != null ? options.outerShare : 0.5,
+            maxGap: options.maxGap != null ? options.maxGap : 96,
+            topBias: options.topBias != null ? options.topBias : 0.5,
+            isAnchorLayer: function (layer) {
+                return !!(window.PageNumbers && typeof PageNumbers.isPageNumberLayer === 'function'
+                    && PageNumbers.isPageNumberLayer(layer));
+            }
         });
+        pageResults.push({ page: pi + 1, bounds: bounds, spacing: spacing });
+        fixed += Number(spacing.fixed) || 0;
+        if (!spacing.ok) {
+            skipped++;
+            details.push('P' + (pi + 1) + '：内容超出纵向容量 ' + Math.round(spacing.overflow || 0) + 'px；未删除或裁剪文字');
+        } else if (spacing.fixed > 0) {
+            details.push('P' + (pi + 1) + '：已按统一安全区纵向调整 ' + spacing.fixed + ' 处');
+        }
     });
 
-    // ✅ 分布前先把每层 height 同步成实测高度，保证余量计算用真实渲染高度
-    syncSpecTextHeights(spec);
-
-    // ✅ 文字层最小可视间距 + 安全区内垂直分布：重叠推开、装不下上移/压缩、装得下均衡铺开
-    let spacing = null;
-    if (window.LayoutSpacing && typeof window.LayoutSpacing.resolveSpec === 'function') {
-        try {
-            spacing = window.LayoutSpacing.resolveSpec(spec, {
-                gap: options.gap != null ? options.gap : 20,
-                minGap: options.minGap != null ? options.minGap : 6,
-                safeTop: SAFE_TOP,
-                safeBottom: SAFE_BOTTOM,
-                measure: function (layer) { return _estimateTextRenderHeight(layer); },
-                distribute: options.distribute !== false,
-                outerShare: options.outerShare != null ? options.outerShare : 0.5,
-                maxGap: options.maxGap != null ? options.maxGap : 96,
-                topBias: options.topBias != null ? options.topBias : 0.5,
-                isAnchorLayer: function (layer) {
-                    return !!(window.PageNumbers && typeof window.PageNumbers.isPageNumberLayer === 'function'
-                        && window.PageNumbers.isPageNumberLayer(layer));
-                }
-            });
-            if (spacing.fixed > 0) {
-                fixed += spacing.fixed;
-                Array.prototype.push.apply(details, spacing.details);
-            }
-        } catch (e) {
-            if (window.Utils && Utils.log) Utils.log.warn('[AiSpec] 图层间距修复失败', e);
-        }
-    }
-
-    // ✅ 修完后把每层 height 同步成实测高度（唯一实现：syncSpecTextHeights）
+    // 统一同步真实高度，供最终硬校验与渲染使用。
     const synced = syncSpecTextHeights(spec);
     if (synced > 0) console.log('[AiSpec] autoFit 后同步 ' + synced + ' 个图层高度');
 
-    return { ok: true, fixed, skipped, details, spacing };
+    return { ok: skipped === 0, fixed, skipped, details, pages: pageResults };
 }
 window.autoFitToSafeArea = autoFitToSafeArea;
 
 /** 供外部单独调用：修复文字图层重叠 / 保证最小间距 */
 function enforceTextLayerSpacing(spec, options) {
-    if (!window.LayoutSpacing || typeof window.LayoutSpacing.resolveSpec !== 'function') {
+    if (!window.LayoutSpacing || typeof window.LayoutSpacing.resolveLayers !== 'function') {
         return { ok: false, fixed: 0, pages: [], details: [], reason: 'LayoutSpacing 未加载' };
     }
-    const opts = Object.assign({
+    if (!spec || !Array.isArray(spec.pages)) {
+        return { ok: false, fixed: 0, pages: [], details: [], reason: 'spec 无效' };
+    }
+    const DC = window.DesignConstants || {};
+    const base = Object.assign({
         measure: function (layer) { return _estimateTextRenderHeight(layer); },
         gap: 20,
         minGap: 6,
-        safeTop: SAFE_TOP_HARD,
-        safeBottom: SAFE_BOTTOM_HARD
+        safeLeft: (DC.SAFE && DC.SAFE.left) || 28,
+        safeRight: (DC.CANVAS && DC.CANVAS.width) ? DC.CANVAS.width - ((DC.SAFE && DC.SAFE.right) || 28) : 332,
+        forceSingleColumn: true,
+        distribute: false
     }, options || {});
-    return window.LayoutSpacing.resolveSpec(spec, opts);
+    const pages = [];
+    let fixed = 0;
+    let ok = true;
+    spec.pages.forEach(function (page, pi) {
+        const bounds = getSpecContentBounds(page, spec.pages.length);
+        const pageOptions = Object.assign({}, base, {
+            safeTop: options && options.safeTop != null ? base.safeTop : bounds.top,
+            safeBottom: options && options.safeBottom != null ? base.safeBottom : bounds.bottom,
+            isAnchorLayer: function (layer) {
+                return !!(window.PageNumbers && PageNumbers.isPageNumberLayer && PageNumbers.isPageNumberLayer(layer));
+            }
+        });
+        const result = LayoutSpacing.resolveLayers(page.layers || [], pageOptions);
+        pages.push({ page: pi + 1, bounds: bounds, result: result });
+        fixed += Number(result.fixed) || 0;
+        if (!result.ok) ok = false;
+    });
+    return { ok: ok, fixed: fixed, pages: pages, details: pages.reduce(function (all, item) {
+        return all.concat(item.result.details || []);
+    }, []) };
 }
 window.enforceTextLayerSpacing = enforceTextLayerSpacing;
 
 /* ============================================================
    硬约束：物理钳制 / 预算拒绝（不是建议，是强制执行）
    ============================================================ */
-const SAFE_TOP_HARD = 30;
-// 底部：平台安全区 62 + 一行正文 32 → 546；预算 = 546 - 30
-const SAFE_BOTTOM_HARD = (window.DesignConstants && DesignConstants.SAFE && DesignConstants.SAFE.contentBottom) || 546;
-const PAGE_HEIGHT_BUDGET = SAFE_BOTTOM_HARD - SAFE_TOP_HARD;
 
-// 硬约束 A：所有图层 y + 真实渲染高度 必须 ≤ 596。超了物理上移；上移撞顶/撞图层 → 返回失败
+// 硬约束 A：所有文字图层的真实可视包围盒必须位于本页动态内容区；超限时纵向调整，无法容纳则返回失败
 // ✅ 根因修复：_measureTextHeight 内部已优先用离屏 DOM 真实测量，只有 DOM 不可用时才回退字符估算
 function enforceSafeAreaHardConstraint(spec) {
     if (!spec || !Array.isArray(spec.pages)) return { ok: false, spec, reason: 'spec 无效' };
     const failures = [];
+    const DC = window.DesignConstants || {};
     spec.pages.forEach((page, pi) => {
-        const boxes = (page.layers || []).map((l, li) => {
-            if (!l || l.type !== 'text') return null;
-            const measured = _measureTextHeight(l);
-            const declared = Number(l.height) || 0;
-            const h = Math.max(measured, declared);
-            return { li, layer: l, top: Number(l.y) || 0, h, bottom: (Number(l.y) || 0) + h, measured, declared };
-        }).filter(Boolean);
-        // 按 top 排序，从上到下修
-        boxes.sort((a, b) => a.top - b.top);
-        boxes.forEach(b => {
-            if (b.bottom <= SAFE_BOTTOM_HARD) return;
-            const overflow = b.bottom - SAFE_BOTTOM_HARD;
-            const newY = b.top - overflow;
-            const measureHint = (b.measured > b.declared)
-                ? '（真实渲染高 ' + Math.round(b.measured) + 'px，字段声明 ' + Math.round(b.declared) + 'px）'
-                : '';
-            if (newY < SAFE_TOP_HARD) {
-                failures.push({ page: pi + 1, layer: b.li + 1, reason: '需上移 ' + Math.round(overflow) + 'px 但会撞顶部安全线' + measureHint });
-                return;
-            }
-            const overlap = boxes.some(other => {
-                if (other === b) return false;
-                return !(newY + b.h <= other.top + 1 || newY >= other.bottom - 1);
-            });
-            if (overlap) {
-                failures.push({ page: pi + 1, layer: b.li + 1, reason: '上移 ' + Math.round(overflow) + 'px 会与上方图层重叠' + measureHint });
-                return;
-            }
-            b.layer.y = newY;
+        const bounds = getSpecContentBounds(page, spec.pages.length);
+        const contentLayers = (page.layers || []).filter(function (layer) {
+            return !(window.PageNumbers && PageNumbers.isPageNumberLayer && PageNumbers.isPageNumberLayer(layer));
         });
+        const spacing = window.LayoutSpacing && LayoutSpacing.resolveLayers
+            ? LayoutSpacing.resolveLayers(contentLayers, {
+                gap: 20, minGap: 6, safeTop: bounds.top, safeBottom: bounds.bottom,
+                safeLeft: (DC.SAFE && DC.SAFE.left) || 28,
+                safeRight: (DC.CANVAS && DC.CANVAS.width) ? DC.CANVAS.width - ((DC.SAFE && DC.SAFE.right) || 28) : 332,
+                forceSingleColumn: true,
+                measure: function (layer) { return _measureTextHeight(layer); },
+                distribute: true,
+                outerShare: 0.5,
+                maxGap: 96
+            })
+            : null;
+        if (!spacing) {
+            failures.push({ page: pi + 1, layer: 0, reason: '纵向排版器未加载，无法核验真实包围盒' });
+            return;
+        }
+        if (!spacing.ok) {
+            failures.push({ page: pi + 1, layer: 0, reason: '真实文字包围盒超出安全区 ' + Math.round(spacing.overflow || 0) + 'px，不能通过删除内容规避' });
+        }
     });
     return { ok: failures.length === 0, spec, failures };
 }
 window.enforceSafeAreaHardConstraint = enforceSafeAreaHardConstraint;
 
-// 硬约束 B：每页所有文字图层高度之和 ≤ 566。超了返回失败，逼 AI 重写
+// 硬约束 B：按真实渲染高度、旋转外扩、底衬 padding 和纵向间距计算容量；超限时要求拆页，不删除文字
 function enforceHeightBudget(spec) {
     if (!spec || !Array.isArray(spec.pages)) return { ok: false, pages: [] };
     const overBudget = [];
+    const DC = window.DesignConstants || {};
     spec.pages.forEach((page, pi) => {
-        let total = 0;
-        const perLayer = [];
-        (page.layers || []).forEach((l, li) => {
-            if (!l || l.type !== 'text') return;
-            const measured = _measureTextHeight(l);
-            const declared = Number(l.height) || 0;
-            const h = Math.max(measured, declared);
-            total += h;
-            perLayer.push({ layer: li + 1, h: Math.round(h), measuredH: Math.round(measured), declaredH: Math.round(declared) });
+        const bounds = getSpecContentBounds(page, spec.pages.length);
+        const layers = (page.layers || []).filter(function (layer) {
+            return layer && layer.type === 'text' && layer.visible !== false &&
+                !(window.PageNumbers && PageNumbers.isPageNumberLayer && PageNumbers.isPageNumberLayer(layer));
         });
-        if (total > PAGE_HEIGHT_BUDGET) {
+        const perLayer = [];
+        let total = 0;
+        layers.forEach(function (layer, index) {
+            const measured = _measureTextHeight(layer);
+            const declared = Number(layer.height) || 0;
+            const textH = Math.max(measured, declared);
+            const bd = layer.backdrop;
+            const pad = bd && bd.type && bd.type !== 'none'
+                ? Math.max(0, Number.isFinite(Number(bd.padding)) ? Number(bd.padding) : 12) : 0;
+            const width = Math.max(1, Number(layer.width) || 360);
+            const rotation = Math.abs(Number(layer.rotation) || 0) * Math.PI / 180;
+            const visualH = width * Math.abs(Math.sin(rotation)) + textH * Math.abs(Math.cos(rotation)) + pad * 2;
+            total += visualH;
+            perLayer.push({ layer: index + 1, h: Math.round(visualH), measuredH: Math.round(measured), declaredH: Math.round(declared) });
+        });
+        const required = total + Math.max(0, layers.length - 1) * 6;
+        const available = Math.max(0, bounds.bottom - bounds.top);
+        if (required > available + 0.5) {
             overBudget.push({
                 page: pi + 1,
-                total: Math.round(total),
-                budget: PAGE_HEIGHT_BUDGET,
-                overflow: Math.round(total - PAGE_HEIGHT_BUDGET),
+                total: Math.round(required),
+                budget: Math.round(available),
+                overflow: Math.round(required - available),
                 layers: perLayer
             });
         }
@@ -2287,21 +2272,37 @@ window.enforceHeightBudget = enforceHeightBudget;
 function checkSafeAreaViolations(spec) {
     if (!spec || !Array.isArray(spec.pages)) return [{ reason: 'spec 无效' }];
     const violations = [];
+    const DC = window.DesignConstants || {};
     spec.pages.forEach((page, pi) => {
-        (page.layers || []).forEach((l, li) => {
-            if (!l || l.type !== 'text') return;
-            const measured = _measureTextHeight(l);
-            const declared = Number(l.height) || 0;
+        const bounds = getSpecContentBounds(page, spec.pages.length);
+        (page.layers || []).forEach((layer, li) => {
+            if (!layer || layer.type !== 'text') return;
+            const measured = _measureTextHeight(layer);
+            const declared = Number(layer.height) || 0;
             const h = Math.max(measured, declared);
-            const bottom = (Number(l.y) || 0) + h;
-            if (bottom > SAFE_BOTTOM_HARD) {
+            const top = Number(layer.y) || 0;
+            const width = Math.max(1, Number(layer.width) || 360);
+            const rotation = Math.abs(Number(layer.rotation) || 0) * Math.PI / 180;
+            const bd = layer.backdrop;
+            const pad = bd && bd.type && bd.type !== 'none'
+                ? Math.max(0, Number.isFinite(Number(bd.padding)) ? Number(bd.padding) : 12) : 0;
+            const extraY = Math.max(0, (width * Math.abs(Math.sin(rotation)) + h * Math.abs(Math.cos(rotation)) - h) / 2);
+            const visualTop = top - pad - extraY;
+            const visualBottom = top + h + pad + extraY;
+            const isPageNumber = !!(window.PageNumbers && PageNumbers.isPageNumberLayer &&
+                PageNumbers.isPageNumberLayer(layer));
+            const platformTop = (DC.SAFE && DC.SAFE.top) || 46;
+            const platformBottom = (DC.CANVAS && DC.SAFE)
+                ? DC.CANVAS.height - DC.SAFE.bottom : 578;
+            const safeTop = isPageNumber ? platformTop : bounds.top;
+            const safeBottom = isPageNumber ? platformBottom : bounds.bottom;
+            if (visualTop < safeTop || visualBottom > safeBottom) {
                 violations.push({
-                    page: pi + 1,
-                    layer: li + 1,
-                    bottom: Math.round(bottom),
-                    overflow: Math.round(bottom - SAFE_BOTTOM_HARD),
-                    measuredH: Math.round(measured),
-                    declaredH: Math.round(declared)
+                    page: pi + 1, layer: li + 1, kind: isPageNumber ? 'page-number' : 'content',
+                    top: Math.round(visualTop), bottom: Math.round(visualBottom),
+                    overflow: Math.round(Math.max(safeTop - visualTop, visualBottom - safeBottom, 0)),
+                    measuredH: Math.round(measured), declaredH: Math.round(declared),
+                    safeTop: safeTop, safeBottom: safeBottom
                 });
             }
         });

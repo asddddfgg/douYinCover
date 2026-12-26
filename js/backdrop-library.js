@@ -641,27 +641,56 @@
         if (typeof confirmFn === 'function' && !confirmFn(message)) {
             return { ok: false, code: 'CANCELLED', reason: '已取消删除' };
         }
+        // 与手动保存、自动保存、关闭页面保存共用同一 FIFO 写入锁。
+        // 锁内先重新确认素材仍存在，再清理全部项目引用并执行物理删除。
+        if (!w.ProjectDB || typeof w.ProjectDB.getAll !== 'function' ||
+            typeof w.ProjectDB.withWriteLock !== 'function') {
+            return { ok: false, code: 'PROJECT_WRITE_LOCK_UNAVAILABLE',
+                reason: '项目写入协调机制不可用，已停止永久删除以保护项目数据。' };
+        }
+        return w.ProjectDB.withWriteLock(async function (writer) {
+        item = await getBackdropById(canonicalId, { includeHidden: true });
+        if (!item) return { ok: false, code: 'BACKDROP_NOT_FOUND', reason: '底衬已不存在，未执行重复删除。' };
+        name = item.name || name;
         var currentRefsCleared = 0;
         var cur = w.state;
-        if (cur && Array.isArray(cur.pages) && clearBackdropRefsInPages(cur.pages, kind, sourceId)) {
-            currentRefsCleared = 1;
-            if (typeof cur.saveState === 'function') cur.saveState();
+        if (cur && Array.isArray(cur.pages)) {
+            var currentChanged = clearBackdropRefsInPages(cur.pages, kind, sourceId);
+            // undo/redo 共用 history.stack；历史快照也属于可恢复项目状态，必须同步清理。
+            if (cur.history && Array.isArray(cur.history.stack)) {
+                cur.history.stack.forEach(function (snapshot) {
+                    if (snapshot && Array.isArray(snapshot.pages) &&
+                        clearBackdropRefsInPages(snapshot.pages, kind, sourceId)) currentChanged = true;
+                });
+            }
+            if (currentChanged) {
+                currentRefsCleared = 1;
+                if (typeof cur.saveState === 'function') cur.saveState();
+            }
         }
         var historicalProjectsCleaned = 0;
         try {
-            if (w.ProjectDB && typeof w.ProjectDB.getAll === 'function') {
-                var projects = await w.ProjectDB.getAll();
-                for (var i = 0; i < (projects || []).length; i++) {
-                    var project = projects[i];
-                    if (!project || !project.data || !Array.isArray(project.data.pages)) continue;
-                    if (clearBackdropRefsInPages(project.data.pages, kind, sourceId)) {
-                        historicalProjectsCleaned++;
-                        if (typeof w.ProjectDB.put === 'function') await w.ProjectDB.put(project);
-                    }
+            var projects = await w.ProjectDB.getAll();
+            if (!Array.isArray(projects)) throw new Error('项目数据库返回了无效项目列表');
+            for (var i = 0; i < projects.length; i++) {
+                var project = projects[i];
+                if (!project || !project.data || !Array.isArray(project.data.pages)) continue;
+                var projectChanged = clearBackdropRefsInPages(project.data.pages, kind, sourceId);
+                // 某些持久化项目版本会携带历史栈；一并清理，避免重新载入后 undo 恢复已删除底衬。
+                var projectHistory = project.data.history;
+                if (projectHistory && Array.isArray(projectHistory.stack)) {
+                    projectHistory.stack.forEach(function (snapshot) {
+                        if (snapshot && Array.isArray(snapshot.pages) &&
+                            clearBackdropRefsInPages(snapshot.pages, kind, sourceId)) projectChanged = true;
+                    });
+                }
+                if (projectChanged) {
+                    await writer.put(project);
+                    historicalProjectsCleaned++;
                 }
             }
         } catch (e) {
-            return { ok: false, code: 'PROJECT_REF_CLEAN_FAILED', reason: '清理历史项目引用失败，已停止删除以保护数据：' + (e && e.message ? e.message : String(e)) };
+            return { ok: false, code: 'PROJECT_REF_CLEAN_FAILED', reason: '清理历史项目引用失败，已停止物理删除以保护数据：' + (e && e.message ? e.message : String(e)) };
         }
         if (kind === 'image') {
             if (!w.BackdropDB || typeof w.BackdropDB.purgeBackdrop !== 'function') fail('图片底衬物理删除接口尚未就绪');
@@ -688,6 +717,7 @@
         }
         return { ok: true, id: canonicalId, kind: kind, sourceId: sourceId, name: name, assetId: assetId,
             currentRefsCleared: currentRefsCleared, historicalProjectsCleaned: historicalProjectsCleaned };
+        });
     }
 
     w.BackdropLibrary = { getAllBackdropsMaster, getBackdropById, getSemanticCoverage, getCatalogueDiagnostics, getSemanticManifest, getSemanticCsv, setSemanticProfilesFromCsv, setSemanticProfile, clearSemanticProfile, restoreSemanticProfile, setSemanticProfiles, applyBackdropToLayer, applyBackdropToAttachedLayer, isBackdropRestoreProtected, purgeBackdrop };

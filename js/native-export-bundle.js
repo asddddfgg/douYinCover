@@ -45,12 +45,106 @@
   }
 
   async function getAsset(id) {
-    if (!id || !w.AssetRegistry || typeof w.AssetRegistry.get !== 'function') return null;
-    try { return await w.AssetRegistry.get(id); } catch (e) { return null; }
+    if (!id) return null;
+    if (!w.AssetRegistry || typeof w.AssetRegistry.get !== 'function') {
+      throw new Error('AssetRegistry 不可用，无法读取资源：' + id);
+    }
+    try {
+      return await w.AssetRegistry.get(id);
+    } catch (error) {
+      throw new Error('读取 AssetRegistry 资源失败：' + id + '；' +
+        (error && error.message ? error.message : String(error)));
+    }
   }
 
+  async function recoverLayerContentAsset(id, layer) {
+    const content = layer && typeof layer.content === 'string' ? layer.content.trim() : '';
+    if (!content) return null;
+    const isBlobUrl = /^blob:/i.test(content);
+    // Only live Blob URLs and relative paths inside the editor bundle are eligible.
+    // Never fetch remote URLs, absolute filesystem paths, or parent-directory paths.
+    if (!isBlobUrl && (/^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i.test(content) ||
+        content.split(/[?#]/)[0].split('/').includes('..'))) return null;
+
+    let blob = null;
+    let fetchError = null;
+    if (w.fetch) {
+      try {
+        const response = await w.fetch(content, { credentials: 'same-origin' });
+        if (!response || !response.ok) throw new Error('图层资源地址读取失败');
+        blob = await response.blob();
+      } catch (error) {
+        fetchError = error;
+      }
+    }
+    if (blob && /^image\//i.test(blob.type || '') && blob.size > 0 && blob.size <= 20 * 1024 * 1024 &&
+        w.Uint8Array && typeof w.btoa === 'function') {
+      const bytes = new w.Uint8Array(await blob.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return {
+        id,
+        type: layer.stickerType === 'svg' || blob.type === 'image/svg+xml' ? 'svg' : 'image',
+        name: layer.name || layer.title || '',
+        data: 'data:' + blob.type + ';base64,' + w.btoa(binary)
+      };
+    }
+
+    // A file:// image may display in the editor, but its opaque origin taints
+    // Canvas. Browsers intentionally forbid reading those pixels back into a
+    // portable export bundle. Do not claim that Image.decode() alone makes the
+    // bytes transferable; require an embedded data URL or a registered asset.
+    if (w.location && w.location.protocol === 'file:') {
+      throw new Error('浏览器 file:// 安全策略禁止将相邻本地图片读取为可传输像素；请将图片作为正式资源导入并保存后再导出');
+    }
+    if (w.Image && w.document && typeof w.document.createElement === 'function') {
+      try {
+        const image = new w.Image();
+        image.src = content;
+        if (typeof image.decode === 'function') {
+          await image.decode();
+        } else {
+          await new Promise((resolve, reject) => {
+            image.onload = resolve;
+            image.onerror = () => reject(new Error('图层本地图片解码失败'));
+          });
+        }
+        if (!image.naturalWidth || !image.naturalHeight ||
+            image.naturalWidth > 16384 || image.naturalHeight > 16384 ||
+            image.naturalWidth * image.naturalHeight > 64000000) {
+          throw new Error('图层本地图片尺寸无效或过大');
+        }
+        const canvas = w.document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('无法创建本地图片恢复画布');
+        context.drawImage(image, 0, 0);
+        const data = canvas.toDataURL('image/png');
+        if (!/^data:image\/png;base64,/i.test(data)) throw new Error('本地图片无法转换为可传输 PNG');
+        return { id, type: 'image', name: layer.name || layer.title || '', data };
+      } catch (error) {
+        const detail = error && error.message ? error.message : String(error);
+        throw new Error('图层本地图片读取失败：' + detail +
+          (fetchError ? '；Fetch：' + (fetchError.message || String(fetchError)) : ''));
+      }
+    }
+    if (fetchError) {
+      throw new Error('图层资源地址读取失败：' + content.slice(0, 160) +
+        '；' + (fetchError.message || String(fetchError)));
+    }
+    if (blob) throw new Error('图层资源不是有效图片或超过 20MB 限制：' + content.slice(0, 120));
+    return null;
+  }
   async function buildNativeExportBundle(options) {
     options = options || {};
+    // 贴纸模块初始化会异步打开 IndexedDB 并播种内置素材。
+    // 必须等它完成后再读取 assetId，否则导出可能抢在资源注册完成前误报资源缺失。
+    if (w.__stickersModuleReady && typeof w.__stickersModuleReady.then === 'function') {
+      await w.__stickersModuleReady;
+    }
     const pageIds = Array.isArray(options.pageIds) ? options.pageIds.slice() : null;
     const appState = (typeof state !== 'undefined') ? state : w.state;
     const allPages = appState && Array.isArray(appState.pages) ? appState.pages : [];
@@ -60,6 +154,9 @@
     const warnings = [];
     const usedFamilies = new Set();
     const usedAssetIds = new Set();
+    const inlineAssetFallbacks = new Map();
+    const inlineAssetSources = new Map();
+    const assetLayerRefs = new Map();
     const usedEffectIds = new Set();
     const usedCustomBackdropStyleIds = new Set();
 
@@ -67,8 +164,33 @@
       for (const layer of (page.layers || [])) {
         if (!layer) continue;
         if (layer.fontFamily) usedFamilies.add(layer.fontFamily);
-        if (layer.assetId) usedAssetIds.add(layer.assetId);
-        if (!layer.assetId && layer.content && /^blob:/i.test(String(layer.content))) {
+        if (layer.assetId) {
+          usedAssetIds.add(layer.assetId);
+          if (!assetLayerRefs.has(layer.assetId)) assetLayerRefs.set(layer.assetId, layer);
+          // 旧项目/迁移后的图层可能已丢失 IndexedDB 记录，但仍保留可恢复的 content。
+          // data URL / 裸 SVG / emoji 直接打包；blob URL 与同源相对路径在隔离渲染前读取并内嵌。
+          const inline = typeof layer.content === 'string' ? layer.content.trim() : '';
+          const layerAssetId = String(layer.assetId);
+          const layerAssetAlias = 'asset:' + layerAssetId.replace(/^asset:/i, '');
+          const inlineIsAssetIdentity = !!inline &&
+            (inline === layerAssetId || inline === layerAssetAlias);
+          // 同一资源可能被多个图层引用：跳过仅存标识符的旧 content，
+          // 继续从后续图层寻找真正的内嵌载荷或可恢复路径。
+          if (inline && !inlineIsAssetIdentity && !inlineAssetSources.has(layer.assetId)) {
+            inlineAssetSources.set(layer.assetId, layer);
+          }
+          if (inline && !inlineAssetFallbacks.has(layer.assetId) &&
+              (/^data:image\//i.test(inline) || /^<svg[\s>]/i.test(inline) ||
+               (layer.stickerType === 'emoji' && inline.length <= 16 && !/^(blob:|https?:|\/|\.\.?\/)/i.test(inline)))) {
+            inlineAssetFallbacks.set(layer.assetId, {
+              id: layer.assetId,
+              type: layer.stickerType === 'emoji' ? 'emoji' :
+                (layer.stickerType === 'svg' || /^<svg[\s>]/i.test(inline) ? 'svg' : 'image'),
+              name: layer.name || layer.title || '',
+              data: inline
+            });
+          }
+        } else if (layer.content && /^blob:/i.test(String(layer.content))) {
           missing.push({ kind: 'asset', assetId: '(blob-url)', reason: '贴纸/图片只有 blob URL，缺少可传输资产' });
         }
         if (layer.backdrop && layer.backdrop.type === 'custom' && layer.backdrop.customId != null) {
@@ -122,12 +244,83 @@
     const assets = [];
     for (const id of usedAssetIds) {
       if (String(id).startsWith('backdrop:') || String(id).startsWith('bgImage:')) continue;
-      const asset = await getAsset(id);
-      if (!asset || !asset.data) {
-        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在' });
+      let asset = null;
+      let registryReadError = null;
+      try {
+        asset = await getAsset(id);
+      } catch (error) {
+        registryReadError = error;
+      }
+      const sourceLayer = assetLayerRefs.get(id);
+      // AssetRegistry 明确返回不存在（不是读取异常）且图层没有内嵌内容，说明其 assetId 已失效。
+      // 删除语义优先于空内容旧引用：从本次导出快照剔除失效图层，不再按旧 assetId 请求资源。
+      const sourceContent = sourceLayer && typeof sourceLayer.content === 'string'
+        ? sourceLayer.content.trim() : '';
+      // 旧版项目可能把资源标识本身重复写入 content（例如 asset:sun-ray）。
+      // 这不是图片/SVG/Emoji 载荷，也不是可读取的文件路径；当注册表已明确确认该资源不存在时，
+      // 必须按失效引用清理，不能把标识字符串当作资源内容继续交给渲染器。
+      const sourceAssetId = sourceLayer && sourceLayer.assetId != null
+        ? String(sourceLayer.assetId) : '';
+      const legacyAssetAlias = sourceAssetId
+        ? 'asset:' + sourceAssetId.replace(/^asset:/i, '') : '';
+      const contentIsAssetIdentity = !!(sourceContent && sourceAssetId &&
+        (sourceContent === sourceAssetId || sourceContent === legacyAssetAlias));
+      if (!asset && !registryReadError && sourceLayer && sourceLayer.assetId &&
+          !inlineAssetFallbacks.has(id) && !inlineAssetSources.has(id) &&
+          (!sourceContent || contentIsAssetIdentity)) {
+        // 兼容修复前已经物理删除、但历史项目仍残留引用的素材：发现后立即清理本地全部项目引用。
+        if (typeof w.__removeAssetReferences !== 'function') {
+          missing.push({
+            kind: 'assetReferenceCleanup',
+            assetId: id,
+            reason: '项目引用清理接口不可用；为避免历史项目继续引用已删除素材，已阻止导出'
+          });
+          continue;
+        }
+        try {
+          await w.__removeAssetReferences(id);
+        } catch (error) {
+          missing.push({
+            kind: 'assetReferenceCleanup',
+            assetId: id,
+            reason: '已删除素材的项目引用清理失败；为避免留下可重复触发的失效引用，已阻止导出：' +
+              (error && error.message ? error.message : String(error))
+          });
+          continue;
+        }
+        for (const page of pages) {
+          page.layers = (page.layers || []).filter(layer =>
+            !(layer && String(layer.assetId) === String(id)));
+        }
+        warnings.push({
+          kind: 'deletedAssetReference',
+          assetId: id,
+          reason: '持久化项目引用已清理，已从导出快照中移除失效图层引用'
+        });
         continue;
       }
-      assets.push({ id: asset.id, type: asset.type, name: asset.name || '', data: asset.data, cacheKey: resourceKey('asset', asset.id, asset.data) });
+      let resolved = asset && asset.data ? asset : inlineAssetFallbacks.get(id);
+      if (!resolved && inlineAssetSources.has(id)) {
+        try {
+          resolved = await recoverLayerContentAsset(id, inlineAssetSources.get(id));
+        } catch (error) {
+          missing.push({ kind: 'asset', assetId: id, reason: '图层内嵌资源恢复失败：' +
+            (error && error.message ? error.message : String(error)) });
+          continue;
+        }
+      }
+      if (!resolved || !resolved.data) {
+        const registryReason = registryReadError
+          ? '；AssetRegistry 读取失败：' + (registryReadError.message || String(registryReadError))
+          : '';
+        missing.push({ kind: 'asset', assetId: id, reason: '图片/贴纸资产不存在，且图层未保留可独立传输的内嵌资源或可读取的本地图片地址' + registryReason });
+        continue;
+      }
+      assets.push({
+        id: resolved.id, type: resolved.type, name: resolved.name || '',
+        data: resolved.data, cacheKey: resourceKey('asset', resolved.id, resolved.data),
+        recoveredFromLayerContent: !(asset && asset.data)
+      });
     }
 
     const backdrops = [];

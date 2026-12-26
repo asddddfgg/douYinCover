@@ -11,14 +11,61 @@
   'use strict';
 
   var CANVAS = Object.freeze({ width: 360, height: 640, exportScale: 3, exportWidth: 1080, exportHeight: 1920 });
-  // 一行正文的高度：默认正文 20px × lineHeight 1.6 ≈ 32px
-  // 底部安全区在平台 62px 基础上再向上预留这一行，避免正文压到页码/操作栏
+  // 画布真实平台安全边界：坐标底线为 640 - 62 = 578。
+  // 内容页不再无条件预留 32px；多页自动页码由 getContentBounds 动态预留。
   var CONTENT_LINE_HEIGHT = 32;
-  // 与 auto-design-core 的 SAFE 保持同一口径（有单测锁定）
+  var PAGE_NUMBER = Object.freeze({ y: 562, height: 16, gap: 20 });
   var SAFE = Object.freeze({
     left: 28, right: 28, top: 46, bottom: 62,
-    contentBottom: CANVAS.height - 62 - CONTENT_LINE_HEIGHT
+    contentBottom: CANVAS.height - 62
   });
+
+  /**
+   * 返回单页正文可用区域。多页自动页码默认位于 y=562，
+   * 正文与页码保持 20px 间距；单页没有页码，不浪费页脚空间。
+   * 若页面已有自定义页码层，以其真实 y/height 为准。
+   */
+  function getContentBounds(page, options) {
+    options = options || {};
+    var top = SAFE.top;
+    var bottom = CANVAS.height - SAFE.bottom;
+    var pageCount = Math.max(1, Math.floor(Number(options.pageCount) || 1));
+    var enabled = options.pageNumbersEnabled !== false &&
+      (!page || page._autoPageNumbers !== false);
+    var layers = page && Array.isArray(page.layers) ? page.layers : [];
+    var anchor = null;
+
+    layers.forEach(function (layer) {
+      if (!layer || layer.type !== 'text') return;
+      var text = String(layer.content || '').replace(/<[^>]*>/g, '').trim();
+      var isPageNumber = layer._isPageNumber === true || layer._role === 'footer' ||
+        (Number(layer.y) >= 500 && (/^\d{1,2}\s*\/\s*\d{1,2}$/.test(text) ||
+          /^第\s*\d{1,2}\s*页/.test(text) || /^(p|page)\s*\d{1,2}/i.test(text)));
+      if (isPageNumber && (!anchor || Number(layer.y) < Number(anchor.y))) anchor = layer;
+    });
+
+    if (anchor) {
+      var anchorY = Number(anchor.y);
+      var anchorHeight = Math.max(0, Number(anchor.height) || PAGE_NUMBER.height);
+      var anchorWidth = Math.max(1, Number(anchor.width) || CANVAS.width - SAFE.left - SAFE.right);
+      var anchorRotation = Math.abs(Number(anchor.rotation) || 0) * Math.PI / 180;
+      var anchorExtraY = Math.max(0, (anchorWidth * Math.abs(Math.sin(anchorRotation)) +
+        anchorHeight * Math.abs(Math.cos(anchorRotation)) - anchorHeight) / 2);
+      var anchorBackdrop = anchor.backdrop;
+      var anchorPadding = anchorBackdrop && anchorBackdrop.type && anchorBackdrop.type !== 'none'
+        ? Math.max(0, Number.isFinite(Number(anchorBackdrop.padding)) ? Number(anchorBackdrop.padding) : 12) : 0;
+      if (Number.isFinite(anchorY)) {
+        bottom = Math.min(bottom, anchorY - anchorExtraY - anchorPadding -
+          (Number(options.pageNumberGap) >= 0 ? Number(options.pageNumberGap) : PAGE_NUMBER.gap));
+      } else {
+        bottom = Math.min(bottom, CANVAS.height - SAFE.bottom);
+      }
+    } else if (enabled && pageCount > 1) {
+      bottom = Math.min(bottom, PAGE_NUMBER.y - PAGE_NUMBER.gap);
+    }
+
+    return { top: top, bottom: bottom, height: Math.max(0, bottom - top), hasPageNumber: !!anchor || (enabled && pageCount > 1) };
+  }
 
   var COLOR_ROLES = Object.freeze([
     'primary', 'secondary', 'accent', 'background',
@@ -216,7 +263,9 @@
   w.DesignConstants = Object.freeze({
     CANVAS: CANVAS,
     SAFE: SAFE,
+    PAGE_NUMBER: PAGE_NUMBER,
     CONTENT_LINE_HEIGHT: CONTENT_LINE_HEIGHT,
+    getContentBounds: getContentBounds,
     COLOR_ROLES: COLOR_ROLES,
     LAYER_TYPES: LAYER_TYPES,
     LAYER_ROLES: LAYER_ROLES,

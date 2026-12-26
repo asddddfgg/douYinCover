@@ -293,8 +293,14 @@ const AssetRegistry = (function () {
       };
       req.onsuccess = async (e) => {
         db = e.target.result;
-        try { await loadAllIntoCache(); } catch (err) {}
-        resolve();
+        try {
+          await loadAllIntoCache();
+          resolve();
+        } catch (err) {
+          try { db.close(); } catch (_) {}
+          db = null;
+          reject(err);
+        }
       };
       req.onerror = (e) => reject(e.error);
     });
@@ -302,15 +308,21 @@ const AssetRegistry = (function () {
   }
 
   function loadAllIntoCache() {
-    return new Promise((resolve) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).getAll();
-      req.onsuccess = () => {
-        memoryCache.clear();
-        (req.result || []).forEach(item => memoryCache.set(item.id, item));
-        resolve();
-      };
-      req.onerror = () => resolve();
+    return new Promise((resolve, reject) => {
+      let tx;
+      try {
+        tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).getAll();
+        req.onsuccess = () => {
+          memoryCache.clear();
+          (req.result || []).forEach(item => memoryCache.set(item.id, item));
+          resolve();
+        };
+        req.onerror = () => reject(req.error || new Error('AssetRegistry 资产缓存读取失败'));
+        tx.onabort = () => reject(tx.error || new Error('AssetRegistry 资产缓存读取事务已取消'));
+      } catch (error) {
+        reject(error);
+      }
     });
   }
 
@@ -365,17 +377,21 @@ const AssetRegistry = (function () {
     if (!id) return null;
     if (memoryCache.has(id)) return memoryCache.get(id);
     await openDB();
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
+      let tx;
       try {
-        const tx = db.transaction(STORE, 'readonly');
+        tx = db.transaction(STORE, 'readonly');
         const req = tx.objectStore(STORE).get(id);
         req.onsuccess = () => {
           const a = req.result || null;
           if (a) memoryCache.set(id, a);
           resolve(a);
         };
-        req.onerror = () => resolve(null);
-      } catch (e) { resolve(null); }
+        req.onerror = () => reject(req.error || new Error('AssetRegistry 资产读取失败：' + id));
+        tx.onabort = () => reject(tx.error || new Error('AssetRegistry 资产读取事务已取消：' + id));
+      } catch (error) {
+        reject(error);
+      }
     });
   }
 
@@ -398,6 +414,15 @@ const AssetRegistry = (function () {
   async function remove(id) {
     if (typeof assertBackdropRestoreUnlocked === 'function') assertBackdropRestoreUnlocked();
     await openDB();
+    const existing = await get(id);
+    if (existing && existing.type === 'backdrop') {
+      throw new Error('自定义底衬素材受历史作品保护，不能通过通用资产删除接口物理删除。请在底衬素材列表中执行安全删除。');
+    }
+    if (typeof window.__removeAssetReferences !== 'function') {
+      throw new Error('项目引用清理接口不可用，已停止删除资产以避免留下失效引用。');
+    }
+    // 所有通用资产删除入口统一先清理当前项目、历史项目和撤销快照，再物理删除 IndexedDB 记录。
+    await window.__removeAssetReferences(id);
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE, 'readwrite');
       const store = tx.objectStore(STORE);
@@ -518,17 +543,24 @@ const AssetRegistry = (function () {
   // P2-5：自动清理孤儿资产
   // ============================================================
   // 扫当前所有页的图层 + 背景 + 品牌包，收集"现在还在用"的 assetId 集合
-  function collectLiveAssetIds() {
+  function collectLiveAssetIds(savedProjects) {
     const live = new Set();
     try {
-      const st = window.state;
+      // 历史项目同样是有效引用；孤儿清理不能只扫描当前打开的画布。
+      (savedProjects || []).forEach(project => {
+        (((project && project.data && project.data.pages) || [])).forEach(page => {
+          ((page && page.layers) || []).forEach(layer => {
+            if (layer && layer.assetId) live.add(layer.assetId);
+          });
+        });
+      });
+      const st = window.state || ((typeof state !== 'undefined') ? state : null);
       if (!st) return live;
       // 1) 所有页的图层
-      (st.pages || []).forEach(page => {
-        (page.layers || []).forEach(layer => {
-          if (!layer) return;
-          if (layer.assetId) live.add(layer.assetId);
-          if (layer.backdrop && layer.backdrop.customId != null) {
+      const collectPageAssetRefs = pages => (pages || []).forEach(page => {
+        (page && page.layers || []).forEach(layer => {
+          if (layer && layer.assetId) live.add(layer.assetId);
+          if (layer && layer.backdrop && layer.backdrop.customId != null) {
             // 底衬 customId 是 legacy 数字 id，需查 douyin_backdrop_asset_map 映射到 assetId
             try {
               const map = JSON.parse(localStorage.getItem('douyin_backdrop_asset_map') || '{}');
@@ -538,6 +570,11 @@ const AssetRegistry = (function () {
           }
         });
       });
+      collectPageAssetRefs(st.pages || []);
+      // Undo/redo snapshots are still reachable project state and must keep their assets alive.
+      if (st.history && Array.isArray(st.history.stack)) {
+        st.history.stack.forEach(snapshot => collectPageAssetRefs(snapshot && snapshot.pages));
+      }
       // 2) 背景图片
       const bg = st.background;
       if (bg) {
@@ -576,7 +613,17 @@ const AssetRegistry = (function () {
 
     await openDB();
     const all = Array.from(memoryCache.values());
-    const live = collectLiveAssetIds();
+    let savedProjects = [];
+    try {
+      if (!window.ProjectDB || typeof window.ProjectDB.getAll !== 'function') {
+        throw new Error('项目数据库不可用');
+      }
+      savedProjects = await window.ProjectDB.getAll();
+    } catch (error) {
+      throw new Error('无法核实历史项目的资产引用，已停止孤儿资产清理：' +
+        (error && error.message ? error.message : String(error)));
+    }
+    const live = collectLiveAssetIds(savedProjects);
     const toRemove = [];
     let keptBuiltin = 0;
     let keptBackdrop = 0;
@@ -711,8 +758,9 @@ async function initStickersModule() {
 
 // ---------- 内置素材 → AssetRegistry（只做一次） ----------
 async function seedBuiltinStickers() {
-    if (localStorage.getItem(STICKER_BUILTIN_SEED_KEY) === 'done') return;
-
+    // The completion flag is only historical metadata, not proof that IndexedDB
+    // still contains every built-in row. register() deduplicates by type + data,
+    // so rechecking the complete source library is safe and repairs missing rows.
     const list = [];
     Object.keys(STICKER_LIBRARY).forEach(catKey => {
         const lib = STICKER_LIBRARY[catKey];
@@ -1036,7 +1084,13 @@ function buildStickerDragDrop() {
 
 // ---------- 添加到画布（核心：存 assetId） ----------
 async function addStickerToCanvas(assetId, xOverride, yOverride) {
-    const asset = await AssetRegistry.get(assetId);
+    let asset;
+    try {
+        asset = await AssetRegistry.get(assetId);
+    } catch (error) {
+        alert('读取贴纸素材失败：' + (error && error.message ? error.message : error));
+        return;
+    }
     if (!asset) {
         alert('素材不存在，请刷新后重试');
         return;
@@ -1144,7 +1198,115 @@ async function saveUploadedSticker(file) {
     }
 }
 
+// 永久删除贴纸前，先解除当前画布及所有已保存项目对该 assetId 的引用。
+// 不能只删除 IndexedDB 记录：否则项目仍保留 assetId，导出会把已删除素材当成必需资源再次读取。
+async function removeStickerAssetReferences(assetId) {
+    const key = String(assetId);
+    const stripFromPages = (pages) => {
+        let removed = 0;
+        (pages || []).forEach(page => {
+            if (!page || !Array.isArray(page.layers)) return;
+            const before = page.layers.length;
+            page.layers = page.layers.filter(layer => !layer || String(layer.assetId || '') !== key);
+            removed += before - page.layers.length;
+        });
+        return removed;
+    };
+
+    const projectDB = window.ProjectDB;
+    if (!projectDB || typeof projectDB.getAll !== 'function' || typeof projectDB.put !== 'function') {
+        throw new Error('项目数据库不可用，无法确认所有项目引用已清理；已停止删除贴纸。');
+    }
+
+    // 先清理持久化项目。任一项目读写失败都停止物理删除，避免留下指向不存在素材的引用。
+    const projects = await projectDB.getAll();
+    if (!Array.isArray(projects)) {
+        throw new Error('项目数据库返回了无效项目列表，无法验证资产引用；已停止删除贴纸。');
+    }
+    let historicalReferencesCleared = 0;
+    for (const original of projects) {
+        if (!original || !original.data || !Array.isArray(original.data.pages)) continue;
+        const project = JSON.parse(JSON.stringify(original));
+        const removed = stripFromPages(project.data.pages);
+        if (removed > 0) {
+            await projectDB.put(project);
+            historicalReferencesCleared += removed;
+        }
+    }
+
+    // 再同步当前内存画布，并通过项目管理器保存当前项目。
+    const currentState = (typeof state !== 'undefined') ? state : window.state;
+    let currentReferencesCleared = 0;
+    if (currentState && Array.isArray(currentState.pages)) {
+        currentReferencesCleared = stripFromPages(currentState.pages);
+        // 撤销/重做快照也属于本地项目状态；同步剔除，防止用户撤销时复活已永久删除的素材引用。
+        if (currentState.history && Array.isArray(currentState.history.stack)) {
+            currentState.history.stack.forEach(snapshot => {
+                if (snapshot && Array.isArray(snapshot.pages)) stripFromPages(snapshot.pages);
+            });
+        }
+        if (currentReferencesCleared > 0) {
+            const layerStillExists = id => !!id && currentState.pages.some(page =>
+                (page && page.layers || []).some(layer => layer && layer.id === id));
+            if (!layerStillExists(currentState.selectedLayerId)) currentState.selectedLayerId = null;
+            currentState.selectedLayerIds = (currentState.selectedLayerIds || []).filter(layerStillExists);
+            if (!layerStillExists(currentState.editingLayerId)) currentState.editingLayerId = null;
+            if (typeof currentState.saveState === 'function') currentState.saveState();
+            if (typeof window.renderAll === 'function') window.renderAll();
+            else if (typeof window.renderCanvas === 'function') window.renderCanvas();
+            if (window.ProjectManager && typeof window.ProjectManager.getCurrentId === 'function' &&
+                window.ProjectManager.getCurrentId() && typeof window.ProjectManager.save === 'function') {
+                await window.ProjectManager.save(true);
+            }
+        }
+    }
+
+    // 写入成功不等于清理闭环成功：重新读取全部持久化项目，验证没有任何图层仍引用待删除资产。
+    // 这也能捕获 ProjectManager.save / 并发自动保存把旧快照重新写回的情况。
+    const persistedAfterCleanup = await projectDB.getAll();
+    if (!Array.isArray(persistedAfterCleanup)) {
+        throw new Error('项目引用清理后的复核失败：项目数据库返回了无效列表；已停止删除贴纸。');
+    }
+    const remainingPersisted = [];
+    for (const project of persistedAfterCleanup) {
+        const pages = project && project.data && Array.isArray(project.data.pages)
+            ? project.data.pages : [];
+        for (const page of pages) {
+            for (const layer of (page && Array.isArray(page.layers) ? page.layers : [])) {
+                if (layer && String(layer.assetId || '') === key) {
+                    remainingPersisted.push({ projectId: project.id || '(unknown)', layerId: layer.id || '(unknown)' });
+                }
+            }
+        }
+    }
+    const remainingCurrent = [];
+    const verifyPages = (pages, scope) => (pages || []).forEach(page =>
+        (page && Array.isArray(page.layers) ? page.layers : []).forEach(layer => {
+            if (layer && String(layer.assetId || '') === key) {
+                remainingCurrent.push({ scope, layerId: layer.id || '(unknown)' });
+            }
+        })
+    );
+    if (currentState && Array.isArray(currentState.pages)) {
+        verifyPages(currentState.pages, 'current');
+        if (currentState.history && Array.isArray(currentState.history.stack)) {
+            currentState.history.stack.forEach((snapshot, index) =>
+                verifyPages(snapshot && snapshot.pages, 'history:' + index));
+        }
+    }
+    if (remainingPersisted.length || remainingCurrent.length) {
+        const detail = remainingPersisted.length + ' 个持久化引用，' +
+            remainingCurrent.length + ' 个当前/撤销快照引用';
+        throw new Error('贴纸引用清理复核失败：仍存在' + detail + '；已停止物理删除。');
+    }
+    return { currentReferencesCleared, historicalReferencesCleared };
+}
+
+// AssetRegistry.remove 在模块上方定义；将统一引用清理器挂到 window 供其调用。
+window.__removeAssetReferences = removeStickerAssetReferences;
+
 async function deleteUploadedSticker(assetId) {
+    // AssetRegistry.remove 是统一删除入口：负责先清理所有项目引用再物理删除。
     await AssetRegistry.remove(assetId);
     let recent = getRecentStickerIds().filter(x => x !== assetId);
     try { localStorage.setItem(STICKER_RECENT_KEY, JSON.stringify(recent)); } catch (e) {}
@@ -1181,7 +1343,13 @@ async function applyStickerColor(color) {
         alert('请先在画布中选中一个【矢量贴纸】！');
         return;
     }
-    const asset = layer.assetId ? await AssetRegistry.get(layer.assetId) : null;
+    let asset = null;
+    try {
+        asset = layer.assetId ? await AssetRegistry.get(layer.assetId) : null;
+    } catch (error) {
+        alert('读取矢量贴纸失败：' + (error && error.message ? error.message : error));
+        return;
+    }
     const isSvg = (asset && asset.type === 'svg') || layer.stickerType === 'svg';
     if (!isSvg) {
         alert('只有"矢量"分类的 SVG 贴纸支持改色。位图/emoji 贴纸不能改色。');

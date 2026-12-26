@@ -112,3 +112,76 @@ test('soft-deleted image and CSS backdrops remain resolvable through undo/redo h
 
   console.log('PASS backdrop reference lifecycle: soft deletion, history undo/redo, hidden historical resolution, fail-closed new selection');
 });
+
+
+test('permanent backdrop deletion clears live and undo/redo references before physical purge', async () => {
+  const librarySource = await readProjectFile('js/backdrop-library.js');
+  const savedProjects = [{
+    id: 'project-a',
+    data: { pages: [{ id: 'saved', layers: [
+      { id: 'saved-ref', backdrop: { type: 'custom', customId: 7 } }
+    ] }], history: { stack: [{ pages: [{ layers: [
+      { id: 'saved-undo-ref', backdrop: { type: 'custom', customId: 7 } }
+    ] }] }] } }
+  }];
+  let physicalPurges = 0;
+  const window = {
+    confirm: () => true,
+    BackdropDB: {
+      async getBackdropById(id) {
+        return id === 7 ? { id: 7, name: '待删除底衬', dataUrl: 'data:image/png;base64,aW1hZ2U=' } : null;
+      },
+      async purgeBackdrop(id) { assert.equal(id, 7); physicalPurges++; }
+    },
+    ProjectDB: {
+      async getAll() { return structuredClone(savedProjects); },
+      async withWriteLock(task) { return task({ put: async project => {
+        const index = savedProjects.findIndex(item => item.id === project.id);
+        savedProjects[index] = structuredClone(project);
+      } }); }
+    },
+    state: {
+      pages: [{ id: 'live', layers: [
+        { id: 'live-ref', backdrop: { type: 'custom', customId: 7 } }
+      ] }],
+      history: { stack: [
+        { pages: [{ layers: [{ id: 'undo-ref', backdrop: { type: 'custom', customId: 7 } }] }] },
+        { pages: [{ layers: [{ id: 'redo-ref', backdrop: { type: 'custom', customId: 7 } }] }] }
+      ] },
+      saveState() { this.saved = true; }
+    }
+  };
+  const context = vm.createContext({ window, WeakMap, Promise, Set, String, Array, Error, Number, Math, Object, RegExp });
+  vm.runInContext(librarySource, context, { filename: 'js/backdrop-library.js' });
+  const result = await window.BackdropLibrary.purgeBackdrop('image:7', { confirm: () => true });
+  const refsIn = pages => (pages || []).flatMap(page => page.layers || [])
+    .filter(layer => layer && layer.backdrop && layer.backdrop.type === 'custom' &&
+      String(layer.backdrop.customId) === '7').length;
+  assert.equal(result.ok, true);
+  assert.equal(window.state.saved, true);
+  assert.equal(refsIn(window.state.pages), 0);
+  assert.equal(window.state.history.stack.reduce((n, snapshot) => n + refsIn(snapshot.pages), 0), 0);
+  assert.equal(refsIn(savedProjects[0].data.pages), 0);
+  assert.equal(savedProjects[0].data.history.stack.reduce((n, snapshot) => n + refsIn(snapshot.pages), 0), 0);
+  assert.equal(physicalPurges, 1);
+});
+
+test('permanent backdrop deletion fails closed when project database cannot be fully read and written', async () => {
+  const librarySource = await readProjectFile('js/backdrop-library.js');
+  let physicalPurges = 0;
+  const window = {
+    confirm: () => true,
+    BackdropDB: {
+      async getBackdropById(id) { return { id, name: '不可删除', dataUrl: 'data:image/png;base64,aW1hZ2U=' }; },
+      async purgeBackdrop() { physicalPurges++; }
+    },
+    state: { pages: [{ layers: [{ backdrop: { type: 'custom', customId: 7 } }] }] }
+  };
+  const context = vm.createContext({ window, WeakMap, Promise, Set, String, Array, Error, Number, Math, Object, RegExp });
+  vm.runInContext(librarySource, context, { filename: 'js/backdrop-library.js' });
+  const result = await window.BackdropLibrary.purgeBackdrop('image:7', { confirm: () => true });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'PROJECT_WRITE_LOCK_UNAVAILABLE');
+  assert.equal(physicalPurges, 0);
+  assert.equal(window.state.pages[0].layers[0].backdrop.customId, 7);
+});

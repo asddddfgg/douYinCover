@@ -48,7 +48,7 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     // 1) Real file selection through the actual upload input.
     await page.locator('#backdrop-file-input').setInputFiles(imageFile);
     await page.waitForFunction(() => document.querySelectorAll('#backdrop-grid .backdrop-card[data-custom-id]').length >= 1, null, { timeout: 10000 });
-    assert.ok(alerts.some(m => /上传成功/.test(m)), 'upload must confirm success to the user');
+    assert.ok(alerts.some(m => /添加成功/.test(m)), 'upload must confirm success to the user');
 
     // 2) Select a real text layer (as the editor does).
     const layerId = await page.evaluate(() => {
@@ -120,7 +120,9 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     await page.locator('#backdrop-grid .backdrop-card[data-custom-id]').first().click();
     await page.waitForFunction(id => {
       const layer = window.state.pages.flatMap(p => p.layers || []).find(x => x.id === id);
-      return layer && layer.backdrop && layer.backdrop.type === 'custom';
+      const card = document.querySelector('#backdrop-grid .backdrop-card[data-custom-id]');
+      return layer && layer.backdrop && layer.backdrop.type === 'custom' &&
+        card && card.classList.contains('active');
     }, layerId, { timeout: 10000 });
     assert.ok(!alerts.some(m => /找不到|失败/.test(m)), 'clicking a freshly uploaded backdrop must not report "not found"');
 
@@ -160,24 +162,30 @@ test('Chromium backdrop panel: upload, click-to-apply, active highlight and safe
     await delCard.locator('.bd-del').click({ force: true });
     await page.waitForFunction(count => document.querySelectorAll('#backdrop-grid .backdrop-card[data-custom-id]').length < count,
       cardCountBeforeDelete, { timeout: 10000 });
-    const afterDelete = await page.evaluate(async rawId => {
-      const rows = await new Promise(res => {
-        const r = indexedDB.open('douyin_backdrops_db');
-        r.onsuccess = () => {
-          const db = r.result;
+    const afterDelete = await page.evaluate(async ({ rawId, projectId, layerId }) => {
+      const rows = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('douyin_backdrops_db');
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          const db = request.result;
           const tx = db.transaction('backdrops', 'readonly');
-          const req = tx.objectStore('backdrops').getAll();
-          req.onsuccess = () => { res(req.result); db.close(); };
+          const getAll = tx.objectStore('backdrops').getAll();
+          getAll.onsuccess = () => { resolve(getAll.result); db.close(); };
+          getAll.onerror = () => { reject(getAll.error); db.close(); };
         };
       });
-      const row = rows.find(x => String(x.id) === String(rawId));
+      const project = await ProjectDB.get(projectId);
+      const layer = project && project.data && project.data.pages.flatMap(p => p.layers || []).find(item => item.id === layerId);
       return {
-        softDeleted: !!row && !!row.deletedAt,
-        historyStillResolves: !!(await window.BackdropLibrary.getBackdropById('image:' + rawId, { includeHidden: true }))
+        recordPurged: !rows.some(item => String(item.id) === String(rawId)),
+        historicalReferenceCleared: !!layer && !(layer.backdrop && layer.backdrop.type === 'custom' &&
+          String(layer.backdrop.customId) === String(rawId)),
+        catalogueResolves: !!(await window.BackdropLibrary.getBackdropById('image:' + rawId, { includeHidden: true }))
       };
-    }, cardId);
-    assert.equal(afterDelete.softDeleted, true, 'delete must soft-delete the raw-ID record, not a phantom canonical-ID record');
-    assert.equal(afterDelete.historyStillResolves, true, 'soft-deleted asset must remain resolvable for the historical project');
+    }, { rawId: cardId, projectId, layerId });
+    assert.equal(afterDelete.recordPurged, true, 'permanent delete must physically remove the raw-ID record');
+    assert.equal(afterDelete.historicalReferenceCleared, true, 'permanent delete must clear historical project references before removing the asset');
+    assert.equal(afterDelete.catalogueResolves, false, 'a permanently deleted asset must no longer resolve');
   } finally {
     await browser.close();
     await rm(tmp, { recursive: true, force: true });
@@ -271,25 +279,29 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
         delete layer.backdrop;
         return layer;
       });
-      const testPage = Object.assign({}, basePage, { id: 'semantic-e2e-page', layers: targetLayers });
+      // PAGE_BACKDROP_BUDGET is one per page: exercise each material type on
+      // its own page rather than constructing an invalid three-backdrop page.
+      const testPages = targetLayers.map((layer, index) =>
+        Object.assign({}, basePage, { id: 'semantic-e2e-page-' + kinds[index], layers: [layer] }));
       const spec = {
         format: 'douyin-cover-spec', version: 1, contentType: 'knowledge', audience: 'general',
-        pages: [{
-          bg: testPage.bg || { mode: 'solid' },
-          layers: targetLayers.map((layer, index) => ({
+        pages: targetLayers.map((layer, index) => ({
+          bg: testPages[index].bg || { mode: 'solid' },
+          layers: [{
             type: 'text', role: 'headline', content: layer.content, fontSize: layer.fontSize,
             width: layer.width, height: layer.height, backdropIntent: intents[index]
-          }))
-        }]
+          }]
+        }))
       };
-      const errors = await prepareSpecBackdropRefs(spec, [testPage]);
+      const errors = await prepareSpecBackdropRefs(spec, testPages);
       if (errors.length) throw new Error('AI 意图到本地引用应用失败：' + errors.join('；'));
-      state.pages.push(testPage);
-      const previousPageId = basePage.id;
-      state.currentPageId = previousPageId;
+      state.pages.push(...testPages);
+      state.currentPageId = basePage.id;
       if (typeof renderCanvas === 'function') renderCanvas();
-      state.currentPageId = testPage.id;
-      if (typeof renderCanvas === 'function') renderCanvas();
+      for (const testPage of testPages) {
+        state.currentPageId = testPage.id;
+        if (typeof renderCanvas === 'function') renderCanvas();
+      }
       if (!targetLayers.every(layer => layer.backdrop)) throw new Error('切换页面后底衬引用丢失');
 
       const draftCatalogue = catalogue.filter(item => item.semanticProfile && item.semanticProfile.status === 'draft');
@@ -351,9 +363,10 @@ test('Chromium AI semantic backdrop loop: image, mask and CSS resolve, apply, sa
     }
     const reopened = await page.evaluate(async ({ projectId }) => {
       const project = await ProjectDB.get(projectId);
-      const savedPage = project.data.pages.find(item => item.id === 'semantic-e2e-page');
-      if (!savedPage) throw new Error('保存后重新打开未找到 AI 底衬测试页面');
-      const layers = savedPage.layers;
+      const savedPages = ['image', 'mask', 'css'].map(kind =>
+        project.data.pages.find(item => item.id === 'semantic-e2e-page-' + kind)).filter(Boolean);
+      if (savedPages.length !== 3) throw new Error('保存后重新打开未找到全部三类 AI 底衬测试页面');
+      const layers = savedPages.flatMap(savedPage => savedPage.layers || []);
       const lookups = await Promise.all(layers.map(async layer => {
         const bd = layer.backdrop;
         const id = bd.type === 'custom-css' ? 'css:' + bd.customStyleId : 'image:' + bd.customId;

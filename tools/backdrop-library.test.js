@@ -529,7 +529,7 @@ vm.runInNewContext(source, { window, WeakMap, Promise, Set, String, Array, Error
       AssetRegistry: { async purgeBackdropAsset(id) { purged.assets.push(id); return true; } },
       ProjectDB: {
         async getAll() { return [{ id: 'proj-1', data: { pages: [{ id: 'hp1', layers: [historyImgLayer, historyCssLayer] }] } }]; },
-        async put(project) { purged.putProjects.push(project.id); }
+        async withWriteLock(task) { return task({ put: async project => { purged.putProjects.push(project.id); } }); }
       },
       confirm: () => (opts ? opts.confirm !== false : true)
     };
